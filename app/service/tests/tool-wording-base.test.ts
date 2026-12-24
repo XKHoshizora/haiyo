@@ -19,18 +19,22 @@ import { scriptedGateway } from "./helpers/models.ts";
  *
  * Every literal below is copied VERBATIM from `git show de3c6525:app/service/src/agents/tools/{search,clock,file}.ts`
  * (`searchSpec`, `clockSpec`, `fileSpec`), but for the two descriptions changed on purpose since, each in the same bytes (`BASE_CLOCK`,
- * `BASE_FILE`), and what the search says of its `query` (`BASE_SEARCH_PARAMETERS`). `toolSpecs`' order and `withoutFileTool` are unchanged since de3c6525 (index.ts). What a reply's request is sent is
+ * `BASE_FILE`), and what the search says of its `query` (`BASE_SEARCH_PARAMETERS`) and of `more` (`BASE_SEARCH`). `toolSpecs`' order and `withoutFileTool` are unchanged since de3c6525 (index.ts). What a reply's request is sent is
  * those three, then what its toolbox offers after them on purpose since: `send_file` (an Agent can hand over a file, design
  * 2026-12-10; tools/send-file.ts), its own bytes (`sentTools`) — the three before it still de3c6525's.
  */
 
-/** verbatim from de3c6525:app/service/src/agents/tools/search.ts `searchSpec` (description, per place). */
+/**
+ * from de3c6525:app/service/src/agents/tools/search.ts `searchSpec` (description, per place) — but for what is said of `more`, changed on
+ * purpose (de3c6525: 「还有更早的」): what is left out is no longer all older, for the last place goes to the oldest of those that match
+ * equally well. More bytes than before, in every request alike, an album or none.
+ */
 const BASE_SEARCH: Record<"own" | "group" | "social", string> = {
   social:
-    "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
+    "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有别的（同样符合的，最早一条排在最后），可以换词或加日期再查。",
   group:
-    "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
-  own: "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
+    "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有别的（同样符合的，最早一条排在最后），可以换词或加日期再查。",
+  own: "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有别的（同样符合的，最早一条排在最后），可以换词或加日期再查。",
 };
 /**
  * from de3c6525:app/service/src/agents/tools/search.ts `searchSpec` (parameters) — but for what is said of `query`, changed on purpose

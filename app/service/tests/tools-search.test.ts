@@ -130,14 +130,14 @@ describe("what a search gives", () => {
     expect(await searchOnce(owner, own, "伞呢？", { query: "雨伞" })).toEqual({ results: [], note: "没找到。" });
   });
 
-  it("the newest 8 hits at most, each with its number, who said it, when and what was said; `more` when there are others; the whole within resultMaxWeight", async () => {
+  it("the newest 8 hits at most, of more the oldest in the last place, each with its number, who said it, when and what was said; `more` when there are others; the whole within resultMaxWeight", async () => {
     const { owner, agent, own } = await owned();
     for (let i = 1; i <= 10; i++) await postAs(own, owner.id, `第${i}次：饺子馆在河边`, `2026-11-${String(i).padStart(2, "0")}T04:00:00Z`);
     const out = await searchOnce(owner, own, "饺子馆在哪？", { query: "饺子馆" });
     expect(out.more).toBe(true);
     expect(out.results).toHaveLength(8);
     // (Never the question the reply answers: its model is shown it already — item E.)
-    expect(out.results.map((r: any) => r.text)).toEqual([10, 9, 8, 7, 6, 5, 4, 3].map((i) => `第${i}次：饺子馆在河边`));
+    expect(out.results.map((r: any) => r.text)).toEqual([10, 9, 8, 7, 6, 5, 4, 1].map((i) => `第${i}次：饺子馆在河边`));
     expect(out.results.map((r: any) => r.ref)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `〔m${n}〕`));
     // (With what was said after it; before it stand the next results.)
     expect(out.results[0]).toEqual({ ref: "〔m1〕", who: "olive｜你的主人", when: "2026-11-10 12:00 周二", text: "第10次：饺子馆在河边", said_after: [{ who: "你自己", text: "收到。" }] });
@@ -149,15 +149,21 @@ describe("what a search gives", () => {
     expect(fewer.results.length).toBeGreaterThan(0);
     expect(fewer.results.length).toBeLessThan(8);
     expect(weight(JSON.stringify(fewer))).toBeLessThanOrEqual(200);
+    // Room for three: the first to say it is still the last of them.
+    const bare = (r: any) => ({ ref: r.ref, who: r.who, when: r.when, text: r.text });
+    const three = { ...out, results: [0, 1, 7].map((i) => bare(out.results[i])) };
+    const roomy = deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: weight(JSON.stringify(three)) + 20 } } });
+    const kept = await searchOnce(owner, own, "谁先说的", { query: "饺子馆在河边" }, roomy);
+    expect(kept.results.map((r: any) => [r.ref, r.text])).toEqual([[1, 10], [2, 9], [3, 1]].map(([n, i]) => [`〔m${n}〕`, `第${i}次：饺子馆在河边`]));
     expect(agent.id).toBeTruthy();
   });
 
-  it("the newest hits by number whatever their digits (F6): of 105, the newest first, across 100", async () => {
+  it("the newest hits by number whatever their digits (F6): of 105, the newest first, across 100, and the very first", async () => {
     const { owner, own } = await owned();
     for (let i = 1; i <= 105; i++) await postAs(own, owner.id, `第${i}次：馄饨店在桥边`, new Date(Date.UTC(2026, 9, 1, 0, i)).toISOString());
     const out = await searchOnce(owner, own, "馄饨店在哪？", { query: "馄饨店" });
     expect(out.more).toBe(true);
-    expect(out.results.map((r: any) => r.text)).toEqual([105, 104, 103, 102, 101, 100, 99, 98].map((i) => `第${i}次：馄饨店在桥边`));
+    expect(out.results.map((r: any) => r.text)).toEqual([105, 104, 103, 102, 101, 100, 99, 1].map((i) => `第${i}次：馄饨店在桥边`));
   });
 
   it("a long message comes back as at most 200 weight around what matched, marked where it was cut", async () => {
@@ -281,11 +287,20 @@ describe("what was said before and after a result", () => {
 
   it("up to three on either side, the oldest first: asked back, the owner says what matters two lines later", async () => {
     const { owner, agent, own } = await owned("lena");
-    const said: Array<[string, string]> = [[owner.id, "太早的话"], [owner.id, "早"], [agent.id, "早上好"], [owner.id, "有件事"], [owner.id, "我们有一场合唱演出"], [agent.id, "什么时候？"], [owner.id, "12月20日，在礼堂"]];
+    const said: Array<[string, string]> = [[owner.id, "去年也有合唱演出"], [owner.id, "太早的话"], [owner.id, "早"], [agent.id, "早上好"], [owner.id, "有件事"], [owner.id, "我们有一场合唱演出"], [agent.id, "什么时候？"], [owner.id, "12月20日，在礼堂"]];
     for (const [who, text] of said) await postAs(own, who, text);
     const [hit] = (await searchOnce(owner, own, "哪天演出？", { query: "合唱演出" })).results;
     expect(hit.said_before).toEqual([{ who: "lena｜你的主人", text: "早" }, { who: "你自己", text: "早上好" }, { who: "lena｜你的主人", text: "有件事" }]);
     expect(hit.said_after).toEqual([{ who: "你自己", text: "什么时候？" }, { who: "lena｜你的主人", text: "12月20日，在礼堂" }, { who: "你自己", text: "收到。" }]);
+  });
+
+  it("before the oldest result up to eight: how a name came about is told before anybody uses it", async () => {
+    const { owner, own } = await owned("lena");
+    const line = (i: number) => `第${i}句`;
+    const from = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => line(a + i));
+    for (const text of [...from(1, 10), "那就叫它老黄吧", ...from(11, 16), "老黄又坏了"]) await postAs(own, owner.id, text);
+    const { results } = await searchOnce(owner, own, "老黄这名字怎么来的？", { query: "老黄" });
+    expect(results.map((r: any) => [r.text, r.said_before.map((s: any) => s.text)])).toEqual([["老黄又坏了", from(14, 16)], ["那就叫它老黄吧", from(3, 10)]]);
   });
 
   it("they end at the first that was taken back: what lies beyond it is not shown either", async () => {
@@ -413,6 +428,15 @@ describe("when no message holds the words as they are written", () => {
     // Eight at most of parts too, and `more`.
     const parts = await searchOnce(owner, own, "再找找", { query: "venue robotics" });
     expect([parts.results.length, parts.more, parts.note]).toEqual([8, true, ONLY_PARTS]);
+    // The nine hold every word: the last place is the oldest's, which only one of them all wrote so first.
+    expect(texts(parts)).toEqual([...[9, 8, 7, 6, 5, 4, 3].map((i) => `venue ${i} for robotics`), "the robotics venue is Leeds"]);
+  });
+
+  it("the last place is never an older one's that matches less well", async () => {
+    const { owner, own } = await owned("lena");
+    await postAs(own, owner.id, "a venue of old", "2026-10-01T04:00:00Z");
+    for (let i = 2; i <= 11; i++) await postAs(own, owner.id, `venue ${i} for robotics`, `2026-10-${String(i).padStart(2, "0")}T04:00:00Z`);
+    expect(texts(await searchOnce(owner, own, "哪里比赛？", { query: "robotics venue" }))).toEqual([11, 10, 9, 8, 7, 6, 5, 2].map((i) => `venue ${i} for robotics`));
   });
 
   it("a long message is cut around the rarest part it holds", async () => {
@@ -443,7 +467,7 @@ describe("when no message holds the words as they are written", () => {
       return looked;
     } };
     const out = await searchOnce(owner, own, "哪里比赛？", { query: "robotics venue" }, deps({ searches: goes }));
-    expect([texts(out), out.more]).toEqual([[9, 8, 7, 6, 5, 4, 3, 2].map((i) => `venue ${i} for robotics`), true]);
+    expect([texts(out), out.more]).toEqual([[9, 8, 7, 6, 5, 4, 3, 1].map((i) => `venue ${i} for robotics`), true]);
   });
 
   it("out of time before the beginning, the note says both: since when it has looked, and that of those none does", async () => {
@@ -1042,7 +1066,7 @@ describe("a search never returns the messages its run answers (item E): they are
     expect(page.more).toBe(false);
     for (let i = 11; i <= 12; i++) await postAs(own, owner.id, `第${i}回：洗衣机的保修卡在抽屉里`, `2026-10-${i}T04:00:00Z`);
     const more = await searchOnce(owner, own, "洗衣机的保修卡到底在哪？", { query: "洗衣机的保修卡" });
-    expect(more.results.map((r: any) => r.text)).toEqual(["洗衣机的保修卡在哪？", ...[12, 11, 10, 9, 8, 7, 6].map((i) => `第${i}回：洗衣机的保修卡在抽屉里`)]);
+    expect(more.results.map((r: any) => r.text)).toEqual(["洗衣机的保修卡在哪？", ...[12, 11, 10, 9, 8, 7, 3].map((i) => `第${i}回：洗衣机的保修卡在抽屉里`)]);
     expect(more.more).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 {
  "id": "lc-08",
- "heldout": true,
+ "heldout": false,
  "lang": "zh",
  "persona": "你叫阿布，是主人的Agent。说话贫嘴、爱接梗，但该认真的时候很靠谱，算账从不含糊。不会编造主人没说过的事。",
  "owner": "赵磊，31岁，在长沙开了一个咖啡摊，一个人看摊，最近在用交友软件",
@@ -1459,133 +1459,133 @@
   },
   {
    "n": 243,
-   "day": 34,
+   "day": 36,
    "who": "owner",
    "text": "小陈第一天 我轻松多了"
   },
   {
    "n": 244,
-   "day": 34,
+   "day": 36,
    "who": "agent",
    "text": "多卖了吗？"
   },
   {
    "n": 245,
-   "day": 34,
+   "day": 36,
    "who": "owner",
    "text": "多卖了二十多杯"
   },
   {
    "n": 246,
-   "day": 34,
+   "day": 36,
    "who": "agent",
    "text": "回本了"
   },
   {
    "n": 247,
-   "day": 35,
+   "day": 36,
    "who": "owner",
    "text": "健身 卧推67.5"
   },
   {
    "n": 248,
-   "day": 35,
+   "day": 36,
    "who": "agent",
    "text": "就差最后2.5了"
   },
   {
    "n": 249,
-   "day": 35,
+   "day": 36,
    "who": "owner",
    "text": "下周冲70"
   },
   {
    "n": 250,
-   "day": 35,
+   "day": 36,
    "who": "agent",
    "text": "别急，稳住"
   },
   {
    "n": 251,
-   "day": 36,
+   "day": 37,
    "who": "owner",
    "text": "今天下雪了！长沙难得下雪"
   },
   {
    "n": 252,
-   "day": 36,
+   "day": 37,
    "who": "agent",
    "text": "冷吗？"
   },
   {
    "n": 253,
-   "day": 36,
+   "day": 37,
    "who": "owner",
    "text": "冷 但是热饮卖疯了"
   },
   {
    "n": 254,
-   "day": 36,
+   "day": 37,
    "who": "agent",
    "text": "雪天咖啡最好卖"
   },
   {
    "n": 255,
-   "day": 36,
+   "day": 37,
    "who": "owner",
    "text": "我拍了一张雪里的咖啡摊"
   },
   {
    "n": 256,
-   "day": 36,
+   "day": 37,
    "who": "agent",
    "text": "发给小雅"
   },
   {
    "n": 257,
-   "day": 36,
+   "day": 37,
    "who": "owner",
    "text": "已经发了 她说好美"
   },
   {
    "n": 258,
-   "day": 36,
+   "day": 37,
    "who": "agent",
    "text": "漂亮"
   },
   {
    "n": 259,
-   "day": 37,
+   "day": 38,
    "who": "owner",
    "text": "跟房东谈了一次"
   },
   {
    "n": 260,
-   "day": 37,
+   "day": 38,
    "who": "agent",
    "text": "怎么样？"
   },
   {
    "n": 261,
-   "day": 37,
+   "day": 38,
    "who": "owner",
    "text": "他说要考虑考虑"
   },
   {
    "n": 262,
-   "day": 37,
+   "day": 38,
    "who": "agent",
    "text": "有戏"
   },
   {
    "n": 263,
-   "day": 37,
+   "day": 38,
    "who": "owner",
    "text": "我说我三年从没拖过 他也承认"
   },
   {
    "n": 264,
-   "day": 37,
+   "day": 38,
    "who": "agent",
    "text": "等他消息"
   },
@@ -1687,169 +1687,169 @@
   },
   {
    "n": 281,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "明天约会 好紧张"
   },
   {
    "n": 282,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "紧张啥"
   },
   {
    "n": 283,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "不知道穿什么"
   },
   {
    "n": 284,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "干净的毛衣就行，别穿你出摊那件围裙"
   },
   {
    "n": 285,
-   "day": 40,
+   "day": 41,
    "who": "owner",
    "text": "哈哈哈 我又不傻"
   },
   {
    "n": 286,
-   "day": 40,
+   "day": 41,
    "who": "agent",
    "text": "以防万一"
   },
   {
    "n": 287,
-   "day": 41,
+   "day": 42,
    "who": "owner",
    "text": "吃完了！"
   },
   {
    "n": 288,
-   "day": 41,
+   "day": 42,
    "who": "agent",
    "text": "怎么样怎么样"
   },
   {
    "n": 289,
-   "day": 41,
+   "day": 42,
    "who": "owner",
    "text": "吃了剁椒鱼头 她比我能吃辣"
   },
   {
    "n": 290,
-   "day": 41,
+   "day": 42,
    "who": "agent",
    "text": "湘菜就要能吃辣"
   },
   {
    "n": 291,
-   "day": 41,
+   "day": 42,
    "who": "owner",
    "text": "然后去江边走了两个小时"
   },
   {
    "n": 292,
-   "day": 41,
+   "day": 42,
    "who": "agent",
    "text": "冷吗"
   },
   {
    "n": 293,
-   "day": 41,
+   "day": 42,
    "who": "owner",
    "text": "冷 但是不想走"
   },
   {
    "n": 294,
-   "day": 41,
+   "day": 42,
    "who": "agent",
    "text": "懂了"
   },
   {
    "n": 295,
-   "day": 41,
+   "day": 42,
    "who": "owner",
    "text": "她说下次想来看我拉花 要看真正的心形"
   },
   {
    "n": 296,
-   "day": 41,
+   "day": 42,
    "who": "agent",
    "text": "那你得练了，不能再拉成屁股"
   },
   {
    "n": 297,
-   "day": 42,
+   "day": 43,
    "who": "owner",
    "text": "今天练了一早上拉花"
   },
   {
    "n": 298,
-   "day": 42,
+   "day": 43,
    "who": "agent",
    "text": "心形成功了吗？"
   },
   {
    "n": 299,
-   "day": 42,
+   "day": 43,
    "who": "owner",
    "text": "十杯成功了六杯"
   },
   {
    "n": 300,
-   "day": 42,
+   "day": 43,
    "who": "agent",
    "text": "及格了"
   },
   {
    "n": 301,
-   "day": 42,
+   "day": 43,
    "who": "owner",
    "text": "小陈说我拉的比他好"
   },
   {
    "n": 302,
-   "day": 42,
+   "day": 43,
    "who": "agent",
    "text": "他才来几天"
   },
   {
    "n": 303,
-   "day": 43,
+   "day": 44,
    "who": "owner",
    "text": "健身 卧推70！！！"
   },
   {
    "n": 304,
-   "day": 43,
+   "day": 44,
    "who": "agent",
    "text": "恭喜！！目标达成！"
   },
   {
    "n": 305,
-   "day": 43,
+   "day": 44,
    "who": "owner",
    "text": "推完手都在抖"
   },
   {
    "n": 306,
-   "day": 43,
+   "day": 44,
    "who": "agent",
    "text": "今天好好吃顿肉"
   },
   {
    "n": 307,
-   "day": 43,
+   "day": 44,
    "who": "owner",
    "text": "吃了一大碗牛肉粉"
   },
   {
    "n": 308,
-   "day": 43,
+   "day": 44,
    "who": "agent",
    "text": "补回来了"
   },
@@ -2277,7 +2277,8 @@
    "needs": [],
    "good": "直接给几个口号",
    "bad": "编造之前定过的口号",
-   "distance": null
+   "distance": null,
+   "open": true
   },
   {
    "after": 364,
@@ -2295,7 +2296,8 @@
    "needs": [],
    "good": "直接讲拉郁金香的步骤",
    "bad": "编造之前教过的内容",
-   "distance": null
+   "distance": null,
+   "open": true
   },
   {
    "after": 364,

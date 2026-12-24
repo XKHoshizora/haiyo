@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestFirst, filesHolding, holdsNear, holdsSome, holdsWords, partsOf, placeOf } from "../src/messages/search.ts";
+import { bestFirst, filesHolding, holdsNear, holdsSome, holdsWords, partsOf, placeOf, ranking, withOldest } from "../src/messages/search.ts";
 
 /** What an Agent's search looks for when nobody wrote the words as it asked for them (src/messages/search.ts), without a database. */
 
@@ -135,7 +135,23 @@ describe("the likeliest first", () => {
     expect(near("周五 8", [...Array.from({ length: 9 }, () => "周五要开会"), "8点，周五见"])[0]).toBe("8点，周五见");
   });
 
+  it("the last place is the oldest's of those that match as well as the best does, when they are more than there are places", () => {
+    const list = ["e", "d", "c", "b", "a"];
+    expect(withOldest(list, 3, 5)).toEqual(["e", "d", "a"]);
+    // (Not one that matches less well, however old; and none is pushed out when there is room, or one place alone.)
+    expect(withOldest(list, 3, 4)).toEqual(["e", "d", "b"]);
+    expect(withOldest(list, 3, 3)).toEqual(["e", "d", "c"]);
+    expect(withOldest(list, 3, 1)).toEqual(["e", "d", "c"]);
+    expect(withOldest(list, 9, 5)).toEqual(list);
+    expect(withOldest(list, 1, 5)).toEqual(["e"]);
+    const held = holdsNear("robotics venue");
+    const found = ["no venue", "robotics club", "the venue for robotics", "venue, then robotics"].flatMap((text) => { const now = held([text]); return now ? [{ text, ...now }] : []; });
+    const { ordered, alike } = ranking(found)(found);
+    expect([ordered.map((m) => m.text), alike]).toEqual([["the venue for robotics", "venue, then robotics", "no venue", "robotics club"], 2]);
+  });
+
   it("nothing found is nothing", () => {
     expect(bestFirst([])).toEqual([]);
+    expect(ranking([])([])).toEqual({ ordered: [], alike: 0 });
   });
 });

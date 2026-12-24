@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { buildContext, historySystem, loadContext, measureHistory, type PairSummary } from "../src/agents/context.ts";
 import type { Queryable } from "../src/db.ts";
 import { ContextPlan, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
-import { withHistory, systemTokens } from "../src/agents/runtime/prompt.ts";
+import { FROM_BEFORE, withHistory, systemTokens } from "../src/agents/runtime/prompt.ts";
 
 const entry = (role: ContextEntry["role"]): ContextEntry => ({ role, text: "字".repeat(20) });
 const pair = () => [entry("user"), entry("assistant")];
@@ -63,10 +63,10 @@ it("when the disclosure displaces a file both prompts describe the messages that
   const h = loaded.history!;
   h.floor.units = [[2]];
   h.ordinary = [0, 1, 2];
-  const bytes = Buffer.from("字".repeat(100));
+  const bytes = Buffer.from("字".repeat(200));
   loaded.attachments.set("3:1", { blobKey: "1", size: bytes.length, inline: false, mime: "text/plain" } as never);
   const blobs = { get: async () => Readable.from([bytes]) };
-  loaded.budget = minimalTokens(entries[2]!) + 105;
+  loaded.budget = minimalTokens(entries[2]!) + 205;
   const built = await buildContext(blobs as never, loaded, { vision: false, pdf: false }, {} as never);
   expect(built.stamps.map((s) => s.at)).toEqual([0, 1, 2]);
   expect(built.system === system).toBe(true);
@@ -148,7 +148,17 @@ it("beside a summary says what a summary leaves out and to look it up first; wit
   expect(withHistory(system, summary, false, true).text).toContain(`前面的对话有一部分整理成了摘要。${LOOK_FIRST}`);
   expect(withHistory(system, summary, true, true).text).toContain(LOOK_FIRST);
   expect(withHistory(system, summary, false, false).text).not.toContain("先用");
-  expect(withHistory(system, null, true, true).text).toBe("一\n\n有些较早的消息没有展示。需要原话时，可以用 search_messages 查聊天记录。");
+  expect(withHistory(system, null, true, true).text).toBe(`一\n\n有些较早的消息没有展示。需要原话时，可以用 search_messages 查聊天记录。${FROM_BEFORE}`);
+});
+
+it("wherever a part is not shown and can be searched, says that names, nicknames and jokes asked about are probably from there: look first", () => {
+  const system = { text: "一", rest: "一", passage: "" };
+  const summary = { people: {}, sections: {} };
+  expect(FROM_BEFORE).toBe("对方问起的名字、外号或玩笑，多半出自没有展示的那些话，先查再答。");
+  const says = (...how: [typeof summary | null, boolean, boolean]) => withHistory(system, ...how).text.split(FROM_BEFORE).length - 1;
+  expect([says(summary, false, true), says(summary, true, true), says(null, true, true)]).toEqual([1, 1, 1]);
+  // Never without the tool, nor where everything is shown.
+  expect([says(summary, true, false), says(null, true, false), says(null, false, true)]).toEqual([0, 0, 0]);
 });
 
 it("does not change a plan that fits and only suggests a lookup when the call can make one", () => {

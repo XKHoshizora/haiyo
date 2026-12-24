@@ -1,6 +1,6 @@
 import { cleanToolText } from "./clean.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
-import { holdsWords, isAccountIn, placeOf, searchRows, withBeside, type Beside, type FoundRows, type SearchRow, type SearchRowsOptions } from "../../messages/search.ts";
+import { holdsWords, isAccountIn, placeOf, searchRows, withBeside, withOldest, type Beside, type FoundRows, type SearchRow, type SearchRowsOptions } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
@@ -25,7 +25,7 @@ export * from "./search-words.ts";
  * its file's name are all that is read of a message — never its reasoning, never what an earlier reply looked up.
  */
 
-/** At most this many results come back, the newest (of messages that hold only parts of the words, the likeliest). */
+/** At most this many results come back, the newest (of messages that hold only parts of the words, the likeliest); of more that match equally well the last is the oldest. */
 export const SEARCH_RESULTS_MAX = 8;
 /** A result's text is at most this heavy (metering/tokens.ts `weight`): a cut around what matched. */
 export const EXCERPT_MAX_WEIGHT = 200;
@@ -33,6 +33,8 @@ export const EXCERPT_MAX_WEIGHT = 200;
 export const BESIDE_MAX_WEIGHT = 80;
 /** At most this many messages on either side: asked back "when?", people say what matters two lines after what they began with. */
 export const BESIDE_MAX = 3;
+/** Before the oldest of the results, more: how a nickname, a joke or a count came about is told before anybody gives it the name it is looked for by. */
+export const BEFORE_OLDEST_MAX = 8;
 /** Of a cut excerpt, at most this much comes before what matched. */
 const EXCERPT_BEFORE_WEIGHT = 60;
 /** The words searched for weigh at most this much, once cleaned. */
@@ -61,15 +63,15 @@ export const ONLY_PARTS_SINCE = `其中没有一条${LIKELIEST_FIRST}`;
 export const BY_YOU = "你自己";
 
 /**
- * What every place's search description says of its results before albums (de3c6525, byte for byte), and what a request whose final plan
+ * What every place's search description says of its results before albums, and what a request whose final plan
  * shows an album is told instead (`albumSearchWording`): an album's `files` and `moreFiles` beside a single file's `file`, in
  * EXACTLY the bytes of the text it replaces — so what a request reserves (its weight, ceil(bytes / 3)) and holds for its tools, decided
  * before its context is read, never depends on albums (T4 part 3, item 1; tests/tool-wording-base.test.ts).
  */
 const RESULTS_BEFORE_ALBUMS = "找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；";
 const RESULTS_WITH_ALBUMS = "找包含这些字的消息。返回最新几条，各有编号 ref（引用时原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；";
-const FILES_BEFORE_ALBUMS = "文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。";
-const FILES_WITH_ALBUMS = "文件消息有 file，多文件的有 files（3 个以内）和 moreFiles（没列的个数），可以用 read_file 读。more 为 true 有更早的，可换词或加日期再查。";
+const FILES_BEFORE_ALBUMS = "文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有别的（同样符合的，最早一条排在最后），可以换词或加日期再查。";
+const FILES_WITH_ALBUMS = "文件消息有 file，多文件的有 files（3 个以内）和 moreFiles（没列的个数），可以用 read_file 读。more 为 true 有别的（同样符合的，最早一条排在最后），可换词或加日期再查。";
 /** The search's own pointer to `read_file`, in every place's description (taken out where `read_file` is not offered: index.ts `withoutFileTool`). */
 export const FILE_POINTER = "，可以用 read_file 读";
 
@@ -87,16 +89,16 @@ export function albumSearchWording(description: string): string {
   throw new Error("albumSearchWording: not a search description as searchSpec writes it");
 }
 
-/** The search as every request is offered it: its text as before albums (de3c6525), character for character. */
+/** The search as every request is offered it: its text as before albums, character for character. */
 export function searchSpec(place: Place): ToolSpec {
   return {
     name: SEARCH_MESSAGES,
     description:
       place === "social"
-        ? "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。"
+        ? "在这段对话的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有别的（同样符合的，最早一条排在最后），可以换词或加日期再查。"
         : place === "group"
-      ? "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。"
-      : "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有更早的，可以换词或加日期再查。",
+      ? "在这个群的聊天记录里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有别的（同样符合的，最早一条排在最后），可以换词或加日期再查。"
+      : "在我们的对话和你所在的群里按原文查找消息：找包含这些字的消息，不是按意思找。返回最新的几条，每条有编号 ref（引用时把它原样照抄进回复）、谁说的 who、什么时候 when、原文片段 text；在群里说的有 where（群名），没有 where 的就是我们之间说的；文件消息还有 file（文件编号和文件名，可以用 read_file 读）。more 为 true 时还有别的（同样符合的，最早一条排在最后），可以换词或加日期再查。",
     parameters: {
       type: "object",
       properties: {
@@ -258,7 +260,7 @@ export function onlySince(lookedTo: Date, timeZone: string): string {
  * (`answering`, item E: the question is in the model's context already, and would otherwise match itself), so "nothing found" — and the elsewhere
  * hook with it — is decided without them. The output is `{about, more, results}` — `TOOL_MATERIAL`, then the
  * paging flag before the results (so a cut of the result, runtime/loop.ts, keeps it), the newest `SEARCH_RESULTS_MAX`
- * at most, as many as fit `TOOLS.resultMaxWeight`, each with what was said before and after it (`said_before`, `said_after`) — or,
+ * at most (of more, the oldest in the last place: `withOldest`), as many as fit `TOOLS.resultMaxWeight`, each with what was said before and after it (`said_before`, `said_after`) — or,
  * with nothing found, `{results: [], note}`. When no message holds
  * the words as they are written, those that hold every one of them apart or parts of them come instead, the likeliest first, and `note` says so (`ONLY_PARTS`). A
  * search that stopped before the beginning says since when it has looked (`onlySince`: in `note`, and `more` is true). In a group a search
@@ -370,12 +372,13 @@ async function look({ db, searches, config, log }: ToolDeps, scope: RunScope, o:
     ...withoutThreads,
     choices: config.chatChoices === "on" && scope.place !== "social",
     parts: true,
-    limit: SEARCH_RESULTS_MAX + 1,
+    limit: SEARCH_RESULTS_MAX,
+    oldest: true,
   };
   const { rows: found, ...rest } = await searchRows({ db, searches, config, signal }, scope.agentId, asked);
   signal.throwIfAborted();
   // What stands beside a result is a help and no answer of its own: where it cannot be read, the results come without it.
-  const rows = await withBeside({ db, searches, config, signal }, scope.agentId, asked, found, BESIDE_MAX).catch((err: unknown): SearchRow[] => {
+  const rows = await withBeside({ db, searches, config, signal }, scope.agentId, asked, found, BESIDE_MAX, BEFORE_OLDEST_MAX).catch((err: unknown): SearchRow[] => {
     log.warn({ runId: scope.id, kind: (err as { code?: unknown } | null)?.code ?? (err as { name?: unknown } | null)?.name ?? typeof err }, "agent tool: what was said beside the results could not be read");
     return found;
   });
@@ -400,10 +403,10 @@ function besideText(b: Beside, clean: (s: string) => string): string {
 }
 
 /**
- * The results handed over: in the order found (the newest first; of parts, the likeliest), at most `SEARCH_RESULTS_MAX`, each with what was
+ * The results handed over: in the order found (the newest first; of parts, the likeliest; the last the oldest of more), each with what was
  * said before and after it but what is a result itself or stands beside an earlier one; then as many as fit `TOOLS.resultMaxWeight` — first
- * what was said beside them goes, the farthest from any result first, of equally far the last result's, then results —
- * whole (measured with the widest numbers and with `said`, the note, then numbered); `more` when any found were left out or not
+ * what was said beside them goes, the farthest from any result first, of equally far the last result's, then results (the oldest of
+ * those that match equally well keeps the last place: `withOldest`) — whole (measured with the widest numbers and with `said`, the note, then numbered); `more` when any found were left out or not
  * everything was looked at (`cut`). Who wrote each (`name｜
  * role`, as a group's labels name people, `callName`: by account, never by what anyone wrote; `你自己` for the Agent), when (the
  * site's time, `YYYY-MM-DD HH:mm 周X`), what (`excerpt`), where (in the Agent's own conversation, a group's title for
@@ -420,7 +423,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
     const name = callName({ id: m.sender_id, name: m.sender_name, handle: m.sender_handle }, found.namesakes.get(chat) ?? NO_NAMESAKES);
     return `${clean(name)}｜${speakerRole(m.sender_id, m.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group")}`;
   };
-  const handed = found.rows.slice(0, SEARCH_RESULTS_MAX);
+  const handed = found.rows;
   const placeOfRow = (row: SearchRow, seq = row.seq): string => `${row.conversation_id} ${seq}`;
   // How far each message is from the result it is nearest to, whichever that is: one that two share stands beside the first, and goes as the nearer's.
   const away = new Map<string, number>();
@@ -457,10 +460,11 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
     return { result, before, after, at: { conversationId: row.conversation_id, seq }, attachmentId: file?.id ?? null, albumIds: listed.map((f) => f.id) };
   });
   let kept = drafts.length;
-  let more = found.rows.length > SEARCH_RESULTS_MAX || cut;
+  let more = cut;
+  const first = (n: number) => withOldest(drafts, n, found.alike);
   const max = deps.config.tools.resultMaxWeight;
   const note = said ? { note: said } : {};
-  const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, ...note, results: drafts.slice(0, n).map((d) => d.result) }));
+  const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, ...note, results: first(n).map((d) => d.result) }));
   const lines = [...drafts].reverse().flatMap(({ result, before, after }) => [
     ...before.map((b) => ({ ...b, result, side: "said_before" as const })),
     ...after.map((b) => ({ ...b, result, side: "said_after" as const })),
@@ -475,20 +479,20 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
     kept--;
     more = true;
   }
-  const shown = drafts.slice(0, kept);
+  const shown = first(kept);
   // One result too heavy alone (a very small `resultMaxWeight`): an album's last listed files go first, whole, counted in `moreFiles`
   // (the one whose name holds the words, listed first, stays: a file is a number the model can read, never a name cut in two); then
   // its text is cut to what is left. A one-file message's result is cut as before albums.
   if (kept === 1 && weighs(1, more) > max) {
     const draft = shown[0]!;
-    const first = draft.result;
-    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, ...note, results: [{ ...first, text: "" }] }));
-    while (first.files !== undefined && first.files.length > 1 && without() > max) {
-      first.files.pop();
+    const { result } = draft;
+    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, ...note, results: [{ ...result, text: "" }] }));
+    while (result.files !== undefined && result.files.length > 1 && without() > max) {
+      result.files.pop();
       draft.albumIds.pop();
-      first.moreFiles = (first.moreFiles ?? 0) + 1;
+      result.moreFiles = (result.moreFiles ?? 0) + 1;
     }
-    first.text = cutToWeight(first.text, Math.max(0, max - without() - 2));
+    result.text = cutToWeight(result.text, Math.max(0, max - without() - 2));
   }
   // What anyone wrote of what is shown is read for numbers they typed before any is minted (refs.ts `RunRefs.plant`): the
   // results' numbers skip them, and one minted earlier in the run that someone typed here is never cited.

@@ -133,6 +133,22 @@ describe("the way back", () => {
     expect(last.batches.length).toBe(none.batches.length);
   });
 
+  it("asked for the oldest too, it goes on past the limit to the beginning; and says how far it came when the time is over first", async () => {
+    const all: Looked[] = Array.from({ length: 900 }, (_, i) => ({ conversationId: chat(1), seq: i + 1, createdAt: moment(0), hit: i % 2 === 0 }));
+    const o = { who: "a", chats: [chat(1)], from: null, limit: 3, oldest: true, read: reader(all).read };
+    const place = (seq: number) => ({ conversationId: chat(1), seq, createdAt: moment(0) });
+    const newest = [899, 897, 895].map(place);
+    expect(await walk(createSearches({ batch: 100, lookMs: 60_000 }), o)).toEqual({ hits: newest, oldest: place(1), next: null });
+    // One batch: the oldest of what was looked at.
+    expect(await walk(createSearches({ batch: 100, lookMs: 0 }), o)).toEqual({ hits: newest, oldest: place(801), next: place(801) });
+    // No more than the limit: there is no other. And whoever does not ask reads no further than before.
+    expect(await walk(createSearches(), { ...o, limit: 450 })).toMatchObject({ hits: { length: 450 }, next: null });
+    expect(await walk(createSearches(), { ...o, limit: 450 })).not.toHaveProperty("oldest");
+    const brief = reader(all);
+    expect(await walk(createSearches({ batch: 100, lookMs: 60_000 }), { ...o, oldest: false, read: brief.read })).toEqual({ hits: newest, next: place(894) });
+    expect(brief.batches.length).toBe(1);
+  });
+
   it("no chats at all: nothing, and that is everything", async () => {
     expect(await walk(createSearches(), { who: "a", chats: [], from: null, limit: 5, read: async () => [] })).toEqual({ hits: [], next: null });
   });

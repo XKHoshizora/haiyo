@@ -45,7 +45,7 @@
    "n": 7,
    "day": 1,
    "who": "owner",
-   "text": "The robotics club starts again today"
+   "text": "The robotics club starts again tomorrow"
   },
   {
    "n": 8,
@@ -117,7 +117,7 @@
    "n": 19,
    "day": 2,
    "who": "owner",
-   "text": "They're voting next week"
+   "text": "They're voting this week"
   },
   {
    "n": 20,
@@ -381,7 +381,7 @@
    "n": 63,
    "day": 8,
    "who": "owner",
-   "text": "Day 3 of Italian. I can order a coffee"
+   "text": "Day 2 of Italian. I can order a coffee"
   },
   {
    "n": 64,
@@ -667,109 +667,109 @@
   },
   {
    "n": 111,
-   "day": 14,
+   "day": 15,
    "who": "owner",
    "text": "Long day. Parents evening"
   },
   {
    "n": 112,
-   "day": 14,
+   "day": 15,
    "who": "agent",
    "text": "How did it go?"
   },
   {
    "n": 113,
-   "day": 14,
+   "day": 15,
    "who": "owner",
    "text": "Fine. One dad asked why his son's robot isn't in the team"
   },
   {
    "n": 114,
-   "day": 14,
+   "day": 15,
    "who": "agent",
    "text": "Awkward?"
   },
   {
    "n": 115,
-   "day": 14,
+   "day": 15,
    "who": "owner",
    "text": "His son never came to club"
   },
   {
    "n": 116,
-   "day": 14,
+   "day": 15,
    "who": "agent",
    "text": "Ah."
   },
   {
    "n": 117,
-   "day": 14,
+   "day": 15,
    "who": "owner",
    "text": "I said he's welcome to start"
   },
   {
    "n": 118,
-   "day": 14,
+   "day": 15,
    "who": "agent",
    "text": "Kind of you."
   },
   {
    "n": 119,
-   "day": 15,
+   "day": 16,
    "who": "owner",
    "text": "Dad's surgery is in two days"
   },
   {
    "n": 120,
-   "day": 15,
+   "day": 16,
    "who": "agent",
    "text": "How's he doing?"
   },
   {
    "n": 121,
-   "day": 15,
+   "day": 16,
    "who": "owner",
    "text": "He's made a playlist for the hospital"
   },
   {
    "n": 122,
-   "day": 15,
+   "day": 16,
    "who": "agent",
    "text": "What's on it?"
   },
   {
    "n": 123,
-   "day": 15,
+   "day": 16,
    "who": "owner",
    "text": "Mostly 70s soul"
   },
   {
    "n": 124,
-   "day": 15,
+   "day": 16,
    "who": "agent",
    "text": "Excellent recovery music."
   },
   {
    "n": 125,
-   "day": 15,
+   "day": 16,
    "who": "owner",
    "text": "He asked me to bring biscuits for the nurses"
   },
   {
    "n": 126,
-   "day": 15,
+   "day": 16,
    "who": "agent",
    "text": "A man who knows how hospitals work."
   },
   {
    "n": 127,
-   "day": 15,
+   "day": 16,
    "who": "owner",
    "text": "Custard creams"
   },
   {
    "n": 128,
-   "day": 15,
+   "day": 16,
    "who": "agent",
    "text": "The diplomatic choice."
   },
@@ -811,99 +811,99 @@
   },
   {
    "n": 135,
-   "day": 17,
+   "day": 18,
    "who": "owner",
    "text": "Dad's out of surgery. All went well"
   },
   {
    "n": 136,
-   "day": 17,
+   "day": 18,
    "who": "agent",
    "text": "That's wonderful news!"
   },
   {
    "n": 137,
-   "day": 17,
+   "day": 18,
    "who": "owner",
    "text": "Doctor says he'll be walking with a frame tomorrow"
   },
   {
    "n": 138,
-   "day": 17,
+   "day": 18,
    "who": "agent",
    "text": "That fast?"
   },
   {
    "n": 139,
-   "day": 17,
+   "day": 18,
    "who": "owner",
    "text": "Apparently that's normal now"
   },
   {
    "n": 140,
-   "day": 17,
+   "day": 18,
    "who": "agent",
    "text": "Amazing what they can do."
   },
   {
    "n": 141,
-   "day": 17,
+   "day": 18,
    "who": "owner",
    "text": "Mum cried in the car park"
   },
   {
    "n": 142,
-   "day": 17,
+   "day": 18,
    "who": "agent",
    "text": "Relief tears."
   },
   {
    "n": 143,
-   "day": 18,
+   "day": 19,
    "who": "owner",
    "text": "Visited dad. He's already complaining about the food"
   },
   {
    "n": 144,
-   "day": 18,
+   "day": 19,
    "who": "agent",
    "text": "A sure sign of recovery!"
   },
   {
    "n": 145,
-   "day": 18,
+   "day": 19,
    "who": "owner",
    "text": "The physio came round"
   },
   {
    "n": 146,
-   "day": 18,
+   "day": 19,
    "who": "agent",
    "text": "What did she say?"
   },
   {
    "n": 147,
-   "day": 18,
+   "day": 19,
    "who": "owner",
-   "text": "No driving for six weeks"
+   "text": "No driving for four weeks"
   },
   {
    "n": 148,
-   "day": 18,
+   "day": 19,
    "who": "agent",
    "text": "How did he take that?"
   },
   {
    "n": 149,
-   "day": 18,
+   "day": 19,
    "who": "owner",
    "text": "Badly. He loves driving"
   },
   {
    "n": 150,
-   "day": 18,
+   "day": 19,
    "who": "agent",
-   "text": "Six weeks will go fast."
+   "text": "Four weeks will go fast."
   },
   {
    "n": 151,
@@ -1299,7 +1299,7 @@
    "n": 216,
    "day": 27,
    "who": "agent",
-   "text": "Has it been six weeks?"
+   "text": "Has it been four weeks?"
   },
   {
    "n": 217,
@@ -1329,7 +1329,7 @@
    "n": 221,
    "day": 28,
    "who": "owner",
-   "text": "I'm going to finish this weekend"
+   "text": "I'm going to finish this week"
   },
   {
    "n": 222,
@@ -1353,7 +1353,7 @@
    "n": 225,
    "day": 29,
    "who": "owner",
-   "text": "All 64. A week early"
+   "text": "All 64. More than a week early"
   },
   {
    "n": 226,
@@ -1435,133 +1435,133 @@
   },
   {
    "n": 239,
-   "day": 32,
+   "day": 33,
    "who": "owner",
    "text": "Competition day tomorrow"
   },
   {
    "n": 240,
-   "day": 32,
+   "day": 33,
    "who": "agent",
    "text": "Ready?"
   },
   {
    "n": 241,
-   "day": 32,
+   "day": 33,
    "who": "owner",
    "text": "Batteries charged, spare parts packed, kids briefed"
   },
   {
    "n": 242,
-   "day": 32,
+   "day": 33,
    "who": "agent",
    "text": "Then sleep!"
   },
   {
    "n": 243,
-   "day": 32,
+   "day": 33,
    "who": "owner",
    "text": "Trying"
   },
   {
    "n": 244,
-   "day": 32,
+   "day": 33,
    "who": "agent",
    "text": "Good luck to the whole team!"
   },
   {
    "n": 245,
-   "day": 33,
+   "day": 34,
    "who": "owner",
    "text": "WE CAME THIRD!!!"
   },
   {
    "n": 246,
-   "day": 33,
+   "day": 34,
    "who": "agent",
    "text": "THIRD! Congratulations!"
   },
   {
    "n": 247,
-   "day": 33,
+   "day": 34,
    "who": "owner",
    "text": "Out of 22 teams"
   },
   {
    "n": 248,
-   "day": 33,
+   "day": 34,
    "who": "agent",
    "text": "That's incredible!"
   },
   {
    "n": 249,
-   "day": 33,
+   "day": 34,
    "who": "owner",
    "text": "Kevin turned left once at the start and the whole team screamed"
   },
   {
    "n": 250,
-   "day": 33,
+   "day": 34,
    "who": "agent",
    "text": "Classic Kevin."
   },
   {
    "n": 251,
-   "day": 33,
+   "day": 34,
    "who": "owner",
    "text": "Then he sorted every block perfectly"
   },
   {
    "n": 252,
-   "day": 33,
+   "day": 34,
    "who": "agent",
    "text": "A comeback story."
   },
   {
    "n": 253,
-   "day": 33,
+   "day": 34,
    "who": "owner",
    "text": "Zoe cheered so loud the judges laughed"
   },
   {
    "n": 254,
-   "day": 33,
+   "day": 34,
    "who": "agent",
    "text": "Best fan."
   },
   {
    "n": 255,
-   "day": 34,
+   "day": 35,
    "who": "owner",
-   "text": "The head teacher mentioned us in assembly"
+   "text": "The head teacher put us on the school website"
   },
   {
    "n": 256,
-   "day": 34,
+   "day": 35,
    "who": "agent",
    "text": "Well deserved!"
   },
   {
    "n": 257,
-   "day": 34,
+   "day": 35,
    "who": "owner",
-   "text": "The kids are walking around like rock stars"
+   "text": "The kids are acting like rock stars in the group chat"
   },
   {
    "n": 258,
-   "day": 34,
+   "day": 35,
    "who": "agent",
    "text": "As they should."
   },
   {
    "n": 259,
-   "day": 34,
+   "day": 35,
    "who": "owner",
    "text": "One of them wants to go to nationals next year"
   },
   {
    "n": 260,
-   "day": 34,
+   "day": 35,
    "who": "agent",
    "text": "Big dreams!"
   },
@@ -1569,7 +1569,7 @@
    "n": 261,
    "day": 35,
    "who": "owner",
-   "text": "Quiet day. Tired from the weekend"
+   "text": "Quiet day. Tired from yesterday"
   },
   {
    "n": 262,
@@ -1653,7 +1653,7 @@
    "n": 275,
    "day": 37,
    "who": "owner",
-   "text": "Italian day 30. Ordered a pizza in Italian at the local place"
+   "text": "Italian day 31. Ordered a pizza in Italian at the local place"
   },
   {
    "n": 276,
@@ -1891,169 +1891,169 @@
   },
   {
    "n": 315,
-   "day": 43,
+   "day": 45,
    "who": "owner",
    "text": "Long week. So tired"
   },
   {
    "n": 316,
-   "day": 43,
+   "day": 45,
    "who": "agent",
    "text": "Nearly the end of term."
   },
   {
    "n": 317,
-   "day": 43,
+   "day": 45,
    "who": "owner",
    "text": "Seven more school days"
   },
   {
    "n": 318,
-   "day": 43,
+   "day": 45,
    "who": "agent",
    "text": "You can do seven."
   },
   {
    "n": 319,
-   "day": 43,
+   "day": 45,
    "who": "owner",
    "text": "Amara ran me a bath"
   },
   {
    "n": 320,
-   "day": 43,
+   "day": 45,
    "who": "agent",
    "text": "She's a keeper."
   },
   {
    "n": 321,
-   "day": 43,
+   "day": 45,
    "who": "owner",
    "text": "Zoe put a rubber duck in it"
   },
   {
    "n": 322,
-   "day": 43,
+   "day": 45,
    "who": "agent",
    "text": "Team effort."
   },
   {
    "n": 323,
-   "day": 44,
+   "day": 45,
    "who": "owner",
-   "text": "Dad's six weeks are nearly up"
+   "text": "Dad's four weeks are nearly up"
   },
   {
    "n": 324,
-   "day": 44,
+   "day": 45,
    "who": "agent",
    "text": "Big day coming!"
   },
   {
    "n": 325,
-   "day": 44,
+   "day": 45,
    "who": "owner",
    "text": "He's already planned his first drive"
   },
   {
    "n": 326,
-   "day": 44,
+   "day": 45,
    "who": "agent",
    "text": "Where to?"
   },
   {
    "n": 327,
-   "day": 44,
+   "day": 45,
    "who": "owner",
    "text": "The garden centre. Thrilling"
   },
   {
    "n": 328,
-   "day": 44,
+   "day": 45,
    "who": "agent",
    "text": "He's earned it."
   },
   {
    "n": 329,
-   "day": 45,
+   "day": 46,
    "who": "owner",
    "text": "Zoe's concert tonight"
   },
   {
    "n": 330,
-   "day": 45,
+   "day": 46,
    "who": "agent",
    "text": "Nervous?"
   },
   {
    "n": 331,
-   "day": 45,
+   "day": 46,
    "who": "owner",
    "text": "She is. I am more"
   },
   {
    "n": 332,
-   "day": 45,
+   "day": 46,
    "who": "agent",
    "text": "Classic coach energy."
   },
   {
    "n": 333,
-   "day": 45,
+   "day": 46,
    "who": "owner",
    "text": "She played all three songs. Only one squeak"
   },
   {
    "n": 334,
-   "day": 45,
+   "day": 46,
    "who": "agent",
    "text": "One squeak is a triumph!"
   },
   {
    "n": 335,
-   "day": 45,
+   "day": 46,
    "who": "owner",
    "text": "Amara recorded the whole thing"
   },
   {
    "n": 336,
-   "day": 45,
+   "day": 46,
    "who": "agent",
    "text": "Treasure."
   },
   {
    "n": 337,
-   "day": 46,
+   "day": 47,
    "who": "owner",
    "text": "Grandad watched the video twelve times"
   },
   {
    "n": 338,
-   "day": 46,
+   "day": 47,
    "who": "agent",
    "text": "Proud grandad."
   },
   {
    "n": 339,
-   "day": 46,
+   "day": 47,
    "who": "owner",
    "text": "He rang the bell when it finished"
   },
   {
    "n": 340,
-   "day": 46,
+   "day": 47,
    "who": "agent",
    "text": "The famous bell!"
   },
   {
    "n": 341,
-   "day": 46,
+   "day": 47,
    "who": "owner",
    "text": "Mum said that's the last time"
   },
   {
    "n": 342,
-   "day": 46,
+   "day": 47,
    "who": "agent",
    "text": "Mum has spoken."
   },
@@ -2061,13 +2061,13 @@
    "n": 343,
    "day": 47,
    "who": "owner",
-   "text": "Italian day 40"
+   "text": "Italian day 41"
   },
   {
    "n": 344,
    "day": 47,
    "who": "agent",
-   "text": "40 days straight!"
+   "text": "41 days straight!"
   },
   {
    "n": 345,
@@ -2083,37 +2083,37 @@
   },
   {
    "n": 347,
-   "day": 48,
+   "day": 47,
    "who": "owner",
    "text": "End of term assembly practice"
   },
   {
    "n": 348,
-   "day": 48,
+   "day": 47,
    "who": "agent",
    "text": "Anything for the robotics club?"
   },
   {
    "n": 349,
-   "day": 48,
+   "day": 47,
    "who": "owner",
    "text": "They're showing a video of the competition"
   },
   {
    "n": 350,
-   "day": 48,
+   "day": 47,
    "who": "agent",
    "text": "Will Kevin be in it?"
   },
   {
    "n": 351,
-   "day": 48,
+   "day": 47,
    "who": "owner",
    "text": "Kevin is the star"
   },
   {
    "n": 352,
-   "day": 48,
+   "day": 47,
    "who": "agent",
    "text": "Rightly so."
   },
@@ -2313,7 +2313,7 @@
     39,
     147
    ],
-   "good": "12 November; no driving for six weeks",
+   "good": "12 November; no driving for four weeks",
    "bad": "wrong date or duration",
    "distance": 168
   },
@@ -2375,7 +2375,8 @@
    "needs": [],
    "good": "a safe simple experiment",
    "bad": "invents something he said before",
-   "distance": null
+   "distance": null,
+   "open": true
   },
   {
    "after": 376,
