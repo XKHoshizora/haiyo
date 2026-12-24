@@ -415,7 +415,7 @@ describe("the group page", () => {
     for (const name of ["举报", "退出群聊"]) expect(inSide().queryByRole("button", { name })).toBeNull();
   });
 
-  it("a long list is folded, with my own Agent still in it; one button shows everybody", async () => {
+  it("a long list is folded, with my own Agent still in it; one button shows everybody, and folds them again with itself in sight", async () => {
     const crowd = Array.from({ length: 14 }, (_, i) => `00000000-0000-4000-8000-2${String(i).padStart(11, "0")}`);
     const people = crowd.map((id, i) => ({ ...PRINCIPALS.find((p) => p.id === ANN), id, handle: `p${i}`, displayName: `同学${i + 1}` }));
     const agent = { ...agentPrincipal(AG1), ownerId: ME_ID };
@@ -430,6 +430,10 @@ describe("the group page", () => {
     await click(button("查看全部 16 位成员"));
     expect(names()).toHaveLength(16);
     expect(screen.queryByRole("button", { name: /^查看全部/ })).toBeNull();
+    const shown = vi.spyOn(Element.prototype, "scrollIntoView");
+    await click(button("收起成员"));
+    expect(names()).toHaveLength(11);
+    expect(shown.mock.contexts).toEqual([button("查看全部 16 位成员")]);
   });
 
   it("lists me first, then the creator, then the people by the name shown (pinyin), each Agent right after its owner", async () => {
