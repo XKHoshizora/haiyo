@@ -276,7 +276,7 @@ export async function postTurn(
     const plainReply = routing !== undefined && routing.route.outcome === "reply" && !consults(routing);
     if (claim.side === "initiator" && !plainReply && (await personNews(t, e.id))) await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
     // (Review #5: the post moved the deadline — tagMessage wrote person_last_at — so the card is pushed: A's card, A's banner and S's
-    // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `markCardPush`.)
+    // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `bumpCard`.)
     await bumpCard(t, e.id);
     return posted;
   }

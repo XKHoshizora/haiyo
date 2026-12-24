@@ -599,12 +599,12 @@ export async function deliverPending(deps: DeliverDeps): Promise<number> {
 }
 
 const CARD_PUSH = "errand-cards-stale:";
-/** The transaction-local setting naming the errands whose card version this transaction raised already (`markCardPush`, `versionRaised`). */
+/** The transaction-local setting naming the errands whose card version this transaction raised already (`bumpCard`, `versionRaised`). */
 const RAISED = "haiyo.errand_versions_raised";
 
 /**
  * S4 fix round 1, #7: errand `errandId`'s card version was raised in the caller's transaction by a writer outside this file (store.ts
- * `postExtension`), so a `markCardPush` later in the same transaction marks the push without raising it again. One statement.
+ * `postExtension`), so a `bumpCard` later in the same transaction marks the push without raising it again. One statement.
  */
 export async function versionRaised(t: Tx, errandId: string): Promise<void> {
   await t.query(`select set_config('${RAISED}', coalesce(current_setting('${RAISED}', true), '') || ' ' || $1::text, true)`, [errandId]);
@@ -620,20 +620,20 @@ export const VAULT_OFFER = "errand-vault-offer:";
 export const vaultOfferKey = (errandId: string, kind: "owner" | "self", id: string, revision: number): string => `${vaultOfferPrefix(errandId, kind, id)}${revision}`;
 /** The prefix of every `vaultOfferKey` of one note. */
 export const vaultOfferPrefix = (errandId: string, kind: "owner" | "self", id: string): string => `${VAULT_OFFER}${errandId}:${kind}:${id.toLowerCase()}:`;
-/** `errand_marks` key of an errand whose cards a committed change asks to be pushed again (`markCardPush`). */
+/** `errand_marks` key of an errand whose cards a committed change asks to be pushed again (`bumpCard`). */
 export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId}`;
 
 /**
- * Milestone 2 (S2; fix round 2, #2): errand `errandId`'s cards are to be pushed again — written in the transaction of a change they show
- * that writes no delivery (a claim: its turns, `nextSide`, `consulting`; a summary's state), so the push survives a crash between that
- * commit and the `deliver` after it: the sweep's `deliverPending` finds the mark. The mark carries a GENERATION (`errand_marks.at`), raised
+ * Milestone 2 (S2; fix round 2, #2, #3): THE way a change of what errand `errandId`'s cards show becomes visible, in the transaction that
+ * makes the change. The cards are to be pushed again — also for a change that writes no delivery (a claim: its turns, `nextSide`,
+ * `consulting`; a summary's state) —, so the push reaches both owners even across a crash between that commit and the `deliver` after it: the sweep's `deliverPending` finds the mark. The mark carries a GENERATION (`errand_marks.at`), raised
  * by every call — strictly, even when the clock does not move — so that a push lets go only the generation it read before it pushed
  * (`pushMarked`): a change committed after that read leaves a newer generation, which survives and is pushed by the next `deliver` or the
  * sweep. And (S4 K2, S2 #3) it raises the card version, exactly once (store.ts `bumpVersion`, strictly): a refresh is never scheduled at
  * the version a copy read before the change already carries, so a delayed copy of equal version can never put older turns back (web
- * `staleErrandCopy`). The caller holds the errand row.
+ * `staleErrandCopy`: `incoming < held`). The caller holds the errand's row (every writer of the errand takes it first).
  */
-export async function markCardPush(t: Tx, errandId: string): Promise<void> {
+export async function bumpCard(t: Tx, errandId: string): Promise<void> {
   // The raise (store.ts `bumpVersion`'s) at most once a transaction (S4 fix round 1, #7): the errands raised are kept in a transaction-local
   // setting, so a second mark in the same commit — a line, the closing — raises nothing more; the readers see one commit either way.
   await t.query(
@@ -648,19 +648,6 @@ export async function markCardPush(t: Tx, errandId: string): Promise<void> {
      on conflict (key) do update set at = greatest(clock_timestamp(), k.at + interval '1 microsecond')`,
     [cardPushKey(errandId)],
   );
-}
-
-/**
- * Milestone 2 (S2; fix round 2, #3): THE way a change of what errand `errandId`'s cards show becomes visible, in the transaction that makes
- * the change: the card version raised (store.ts `bumpVersion`, strictly), so that a copy read before the change — a delayed response, a
- * page — carries an older version and a client never lets it replace the newer one (web `staleErrandCopy`: `incoming < held`); and the push
- * marked (`markCardPush`, a new generation), so that the newer copy reaches both owners even across a crash. Every S2 writer calls it when
- * it writes (`addTargetLine`, `addAsksYou`, `closeOpenedErrand`); the R lane's claim and summary transactions must (the report's "NEED FOR
- * I3"). The caller holds the errand's row (every writer of the errand takes it first). `markCardPush` itself (S4 K2): the version raised
- * once and the push marked.
- */
-export async function bumpCard(t: Tx, errandId: string): Promise<void> {
-  await markCardPush(t, errandId);
 }
 
 /**
