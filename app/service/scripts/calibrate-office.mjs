@@ -196,7 +196,18 @@ export function buildRequest(S, set, turns, now) {
     };
   });
   const plan = new S.runtime.ContextPlan(entries, BUDGET, 1);
+  // As the service shows a file (agents/context.ts `buildContext`): a text by its words, any other by its name and how to open it, to be read
+  // first when it came with what is answered now.
+  const show = (older) => {
+    for (const [slot, { id }, index] of plan.attachments(older)) {
+      const { office, text } = files.get(id);
+      if (office) plan.toOpen(slot, index, older ? S.runtime.OPEN_WANTED : S.runtime.OPEN_FIRST);
+      else plan.offer(slot, { type: "text", text, chars: Array.from(text).length }, index);
+    }
+  };
+  show(false);
   plan.keepOlder();
+  show(true);
   const built = plan.build();
   const box = S.toolbox.createToolbox({ config: { tools: S.config.DEFAULT_TOOLS } });
   const offer = box.offer({ id: "bench" }, { place: "own", office: true });
