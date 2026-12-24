@@ -315,7 +315,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   /** Why no file can be added here. */
   const filesHeld = answerOnly ? WORDS_ALONE : block;
   /** Whose block of mine it is that shuts the chat: lifted right there. */
-  const lift = block?.reason === "blocked" && !isObserved(conv) ? blockedHere(state, conv) : null;
+  const lift = block?.reason === "blocked" ? blockedHere(state, conv) : null;
   const group = conv.type === "group";
   const watchingGroup = (group || (conv.social?.kind === "group" && state.social?.groups)) && conv.myRole === "observer";
   /** The page about this chat, behind the head's one button: a group's 群资料 (an address of its own), any other chat's 会话资料. */

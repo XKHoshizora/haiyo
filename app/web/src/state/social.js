@@ -134,9 +134,9 @@ export function socialOwners(state, conv) {
   return owners.filter((id, i) => owners.indexOf(id) === i);
 }
 
-/** The one I blocked who shuts this chat to me: its other person, or the Agent I talk to, or whose Agent that is; null when it is nobody. */
+/** The one I blocked who shuts this chat to me, or to my Agent where I watch: whoever else speaks in it, or whose Agent that is; null when it is nobody. */
 export const blockedHere = (state, conv) =>
-  (isSocialConv(conv) ? [socialEnds(state, conv).agentId, ...socialOwners(state, conv)] : [conv.peerId]).find((id) => iBlocked(state, id)) ?? null;
+  (isSocialConv(conv) ? [...(conv.social?.participants ?? []), ...socialOwners(state, conv)] : [conv.peerId]).find((id) => iBlocked(state, id)) ?? null;
 
 /** The disclosure, word for word (plan "Exact copy"): two owners' names joined by 「、」. */
 export const disclosureText = (names) => `这是${names.join("、")}的 Agent。${names.join("、")}能看到你们的对话，也可能插话。`;

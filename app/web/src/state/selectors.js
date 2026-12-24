@@ -273,7 +273,8 @@ function socialBlock(state, conv) {
   const cardOnly = !watching && card && card.targetId === state.account?.id && (reason === "no_access" || reason === "not_friends");
   // A friend chat that is shut (Agent friends): the two Agents are no longer friends — said with their names, and how to go on.
   const friends = reason === "no_access" ? friendChatOf(state, conv) : null;
-  const mine = reason === "blocked" && !watching ? blockedHere(state, conv) : null;
+  const mine = reason === "blocked" ? blockedHere(state, conv) : null;
+  const { agentId, otherId } = socialEnds(state, conv);
   // What ended a visitor's chat is not told, so neither is whether adding the Agent again will be taken: `again` is offered whichever it was.
   const ended = !watching && !cardOnly && !friends && !mine && reason !== "agent_deleted" && reason !== "agent_unavailable";
   const text =
@@ -281,11 +282,12 @@ function socialBlock(state, conv) {
     : friends ? `${notFriendsText(nameOf(state, friends.mineId), nameOf(state, friends.theirsId))}${READD_HINT}`
     : reason === "agent_deleted" ? AGENT_DELETED_TEXT
     : reason === "agent_unavailable" ? "这个 Agent 现在不可用。"
-    : mine && mine === socialEnds(state, conv).agentId ? `你拉黑了${nameOf(state, mine)}。解除拉黑后才能再聊。`
-    : mine ? `你拉黑了${nameOf(state, mine)}，也就不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`
+    : mine && watching ? `你拉黑了${nameOf(state, mine)}，${nameOf(state, agentId)}也就不能和${mine === otherId ? "对方" : nameOf(state, otherId)}聊天了。`
+    : mine && mine === agentId ? `你拉黑了${nameOf(state, mine)}。解除拉黑后才能再聊。`
+    : mine ? `你拉黑了${nameOf(state, mine)}，也就不能和${nameOf(state, agentId)}聊天了。`
     : watching ? WATCHED_OVER
-    : `你现在不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`;
+    : `你现在不能和${nameOf(state, agentId)}聊天了。`;
   // That a question or an errand is over is said once, where it is looked for: to P on the card itself, to an owner who watches in the banner.
   const saidThere = cardOnly || (text === WATCHED_OVER && errandBanner(state, conv)?.end === false);
-  return { kind: "social", reason, text, saidThere, pending: [], canRestore: false, again: ended ? socialEnds(state, conv).agentId : null };
+  return { kind: "social", reason, text, saidThere, pending: [], canRestore: false, again: ended ? agentId : null };
 }
