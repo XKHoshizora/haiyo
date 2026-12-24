@@ -51,7 +51,7 @@ function install(page) {
     document.addEventListener("focusin", (e) => {
       if (!kbd.follow || !editable(e.target)) return;
       const field = e.target;
-      setTimeout(() => {
+      const open = () => {
         if (document.activeElement !== field || kbd.keyboard > 0) return;
         const r = field.getBoundingClientRect();
         kbd.keyboard = kbd.follow.keyboard;
@@ -61,7 +61,9 @@ function install(page) {
           kbd.reveals += 1;
         }
         kbd.fire();
-      }, 0);
+      };
+      if (kbd.follow.atOnce) queueMicrotask(open);
+      else setTimeout(open, 0);
     });
     document.addEventListener("focusout", () => {
       if (!kbd.follow) return;
@@ -104,12 +106,15 @@ export async function iosKeyboard(page, { keyboard = 0, pan = 0, docScroll = fal
 /** The emulation's record of the put-backs (`window.scrollTo(0, 0)` while panned): whether each left the focused field covered by the keyboard. */
 export const putBacks = (page) => page.evaluate(() => window.__kbd?.putBacks ?? []);
 
-/** The keyboard follows the focus (see above): `keyboard` its height, `reveal` whether the page is panned to a field it would cover. */
-export async function focusKeyboard(page, { keyboard, reveal = true }) {
+/**
+ * The keyboard follows the focus (see above): `keyboard` its height, `reveal` whether the page is panned to a field it would cover; `atOnce`: its resize
+ * comes before the mouse events of the tap that focused the field (a page too busy to get them in time).
+ */
+export async function focusKeyboard(page, { keyboard, reveal = true, atOnce = false }) {
   await install(page);
   await page.evaluate((follow) => {
     window.__kbd.follow = follow;
-  }, { keyboard, reveal });
+  }, { keyboard, reveal, atOnce });
 }
 
 /** The emulation's own record: the keyboard, the pan, how often it panned to reveal a field. */

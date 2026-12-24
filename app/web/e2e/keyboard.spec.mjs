@@ -142,6 +142,19 @@ test("402x874: a drag on the composer does not focus it; a second tap while focu
   await expectChatInVisiblePart(page, "after the second tap");
 });
 
+test("402x874: the keyboard is up before the tap's own mouse events come (a chat just opened, the page still busy): the field keeps the focus", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
+  const { page, chat } = await openAgentChat(ann, `先到${uniq(4)}`);
+  await focusKeyboard(page, { keyboard: KEYBOARD, reveal: true, atOnce: true });
+  await composer(chat).tap();
+  await frames(page);
+  await expect(composer(chat)).toBeFocused();
+  expect((await keyboardState(page)).keyboard, "the keyboard stayed up").toBe(KEYBOARD);
+  await page.keyboard.type("在");
+  await expect(composer(chat)).toHaveValue("在");
+  await expectChatInVisiblePart(page, "the keyboard up at once");
+});
+
 test("402x874: a tap on 发送 with the composer empty (unavailable) keeps the focus in the field and the keyboard up; nothing is sent (follow-up 1)", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: SIZES[0][1] });
   const { page, chat } = await openAgentChat(ann, `空发${uniq(4)}`);
