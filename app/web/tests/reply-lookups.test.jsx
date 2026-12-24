@@ -573,7 +573,7 @@ describe("a reply's citations are beside its text: wherever its text is shown bu
 
   it("a hit of the list's search shows the text as it is: an Agent's reply's, and a person's that looks like a citation", async () => {
     const searchAll = vi.fn(async () => ({
-      messages: [wire(G1, 1, OAG, STORED, { createdAt: at(1), cites: [cite(4, G1, 9)] }), wire(G1, 2, ANN, TYPED, { createdAt: at(2) })],
+      messages: [wire(G1, 1, OAG, STORED, { createdAt: at(1), cites: [cite(4, G1, 9)] }), wire(A1, 2, ANN, TYPED, { createdAt: at(2) })],
       nextBefore: null,
       principals: {},
     }));

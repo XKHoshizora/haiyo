@@ -2400,7 +2400,7 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 ```
 <af-intro>一句话简介</af-intro>        (optional, one line; a longer one ends at its last pause within 40 characters)
 <af-field>擅长领域</af-field>          (optional, the same within 20 characters)
-<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
+<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, you have a 称呼, or it is the Agent's own name)
 <af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
 一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
 </af-about>
@@ -2451,7 +2451,8 @@ proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters,
 (400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
 given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
 proposal's) becomes `ownerAppellation`, none leaving it as it is — but a 称呼 you set in the profile after the card was made
-is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept);
+is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept), and one
+you did not touch that is the Agent's own name by now is no 称呼 of yours;
 `personaVersion` rises by one (also when the persona text is the same); the proposal is `confirmed`, and keeps what you
 confirmed — your edits of the persona, intro, field, 称呼 and 关于你, an item you removed gone — so the card and what the
 model sees of it later show them. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
@@ -6495,7 +6496,10 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
   output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
   Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
-- `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
+- `lateReports` (2; 0–20): late reports a side, at most.
+- `interimReports`: retired (2026-12-24): it said how many interim reports a side, and limited nothing. A setting that still names the
+  key starts, and the key is ignored. `errands.initiator_reports` and `target_reports`, which counted them, are no longer written; the
+  two columns go with a later release, as the version before this one still writes them.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
 - `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot

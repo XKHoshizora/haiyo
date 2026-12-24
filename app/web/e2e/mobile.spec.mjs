@@ -4,7 +4,7 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
 import { agentApi } from "./support/tools.mjs";
-import { chatPane, chooseModelUi, composer, createAgentUi, expectStored, goTo, listRow, openAgentDetail, openChat, pickAvatarUi, sendFile } from "./support/app.mjs";
+import { chatPane, chooseModelUi, composer, createAgentUi, expectStored, goTo, listRow, messageList, openAgentDetail, openChat, pickAvatarUi, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { png } from "./support/files.mjs";
@@ -121,6 +121,27 @@ test("nothing scrolls sideways from 320 to 430", async ({ people }) => {
     expect(await noSideways(ann.page), `${width}px`).toBe(true);
     expect((await bar(ann.page).boundingBox()).width).toBe(width);
   }
+});
+
+test("a phone of 360 at 200 %: a group's messages keep their room, and what can be done with an unsent one stands inside the page", async ({ people }) => {
+  // (The browser's own zoom, not a pinch: the page is laid out in half the pixels.)
+  const ann = await people.member("Ann", { contextOptions: { viewport: { width: 180, height: 390 }, hasTouch: true, deviceScaleFactor: 4 } });
+  const others = [await people.member("Bo", { open: false }), await people.member("Cy", { open: false })];
+  for (const other of others) await befriend(ann, other);
+  const title = `山${uniq(4)}`;
+  await createGroupApi(ann, others, title);
+  const page = ann.page;
+  const chat = await openChat(page, title);
+  expect(await noSideways(page)).toBe(true);
+  expect((await messageList(chat).boundingBox()).height).toBeGreaterThan(100);
+  await page.route("**/api/conversations/*/messages", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: "rate_limited" }) }) : route.continue());
+  await composer(chat).fill("早上八点见");
+  await chat.getByRole("button", { name: "发送", exact: true }).click();
+  const again = await messageList(chat).getByRole("button", { name: "重试" }).boundingBox();
+  const away = await messageList(chat).getByRole("button", { name: "删除" }).boundingBox();
+  for (const box of [again, away]) expect(box.x + box.width).toBeLessThanOrEqual(180);
+  expect(away.y).toBeGreaterThanOrEqual(again.y + again.height);
 });
 
 test("every field is 16px or more on a touch screen, so iOS does not zoom in; and a tap leaves no hover behind", async ({ people }) => {

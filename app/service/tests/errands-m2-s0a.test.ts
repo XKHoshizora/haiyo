@@ -291,7 +291,7 @@ describe("a report's endpoint (errand_reports.upto_seq)", () => {
     await tx((t) => addReport(t, { errandId: id, side: "initiator", kind: "late", text: "后来", uptoSeq: 4 }));
     const rows = (await db.query("select kind, upto_seq::int as upto from errand_reports where errand_id = $1 order by n", [id])).rows;
     expect(rows).toEqual([{ kind: "interim", upto: 3 }, { kind: "late", upto: 4 }]);
-    expect(await readErrand(db, id)).toMatchObject({ initiatorReports: 1, initiatorFuse: 1, initiatorLate: 1 });
+    expect(await readErrand(db, id)).toMatchObject({ initiatorFuse: 1, initiatorLate: 1 });
     expect(run).toBeTruthy();
     // No run recorded one and no opening posted: 0 (the opening's seq − 1 when there is one).
     const other = await seedErrand(app, { a, b, state: "open" });

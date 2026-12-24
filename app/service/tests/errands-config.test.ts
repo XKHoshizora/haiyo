@@ -48,7 +48,6 @@ const DEFAULTS = {
   threadSearchesPerSide: 10,
   reportOutputTokens: 600,
   endReportOutputTokens: 300,
-  interimReports: 3,
   lateReports: 2,
   holdSeconds: 10,
   pushQuietMinutes: 10,
@@ -103,7 +102,6 @@ const RANGES: Record<string, [number, number, boolean]> = {
   threadSearchesPerSide: [0, 20, true],
   reportOutputTokens: [1, 100_000, true],
   endReportOutputTokens: [1, 100_000, true],
-  interimReports: [0, 20, true],
   lateReports: [0, 20, true],
   holdSeconds: [0, 600, true],
   pushQuietMinutes: [0, 1440, true],
@@ -184,6 +182,10 @@ describe("ERRANDS", () => {
     expect(errands({ nameQuarantineDays: 7 })).toEqual(DEFAULTS);
     expect(errands({ nameQuarantineDays: 30, holdSeconds: 5 })).toEqual({ ...DEFAULTS, holdSeconds: 5 });
     expect(Object.hasOwn(errands({ nameQuarantineDays: 7 }), "nameQuarantineDays")).toBe(false);
+  });
+
+  test("the retired interimReports (it limited nothing): a setting that still names it, whatever it says, starts, and it is read as nothing", () => {
+    for (const v of [3, 0, 99, "3", null]) expect([v, errands({ interimReports: v, lateReports: 1 })]).toEqual([v, { ...DEFAULTS, lateReports: 1 }]);
   });
 
   test("the switches, the owners' list and the two choices", () => {

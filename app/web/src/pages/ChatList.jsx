@@ -11,7 +11,7 @@ import { Pills } from "../ui/Pills.jsx";
 import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
-import { GlobalHitRow, SearchFooter } from "./SearchHits.jsx";
+import { ChatHitsRow, hitsByChat, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
 import { searchHitView } from "../data/viewmodel.js";
@@ -157,8 +157,15 @@ export function ChatList({ shown = true }) {
         {q && (
           <>
             <li className="rows-label">聊天记录</li>
-            {hits.map((hit) => (
-              <GlobalHitRow key={hit.key} hit={hit} q={search.q} onPick={(h) => jumpTo(h.conversationId, h.seq)} />
+            {hitsByChat(hits).map((found) => (
+              <ChatHitsRow
+                key={found[0].conversationId}
+                hits={found}
+                all={!search.more}
+                q={search.q}
+                onMessage={(h) => jumpTo(h.conversationId, h.seq)}
+                onChat={(convId) => dispatch({ type: "nav/openConv", convId, patch: { find: { convId, q: search.q } } })}
+              />
             ))}
             <SearchFooter search={search} emptyText="没有找到相关聊天记录" />
           </>

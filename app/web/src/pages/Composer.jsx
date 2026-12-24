@@ -155,13 +155,17 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const tooLong = length > TEXT_LIMIT;
   const invisible = text.trim() !== "" && !hasVisibleText(body);
   // @ suggestions: the conversation's current members, nobody else — none once the message holds as many as it may. Each listed by the
-  // name I am shown (my 备注名 for them when I gave one), found by that, by their own name or by their account name; those whose name begins
-  // with what is typed come first.
+  // name I am shown (my 备注名 for them when I gave one), found by that, by their own name or by their account name: first whoever is
+  // called exactly what is typed, then those whose name begins with it.
   const people = conv.members.filter(id => id !== ME);
   const full = tags.length >= MENTION_LIMIT;
   const typed = mention?.query.toLowerCase();
-  const begins = id => [nameOf(state,id), entity(state,id)?.displayName || ""].some(name => name.toLowerCase().startsWith(typed));
-  const matches = mention && !full ? people.filter(id => `${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase().includes(typed)).sort((a,b) => begins(b) - begins(a)) : [];
+  const fits = id => {
+    const names = [nameOf(state,id), entity(state,id)?.displayName].flatMap(name => name ? [name.toLowerCase()] : []);
+    if (names.includes(typed) || entity(state,id)?.handle?.toLowerCase() === `@${typed}`) return 2;
+    return names.some(name => name.startsWith(typed)) ? 1 : 0;
+  };
+  const matches = mention && !full ? people.filter(id => `${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase().includes(typed)).sort((a,b) => fits(b) - fits(a)) : [];
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));

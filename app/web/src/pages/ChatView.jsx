@@ -534,6 +534,14 @@ export function ChatView({ conv, covered = false, shown = true }) {
     setSearching(false);
     setQuery("");
   }, [conv.id]);
+  // Opened for what the list's search found here: with those words already looked for (nav.find, asked for once).
+  const find = state.nav.find;
+  useEffect(() => {
+    if (find?.convId !== conv.id) return;
+    setSearching(true);
+    setQuery(find.q);
+    dispatch({ type: "nav", patch: { find: null } });
+  }, [find, conv.id, dispatch]);
 
   // (A message of mine nobody knows the fate of is asked about by the data layer itself, whichever page is open: data/unsure.js.)
 
@@ -945,7 +953,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
       {searching && (
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
-          <input autoFocus value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={e=>{if(isEscape(e)){setQuery("");setSearching(false);}}} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
+          {/* (Opened with words in it there is something to read: no keyboard comes up over it.) */}
+          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={e=>{if(isEscape(e)){setQuery("");setSearching(false);}}} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
           <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
           <IconBtn label="关闭会话搜索" onClick={()=>{setQuery("");setSearching(false);}}><X size={16}/></IconBtn>
         </div>

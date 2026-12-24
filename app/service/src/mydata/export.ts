@@ -1,8 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import { principalsOf, type SyncPrincipal } from "../messages/principals.ts";
+import type { WireMessage } from "../messages/model.ts";
+import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { liveSessions, type Principal } from "../session.ts";
 import { catchUp } from "../sync/read.ts";
-import { whisperPage, type WireWhisper } from "../whispers/wire.ts";
+import type { WhisperPlace } from "../whispers/store.ts";
+import { nextWhispers } from "../whispers/wire.ts";
 import { readChats, readFacts, type Chat } from "./facts.ts";
 import { lineOf, whisperLine, whoIs, type Line, type Names } from "./lines.ts";
 import { ABOUT_PAGE, aboutPage, agentPage, agentPageOf, chatGone, chatHead, chatPage, clockOf, dayLine, FIRST_PAGE, firstPage, FOOT, lineHtml, NOTHING_SAID, plain } from "./pages.ts";
@@ -30,19 +32,11 @@ async function stillSignedIn({ db }: Deps, me: Principal): Promise<void> {
   if (!(await liveSessions(db, [me.sessionId])).has(me.sessionId)) throw new SignedOut();
 }
 
-/** The person's whispers of `chat` that follow a message from `from` on, and before `to` when there is one; the oldest first. */
-async function whispersOf(deps: Deps, me: Principal, chat: Chat, from: number, to?: number): Promise<WireWhisper[]> {
-  const { db, config } = deps;
-  const found: WireWhisper[] = [];
-  for (let before = to; ; ) {
-    await stillSignedIn(deps, me);
-    const page = await whisperPage(db, me.id, chat.id, { before, limit: 100 }, { elsewhereTtlHours: config.whispers.elsewhereTtlHours });
-    found.push(...(page?.whispers ?? []));
-    if (!page || page.nextBefore === null || page.nextBefore <= from) break;
-    before = page.nextBefore;
-  }
-  return found.filter((w) => w.afterSeq >= from).reverse();
-}
+/** How many whispers are read, and stand in memory, at a time. */
+const WHISPERS_AT_ONCE = 100;
+
+/** Whom `m` names: who the app is told of with it, and whoever its words and those it quotes mention, who may have said nothing yet. */
+const namedIn = (m: WireMessage): string[] => [...mentionedIn(m), ...[...(m.mentions ?? []), ...((m.replyTo?.visible && m.replyTo.mentions) || [])].map((x) => x.id)];
 
 /** The lines of `chat`, a page at a time, as far as the person may read it at that moment; `gone`, once they may not. */
 async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): AsyncGenerator<Line[] | "gone"> {
@@ -51,6 +45,7 @@ async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): As
   const people = new Map<string, SyncPrincipal>();
   const named: Names = (id) => (id && people.has(id) ? whoIs(people.get(id)!) : names(id));
   let after = 0;
+  let behind: WhisperPlace | null = null;
   for (;;) {
     await stillSignedIn(deps, me);
     const page = await catchUp(deps.db, me.id, new Map([[chat.id, after]]), config);
@@ -58,19 +53,31 @@ async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): As
       yield "gone";
       return;
     }
-    for (const [id, p] of Object.entries(await principalsOf(deps.db, page.messages, { id: me.id, config }))) people.set(id, p);
+    for (const p of await readPrincipals(deps.db, new Set(page.messages.flatMap(namedIn)), { id: me.id, config })) people.set(p.id, p);
     const last = page.readTo?.get(chat.id) ?? after;
     const more = page.more && last > after;
-    // A whisper stands after the message it follows. One after this page's last message is the next page's, which is read from there.
-    const whispers = await whispersOf(deps, me, chat, after, more ? last : undefined);
-    const lines: Line[] = [];
+    let lines: Line[] = [];
     let k = 0;
-    for (const m of page.messages) {
-      while (k < whispers.length && whispers[k]!.afterSeq < m.seq) lines.push(whisperLine(whispers[k++]!, named));
-      const line = lineOf(m, me.id, named, chat.place);
-      if (line !== null) lines.push(line);
+    const upTo = (seq: number): void => {
+      for (; k < page.messages.length && page.messages[k]!.seq <= seq; k++) {
+        const line = lineOf(page.messages[k]!, me.id, named, chat.place);
+        if (line !== null) lines.push(line);
+      }
+    };
+    // A whisper stands after the message it follows. One after this page's last message is the next page's, which goes on behind the last read.
+    for (;;) {
+      await stillSignedIn(deps, me);
+      const found: Awaited<ReturnType<typeof nextWhispers>> = await nextWhispers(deps.db, me.id, chat.id, { behind, before: more ? last : null, limit: WHISPERS_AT_ONCE }, config.whispers);
+      for (const w of found.whispers) {
+        upTo(w.afterSeq);
+        lines.push(whisperLine(w, named));
+      }
+      behind = found.last ?? behind;
+      if (found.whispers.length < WHISPERS_AT_ONCE) break;
+      yield lines;
+      lines = [];
     }
-    while (k < whispers.length) lines.push(whisperLine(whispers[k++]!, named));
+    upTo(Infinity);
     yield lines;
     if (!more) return;
     after = last;
