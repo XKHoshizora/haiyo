@@ -113,6 +113,32 @@ describe("starting a group", () => {
     expect(within(dialog()).getByText("小安", { selector: "label span" })).toBeTruthy();
   });
 
+  it("opened before my friends have come, it says it is reading, with a search typed as without; then they are there", async () => {
+    const friends = deferred();
+    await openApp({ sync: baseSync, handlers: { social: () => friends.promise } });
+    await openMenuItem("发起群聊");
+    expect(dialog().querySelector("fieldset").textContent).toBe("已选 0 位正在读取…");
+    fireEvent.change(within(dialog()).getByLabelText("搜索好友或 Agent"), { target: { value: "小安" } });
+    expect(dialog().querySelector("fieldset").textContent).toBe("已选 0 位正在读取…");
+    await act(async () => friends.resolve(social()));
+    await flush();
+    expect(dialog().textContent).not.toContain("正在读取…");
+    expect(within(dialog()).getByText("小安", { selector: "label span" })).toBeTruthy();
+  });
+
+  it("with my Agents there and my friends not yet, a friend looked for is still being read, not missing", async () => {
+    const friends = deferred();
+    await openApp({ sync: () => syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1)]), handlers: { social: () => friends.promise } });
+    await openMenuItem("发起群聊");
+    expect(dialog().textContent).not.toContain("正在读取…");
+    fireEvent.change(within(dialog()).getByLabelText("搜索好友或 Agent"), { target: { value: "小安" } });
+    expect(dialog().textContent).toContain("正在读取…");
+    expect(dialog().textContent).not.toContain("换个名字或账号试试。");
+    await act(async () => friends.resolve(social()));
+    await flush();
+    expect(within(dialog()).getByText("小安", { selector: "label span" })).toBeTruthy();
+  });
+
   it("for somebody whose only friends are Agent friends, it reads until those have answered too, never 请先添加好友 in between", async () => {
     const answer = deferred();
     const friend = { id: "f1", agentId: AG1, friend: { id: AG2, handle: "azhe.tuan", displayName: "团子", ownerId: DORA, ownerName: "朵拉" }, conversationId: null };
@@ -672,6 +698,19 @@ describe("Agents in a group (batch 2C)", () => {
     await click(within(row).getByRole("button", { name: "添加" }));
     expect(addMember).toHaveBeenCalledWith(G1, AG1);
     expect(toastText()).toBe("已添加小助手");
+  });
+
+  it("添加成员 before my friends have come: reading, not that all of them are in it already", async () => {
+    const friends = deferred();
+    await openApp({ sync: withAgents([...CREATED, MEMBER(AG1)]), handlers: { ...handlers, social: () => friends.promise } });
+    await openProfile();
+    await click(button("添加成员"));
+    expect(dialog().textContent).toContain("正在读取…");
+    expect(dialog().textContent).not.toContain("没有可以添加的");
+    await act(async () => friends.resolve(social()));
+    await flush();
+    expect(dialog().textContent).not.toContain("正在读取…");
+    expect(namesIn("可添加的好友")).toEqual(["朵拉"]);
   });
 
   it("the Agent section is hidden when none is left; 'nobody to add' only when neither friends nor Agents are left", async () => {

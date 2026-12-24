@@ -12,6 +12,7 @@ import {
   agentContactsOf,
   directConvWith,
   friendIds,
+  friendsRead,
   iBlocked,
   incomingRequests,
   matchesPerson,
@@ -51,7 +52,7 @@ const LAPSED = "已过期";
  * Whether everything the address book is made of has answered: the sync (my Agents), /api/social (friends, requests) and, while Agent social
  * is on, my Agents' contacts (other people's Agents) — or that read failed (said apart: `state.agentContactsFailed`, with 重试).
  */
-const addressBookRead = (state) => state.loaded && state.socialLoaded && (!socialOn(state) || state.agentContacts !== null || state.agentContactsFailed);
+const addressBookRead = (state) => friendsRead(state) && (!socialOn(state) || state.agentContacts !== null || state.agentContactsFailed);
 
 /** Nobody in my address book at all, as far as is really known: everything read, none of it failed, no friend, request, Agent of mine or Agent contact. */
 export function addressBookEmpty(state) {
@@ -88,8 +89,10 @@ export function ContactsList() {
   const nothing = allFriends.length === 0 && incoming.length === 0 && outgoing.length === 0 && allAgents.length === 0 && socialRows === 0;
   // My Agents come with the sync, my friends after it (/api/social), my Agents' contacts after those: drawn as each came, the later pushed the
   // earlier down, and somebody whose only contacts are other people's Agents read 还没有联系人 meanwhile. Until all are in (or the last
-  // failed), the list is a still skeleton of rows; a search typed meanwhile shows what is there.
-  const settling = !addressBookRead(state) && !query.trim();
+  // failed), the list is a still skeleton of rows; a search typed meanwhile shows what is there, and that it is still reading, not that
+  // somebody is not there.
+  const read = addressBookRead(state);
+  const settling = !read && !query.trim();
   // What the rows of Agent social show for the search (the whole list may show nothing: then it says so).
   const socialShown = agentContactRowsFor(state, query).count;
   const failedNote = state.agentContactsFailed && (
@@ -177,7 +180,7 @@ export function ContactsList() {
         {/* (Nobody at all, and all of it read: the two next steps, StartHere. A search with nothing found, the Agents' rows included: says so.) */}
         {requests.length === 0 && friends.length === 0 && agents.length === 0 &&
           (query.trim()
-            ? socialShown === 0 && <li className="rows-empty">没有找到匹配的联系人</li>
+            ? socialShown === 0 && (read ? <li className="rows-empty">没有找到匹配的联系人</li> : <LoadingRow />)
             : socialRows === 0 && nothing && !state.agentContactsFailed && <StartHere line="还没有联系人" inList />)}
         </>
         )}

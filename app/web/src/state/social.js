@@ -48,6 +48,9 @@ export const groupFull = (count) => count >= 500;
  * groups off (the service answers 404 to everything but leaving). */
 export const groupTakesChanges = (state, conv) => conv.social?.kind !== "group" || Boolean(state.social?.groups);
 
+/** Whether my friends are known: they come a moment after the first sync (/api/social). Until then nobody is said to be missing. */
+export const friendsRead = (state) => state.loaded && state.socialLoaded;
+
 /** My friends who can be put in a group: known by name, not blocked by me, not in `exclude`. */
 export const eligibleFriends = (state, exclude = []) =>
   friendIds(state).filter((id) => state.people[id] && !iBlocked(state, id) && !exclude.includes(id));
