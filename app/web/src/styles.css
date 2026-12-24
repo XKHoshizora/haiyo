@@ -796,6 +796,13 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* (Its own containing block: the rows' hidden words for a screen reader are absolute, and were laid out against .app — 7,000 px of
    it — so that focusing one slid the whole app up, 2026-12-16.) */
 .messages { position: relative; flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 26px 6px; display: flex; flex-direction: column; gap: 12px; }
+/* Up to where the unread begins (ChatView.jsx): over the list's top right corner, taking no room of its own. */
+.first-new { position: relative; z-index: 3; flex: none; height: 0; }
+.first-new button {
+  position: absolute; top: 8px; right: 26px; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 18px;
+  border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--purple-text); box-shadow: var(--shadow-pop); font-size: 14px; white-space: nowrap;
+}
+@media (pointer: coarse), (max-width: 480px) { .first-new button { right: 12px; height: 44px; border-radius: 22px; } }
 .msg { display: flex; gap: 14px; align-items: flex-start; max-width: 100%; }
 .msg.mine { flex-direction: row-reverse; }
 .msg-main { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; min-width: 0; max-width: min(72%, 760px); }

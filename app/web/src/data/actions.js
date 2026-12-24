@@ -54,6 +54,7 @@ import {
   applyUsage,
   applyWhisper,
   applyWhispers,
+  attentionAfter,
   bumpAvatar,
   closeWindow,
   clearDeclining,
@@ -66,6 +67,7 @@ import {
   dismissGroupRunOf,
   dismissRunOf,
   dropWhisper,
+  firstUnread,
   forgetShownNote,
   isUnsure,
   markFailed,
@@ -1063,15 +1065,40 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return { ok: true };
     }
     if (model.windows[conversationId]?.messages.some((m) => m.seq === seq)) return { ok: true };
+    return loadAround(conversationId, seq, n, (messages) => messages.some((m) => m.seq === seq));
+  }
+
+  /**
+   * Makes the first unread line after `after` (a read mark) shown, as `jumpToMessage` does a line whose seq is known: when it is not held, the
+   * window around that mark is loaded. Resolves {ok: true, seq}: that line (model.js `firstUnread`), or the last of the lines just
+   * after the mark when none of those counts.
+   */
+  async function jumpToUnread(conversationId, after) {
+    const conv = getModel().conversations[conversationId];
+    if (!conv) return { ok: false, error: dropped("not_found") };
+    const n = ++windowCounter;
+    jumps.set(conversationId, n);
+    const held = firstUnread(getModel(), conversationId, after);
+    if (held !== null) return { ok: true, seq: held };
+    let near = null;
+    const res = await loadAround(conversationId, Math.max(after, attentionAfter(conv)) + 1, n, (messages) => {
+      near = messages.at(-1)?.seq ?? null;
+      return near !== null;
+    });
+    return res.ok ? { ok: true, seq: firstUnread(getModel(), conversationId, after) ?? near } : res;
+  }
+
+  /** Loads the window around `seq` for jump `n` and shows it, when `has` finds in it what the jump is for. */
+  async function loadAround(conversationId, seq, n, has) {
     const token = tokenFor(conversationId);
     try {
       const page = await api.listMessages(conversationId, { before: seq + JUMP_AFTER, limit: JUMP_WINDOW });
-      const found = !staleness(token) && (page.messages ?? []).some((m) => m.seq === seq);
+      const found = !staleness(token) && has(page.messages ?? []);
       const whispers = found ? await whispersBefore(conversationId, seq + JUMP_AFTER, page.messages[0].seq, token) : [];
       const why = staleness(token);
       if (why) return { ok: false, error: dropped(why) };
       if (jumps.get(conversationId) !== n) return { ok: false, error: dropped("superseded") };
-      if (!(page.messages ?? []).some((m) => m.seq === seq)) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
+      if (!found) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
       setModel(applyWhispers(openWindow(getModel(), conversationId, page, { focusSeq: seq, n }), whispers));
       return { ok: true };
     } catch (err) {
@@ -1961,6 +1988,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadOlder,
     loadNewer,
     jumpToMessage,
+    jumpToUnread,
+    /** The first line shown after `after` that the number on the chat counts (model.js `firstUnread`), or null. */
+    firstUnread: (conversationId, after) => firstUnread(getModel(), conversationId, after),
     foundMessage,
     closeWindow: closeWindowOf,
     /** `before`: the previous page's `nextBefore` (a seq here). */

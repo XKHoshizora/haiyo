@@ -404,7 +404,8 @@ const countsAsUnread = (m, meId, social, groups) =>
 // back even when what set it is older than the messages held on this device.
 const groupSeat = (c) => c.type === "group" || c.social?.kind === "group";
 const watchesGroup = (c) => c.myRole === "observer" && groupSeat(c);
-const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
+/** Where what can be new to me in a conversation begins: my stay in it, or what was already there when I was given a seat. */
+export const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
 const asksForAttention = (conv, m, state, read) =>
   m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state.me?.id, state.socialOn, state.agentGroups);
 
@@ -480,6 +481,19 @@ function takeReading(conv, entry, list, state) {
   delete conv.recount;
   countArrivals(conv, list, state, entry.lastSeq);
   if (!watching && conv.readSeq > entry.readSeq) countUnread(conv, list, state);
+}
+
+/**
+ * The first line after `after` that the number on a chat counts, by its seq, among the lines shown (the detached window's, else those held);
+ * null when there is none, or when older ones are not loaded and it may be among them.
+ */
+export function firstUnread(state, conversationId, after) {
+  const conv = state.conversations[conversationId];
+  if (!conv) return null;
+  const win = state.windows[conversationId];
+  const list = (win ? win.messages : state.messages[conversationId]) ?? [];
+  if ((win ?? conv).hasOlder && !(list[0]?.seq <= Math.max(after, attentionAfter(conv)) + 1)) return null;
+  return list.find((m) => asksForAttention(conv, m, state, after))?.seq ?? null;
 }
 
 function metadata(entry) {
