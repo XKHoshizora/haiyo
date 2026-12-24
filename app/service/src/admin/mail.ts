@@ -59,8 +59,9 @@ const REPORTED: Readonly<Record<ReportedKind, string>> = {
   person: "有人举报了一个人。",
   group: "有人举报了一个群。",
   message: "有人举报了一条消息。",
+  ownMessage: "有人举报了自己的 Agent 说的一条消息。",
 };
-export type ReportedKind = "agent" | "look" | "person" | "group" | "message";
+export type ReportedKind = "agent" | "look" | "person" | "group" | "message" | "ownMessage";
 
 export function reportReceivedMail(what: ReportedKind, origin: string | null, last = false): { subject: string; body: string } {
   return {

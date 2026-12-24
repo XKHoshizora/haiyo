@@ -468,7 +468,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/runs/:id/diagnostics` | `people.read` — one reply on that usage list by run id → `{diagnostics}`, the versioned estimates, counts and choices of [the reply plan](../../docs/design/2026-12-13-run-diagnostics.md). Before the first stream opens only the plan is known. Version 2 adds `window_retry` (boolean, the reply was planned again at half the window). Version 9, written only while `REPLY.promptCache` is on (off: version 8, as before), adds `cache_read_tokens` and `cache_write_tokens`, the input its rounds read from a prompt cache and wrote to one as the vendor reported it (null: not reported). Version 1 remains readable. The record is null when missing or past 30 days. A run outside the list gets the same 404 as an unknown id |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
-| `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone, agent?, owner?, reporter?}], next}` — the last three only with `people.read` too (the report queue, below); not audited |
+| `GET /api/admin/reports` `?queue&after&limit` | `reports.read`: `open` (default) or `looks`, oldest waiting first, or `handled` (Agent reports, last decision first). After a report id, 50 by default, at most 100 → `{rows: [{id, agentId, reporterId, reason, createdAt, outcome, disabled, agentGone, ownAgent, agent?, owner?, reporter?}], next}` — the last three only with `people.read` too (the report queue, below); not audited |
 | `GET /api/admin/reports/:id/material` | `?operation=<id>`, `reports.material`: a report's note `{kind: agent \| look, note, hasPicture}`, only within 5 minutes of this operator's `report.material` of that report, the operation named (else 403 `material_not_granted`); `no-store` |
 | `GET /api/admin/reports/:id/picture` | `?operation=<id>`, likewise: a look report's reported picture, the site's own WebP, while it is still the Agent's picture (else 404) |
 
@@ -588,7 +588,7 @@ sending for 24 hours) to every active owner, in the report's own transaction: �
 queue's address (`ADMIN_ORIGIN` + `/reports`; on a site without one, the command line's lists) and nothing of the report — no note,
 name, handle or id. A burst of reports is held by the outbox's cap per address and kind an hour (`MAIL_PER_ADDRESS_HOUR`); the queue
 lists every report whatever was mailed. With no active owner nothing is written (`tests/admin-reports.test.ts`). A report of a person, a
-group or a message (`POST /api/reports/content`) says 「有人举报了一个人。」, 「…一个群。」 or 「…一条消息。」 the same way. The mail that
+group or a message (`POST /api/reports/content`) says 「有人举报了一个人。」, 「…一个群。」 or 「…一条消息。」 the same way, and 「有人举报了自己的 Agent 说的一条消息。」 for what the reporter's own Agent said. The mail that
 reaches the hour's cap says that more may come without one.
 
 **The daily health mail** (`src/admin/health.ts`; the owner's ruling of 2026-12-16). Once a site day (`SITE_TIMEZONE`), at the first
@@ -6337,7 +6337,7 @@ in the same quiet form as an Agent's report: body `{"kind": "person", "personId"
 `{"kind": "message", "conversationId", "seq", "attach": boolean}`, each with `reason` (`spam` | `harassment` | `privacy` | `other`) and an
 optional `note` (at most 500). Who may report what: a person they share a conversation with (now or before), are friends with or have a
 friend request with; a group they are in now (also watching through an Agent); a person's or an Agent's message of a conversation they
-can read now (the visibility rule), not their own, not removed. Anything else — a stranger, oneself, a message from before they joined —
+can read now (the visibility rule), not their own, not removed — what their own Agent said too, in their own chat with it as well (the queue's rows say so: `ownAgent`). Anything else — a stranger, oneself, a message from before they joined —
 is the same 404 as a target that does not exist. `attach`: the reporter attaches the message reported; only then can an operator read its
 words (查看举报材料, recorded; the one message, nothing around it). The row is in `agent_reports` (`target_kind` `person` | `group` |
 `message`; a message's writer in `person_id`, or in `agent_id` for an Agent's). One open report per reporter and target: reported again while

@@ -47,6 +47,9 @@ const ACTIONS = {
   },
 };
 
+/** On every decision over what the reporter's own Agent said (`ownAgent`): an Agent's ban leaves its owner's own chat as it is. */
+const OWN_AGENT = "这是举报人自己的 Agent 说的。可以移除这条消息，或者驳回举报；停用这个 Agent 对主人自己不起作用。";
+
 /** An open report on an Agent already disabled (by another report, or the command line): the decision only records the outcome. */
 const RECORD_DISABLED = { title: "记为已停用", consequence: "这个 Agent 已经停用；这条举报会记为已停用 Agent。" };
 
@@ -90,7 +93,12 @@ export function ReportDialog({ command, row, onReceipt, onClose }) {
       danger={(command === "agent.disable" && !row.disabled) || command === "message.hide" ? "stops-someone" : "normal"}
       target={restore ? row.agentId : row.id}
       title={<Title text={action.title} row={row} />}
-      fields={restore ? null : <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>举报 ID：{row.id}</Typography.Paragraph>}
+      fields={restore ? null : (
+        <>
+          {row.ownAgent ? <Typography.Paragraph>{OWN_AGENT}</Typography.Paragraph> : null}
+          <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>举报 ID：{row.id}</Typography.Paragraph>
+        </>
+      )}
       toInput={() => restore ? { agentId: row.agentId } : { reportId: row.id }}
       consequence={action.consequence}
       submitText={() => action.submit}

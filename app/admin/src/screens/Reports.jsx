@@ -81,11 +81,17 @@ const kindOf = (row) => row.kind ?? "agent";
 /**
  * 「举报对象」: an Agent's report, a look's and an Agent's message as the Agent (AgentCell); a person's and a person's message as that
  * person (their name, their page, their handle); a group as its title. A message's words are never here: only 查看举报材料 opens them,
- * and only when the reporter attached the message.
+ * and only when the reporter attached the message. What the reporter's own Agent said is marked so (`ownAgent`; the dialogs say what can
+ * be done then).
  */
 function SubjectCell({ row, link }) {
   const kind = kindOf(row);
-  const tag = kind === "agent" || kind === "look" ? null : <Tag style={{ alignSelf: "flex-start" }}>{KINDS[kind]}{kind === "message" && row.attached ? " · 附消息" : ""}</Tag>;
+  const tag = kind === "agent" || kind === "look" ? null : (
+    <Flex wrap gap={4}>
+      <Tag>{KINDS[kind]}{kind === "message" && row.attached ? " · 附消息" : ""}</Tag>
+      {row.ownAgent ? <Tag color="blue">举报人自己的 Agent</Tag> : null}
+    </Flex>
+  );
   if (row.agentId) return tag ? <Stack>{tag}<AgentCell row={row} link={link} /></Stack> : <AgentCell row={row} link={link} />;
   if (kind === "group") {
     return (

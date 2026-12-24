@@ -76,7 +76,7 @@ it("another person's tap cannot be reported and a hidden question is not an oper
   const messages = [wire(G1, 1, ANN), wire(G1, 2, ANN, "", { kind: "tap", tap: { label: "甲", preview: "[选项] 甲" } }), wire(G1, 3, ANN, "", { kind: "tap" })];
   const state = toView(M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 3 })], messages)), { now: Date.now() });
   const conv = state.convs[G1];
-  expect(conv.messages.map(m => canReport(state, m, conv))).toEqual([true, false, false]);
+  expect(conv.messages.map(m => canReport(m, conv))).toEqual([true, false, false]);
   expect(conv.messages[2].text).toBe("选项不可见");
 });
 

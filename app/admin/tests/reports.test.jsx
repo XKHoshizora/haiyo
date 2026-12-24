@@ -406,6 +406,23 @@ describe("a person's, a group's and a message's report (migration 150)", () => {
     expect(screen.getByText("附带的文件：截图.png")).toBeTruthy();
   });
 
+  it("a message of the reporter's own Agent: the row says so, and each dialog says what can be done then", async () => {
+    const own = { ...message, agentId: ROW.agentId, personId: null, ownAgent: true };
+    reports({ [`GET ${BASE}`]: () => page([own, { ...own, id: ROW.id.replace(/1$/, "2"), ownAgent: false }]) });
+    expect(await screen.findAllByText("举报人自己的 Agent")).toHaveLength(1);
+    for (const label of ["查看举报材料", "移除这条消息", "驳回举报"]) {
+      const row = screen.getByText("举报人自己的 Agent").closest("tr");
+      fireEvent.click(within(row).getByRole("button", { name: label }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByText("这是举报人自己的 Agent 说的。可以移除这条消息，或者驳回举报；停用这个 Agent 对主人自己不起作用。")).toBeTruthy();
+      click("取消");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    // (Somebody else's Agent: nothing of it.)
+    fireEvent.click(screen.getAllByRole("button", { name: "驳回举报" })[1]);
+    expect(within(await screen.findByRole("dialog")).queryByText(/举报人自己的 Agent/)).toBeNull();
+  });
+
   it("a group's report: its tag and id; no Agent's decision, no 移除这条消息, 驳回举报 still", async () => {
     reports({ [`GET ${BASE}`]: () => page([{ ...ROW, kind: "group", agentId: null, personId: null, conversationId: GROUP, attached: false }]) });
     expect(await screen.findByText("群")).toBeTruthy();

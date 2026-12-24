@@ -5,7 +5,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { ANN, BO, D1, G1, ME_ID, apiError, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, D1, G1, ME_ID, agentConv, agentPrincipal, apiError, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, click, flush, goContacts, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { canReport } from "../src/pages/messageActions.js";
 
@@ -34,16 +34,17 @@ const rightClick = async (el) => {
 const groupSync = (messages) => () => syncOf([group(G1, { lastSeq: messages.length, readSeq: messages.length })], messages);
 
 describe("where 举报 is offered on a message", () => {
-  it("someone else's stored message, not mine, not my own Agent's, not one removed", () => {
-    const state = { agents: { mine: { mine: true } } };
+  it("someone else's stored message, my own Agent's too, not mine, not one removed", () => {
     const conv = { id: G1 };
     const msg = (over) => ({ kind: "text", seq: 1, from: ANN, ...over });
-    expect(canReport(state, msg(), conv)).toBe(true);
-    expect(canReport(state, msg({ from: "me" }), conv)).toBe(false);
-    expect(canReport(state, msg({ from: "mine" }), conv)).toBe(false);
-    expect(canReport(state, msg({ removed: true }), conv)).toBe(false);
-    expect(canReport(state, msg({ kind: "system", from: null }), conv)).toBe(false);
-    expect(canReport(state, msg(), undefined)).toBe(false);
+    expect(canReport(msg(), conv)).toBe(true);
+    expect(canReport(msg({ from: "me" }), conv)).toBe(false);
+    expect(canReport(msg({ from: "mine" }), conv)).toBe(true);
+    expect(canReport(msg({ from: "mine" }), { id: A1, type: "agent" })).toBe(true);
+    expect(canReport(msg({ from: "mine", seq: null }), { id: A1, type: "agent" })).toBe(false);
+    expect(canReport(msg({ removed: true }), conv)).toBe(false);
+    expect(canReport(msg({ kind: "system", from: null }), conv)).toBe(false);
+    expect(canReport(msg(), undefined)).toBe(false);
   });
 });
 
@@ -80,6 +81,23 @@ describe("a message's report", () => {
     expect(dialog().textContent).toContain("已合并到之前的举报");
     await click(inDialog().getByRole("button", { name: "不用" }));
     expect(api.blockPrincipal).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it("what my own Agent said, in my chat with it: last in the menu; the form says what stays closed, and nobody is there to block", async () => {
+    const api = routes();
+    await openChat("小助手", () => syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], [wire(A1, 1, ME_ID, "问"), wire(A1, 2, AG1, "很糟的回答")], [agentPrincipal()]), api);
+    await rightClick([...document.querySelectorAll("li[data-msg] .bubble")].at(-1));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "举报"]);
+    await click(screen.getByRole("menuitem", { name: "举报" }));
+    expect(dialog().textContent).toContain("管理员看不到这个聊天里的其他内容。");
+    expect(dialog().textContent).not.toContain("被举报的人");
+    // (Nobody's own Agent sends them advertisements: the reason starts at the one with room for words.)
+    expect(inDialog().getByRole("radio", { name: "其他" }).checked).toBe(true);
+    fireEvent.change(inDialog().getByRole("textbox"), { target: { value: "教人做坏事" } });
+    await click(inDialog().getByRole("button", { name: "提交举报" }));
+    expect(api.reportContent).toHaveBeenCalledWith({ kind: "message", conversationId: A1, seq: 2, attach: true, reason: "other", note: "教人做坏事" });
+    expect(toastText()).toBe("已提交举报");
     expect(dialog()).toBeNull();
   });
 

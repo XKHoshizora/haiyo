@@ -131,6 +131,52 @@ describe("POST /api/reports/content", () => {
   }, 120_000);
 });
 
+describe("what one's own Agent said", () => {
+  /** An Agent's line, written as its reply would be. */
+  const answer = (conv: string, agent: string, text: string) =>
+    db.tx(async (t) => {
+      await lockConversation(t, conv);
+      return (await insertMessage(t, conv, agent, "text", { text }, randomUUID())).seq;
+    });
+
+  it("in one's own chat with it: the operator reads that message and nothing else there, the queue and the owners' mail say whose Agent it is, and 移除这条消息 works; nobody else may report it", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const agent = await mustCreateAgent(people, w.a, { model: { source: "site", id: "fast" } });
+    await say(w.a, agent.conversationId, "PRIVATE_QUESTION");
+    const seq = await answer(agent.conversationId, agent.id, "BAD_ANSWER");
+    await answer(agent.conversationId, agent.id, "PRIVATE_NEXT");
+    const target = { kind: "message", conversationId: agent.conversationId, seq, attach: true };
+    expect((await reportContent(w.b, target)).status).toBe(404);
+    const made = await reportContent(w.a, { ...target, reason: "other" });
+    expect([made.status, made.json]).toEqual([201, { id: made.json.id, fresh: true }]);
+    expect((await mails("report_received")).map((m) => m.body.includes("有人举报了自己的 Agent 说的一条消息。"))).toEqual([true]);
+    const { json } = await owner.b.call("GET", "/api/admin/reports");
+    expect(json.rows.find((r: { id: string }) => r.id === made.json.id)).toMatchObject({ kind: "message", agentId: agent.id, reporterId: w.a.id, ownAgent: true });
+    const op = randomUUID();
+    await proven(owner, "report.material", { reportId: made.json.id }, op);
+    const material = (await owner.b.call("GET", `/api/admin/reports/${made.json.id}/material?operation=${op}`)).json;
+    expect(material).toEqual({ kind: "message", note: "", hasPicture: false, message: { text: "BAD_ANSWER", files: [] } });
+    expect((await proven(owner, "message.hide", { reportId: made.json.id })).status).toBe(200);
+    const read = await api(people, w.a, "GET", `/api/conversations/${agent.conversationId}/messages`);
+    expect(read.json.messages.map((m: { text: string; removed?: boolean }) => [m.text, m.removed ?? false])).toEqual([["PRIVATE_QUESTION", false], ["", true], ["PRIVATE_NEXT", false]]);
+  }, 120_000);
+
+  it("in a group: the owner's report is of their own Agent, another member's of the same message is not", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const agent = await mustCreateAgent(people, w.a, { handle: `co${w.tag}`, model: { source: "site", id: "fast" } });
+    expect((await api(people, w.a, "POST", `/api/conversations/${w.g}/members`, { principalId: agent.id })).status).toBe(201);
+    const target = { kind: "message", conversationId: w.g, seq: await answer(w.g, agent.id, "答"), attach: false };
+    const mine = (await reportContent(w.a, target)).json.id;
+    const theirs = (await reportContent(w.b, target)).json.id;
+    const { json } = await owner.b.call("GET", "/api/admin/reports");
+    const own = (id: string) => json.rows.find((r: { id: string }) => r.id === id).ownAgent;
+    expect([own(mine), own(theirs)]).toEqual([true, false]);
+    expect((await mails("report_received")).map((m) => m.body.includes("自己的 Agent"))).toEqual([true, false]);
+  }, 120_000);
+});
+
 describe("message.hide {reportId}", () => {
   it("hiding a reported attachment discards its bytes after commit", async () => {
     const owner = await enrolledOwner(app, db);

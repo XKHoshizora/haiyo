@@ -103,7 +103,7 @@ describe("举报", () => {
     // (An Agent's report: the social conversation its reporter shares with the Agent, when there is one — the visitor's, not the owner's.)
     const shared = (await db.query("select conversation_id from agent_reports where id = $1", [ids[0]])).rows[0].conversation_id;
     expect(first.json).toEqual({
-      rows: [{ id: ids[0], kind: "agent", agentId: w.agent.id, personId: null, conversationId: shared, attached: false, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
+      rows: [{ id: ids[0], kind: "agent", agentId: w.agent.id, personId: null, conversationId: shared, attached: false, ownAgent: false, reporterId: expect.any(String), reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false, ...who }],
       next: ids[0],
     });
     // Even if the first report is closed while the page is open, the second one is still next.
@@ -129,7 +129,7 @@ describe("举报", () => {
       expect(JSON.stringify(r.json)).not.toContain("NOTE_CANARY");
       return r.json.rows as Array<Record<string, unknown>>;
     };
-    const ids = { id, kind: "agent", agentId: w.agent.id, personId: null, conversationId: w.social, attached: false, reporterId: w.visitor.id, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false };
+    const ids = { id, kind: "agent", agentId: w.agent.id, personId: null, conversationId: w.social, attached: false, ownAgent: false, reporterId: w.visitor.id, reason: "spam", createdAt: expect.any(String), outcome: null, disabled: false, agentGone: false };
     const nobody = { person: null, groupTitle: null };
     const agent = { name: agentName, handle: `${w.owner.handle}.ry${w.tag}` };
     const owner = { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle };
@@ -334,7 +334,7 @@ describe("report.material (查看举报材料)", () => {
     expect((await owner.b.call("GET", "/api/admin/reports")).json.rows).toEqual([]);
     expect((await owner.b.call("GET", "/api/admin/reports?queue=looks")).json).toEqual({
       rows: [{
-        id, kind: "look", agentId: w.agent.id, personId: null, conversationId: null, attached: false, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false,
+        id, kind: "look", agentId: w.agent.id, personId: null, conversationId: null, attached: false, ownAgent: false, reporterId: co.id, createdAt: expect.any(String), reason: "look", outcome: null, disabled: false, agentGone: false,
         person: null, groupTitle: null,
         agent: { name: expect.any(String), handle: `${w.owner.handle}.ry${w.tag}` },
         owner: { id: w.owner.id, name: `ro${w.tag}`, handle: w.owner.handle },
