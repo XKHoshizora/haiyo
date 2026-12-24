@@ -3,8 +3,8 @@
 // long text, a file with a long name, a picture, a sources list with long titles — at 320, 375 and 402 wide: the message scroller never scrolls horizontally and
 // neither does the page. Wide content scrolls inside its own box.
 import { test, expect } from "./support/fixtures.mjs";
-import { befriend, uniq } from "./support/accounts.mjs";
-import { agentMessagesWith, chatPane, openChat, sendFile } from "./support/app.mjs";
+import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
+import { agentMessagesWith, chatPane, goTo, openChat, openContact, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { addWebSources } from "./support/db.mjs";
 import { png } from "./support/files.mjs";
@@ -30,6 +30,49 @@ async function expectNoSideways(page, what) {
 test.beforeEach(async () => {
   test.skip(!canControlService, "needs the local service, its model stub and its database");
   await modelStub.reset();
+});
+
+test("a name of forty letters without a space breaks and stays on a phone's screen: over a group's messages, in its notices, in 群资料, on the card and among those to pick", async ({ people }) => {
+  const NAME = "MaximilianAlexanderChristopherWolfesberg";
+  const TITLE = "InternationalerGartenbauvereinOberammergau";
+  const ann = await people.member("Ann", { contextOptions: PHONE });
+  const max = await people.member("Max", { displayName: NAME, open: false });
+  const bo = await people.member("Bo", { open: false });
+  await befriend(ann, max);
+  await befriend(ann, bo);
+  const group = await createGroupApi(ann, [max, bo], TITLE);
+  await sendApi(max, group, "hello");
+  const page = ann.page;
+  /** Every line of `text` shown, its right edge inside the window. */
+  const inside = async (scope, text, what) => {
+    await expect(scope.getByText(text).first()).toBeVisible();
+    const right = await scope.getByText(text).evaluateAll((els) =>
+      Math.max(...els.map((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return Math.max(...[...range.getClientRects()].map((r) => r.right));
+      })),
+    );
+    expect(right, what).toBeLessThanOrEqual(page.viewportSize().width);
+  };
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/");
+    const chat = await openChat(page, TITLE);
+    await inside(chat.locator(".msg-meta"), NAME, `over a message at ${width}`);
+    await inside(chat.locator(".msg-system"), TITLE, `the group's first notice at ${width}`);
+    await chat.getByRole("button", { name: "群资料" }).click();
+    await inside(page.locator(".side-hero"), TITLE, `群资料 at ${width}`);
+    await page.goto("/");
+    await openContact(page, NAME);
+    const card = page.getByRole("region", { name: "联系人卡片" });
+    await inside(card.locator("h2"), NAME, `the card at ${width}`);
+    await page.goto("/");
+    await goTo(page, "消息");
+    await page.getByRole("button", { name: "新建", exact: true }).click();
+    await page.getByRole("button", { name: "发起群聊" }).click();
+    await inside(page.getByRole("dialog", { name: "发起群聊" }), NAME, `picked from the list at ${width}`);
+  }
 });
 
 test("hostile content in every kind of message never makes the column wider than the screen (320, 375, 402)", async ({ people }) => {

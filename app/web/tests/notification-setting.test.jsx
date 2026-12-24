@@ -139,7 +139,7 @@ describe("通知里显示什么", () => {
   it("reachable by keyboard and screen reader: native radios in one named group, each named by its words; each answer a 44 px target that wraps at 360 px", () => {
     const css = readFileSync(path.join(import.meta.dirname, "..", "src", "styles.css"), "utf8");
     expect(css).toMatch(/\.rows-setting \.checks label \{[^}]*min-height: 44px/);
-    expect(css).toMatch(/\.rows-setting \.checks label \{[^}]*overflow-wrap: anywhere/);
+    expect(css).toMatch(/\n\.checks label \{[^}]*overflow-wrap: anywhere/); // (every list of answers: a name may stand in one)
   });
 
   it("radios are focusable and share one name (arrow keys move between them, as a radio group does)", async () => {

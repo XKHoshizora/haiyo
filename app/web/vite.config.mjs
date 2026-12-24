@@ -37,6 +37,26 @@ function pdfFiles() {
   };
 }
 
+/**
+ * The built page's styles, moved from its head to right after what it shows while it opens (index.html `.opening`): a browser draws nothing
+ * until the styles of the head have come, and draws what stands before those of the body. The app is drawn once they are here
+ * (src/ui/whenStyled.js).
+ */
+function stylesAfterOpening() {
+  return {
+    name: "styles-after-opening",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html) {
+        const styles = [];
+        const rest = html.replace(/\s*<link rel="stylesheet"[^>]*>/g, (link) => (styles.push(link), ""));
+        return rest.replace(/\s*<\/body>/, (end) => styles.join("") + end);
+      },
+    },
+  };
+}
+
 // In development the browser talks to Vite (same origin as APP_ORIGIN); `/api`, including
 // the WebSocket, is forwarded unchanged to the service. `changeOrigin: false` keeps the
 // Host and Origin headers as the browser sent them (http://127.0.0.1:5273).
@@ -87,5 +107,5 @@ export default defineConfig({
     include: ["tests/**/*.test.{js,jsx}"],
     setupFiles: ["tests/setup.js"],
   },
-  plugins: [react(), pdfFiles()],
+  plugins: [react(), pdfFiles(), stylesAfterOpening()],
 });

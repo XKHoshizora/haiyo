@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { appellation as appellationProblem } from "../auth/validation.js";
+import { rowsByName } from "../state/nameOrder.js";
 import { entity } from "../state/selectors.js";
 import { friendIds } from "../state/social.js";
 import { Btn, Tag } from "../ui/primitives.jsx";
@@ -11,7 +12,7 @@ import { useRowWrite } from "./useAction.js";
 
 /**
  * Whom the owner may still name for this Agent, composed from what the app holds: my friends and the members (people
- * and Agents) of the groups the Agent is in now, less the Agent itself, me and those already listed; by name.
+ * and Agents) of the groups the Agent is in now, less the Agent itself, me and those already listed; in 通讯录's order.
  */
 function candidatesFor(state, agent, entries) {
   const listed = new Set(entries.map((e) => e.principalId));
@@ -21,12 +22,8 @@ function candidatesFor(state, agent, entries) {
   }
   ids.delete(agent.id);
   ids.delete(ME);
-  return [...ids]
-    .filter((id) => !listed.has(id))
-    .map((id) => entity(state, id))
-    .filter(Boolean)
-    .map((e) => ({ principalId: e.id, kind: e.kind, name: e.name, handle: e.handle.replace(/^@/, "") }))
-    .sort((a, b) => a.name.localeCompare(b.name, "zh") || (a.principalId < b.principalId ? -1 : 1));
+  const known = [...ids].filter((id) => !listed.has(id)).map((id) => entity(state, id)).filter(Boolean);
+  return rowsByName(known).map((e) => ({ principalId: e.id, kind: e.kind, name: e.name, handle: e.handle.replace(/^@/, "") }));
 }
 
 /**

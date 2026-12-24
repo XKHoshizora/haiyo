@@ -5,7 +5,7 @@
 // Every fact is the service's; every sentence is data/friendCopy.js's. Nothing is drawn while the site's Agent social switch is off, and
 // nothing until the service has answered (a layer that does not know these routes draws nothing at all).
 import React, { useState } from "react";
-import { NewGroupModal } from "./GroupModals.jsx";
+import { NewGroupModal, othersByName } from "./GroupModals.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
 import { useStore } from "../data/store.jsx";
@@ -37,6 +37,7 @@ import {
   WHICH_AGENT,
   WITHDRAW,
 } from "../data/friendCopy.js";
+import { rowsByName } from "../state/nameOrder.js";
 import { myAgents, nameOf, shownNameOf } from "../state/selectors.js";
 import { friendChatOf, groupFull, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
@@ -53,11 +54,11 @@ export function AgentPicker({ conv, onClose }) {
   // A person who joined takes a place too. The list of Agents alone would offer one more choice
   // than the service can seat, and a single extra choice would cost the whole invitation.
   const joined = new Set(conv.members);
-  for (const a of myAgents(state)) {
+  for (const a of rowsByName(myAgents(state))) {
     if (!a.deleted && !a.external && !joined.has(a.id)) options.set(a.id, { ...a, owner: "你" });
   }
-  for (const { friend } of held?.friends ?? []) {
-    if (!joined.has(friend.id)) options.set(friend.id, { ...friend, name: shownNameOf(state, friend), owner: friend.ownerName, handle: `@${friend.handle}` });
+  for (const friend of othersByName(state, held)) {
+    if (!joined.has(friend.id)) options.set(friend.id, { ...friend, owner: friend.ownerName });
   }
   const chosen = picked.filter((id) => options.has(id));
   const full = groupFull(joined.size + chosen.length);

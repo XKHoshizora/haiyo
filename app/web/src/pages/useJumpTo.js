@@ -21,7 +21,7 @@ export function useJumpTo() {
   return useCallback(
     async (conversationId, seq, attachmentId = null, { firstUnread = false } = {}) => {
       const opened = onScreen.current !== conversationId;
-      dispatch({ type: "nav/openConv", convId: conversationId });
+      dispatch({ type: "nav/openConv", convId: conversationId, reading: true });
       const res = await (firstUnread ? actions.jumpToUnread(conversationId, seq) : actions.jumpToMessage(conversationId, seq));
       if (res.ok) {
         const file = typeof attachmentId === "string" && attachmentId !== "" ? { attachmentId } : {};

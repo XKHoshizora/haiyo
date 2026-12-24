@@ -5,18 +5,20 @@
 // - a page opened over the list or in place of another: if the focus was lost with what it was on (one column hides the list,
 //   `display: none`; a page that went away takes its controls; a dialog that closed with it), it goes to the new page's heading;
 // - back at the list: if the focus was lost, to the row (or control) of the list it was last on, else the list's heading;
+// - a chat opened to be written in (`toWrite`), with the list beside it and a mouse: its box has the cursor, so that what is typed next goes there.
+//   On a touch screen it would bring the keyboard up unasked; Back, Forward and a message found by a search are not that;
 // - otherwise (the row that opened a page is still on screen, beside it) the focus stays.
 // The page is said once: by its heading taking the focus, or else by the polite announcer — never both, never neither.
 // And whenever something the focus was on is removed from under it (a row that went with an action, a list that re-sorted), the
 // focus goes to the same element if it was only moved, else to the nearest place left of where it was — never <body>.
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { anchorsOf, focusOn, focusView, lost, neighboursOf, restoreFocus } from "./focusRules.js";
+import { anchorsOf, focusBox, focusOn, focusView, lost, neighboursOf, restoreFocus } from "./focusRules.js";
 
 /**
- * In the signed-in shell: `where` {key, path, pane, overlay} is what is drawn, `label` what the page is called, `title` the tab's
- * title. Returns the ref of the announcer (`<p aria-live="polite">`, drawn by the shell, written here only).
+ * In the signed-in shell: `where` {key, path, pane, overlay, toWrite} is what is drawn (`toWrite`: how many chats were opened to be written in,
+ * state/reducer.js), `label` what the page is called, `title` the tab's title, `toBox` whether such a chat's box takes the cursor here. Returns the ref of the announcer (`<p aria-live="polite">`, drawn by the shell, written here only).
  */
-export function useRouteFocus({ where, label, title }) {
+export function useRouteFocus({ where, label, title, toBox }) {
   const announcer = useRef(null);
   const before = useRef(null);
   /** The control of the list the focus was last on (a row): where Back from a page returns it. */
@@ -68,8 +70,11 @@ export function useRouteFocus({ where, label, title }) {
   useLayoutEffect(() => {
     const was = before.current;
     before.current = where;
-    if (!was || was.key === where.key) return;
+    if (!was) return;
     const main = document.querySelector(".main-col");
+    if (toBox && where.toWrite !== was.toWrite && !where.overlay) focusBox(main);
+    // (The row of the chat that is open already, pressed again: nothing else changed.)
+    if (was.key === where.key) return;
     const list = document.querySelector(".list-col");
     const side = document.querySelector(".side-col");
     let view = null;
@@ -92,7 +97,7 @@ export function useRouteFocus({ where, label, title }) {
     const onHeading = Boolean(view && active?.matches?.("h1, h2") && view.contains(active));
     const line = announcer.current;
     if (!onHeading && line) line.textContent = line.textContent === label ? `${label} ` : label;
-  }, [where.key]);
+  }, [where.key, where.toWrite]);
 
   return announcer;
 }

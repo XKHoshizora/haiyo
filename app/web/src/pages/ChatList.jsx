@@ -174,7 +174,7 @@ export function ChatList({ shown = true }) {
                 all={!search.more}
                 q={search.q}
                 onMessage={(h) => jumpTo(h.conversationId, h.seq)}
-                onChat={(convId) => dispatch({ type: "nav/openConv", convId, patch: { find: { convId, q: search.q } } })}
+                onChat={(convId) => dispatch({ type: "nav/openConv", convId, reading: true, patch: { find: { convId, q: search.q } } })}
               />
             ))}
             <SearchFooter search={search} emptyText="没有找到相关聊天记录" />

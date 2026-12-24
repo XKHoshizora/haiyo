@@ -285,7 +285,21 @@ describe("the owner's room: /api/memory/notes", () => {
     expect((await api(app, mixed, "POST", "/api/memory/notes", { text: english(6000), vault: true })).json).toEqual({ error: "room_full", left: 2000 - expected });
   });
 
-  it("a note whose origin was cleared (a merge, a rewrite from elsewhere, the owner's edit) while it was not the owner's own is source.kind mixed; one the owner typed stays manual", async () => {
+  it("a note whose words the owner typed over is theirs from then on, in either room: origin owner, source.kind manual; one only moved in or out of the vault, or saved as it was, keeps what it had", async () => {
+    const { owner, agent } = await world();
+    const learned = await insertOwnerNote(owner.id, "女儿叫小宝，上小学二年级", false, "auto", "review", agent.conversationId);
+    const own = await insertAgentNote(agent.id, "回答要长", false);
+    const url = `/api/memory/notes/${learned}`;
+    const began = { origin: "review", source: { kind: "agent" } };
+    expect((await api(app, owner, "PATCH", url, { vault: true })).json).toMatchObject(began);
+    expect((await api(app, owner, "PATCH", url, { text: "女儿叫小宝，上小学二年级" })).json).toMatchObject(began);
+    const typed = { origin: "owner", source: { kind: "manual", title: null } };
+    expect((await api(app, owner, "PATCH", url, { text: "女儿叫小宝，上小学三年级" })).json).toMatchObject(typed);
+    expect((await notes(owner)).json.notes).toMatchObject([typed]);
+    expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}/memory/notes/${own}`, { text: "回答要短" })).json).toMatchObject(typed);
+  });
+
+  it("a note whose origin was cleared (a merge, a rewrite from elsewhere) while it was not the owner's own is source.kind mixed; one the owner typed stays manual", async () => {
     const { owner, agent } = await world();
     const typed = await insertOwnerNote(owner.id, "自己写的", false, "owner", "owner");
     const merged = await insertOwnerNote(owner.id, "整理而成的", false, "auto", "review", null);

@@ -19,7 +19,7 @@
 // what the client knows of it —
 //   `since`   the seq after which its reply comes, as a push of this connection says it (`after`), or the conversation's
 //             lastSeq when one first named the run: its reply is the first message of the Agent after it (pushes are in
-//             order with the conversation's messages);
+//             order with the conversation's messages); of an ended run known only from an answer, the lastSeq at that answer;
 //   `joined`  known only from an answer (`GET .../run`) or from before this connection, not in order with the pushes: no
 //             piece of it is taken (its reply may already be held) until a push names it;
 //   `posted`  its reply (the stored message) is held;
@@ -2540,7 +2540,10 @@ export function applyRun(state, conversationId, run, { ordered = true, since, af
     }
   } else if (next) {
     if (ordered) placed = true;
-    else next.joined = true;
+    else {
+      next.joined = true;
+      if (!isActive(next.status)) next.since = conv.lastSeq; // what is said from now on comes after it
+    }
   }
   if (placed) {
     next.since = from;

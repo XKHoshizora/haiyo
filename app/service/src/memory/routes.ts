@@ -329,8 +329,8 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
               ? { vault: true, unsure: false }
               : {};
       const changed = (text !== undefined && text !== note.text) || Object.keys(patch).length > 0;
-      // A text the owner typed may hold anything, so the note no longer began only where it did (origin.ts).
-      const typed = text !== undefined && text !== note.text ? { text, originConversationId: keptOrigin(note.originConversationId, { from: "owner" }) } : {};
+      // A text the owner typed may hold anything, so the note no longer began only where it did (origin.ts); and its words are theirs.
+      const typed = text !== undefined && text !== note.text ? { text, origin: "owner" as const, originConversationId: keptOrigin(note.originConversationId, { from: "owner" }) } : {};
       if (changed) await updateNote(t, room, noteId, { ...patch, ...typed });
       // The lock: not for others, whoever they allowed to be told before (permits.ts).
       if (body.vault === true) await keepFromOthers(t, room, [noteId], "now");

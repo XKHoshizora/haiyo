@@ -23,6 +23,24 @@ export function focusView(view) {
   return focusOn(view.querySelector("h1, h2")) || focusOn(view.querySelector("button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled])")) || focusOn(view);
 }
 
+/** What a person writes in. */
+const FIELDS = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])';
+
+/**
+ * The box of the chat `view`, the cursor after what is written in it already; whether it has the focus now. Not while the person is writing
+ * elsewhere, nor where another field of the chat holds words (a search in it, a form not sent yet): those are what they are at. Where there is
+ * no box, or a closed one, or a dialog lies over it, nothing takes the focus.
+ */
+export function focusBox(view) {
+  const box = view?.querySelector(".composer textarea:not([readonly])");
+  if (!shown(box)) return false;
+  const elsewhere = (el) => el !== box && el.matches(FIELDS) && shown(el);
+  if (elsewhere(document.activeElement) || [...view.querySelectorAll(FIELDS)].some((el) => el.value !== "" && elsewhere(el))) return false;
+  if (!focusOn(box)) return false;
+  box.setSelectionRange(box.value.length, box.value.length);
+  return true;
+}
+
 /** A container that names itself: its heading, else the container when it has a name of its own (a labelled list or region). */
 function focusNamed(box) {
   if (!shown(box)) return false;

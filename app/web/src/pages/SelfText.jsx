@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { Pencil } from "../icons.js";
 import { Btn, IconBtn } from "../ui/primitives.jsx";
-import { DeleteButton } from "./MemoryRoom.jsx";
+import { DeleteButton, YOURS } from "./MemoryRoom.jsx";
 import { useRowWrite } from "./useAction.js";
 
 /** What it is called, everywhere on the page. */
@@ -14,7 +14,6 @@ export const SELF_TITLE = "自述";
 export const SELF_SEEN = "只有你看得到";
 export const selfAsleep = (name) => `${name}的记忆关着：这几句留着，聊天时不会用到。`;
 export const NONE_NOW = "现在一句也没有。";
-export const YOURS = "你写的";
 
 /** `text` as a sentence among others: closed with a full stop when its writer left it open, and a space after one that ends as Latin text does. */
 export const asSentence = (text) => {

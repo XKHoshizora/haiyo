@@ -1,6 +1,8 @@
 import React from "react";
 import { searchErrorText } from "../data/errorTexts.js";
+import { ME } from "../data/identities.js";
 import { convTitle, drawnTextOf, isAgent, senderName } from "../state/selectors.js";
+import { isPairChat } from "../state/social.js";
 import { useStore } from "../data/store.jsx";
 import { formatDay, hitText, withPictureLabel } from "../data/viewmodel.js";
 import { PREVIEW_CHARS, previewOfMarkdown } from "../ui/markdownPreview.js";
@@ -8,16 +10,40 @@ import { Avatar, Btn, ConvAvatar, Tag } from "../ui/primitives.jsx";
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** A hit's text shortened around its first match, so the match is on screen in a one-line preview. */
+/** Where the first match of `q` in `text` begins (ignoring case), or -1. */
+const firstMatch = (text, q) => {
+  const term = q.trim();
+  return term ? text.search(new RegExp(escapePattern(term), "iu")) : -1;
+};
+
+/** A hit's text shortened around its first match. */
 export function excerpt(text, q, max = 120) {
   const chars = [...text];
   if (chars.length <= max) return text;
-  const term = q.trim();
-  const at = term ? text.search(new RegExp(escapePattern(term), "iu")) : -1;
+  const at = firstMatch(text, q);
   const lead = at < 0 ? 0 : [...text.slice(0, at)].length;
   const start = Math.max(0, Math.min(lead - 24, chars.length - max));
   const end = Math.min(chars.length, start + max);
   return `${start > 0 ? "…" : ""}${chars.slice(start, end).join("")}${end < chars.length ? "…" : ""}`;
+}
+
+/**
+ * What stands before a match in its row at most, in letters (a Chinese character is as wide as two): nine Chinese characters, five of them the
+ * sender's name where one is said (styles.css `.hit-sender` cuts it there). A phone's line holds some twenty, the list column's of a wide window
+ * eighteen.
+ */
+const LEAD = 18;
+const SENDER = 10;
+const width = (char) => (char.codePointAt(0) < 0x2e80 ? 1 : 2);
+
+/** A hit's line begun a little before its first match, so that the match is on screen in one line, however narrow; `sender`: the name said before it. */
+export function fromMatch(text, q, sender = "") {
+  const at = Math.max(0, firstMatch(text, q));
+  const before = [...text.slice(0, at)];
+  let from = before.length;
+  for (let room = LEAD - Math.min(SENDER, [...sender].reduce((sum, char) => sum + width(char), 0)); from > 0 && room >= width(before[from - 1]); from -= 1) room -= width(before[from - 1]);
+  // (The 「…」 takes the place of more than one character, or it saves nothing.)
+  return from > 1 ? `…${before.slice(from).join("")}${text.slice(at)}` : text;
 }
 
 /** `text` with every match of `q` (ignoring case) in a `<mark>`; built from text nodes, never from HTML. */
@@ -88,7 +114,8 @@ export function AccountLine({ name }) {
   return name ? <span className="row-sub"><span className="row-account">{name}</span></span> : null;
 }
 
-function HitBody({ state, hit, q, title, account = null, count = null, showSender = false }) {
+/** `sender`: who said it, before the line (cut short when it is long); null where the row's own name says so. */
+function HitBody({ state, hit, q, title, account = null, count = null, sender = null }) {
   return (
     <span className="row-body">
       <span className="row-top">
@@ -99,8 +126,8 @@ function HitBody({ state, hit, q, title, account = null, count = null, showSende
       <AccountLine name={account} />
       <span className="row-sub">
         <span className="row-preview">
-          {showSender && hit.from ? `${senderName(state, hit.from)}：` : ""}
-          <Highlight text={excerpt(hitLine(state, hit, q), q)} q={q} />
+          {sender !== null && <><span className="hit-sender">{sender}</span>：</>}
+          <Highlight text={fromMatch(excerpt(hitLine(state, hit, q), q), q, sender ?? "")} q={q} />
         </span>
       </span>
     </span>
@@ -114,8 +141,11 @@ export function hitsByChat(hits) {
   return [...chats.values()];
 }
 
+/** Who is named before a line found in `conv`: in a chat between two only I am (the other's name is the row's own), elsewhere whoever said it. */
+const senderOf = (state, conv, id) => (!id || (id !== ME && isPairChat(conv)) ? null : senderName(state, id));
+
 /**
- * What the global search found in one chat (`hits`, newest first): the chat, how many lines, and the newest of them — its sender and its text
+ * What the global search found in one chat (`hits`, newest first): the chat, how many lines, and the newest of them — its sender (`senderOf`) and its text
  * with the match emphasised (an album's: the files it matched first). `all`: everything has been looked at; until then nobody knows how many
  * there are, and no number is said. The only one there is opens at its message, more than one open that chat's own results. `account`: the
  * account name, where another chat of mine has the same name.
@@ -130,7 +160,7 @@ export function ChatHitsRow({ hits, account, all, q, onMessage, onChat }) {
     <li>
       <button type="button" className="row" onClick={() => (only ? onMessage(newest) : onChat(conv.id))}>
         <ConvAvatar conv={conv} size={48} />
-        <HitBody state={state} hit={newest} q={q} title={convTitle(state, conv)} account={account} count={all && !only ? hits.length : null} showSender />
+        <HitBody state={state} hit={newest} q={q} title={convTitle(state, conv)} account={account} count={all && !only ? hits.length : null} sender={senderOf(state, conv, newest.from)} />
       </button>
     </li>
   );

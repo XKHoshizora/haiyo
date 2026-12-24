@@ -16,6 +16,8 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
   - **Word file, text file**: its lines; a line that holds tabs is drawn as a row of cells (a Word table's row, or a tabbed line: alike).
   - **Markdown file** (.md; since 2026-12-23): drawn as an Agent's text is, by the same code. Its links are their words and their hosts and
     open nothing, as in a PDF. The opening under its card is without its marks.
+  - **A Word file an Agent made here** (since 2026-12-25): drawn the same way, from the Markdown it was written from, which is kept beside it:
+    its headings, bullets and numbers show. Of any other Word file the reader keeps only the lines.
   - **.csv, .tsv** (since 2026-12-23): its rows and cells as a table. One that is not written as a table is its lines.
   - **Slides**: 第 1 页, 第 2 页 … each with its text.
   - **PDF**: its pages as they look, one under another.
@@ -36,7 +38,7 @@ every file sent while the reader was busy only downloaded. A web page (.html) wi
 
 ## How
 
-1. **One route**: `GET /api/attachment-text/:id` → `{ kind: "xlsx" | "docx" | "pptx" | "text", text, end, pictures? }` — a path no download
+1. **One route**: `GET /api/attachment-text/:id` → `{ kind: "xlsx" | "docx" | "pptx" | "text" | "markdown", text, end, pictures? }` — a path no download
    address can collide with. Who may call it is who may download the file (`findDownloadable`, the same statement, checked again if the
    call waited). It calls step 1's `readPage` once: `from` 0, `chars` `VIEW_CHARS` = 16,000 (code points; under the child's output cap
    for any script). No `from` parameter: there is no second part.

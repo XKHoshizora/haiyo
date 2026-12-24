@@ -69,11 +69,11 @@ describe("a pending reply's quote of a legacy message", () => {
 
 describe("a legacy search hit's row reads as before albums", () => {
   it("the global search, a text", async () => {
-    expect(await globalHitRow(TEXT(7), "这些")).toBe("小安：@阿波 <mark>这些</mark>");
+    expect(await globalHitRow(TEXT(7), "这些")).toBe('<span class="hit-sender">小安</span>：@阿波 <mark>这些</mark>');
   });
 
   it("the global search, a one-file message: its name, then its caption as typed", async () => {
-    expect(await globalHitRow(ONE_FILE(7), "单个")).toBe("小安：<mark>单个</mark>.pdf · @bo 这些");
+    expect(await globalHitRow(ONE_FILE(7), "单个")).toBe('<span class="hit-sender">小安</span>：<mark>单个</mark>.pdf · @bo 这些');
   });
 
   it("the search inside a chat, a text", async () => {

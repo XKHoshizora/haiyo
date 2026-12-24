@@ -2843,18 +2843,17 @@ describe("称呼 (how an Agent addresses its owner and others)", () => {
       expect(section().textContent).toContain("还没有给别人设称呼。");
     });
 
-    it("添加称呼 opens a picker of my friends and the people and Agents of its groups, less itself, me and those listed, sorted by name", async () => {
+    it("添加称呼 opens a picker of my friends and the people and Agents of its groups, less itself, me and those listed, as 通讯录 orders them", async () => {
       const rec = record({ appellations: [BOT_ENTRY] });
-      await openEdit(rec);
+      await openEdit(rec, {}, { social: { ...emptySocial(), friends: [PEOPLE[ANN], { ...DORA_P, displayName: "Dora" }] } });
       expect(inMain().queryByLabelText("选择好友或群成员")).toBeNull();
       await click(inMain().getByRole("button", { name: "添加称呼" }));
       const picker = inMain().getByLabelText("选择好友或群成员");
       // Nothing chosen: the button says what to do; the list holds the people only.
       expect(picker.textContent).toBe("选择好友或群成员");
       // 小安 is both a friend and a member: once. 安的助手 is listed already; 小助手 is the Agent; Mei is me.
-      const names = optionsOf(picker).map(([, text]) => text);
-      expect(names.slice().sort()).toEqual(["小安 @ann", "朵拉 @dora", "阿波 @bo"].sort());
-      expect(names).toEqual(names.slice().sort((a, b) => a.localeCompare(b, "zh")));
+      // (A Latin name stands among the Chinese ones, under its letter.)
+      expect(optionsOf(picker).map(([, text]) => text)).toEqual(["阿波 @bo", "Dora @dora", "小安 @ann"]);
       expect(inMain().getByPlaceholderText("称呼")).toBeTruthy();
     });
 

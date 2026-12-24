@@ -309,9 +309,9 @@ describe("what the owner does about what a review made", () => {
     expect((await api(app, w.owner, "DELETE", `/api/memory/notes/${mine.id}`)).status).toBe(200);
     const found = await stats();
     expect([found.owner_edited_auto_note, found.owner_deleted_auto_note]).toEqual([1, 1]);
-    // Edits are counted, not notes: no column says who wrote a note's text last, so editing it again counts again (README).
+    // Edited, it is the owner's own from then on: what they do to it next is not about a note a review made (README).
     expect((await api(app, w.owner, "PATCH", `/api/memory/notes/${a!.id}`, { text: "不吃香菜，也不吃葱" })).status).toBe(200);
-    expect((await stats()).owner_edited_auto_note).toBe(2);
+    expect((await stats()).owner_edited_auto_note).toBe(1);
   });
 
   it("taking a note out of the vault, and putting one in", async () => {

@@ -402,7 +402,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   const waiting = <Writing status={status} />;
   return (
     <li className="msg theirs streaming" aria-busy="true">
-      {/* (No name over it, as over the Agent's messages in its own conversation, a chat between two — Messages.jsx `isPairChat`: the
+      {/* (No name over it, as over the Agent's messages in its own conversation, a chat between two — state/social.js `isPairChat`: the
           message that takes its place sits where it is. A screen reader hears whose it is.) */}
       <span className="sr-only">{nameOf(state, conv.agentId)}</span>
       <Avatar id={conv.agentId} size={40} />
@@ -494,6 +494,16 @@ export function GroupUnavailable({ agentId }) {
   return (
     <li className="msg-system run-unavailable">
       <span>{nameOf(state, agentId)}暂时无法回复</span>
+    </li>
+  );
+}
+
+/** A reply of my Agent's that I stopped before its first word: one quiet line where it would stand, or the page would say nothing of it. */
+export function ReplyStopped({ agentId }) {
+  const { state } = useStore();
+  return (
+    <li className="msg-system" role="status">
+      <span>已停止，{nameOf(state, agentId)}没有回复</span>
     </li>
   );
 }

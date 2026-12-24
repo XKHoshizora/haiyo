@@ -429,14 +429,15 @@ describe("Agent groups", () => {
   it("when another owner joins the Agent picker offers me only the places still free", async () => {
     const chat = crowdedGroup(499);
     const source = friendsOf().friends[0];
-    const friends = ["c8", "c9"].map((end) => ({ ...source, friend: { ...source.friend, id: TUAN.slice(0, -2) + end } }));
+    const friends = [["c8", "云朵"], ["c9", "豆包"]].map(([end, displayName]) => ({ ...source, friend: { ...source.friend, id: TUAN.slice(0, -2) + end, displayName } }));
     await open({ groups: true, chat, friends: friendsOf({ friends }) });
     await click(within(document.querySelector(".list-col")).getByText(chat.title));
     expect(screen.getByRole("button", { name: "加入群聊" }).disabled).toBe(false);
     await click(screen.getByText("群成员（499）"));
     await click(screen.getByText("拉 Agent 进群"));
     const choices = screen.getAllByRole("checkbox");
-    expect(choices).toHaveLength(2);
+    // (As 通讯录 orders them.)
+    expect(choices.map((c) => c.closest("label").querySelector("small").parentElement.firstChild.textContent)).toEqual(["豆包", "云朵"]);
     await click(choices[0]);
     expect(choices[1].disabled).toBe(true);
   });

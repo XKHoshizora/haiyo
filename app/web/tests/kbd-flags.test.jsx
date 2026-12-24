@@ -13,6 +13,7 @@ import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { composerKeyboardState, resetComposerKeyboard } from "../src/ui/composerKeyboard.js";
 import { NOT_SAFARI_MARKERS, buildOf, kbdDebug, kbdMode, keyboardMode, resetKbdFlags, startKbdFlags, watchKbdMode } from "../src/ui/kbdFlags.js";
+import { COARSE_QUERY } from "../src/ui/pointer.js";
 import { PLAIN_SETTLE_MS, plainPadding } from "../src/ui/plainShell.js";
 import { ANN, D1, G1, ME, PRINCIPALS, direct, emptySocial, fakeTimers, fakeTransport, group, syncOf } from "./fixtures.js";
 import { memoryStorage } from "./kbd-helpers.js";
@@ -252,7 +253,9 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 
+/** (A phone's screen: a chat opened there does not take the focus by itself.) */
 function setup(search) {
+  vi.stubGlobal("matchMedia", (query) => ({ matches: query === COARSE_QUERY, media: query, addEventListener() {}, removeEventListener() {} }));
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => [{ top: 0 }]);
@@ -266,6 +269,7 @@ function teardown() {
   delete window.visualViewport;
   resetComposerKeyboard();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 }
 const flush = () =>

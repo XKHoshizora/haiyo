@@ -6,7 +6,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { isAgent, isMyAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
-import { socialOn, supervisorLabel } from "../state/social.js";
+import { isPairChat, socialOn, supervisorLabel } from "../state/social.js";
 import { EXTERNAL_COPY, REMOVED_TEXT, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
@@ -567,13 +567,6 @@ export function drawsRow(state, conv, msg) {
   if (event === "memory_changed") return conv.type === "agent" && memoryNoticeDraws(msg.system);
   return true;
 }
-
-/**
- * A chat between two — a person, or my own Agent (the owner's choice, 2026-12-16: version B, as WeChat): no name and no time over its
- * messages; who said it is the side it is on, and the time is a line of its own after a pause (ChatView). In a group each speaker but me is
- * named, with the marks that tell something (Agent, whose Agent it is); no time either.
- */
-export const isPairChat = (conv) => conv.type === "human" || conv.type === "agent";
 
 /**
  * The picture beside a message. Another member's, in a group, opens what the member list opens (`memberOpens`): a person's profile — from

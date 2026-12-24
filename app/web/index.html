@@ -12,9 +12,28 @@
     <script src="/theme.js"></script>
     <link rel="icon" type="image/png" href="%BASE_URL%assets/agent-family-mark-v2.png" />
     <title>Haiyo</title>
+    <!-- What stands in the page until the app draws (React then takes it away): the ground at once, and after half a second, so that a fast line
+         never shows it, the name over one quiet line, which stands where the app's own 「正在加载…」 (src/auth/screens.jsx) comes. The app's styles
+         are not here yet: these are their colours and type, in the dark by the class /theme.js set. The build puts the styles after it
+         (vite.config.mjs `stylesAfterOpening`): in the head they would keep the whole page blank until they came. Safari draws nothing even so
+         while styles are on their way, unless there is a picture in what it has: the empty <svg> is one. -->
+    <style>
+      .opening { position: fixed; inset: 0; display: flex; background: #f1effd; color: #585571; font: 14px/1.5 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
+      .opening p { position: relative; margin: auto; animation: opening 0.3s 0.5s backwards; }
+      .opening svg { position: absolute; }
+      .opening b { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 6px; color: #1d1b2e; font-size: 22px; }
+      .dark .opening { background: #121020; color: #aba8c8; }
+      .dark .opening b { color: #ecebf8; }
+      @keyframes opening { from { opacity: 0; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="opening">
+        <svg width="40" height="40" aria-hidden="true"></svg>
+        <p role="status"><b>Haiyo</b> 正在加载…</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

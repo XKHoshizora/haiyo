@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@te
 import { AG1, ANN, BO, D1, G1, ME_ID, agentPrincipal, apiError, at, deferred, direct, group, range, syncOf, wire } from "./fixtures.js";
 import { NOW, button, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { BOX, layOutList } from "./list-layout.js";
-import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
+import { Highlight, excerpt, fromMatch } from "../src/pages/SearchHits.jsx";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
 import { useMessageSearch } from "../src/pages/useMessageSearch.js";
@@ -137,6 +137,18 @@ describe("text of a hit", () => {
     expect(cut.startsWith("…") && cut.endsWith("…")).toBe(true);
     expect(excerpt("短", "短")).toBe("短");
   });
+
+  it("begins a line a little before its first match (nine Chinese characters, or twice as many letters, the sender's name among them), and keeps all that follows", () => {
+    const said = "记下啦，小星：你想要小店招牌橘底蓝字，编号是 qge，编号不改";
+    expect(fromMatch(said, "编号")).toBe("…小店招牌橘底蓝字，编号是 qge，编号不改");
+    expect(fromMatch(said, "编号", "小安")).toBe("…招牌橘底蓝字，编号是 qge，编号不改");
+    // (A long name is cut short after five characters, and takes no more.)
+    expect(fromMatch(said, "编号", "欧阳上官慕容司马诸葛东方")).toBe("…底蓝字，编号是 qge，编号不改");
+    expect(fromMatch("please remember to buy the milk", "MILK")).toBe("…member to buy the milk");
+    // A start one character short would save nothing; nor has a line without the match, or one that opens with it, anything to leave out.
+    expect(fromMatch("我们明天晚上一起去看编号", "编号")).toBe("我们明天晚上一起去看编号");
+    expect([fromMatch("编号是 qge", "编号"), fromMatch("没有这个词的一行文字放在这里", "编号"), fromMatch("随便", " ")]).toEqual(["编号是 qge", "没有这个词的一行文字放在这里", "随便"]);
+  });
 });
 
 describe("global search in the conversation list", () => {
@@ -229,9 +241,9 @@ describe("global search in the conversation list", () => {
     typeInList("聚餐");
     await elapse(300);
     // Nobody knows yet how many there are, so no number is said.
-    expect(found()).toEqual([["周末小组", null, "小安：聚餐改到周日"], ["小安", null, "小安：聚餐去吗"]]);
+    expect(found()).toEqual([["周末小组", null, "小安：聚餐改到周日"], ["小安", null, "聚餐去吗"]]);
     await act(async () => rest.resolve(page([hit(10, "说说聚餐")])));
-    expect(found()).toEqual([["周末小组", "3 条", "小安：聚餐改到周日"], ["小安", null, "小安：聚餐去吗"]]);
+    expect(found()).toEqual([["周末小组", "3 条", "小安：聚餐改到周日"], ["小安", null, "聚餐去吗"]]);
 
     await click(document.querySelector(".list-col .row-preview mark").closest("button"));
     expect(screen.getByLabelText("周末小组", { selector: "section" })).toBeTruthy();
@@ -320,12 +332,12 @@ describe("global search in the conversation list", () => {
       expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(40))}`, ["小安：第一页"]]);
       const row = document.querySelector(".list-col mark").closest("li");
       await act(async () => answers[2].resolve(page([hit(40, "第二页"), wire(D1, 2, ANN, "另一页")], "c3", day(400).toISOString())));
-      expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(400))}`, ["小安：第一页", "小安：另一页"]]);
+      expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(400))}`, ["小安：第一页", "另一页"]]);
       expect(row.isConnected && document.querySelector(".list-col mark").closest("li") === row).toBe(true);
       // Nothing to press while it goes on: what comes in would move it.
       expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
       await act(async () => answers[3].resolve(page([])));
-      expect([looking(), words()]).toEqual([null, ["小安：第一页", "小安：另一页"]]);
+      expect([looking(), words()]).toEqual([null, ["小安：第一页", "另一页"]]);
       expect(searchAll.mock.calls.map(([o]) => o.before)).toEqual([null, "c1", "c2", "c3"]);
       expect(screen.queryByText("没有找到相关聊天记录")).toBeNull();
     });
@@ -353,7 +365,7 @@ describe("global search in the conversation list", () => {
       expect([searchAll.mock.calls.length, looking()]).toEqual([5, `正在往前找，已找到 ${text(day(4))}`]);
       expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
       await act(async () => later.resolve(page([hit(90, "第四页"), wire(D1, 2, ANN, "另一页")], "c5", day(5).toISOString())));
-      expect([searchAll.mock.calls.length, looking(), words()]).toEqual([5, null, ["小安：第0页", "小安：另一页"]]);
+      expect([searchAll.mock.calls.length, looking(), words()]).toEqual([5, null, ["小安：第0页", "另一页"]]);
       // No further chat: the next press comes to the beginning, and the numbers stand there.
       await click(button("继续向更早的记录搜索"));
       expect([searchAll.mock.calls.length, looking(), found()[0][1]]).toEqual([6, null, "66 条"]);
@@ -398,6 +410,21 @@ describe("global search in the conversation list", () => {
     const preview = document.querySelector(".list-col .row-preview");
     expect(preview.textContent).toBe(`小安：${evil}`);
     expect([...preview.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["img", "img"]);
+  });
+
+  it("in a chat between two only I am named before the line, the other's name being the row's own; in a group whoever said it, in a box that cuts a long name short", async () => {
+    const theirs = wire(D1, 2, ANN, "周末聚餐在哪里");
+    const mine = wire(G1, 50, ME_ID, "聚餐改到周日");
+    const searchAll = vi.fn(async () => page([theirs, mine]));
+    await openApp({ sync: baseSync(), api: { searchAll } });
+    typeInList("聚餐");
+    await elapse(300);
+    expect(found()).toEqual([["小安", null, "周末聚餐在哪里"], ["周末小组", null, "你：聚餐改到周日"]]);
+    expect([...document.querySelectorAll(".list-col .hit-sender")].map((x) => x.textContent)).toEqual(["你"]);
+    searchAll.mockResolvedValueOnce(page([wire(D1, 3, ME_ID, "聚餐见")]));
+    typeInList("聚餐见");
+    await elapse(300);
+    expect(found()).toEqual([["小安", null, "你：聚餐见"]]);
   });
 
   it("a file message is found by its name; my own hit shows 你", async () => {

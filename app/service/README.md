@@ -3300,7 +3300,7 @@ required* everywhere. Reads share the budget of `GET /api/agents` (120 a minute)
 minute per owner. **Note** (`src/memory/routes.ts`): `{"id", "text", "vault": boolean, "unsure": boolean, "origin":
 "review" | "owner" | "hearsay", "source": {"kind": "agent" | "group" | "manual" | "mixed", "title": string | null}, "createdAt",
 "updatedAt"}` (`source` is where it was learned: the owner's chat with that Agent — `title` is the Agent's name — a group
-(its title, read while you are a member there; after you have left it, the group's title is not read again: `null`, the web shows 一个已离开的群 — lines written while you were a member, such as a memory notice's, keep the title they were written with), typed by hand, or `mixed` — decided from stored fields only: its origin conversation is gone (cleared by a merge, a rewrite from elsewhere or the owner's edit) and it is not one the owner typed; the web shows 多处整理而成). `strength` (a number, 0 for a new note) and `seenAt` say how often the owner has mentioned the
+(its title, read while you are a member there; after you have left it, the group's title is not read again: `null`, the web shows 一个已离开的群 — lines written while you were a member, such as a memory notice's, keep the title they were written with), typed by hand (`origin` is `owner`: added by the owner, or their words since they typed over what a review had written; the web shows 你写的), or `mixed` — decided from stored fields only: its origin conversation is gone (cleared by a merge or a rewrite from elsewhere) and it is not one the owner typed; the web shows 多处整理而成). `strength` (a number, 0 for a new note) and `seenAt` say how often the owner has mentioned the
 same thing again and when it was last written or mentioned: a review that finds the owner repeating a note — an `add` of
 its words, word for word or by the judgement's call — makes it one stronger (once per review) and seen now, and that is
 all: no change is recorded, nothing is shown, and `updatedAt` stays, so an undo is never made stale by it. Text is stored as written (`src/memory/clean.ts`): line breaks and runs of whitespace become one space and invisible
@@ -6077,8 +6077,9 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 
 #### `GET /api/attachment-text/:id`
 
-*Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text", "text": "…",
-"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points);
+*Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text"|"markdown", "text": "…",
+"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments) — of a Word document an Agent
+made here, the Markdown it was written from (`markdown`) —, from the file's start and at most 16,000 characters (code points);
 `end` is false when the file goes on after them; `pictures` is there when a workbook, Word file or deck holds pictures, charts or diagrams, which `text` never shows. `:id` is the attachment's id, and who may read it is decided exactly as for
 `GET /api/attachments/:id`: everything else is the same 404 `not_found`, also when the right went while the call waited for the reader.
 
@@ -10647,7 +10648,7 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `explicit_yes`, `explicit_no`, `explicit_no_answer` | what came of the question counted in `explicit_asked`: at or above `explicitAt` (applied at once), below it (a card), or no answer at all — no judge, an error, the owner's allowance or memory's share of the day (a card) |
 | `judge_memory_skipped_share` | a listening-only judgement was skipped at `listenShare` of the groups' share of the day |
 | `undo_rest`, `undo_dream`, `undo_hearsay` | the owner undid a review's, a dream's or a hearsay change (once, however often they ask) |
-| `owner_deleted_auto_note`, `owner_edited_auto_note` | the owner deleted, or changed the text of, a note a review made (`origin` `review`); edits are counted, not notes: nothing records who wrote a note's text last, so a second edit of the same note counts again |
+| `owner_deleted_auto_note`, `owner_edited_auto_note` | the owner deleted, or changed the text of, a note a review made (`origin` `review`); a note counts as edited once: its words are the owner's from then on (`origin` `owner`), and what they do to it next is about a note of theirs |
 | `summary_run` | a rolling-summary job reached its call (Agents and runs, The rolling summary) |
 | `summary_who_unknown` | items of a rolling summary's answer dropped for a `said_by` that is absent or no key of the call's roster (one per item) |
 | `summary_written`, `summary_nothing_new`, `summary_failed`, `summary_empty_retried`, `summary_no_model`, `summary_too_big`, `summary_skipped`, `summary_dropped` | what came of it: stored; the four lists empty — nothing worth keeping, what the summary covers moved on; nothing usable — the call failed (an outage, a transient failure included, or the provider refusing the input), or the answer was empty, cut at its limit, no JSON object of the four lists, or had no item that fits the cap (also once items with an absent or unknown `said_by` were dropped); a long window answered with the four lists empty, doubted once; no model to call on (also a key or address refused); the input did not fit the model (each of those four a failure: the pair backs off); a window set aside after failing at the smallest size (its messages are added to the row's `skipped_messages`) (not a call that could not start for the memory allowance, `memory_refused_allowance`, or for the owner's calls running at once: those change nothing; not the service stopping); or the pair moved on before it could be stored (a new topic, the Agent out of the group, added back or deleted) |
@@ -10899,7 +10900,8 @@ who opened it, with the same reader and limits as the preview; nothing is kept. 
 other views, without taking one of the places Agents wait in; an Agent's read or an upload's preview that arrives stops it, and
 it starts again behind them. One 10 s deadline (`VIEW_WAIT_MS`) covers every wait, the blob reads and the child (`timeout`), and
 a client that leaves stops the child. After a wait, and whenever it starts again, the right to read is asked again. UTF-8 text is read in process, also where
-reading is off. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
+reading is off. A Word document an Agent made here is not read at all: its headings, lists and tables are in the Markdown kept beside it
+(`attachments.made`), which is given as it is, each picture as its caption. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates and noncharacters

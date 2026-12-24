@@ -48,16 +48,17 @@ export function indexLetter(name) {
 }
 const letterRank = (letter) => (letter === "" ? 0 : letter === "#" ? 99 : ALPHABET.indexOf(letter) + 1);
 
-/** `ids` sorted by the name shown for each: by its index letter, then as the collator orders them (ties by id, so the order is stable). */
-export function byShownName(state, ids) {
+/** `rows` ({id, name…}) sorted by their `name`: by its index letter, then as the collator orders them (ties by id, so the order is stable). */
+export function rowsByName(rows) {
   const compare = nameCollator().compare;
-  const keyed = ids.map((id) => {
-    const name = nameOf(state, id);
-    return { id, name, rank: letterRank(indexLetter(name)) };
-  });
-  keyed.sort((a, b) => a.rank - b.rank || compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return keyed.map((k) => k.id);
+  return rows
+    .map((row) => ({ row, rank: letterRank(indexLetter(row.name)) }))
+    .sort((a, b) => a.rank - b.rank || compare(a.row.name, b.row.name) || (a.row.id < b.row.id ? -1 : a.row.id > b.row.id ? 1 : 0))
+    .map((k) => k.row);
 }
+
+/** `ids` sorted by the name shown for each (`rowsByName`). */
+export const byShownName = (state, ids) => rowsByName(ids.map((id) => ({ id, name: nameOf(state, id) }))).map((row) => row.id);
 
 /**
  * A group's members as 群资料 lists them (the owner's ruling, 2026-12-16): me first, then the creator, then the other people by

@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { z } from "zod";
 import { canSend, uploadVerdict } from "../conversations/store.ts";
 import { liftBodyDeadline } from "../body-deadline.ts";
+import type { Queryable } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
@@ -13,6 +14,8 @@ import { requirePrincipal } from "../session.ts";
 import { isMissingBlob, newBlobKey, type BlobStore, type ByteRange } from "./blob.ts";
 import { sanitizeFileName, withoutText } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
+import { viewedContent } from "./making/document.ts";
+import { madeOf } from "./making/store.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
 import { readingLauncher } from "./reading/gate.ts";
 import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.ts";
@@ -349,7 +352,7 @@ async function uploadPreview(req: FastifyRequest, blobs: BlobStore, file: Downlo
   }
 }
 
-const fileTextView = z.object({ kind: z.enum(["xlsx", "docx", "pptx", "text"]), text: z.string(), end: z.boolean(), pictures: z.literal(true).optional() });
+const fileTextView = z.object({ kind: z.enum(["xlsx", "docx", "pptx", "text", "markdown"]), text: z.string(), end: z.boolean(), pictures: z.literal(true).optional() });
 
 /** What a view that cannot be given is answered with, by the reader's code: the file itself cannot be read (413, 422), or not now (503). */
 const VIEW_REFUSED: Readonly<Record<PageFailure, number>> = {
@@ -366,6 +369,17 @@ const VIEW_REFUSED: Readonly<Record<PageFailure, number>> = {
   failed: 503,
   off: 503,
 };
+
+/**
+ * The beginning of the Word document `id` an Agent made here, as the Markdown it was written from: the reader's lines keep neither its
+ * headings nor its bullets and numbers. Null for any other file.
+ */
+async function madeText(db: Queryable, id: string): Promise<z.infer<typeof fileTextView> | null> {
+  const made = await madeOf(db, id);
+  if (made?.kind !== "docx") return null;
+  const chars = Array.from(viewedContent(made));
+  return { kind: "markdown", text: chars.slice(0, VIEW_CHARS).join(""), end: chars.length <= VIEW_CHARS, ...(made.pictures.length > 0 ? { pictures: true } : {}) };
+}
 
 /** The beginning of `file` as text, for the person who opened it. `recheck` asks again whether they may, once the read has waited or starts over. */
 async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadable, recheck: () => Promise<Downloadable | null>): Promise<z.infer<typeof fileTextView>> {
@@ -516,7 +530,10 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
     const allowed = () => findDownloadable(db, me.id, req.params.id);
     const found = await allowed();
     if (!found) throw notFound();
-    return viewText(req, blobs, found, allowed);
+    const made = await madeText(db, req.params.id);
+    if (made === null) return viewText(req, blobs, found, allowed);
+    req.log.info({ metric: "file_view", outcome: "shown", kind: made.kind });
+    return made;
   });
 
   /** The file `found` (its whole bytes, or the one range asked), with the download headers. */

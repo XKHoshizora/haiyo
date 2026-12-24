@@ -9,6 +9,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { THEME_COLOR, THEME_KEY, applyTheme, createTheme, readChoice, resolveTheme, startTheme } from "../src/ui/theme.js";
+import { whenStyled } from "../src/ui/whenStyled.js";
 import { AppearanceSetting } from "../src/pages/AppearanceSetting.jsx";
 import { plain, rules } from "./theme-colours.js";
 
@@ -246,6 +247,66 @@ describe("before the first paint (public/theme.js)", () => {
     expect(page).toContain('<meta name="theme-color" content="#f1effd" />');
     expect(page).toContain('<meta name="color-scheme" content="light" />');
     expect(page.indexOf('name="theme-color"')).toBeLessThan(page.indexOf('<script src="/theme.js">'));
+  });
+});
+
+describe("what the page shows while it opens (index.html)", () => {
+  const page = source("index.html");
+  const style = (selector) => new RegExp(`\\n\\s*${selector.replaceAll(".", "\\.")} \\{([^}]*)\\}`).exec(page)?.[1] ?? "";
+
+  it("is the name and one quiet line in the place the app draws in, with nothing of the app's needed: in the stylesheet's own colours, light and dark by the class theme.js set", () => {
+    expect(page).toMatch(/<div id="root">\s*<div class="opening">\s*<svg width="40" height="40" aria-hidden="true"><\/svg>\s*<p role="status"><b>Haiyo<\/b> 正在加载…<\/p>\s*<\/div>\s*<\/div>/);
+    const [light, dark] = [plain(":root"), plain(':root[data-theme="dark"]')];
+    for (const [tokens, ground, name] of [[light, ".opening", ".opening b"], [dark, ".dark .opening", ".dark .opening b"]]) {
+      expect(style(ground)).toContain(`background: ${tokens["--page-bg"]};`);
+      expect(style(ground)).toContain(`color: ${tokens["--ink-3"]};`);
+      expect(style(name)).toContain(`color: ${tokens["--ink"]};`);
+    }
+    expect(style(".opening")).toContain(light["--font-sans"]);
+    // A fast line never shows it: it begins to fade in after half a second.
+    expect(style(".opening p")).toContain("animation: opening 0.3s 0.5s backwards");
+  });
+
+  it("is drawn before the styles come: the build takes them out of the head and puts them after it, before the end of the body", async () => {
+    const { default: config } = await import("../vite.config.mjs");
+    const { transformIndexHtml: move } = config.plugins.flat().find((p) => p?.name === "styles-after-opening");
+    expect(move.order).toBe("post");
+    const link = (n) => `<link rel="stylesheet" crossorigin href="/assets/${n}.css">`;
+    const built = move.handler(page.replace("</head>", `  <script type="module" crossorigin src="/assets/a.js"></script>\n    ${link("a")}\n    ${link("b")}\n  </head>`));
+    expect(built.split("</head>")[0]).not.toContain("stylesheet");
+    expect(built).toMatch(/正在加载…<\/p>\s*<\/div>\s*<\/div>[^]*a\.css">\s*<link rel="stylesheet" crossorigin href="\/assets\/b\.css">\s*<\/body>/);
+    expect(built.match(/stylesheet/g)).toHaveLength(2);
+  });
+
+  it("stays until the styles are here (Safari runs the app's script before them), or cannot be had; at once where they are, or there are none", () => {
+    const draw = vi.fn();
+    whenStyled(draw);
+    expect(draw).toHaveBeenCalledTimes(1);
+    const links = ["a", "b"].map(() => document.body.appendChild(Object.assign(document.createElement("link"), { rel: "stylesheet" })));
+    const come = (link) => {
+      Object.defineProperty(link, "sheet", { value: {} });
+      link.dispatchEvent(new Event("load"));
+    };
+    vi.spyOn(document, "readyState", "get").mockReturnValue("interactive");
+    draw.mockClear();
+    whenStyled(draw);
+    come(links[0]);
+    expect(draw).not.toHaveBeenCalled();
+    come(links[1]);
+    expect(draw).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event("load"));
+    expect(draw).toHaveBeenCalledTimes(1);
+
+    // One that failed has no sheet and may have said so before the script ran: the page being loaded is enough.
+    const lost = document.body.appendChild(Object.assign(document.createElement("link"), { rel: "stylesheet" }));
+    draw.mockClear();
+    whenStyled(draw);
+    expect(draw).not.toHaveBeenCalled();
+    vi.spyOn(document, "readyState", "get").mockReturnValue("complete");
+    window.dispatchEvent(new Event("load"));
+    expect(draw).toHaveBeenCalledTimes(1);
+    for (const link of [...links, lost]) link.remove();
+    vi.restoreAllMocks();
   });
 });
 

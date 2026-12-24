@@ -37,6 +37,7 @@ export function reducer(state, action) {
       const next = canonicalNav(keptCreated(keptFocus(state.nav, { ...state.nav, ...action.patch }, action.patch), action.patch));
       return { ...state, nav: { ...next, navIntent: intentOf(action, state.nav, next) } };
     }
+    // (`reading: true`: opened for a message in it, not to write.)
     case "nav/openConv": {
       checkKeys(action.patch);
       const next = canonicalNav(
@@ -52,6 +53,7 @@ export function reducer(state, action) {
             detailsOpen: false,
             // (A message to scroll to belongs to the conversation it was asked for.)
             focus: state.nav.focus?.convId === action.convId ? state.nav.focus : null,
+            toWrite: action.reading ? state.nav.toWrite : (state.nav.toWrite ?? 0) + 1,
             ...(action.patch || {}),
           },
           action.patch || {},

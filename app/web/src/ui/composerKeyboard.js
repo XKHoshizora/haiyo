@@ -452,11 +452,13 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
     if (!enabled || !field || !area) return undefined;
     /** The opening tap under way: its finger, where and when it started. */
     let gesture = null;
+    /** Mouse events made before this belong to the tap that opened the field (on the clock of the events' `timeStamp`: a busy page hears them late); 0: none awaited. */
+    let ownMouseUntil = 0;
     let pressTimer = 0;
     const own = () => session?.field === field;
 
-    /** The opening tap, confirmed: lifted and focused here, or left to the platform (its own focus at its click). */
-    const open = () => {
+    /** The opening tap, confirmed at its `touchend` (`at`, that event's `timeStamp`): lifted and focused here, or left to the platform (its own focus at its click). */
+    const open = (at) => {
       const vv = window.visualViewport;
       if (zoomed(vv) || lastCycle === "layout") return;
       const height = vv?.height ?? window.innerHeight;
@@ -476,6 +478,7 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
         return;
       }
       if (own()) session.hadLift = true;
+      ownMouseUntil = at + PRESS_CLICK_MS;
       const end = field.value.length;
       field.setSelectionRange(end, end);
       opened.current?.(field);
@@ -491,6 +494,7 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
     // Any contact anywhere (capture, before the field's own): the lifted field goes back where it is (the next tap must land on it); a second finger
     // during the opening tap cancels it.
     const docTouchStart = (e) => {
+      ownMouseUntil = 0;
       if (lifted?.field === field) lower();
       if (gesture && [...(e.touches ?? [])].some((t) => t.identifier !== gesture.id)) gesture = null;
     };
@@ -519,7 +523,7 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
       if (Date.now() - g.at > TAP_MAX_MS) return;
       if (Math.hypot(t.clientX - g.x, t.clientY - g.y) > TAP_SLOP_PX) return;
       if (t.target !== undefined && t.target !== field) return;
-      open();
+      open(e.timeStamp);
     };
     const touchCancel = () => {
       gesture = null;
@@ -544,23 +548,23 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
       pressTimer = setTimeout(release, PRESS_CLICK_MS);
     };
     const clicked = () => {
+      ownMouseUntil = 0;
       if (!own() || !session.press) return;
       clearTimeout(pressTimer);
       // After the click's own handlers (React's run at the root, after this one): what they did with the focus decides.
       pressTimer = setTimeout(release, 0);
     };
 
-    // The tap's own mouse events land on what lies under the finger while the field is lifted (the field's frame): they must not take the focus back.
-    // And a press on any control of the footer while the field has the focus keeps it there (Safari blurs the field, closing the keyboard, at a
+    // The opening tap's own mouse events land on what lies under the finger by then, and must not take the focus back: on the field's frame while the field
+    // is lifted, or, when the keyboard's resize came before them (a slow page, just opened), below the shell, which is shorter already.
+    const ownMouseDown = (e) => {
+      if (e.timeStamp < ownMouseUntil && e.target !== field) e.preventDefault();
+    };
+    // A press on any control of the footer while the field has the focus keeps it there (Safari blurs the field, closing the keyboard, at a
     // button's mousedown) — unless the control is meant to take it (`data-takes-focus`: 表情, the two pickers). An unavailable control is
     // `aria-disabled`, not `disabled`, so that its press reaches this guard too (a `disabled` button gets no mousedown to hold).
     const mouseDown = (e) => {
-      if (e.target === field) return;
-      if (lifted?.field === field) {
-        e.preventDefault();
-        return;
-      }
-      if (document.activeElement !== field) return;
+      if (e.target === field || document.activeElement !== field) return;
       if (e.target instanceof Element && e.target.closest("[data-takes-focus]")) return;
       e.preventDefault();
     };
@@ -604,6 +608,7 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
     document.addEventListener("touchmove", docTouchMove, { capture: true, passive: true });
     document.addEventListener("touchend", docTouchEnd, { capture: true });
     document.addEventListener("touchend", pressUp, { capture: true });
+    document.addEventListener("mousedown", ownMouseDown, { capture: true });
     document.addEventListener("mouseup", pressUp, { capture: true });
     document.addEventListener("touchcancel", release, { capture: true });
     document.addEventListener("click", clicked, { capture: true });
@@ -624,6 +629,7 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
       document.removeEventListener("touchmove", docTouchMove, { capture: true });
       document.removeEventListener("touchend", docTouchEnd, { capture: true });
       document.removeEventListener("touchend", pressUp, { capture: true });
+      document.removeEventListener("mousedown", ownMouseDown, { capture: true });
       document.removeEventListener("mouseup", pressUp, { capture: true });
       document.removeEventListener("touchcancel", release, { capture: true });
       document.removeEventListener("click", clicked, { capture: true });

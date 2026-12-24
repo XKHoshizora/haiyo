@@ -197,6 +197,27 @@ describe("the opening tap: one field, lifted and focused natively at the end of 
     expect(down.defaultPrevented).toBe(true);
   });
 
+  it("nor once the keyboard's resize came before them (a slow page just opened): they land below the shortened shell; the next press outside does", async () => {
+    mount();
+    tap();
+    await keyboard(336);
+    expect(lifted(), "the field is in its place, the shell above the keyboard").toBe(false);
+    const press = (target) => {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      target.dispatchEvent(down);
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      return down.defaultPrevented;
+    };
+    expect(press(document.body), "the opening tap's own").toBe(true);
+    expect(press(document.body), "another press there").toBe(false);
+    // One whose mouse events never came leaves nothing behind either.
+    act(() => outside().focus());
+    await keyboard(0);
+    tap();
+    touch("touchstart", { target: outside() });
+    expect(press(outside())).toBe(false);
+  });
+
   it("no resize ever comes (a hardware keyboard): a key typed with the box visible drops the lift at once; else the deadline does", async () => {
     mount();
     tap();

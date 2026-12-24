@@ -216,6 +216,16 @@ describe("what it shows", () => {
     expect(paper.textContent).toContain("菜谱 (https://example.com/a)");
   });
 
+  it("a Word document an Agent made here: its headings, bullets and numbers, as the opening under its card has them", async () => {
+    await openOne(note(1), { status: 200, body: { kind: "markdown", text: "# 周末爬山计划\n\n## 要带的东西\n\n- 水和干粮\n- 雨衣\n\n## 路线\n\n1. 地铁二号线到底\n2. 走步道上山\n", end: true, pictures: true } });
+    await flush();
+    const paper = view().querySelector(".file-view-paper");
+    expect(within(paper).getAllByRole("heading").map((h) => h.textContent)).toEqual(["周末爬山计划", "要带的东西", "路线"]);
+    expect([...paper.querySelectorAll("ul li")].map((li) => li.textContent.trim())).toEqual(["水和干粮", "雨衣"]);
+    expect([...paper.querySelectorAll("ol li")].map((li) => li.textContent.trim())).toEqual(["地铁二号线到底", "走步道上山"]);
+    expect(within(view()).getByText(NO_PICTURES)).toBeTruthy();
+  });
+
   it("a Markdown file that goes on says so at its end", async () => {
     await openOne(file(1, "清单.md", "text/markdown"), text("text", "# 周末清单\n牛", false));
     await flush();

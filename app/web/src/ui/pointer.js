@@ -28,6 +28,11 @@ export const usePhone = () => useMediaQuery(PHONE_QUERY);
 export const useOneColumn = () => useMediaQuery(`(max-width: ${ONE_COLUMN_MAX}px)`);
 /** A finger, not a mouse: the hints that name a keyboard or a wheel give way. */
 export const useCoarsePointer = () => useMediaQuery(COARSE_QUERY);
+/** A touch screen, our phone app's among them (its web view may not report a coarse pointer): a field that takes the focus there brings the keyboard up. */
+export function useTouchScreen() {
+  const coarse = useCoarsePointer();
+  return inShell() || coarse;
+}
 
 /**
  * Whether the composer should leave Return to the on-screen keyboard. The phone app identifies itself by its bridge

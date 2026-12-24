@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { formatAt } from "../data/viewmodel.js";
 import { Btn, Tag } from "../ui/primitives.jsx";
-import { DeleteButton } from "./MemoryRoom.jsx";
+import { DeleteButton, YOURS } from "./MemoryRoom.jsx";
 import { MemoryLink } from "./ShownNotes.jsx";
 import { useRowWrite } from "./useAction.js";
 
@@ -22,7 +22,7 @@ export const learnedWeek = (n) => `这周新记下 ${n} 条`;
 export const learnedScope = (days, shared) => `这里只列最近 ${days} 天的。更早记下的在下面${shared ? "和「关于我」里" : ""}，可以改或删除，不能撤销了。`;
 /** Where a note about me stands, which is not the room below. */
 export const inAbout = (vault) => (vault ? "在「关于我」的保险箱里" : "在「关于我」里");
-export const HOW = { add: "新记下", replace: "改过", manual: "你写的" };
+export const HOW = { add: "新记下", replace: "改过", manual: YOURS };
 /** 撤销 takes back the whole change: said when it wrote more than this one note. */
 export const undoLabel = (n) => (n > 1 ? `撤销这次记下的 ${n} 条` : "撤销");
 

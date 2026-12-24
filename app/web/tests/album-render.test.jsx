@@ -383,7 +383,7 @@ describe("a caption's mentions in a pending reply's quote and in search hits", (
     fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "这些" } });
     await act(async () => vi.advanceTimersByTimeAsync(300));
     await flush();
-    expect(document.querySelector(".list-col .row-preview mark").closest(".row-preview").textContent).toBe("小安：合同.pdf 等 3 个附件 · @阿波 这些");
+    expect(document.querySelector(".list-col .row-preview mark").closest(".row-preview").textContent).toBe("小安：…附件 · @阿波 这些");
   });
 });
 

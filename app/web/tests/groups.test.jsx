@@ -163,11 +163,11 @@ describe("starting a group", () => {
     expect(dialog().textContent).not.toContain("正在读取…");
   });
 
-  it("offers my friends (never someone with a block in either direction), filtered by the search box", async () => {
+  it("offers my friends as 通讯录 orders them (never someone with a block in either direction), filtered by the search box", async () => {
     await openApp({ sync: baseSync, social: social() });
     await openMenuItem("发起群聊");
     const names = () => [...dialog().querySelectorAll("fieldset label small")].map((x) => x.parentElement.firstChild.textContent);
-    expect(names()).toEqual(["小安", "阿波", "朵拉"]);
+    expect(names()).toEqual(["阿波", "朵拉", "小安"]);
     expect(dialog().textContent).not.toMatch(/伊芙|小陈/);
     fireEvent.change(within(dialog()).getByLabelText("搜索好友或 Agent"), { target: { value: "@do" } });
     expect(names()).toEqual(["朵拉"]);
@@ -732,6 +732,20 @@ describe("Agents in a group (batch 2C)", () => {
     await click(within(row).getByRole("button", { name: "添加" }));
     expect(addMember).toHaveBeenCalledWith(G1, AG1);
     expect(toastText()).toBe("已添加小助手");
+  });
+
+  it("friends and my Agents stand in 通讯录's order to be picked from, by name: not by account name, nor as they were made", async () => {
+    const mine = [agentOf(AG1, { createdAt: at(1) }), agentOf(AG2, { handle: "cook", name: "厨师", conversationId: A2, createdAt: at(2) })];
+    const known = [...PRINCIPALS, { ...agentPrincipal(AG1), ownerId: ME_ID }, { ...agentPrincipal(AG2, "cook", "厨师"), ownerId: ME_ID }];
+    const convs = [group(G1, { members: [MEMBER(ME_ID, true)] }), agentConv(A1, AG1), agentConv(A2, AG2)];
+    await openApp({ sync: () => syncOf(convs, [], known), social: social(), handlers: { agents: () => ({ agents: mine }) } });
+    await openProfile();
+    await click(button("添加成员"));
+    expect(namesIn("可添加的好友")).toEqual(["阿波", "朵拉", "小安"]);
+    expect(namesIn("可添加的 Agent")).toEqual(["厨师", "小助手"]);
+    await click(within(dialog()).getByRole("button", { name: "完成" }));
+    await openMenuItem("发起群聊");
+    expect([...dialog().querySelectorAll("fieldset label small")].map((x) => x.textContent)).toEqual(["@bo", "@dora", "@ann", "@cook", "@helper"]);
   });
 
   it("添加成员 before my friends have come: reading, not that all of them are in it already", async () => {

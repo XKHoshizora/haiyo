@@ -2,13 +2,15 @@
 // A change of page moves the focus to a sensible place and says where the person is, and the tab's title names the page.
 // One column (375 px: the list and the page are shown one at a time, the other `display: none`): opening a conversation
 // puts the focus on its heading, never on <body>; Back (the browser's or the page's own) puts it back on the row that opened
-// it. Two columns: the row stays focused and the page is announced instead. The details panel takes the focus when it
+// it. Two columns: a chat opened to be written in has the cursor in its box (a mouse; on a touch screen the row stays focused) and the page
+// is announced instead. The details panel takes the focus when it
 // opens and gives it back to 会话资料. jsdom draws nothing: the one-column layout is modelled by what is hidden.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, flush, installBrowser, openApp } from "./harness.jsx";
+import { installShell } from "./shell-fake.js";
 import { COARSE_QUERY } from "../src/ui/pointer.js";
 import { AuthRoot } from "../src/auth/AuthRoot.jsx";
 import { ApiError } from "../src/api/http.js";
@@ -18,8 +20,8 @@ const sync = () =>
 const social = () => ({ ...emptySocial(), friends: [PEOPLE[ANN], PEOPLE[BO]] });
 
 /** A window `width` wide: its media queries, and what the stylesheet hides in one column (the pane that is not shown). */
-function windowOf(width) {
-  const holds = (query) => (query === COARSE_QUERY ? width <= 640 : width <= Number(/^\(max-width: (\d+)px\)$/.exec(query)?.[1] ?? 0));
+function windowOf(width, { touch = width <= 640 } = {}) {
+  const holds = (query) => (query === COARSE_QUERY ? touch : width <= Number(/^\(max-width: (\d+)px\)$/.exec(query)?.[1] ?? 0));
   window.matchMedia = (query) => ({ matches: holds(query), media: query, addEventListener() {}, removeEventListener() {} });
   vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function rects() {
     const app = this.closest?.(".app");
@@ -45,6 +47,7 @@ const back = async () => {
   });
   await flush();
 };
+const box = () => screen.getByLabelText("消息内容");
 const announced = () => document.querySelector("[data-route-announcer]")?.textContent ?? null;
 
 beforeEach(() => installBrowser());
@@ -100,17 +103,102 @@ describe("one column (375 px)", () => {
 describe("two columns (1280 px)", () => {
   beforeEach(() => windowOf(1280));
 
-  it("the row keeps the focus (it is still on screen) and the page is announced; 会话资料 takes the focus and gives it back", async () => {
+  it("a chat opened has the cursor in its box, after the words left in it, and the page is announced; 会话资料 takes the focus and gives it back", async () => {
     await openApp({ sync, social: social() });
     await press(row("小安"));
-    expect(document.activeElement).toBe(row("小安"));
-    expect(announced()).toContain("小安");
+    expect(document.activeElement).toBe(box());
+    expect(announced()).toBe("小安 · 消息");
+    fireEvent.change(box(), { target: { value: "明天见" } });
+    await press(row("周末小组"));
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("");
+    await press(row("小安"));
+    expect(document.activeElement).toBe(box());
+    expect([box().value, box().selectionStart, box().selectionEnd]).toEqual(["明天见", 3, 3]);
     const opener = screen.getByRole("button", { name: "会话资料" });
     await press(opener);
     expect(document.activeElement).toBe(within(document.querySelector(".side-col")).getByRole("heading", { name: "会话资料" }));
     expect(document.querySelector(".main-col").hasAttribute("inert")).toBe(false);
     await back();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "会话资料" }));
+  });
+
+  it("the row of the chat that is open already, pressed again: the cursor is in its box, and nothing is said again", async () => {
+    await openApp({ sync, social: social() });
+    await press(row("小安"));
+    document.querySelector("[data-route-announcer]").textContent = "";
+    await press(row("小安"));
+    expect(document.activeElement).toBe(box());
+    expect(announced()).toBe("");
+  });
+
+  it("the Enter that opened it, still held down, does not send the words left in the box; a new one does", async () => {
+    const { api } = await openApp({ sync, social: social() });
+    await press(row("小安"));
+    fireEvent.change(box(), { target: { value: "明天见" } });
+    fireEvent.keyDown(box(), { key: "Enter", repeat: true });
+    await flush();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await flush();
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("nor in our phone app on a wide tablet, whose web view may report no coarse pointer: the keyboard does not come up unasked", async () => {
+    const shell = installShell();
+    try {
+      await openApp({ sync, social: social() });
+      await press(row("小安"));
+      expect(document.activeElement).toBe(row("小安"));
+      expect(announced()).toBe("小安 · 消息");
+    } finally {
+      shell.remove();
+    }
+  });
+
+  it("the focus stays where it is: on a touch screen, by Back, at a message a search found, in a chat with no box to write in, while something is being typed elsewhere", async () => {
+    windowOf(1280, { touch: true });
+    const searchAll = vi.fn(async () => ({ messages: [{ ...wire(D1, 1, ANN, "早"), conversationTitle: "小安" }], next: null }));
+    const closed = "01J8Z0000000000000000000C9";
+    const withClosed = () => {
+      const all = sync();
+      return { ...all, conversations: [...all.conversations, { ...direct(closed, BO, { lastSeq: 0, readSeq: 0 }), canSend: { ok: false, reason: "not_friends" } }] };
+    };
+    await openApp({ sync: withClosed, social: social(), api: { searchAll } });
+    await press(row("小安"));
+    expect(document.activeElement).toBe(row("小安"));
+    expect(announced()).toBe("小安 · 消息");
+
+    windowOf(1280);
+    await press(row("周末小组"));
+    await press(row("阿波"));
+    expect(document.activeElement).toBe(row("阿波"));
+    const rail = within(screen.getByRole("navigation", { name: "主导航" }));
+    rail.getByRole("button", { name: /^消息/ }).focus();
+    await back();
+    expect(announced()).toContain("周末小组");
+    expect(document.activeElement).toBe(rail.getByRole("button", { name: /^消息/ }));
+
+    const search = screen.getByPlaceholderText("搜索联系人、群聊、聊天记录");
+    search.focus();
+    fireEvent.click(row("小安"));
+    await flush();
+    expect(document.activeElement).toBe(search);
+    await press(row("周末小组"));
+    fireEvent.change(search, { target: { value: "早" } });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    const hit = document.querySelector(".list-col .rows-label ~ li button");
+    await press(hit);
+    expect(window.location.pathname).toBe(`/chat/${D1}`);
+    expect(document.activeElement).toBe(hit);
+
+    // (Words in another field of the chat, a search in it here: they are what the person is at.)
+    fireEvent.change(search, { target: { value: "" } });
+    await flush();
+    await press(screen.getByRole("button", { name: "搜索本会话" }));
+    fireEvent.change(screen.getByLabelText("在本会话中搜索"), { target: { value: "早" } });
+    await press(row("小安"));
+    expect(document.activeElement).toBe(row("小安"));
   });
 });
 
