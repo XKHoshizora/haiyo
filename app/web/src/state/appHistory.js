@@ -227,14 +227,16 @@ const lastOf = { ...ROOTS };
 const remember = (address) => {
   lastOf[sectionOfPath(address.path)] = address.path;
 };
-/** Whether the page the keys name still resolves in `state` (a conversation, a contact, an Agent or a provider that is gone does not). */
+/**
+ * Whether the page the keys name still resolves in `state` (a conversation, a contact or an Agent that is gone does not). A provider's page
+ * answers for itself: which there are is read only as it opens (pages/Providers.jsx), and one that is not here is said there.
+ */
 export function alive(state, page) {
   if (page.section === "chat" && page.view === "visit") return Boolean(state.social?.groups && state.agents[page.agentId]);
   if (page.convId && !state.convs[page.convId]) return false;
   if (page.convId && page.view === "profile" && !isGroupConv(state.convs[page.convId])) return false;
   if (page.contactId && !entity(state, page.contactId)) return false;
   if (page.agentId && page.agentView !== "create" && !isMyAgent(state, page.agentId)) return false;
-  if (page.providerId && page.providerId !== "new" && !state.providers?.[page.providerId]) return false;
   return true;
 }
 /**
@@ -286,12 +288,23 @@ function writeOverLayer(st, address, nav, replace) {
   settleSoon();
 }
 
+/**
+ * The page that the one of `entry` (history's: its `prev`) closes into: its parent — but a provider's page that a chat led to (a failed reply's
+ * 检查密钥) that chat, where the reply waits to be tried again.
+ */
+function closesInto(entry) {
+  const here = hereNow();
+  const [path, overlay] = (entry?.prev ?? "").split("#");
+  if (!here.overlay && /^\/settings\/providers\/[^/]+$/.test(here.path) && /^\/chat\/[^/]+(\/info)?$/.test(path)) return { path, overlay: overlay || null };
+  return parentOf(here);
+}
+
 /** Where this entry's page goes when a page's own button closes it: back when our own parent entry is below, else replaced by the parent. */
 export function goUp(dispatch, onlyAt) {
   // (A close that runs after an await — a save — acts only if the person is still on the page that asked: else they would be moved from where they are now.)
   if (typeof onlyAt === "string" && hereNow().path !== onlyAt) return;
-  const parent = parentOf(hereNow());
   const st = read();
+  const parent = closesInto(st?.under ?? st);
   const on = layersOf(st).length;
   // A close while a layer's entry is on top (a dialog's 放弃 that ends the page): the parent is drawn at once; in history, back over the
   // layer's entry and the page's when the parent is the entry below the page, else the parent in place of the layer's entry.

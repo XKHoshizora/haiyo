@@ -18,7 +18,7 @@ import { shutTo, type GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
-import { modelRouteOf, modelRoutes, modelUsable, plainRoute } from "../models/resolve.ts";
+import { modelRouteOf, modelRoutes, modelUsable, plainRoute, providerOfRoute } from "../models/resolve.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
 import { momentPosted } from "./timers/store.ts";
@@ -77,12 +77,13 @@ export const RUN_STATUSES = ["queued", "running", "done", "failed", "stopped", "
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 /**
- * Errors after which trying again unchanged does not help (the key, the address, the Agent itself, a context too small
- * for the persona, a model its interface does not serve — design 2026-12-04 §7: the owner must change something first). A model that is gone (`model_gone`) is `retryable`'s own
+ * Errors after which trying again does not help. What its owner has to put right first (a key, an address, an account without money, a persona
+ * too long) is not one: nothing tells this service that it was, so 重试 is offered from the start and the message need not be written again. A
+ * model that is gone (`model_gone`) is `retryable`'s own
  * case: it follows the Agent's model as it is now. So is a refusal of `REFUSED_THERE` once the Agent's route is known: it is
  * retryable on another route than the one refused (`refusedRoute`).
  */
-const NOT_RETRYABLE: ReadonlySet<string> = new Set(["provider_rejected", "address_not_allowed", "agent_deleted", "context_too_small", "model_refused", "content_refused"]);
+const NOT_RETRYABLE: ReadonlySet<string> = new Set(["agent_deleted", "model_refused", "content_refused"]);
 /** The refusals that say something of the route alone: the model on its interface (`model_refused`), the message to that vendor (`content_refused`). */
 const REFUSED_THERE: ReadonlySet<string> = new Set(["model_refused", "content_refused"]);
 
@@ -177,6 +178,12 @@ export const wireRunSchema = z.object({
   redraws: z.number().optional(),
   /** Queued or running, and an automatic retry (`agent_runs.auto_attempt`): no answer came the time before. Absent on any other run. */
   again: z.literal(true).optional(),
+  /**
+   * Failed: the model its call was made to, written as an Agent's `model` is — the Agent may have another by now, and what is said of the
+   * failure is said of this one. Absent when no call of it was admitted, and for an external Agent's. A site model's `id` is absent when
+   * another of the site's models was answering in its place.
+   */
+  asked: z.union([z.object({ source: z.literal("site"), id: z.string().optional() }), z.object({ source: z.literal("provider"), providerId: z.string(), model: z.string() })]).optional(),
 });
 export type WireRun = z.infer<typeof wireRunSchema>;
 
@@ -193,11 +200,13 @@ export interface RunRow {
   tellable?: boolean | null;
   /** With `tellable` true: the moment it stops (its whisper is a day old), for the wire's `retryableUntil`. */
   tellable_until?: Date | null;
-  /**
-   * The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Read only for a run refused
-   * by one of `REFUSED_THERE` (`withRefusedRoutes`), those whose `retryable` turns on it; never on the wire.
-   */
+  /** The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Never on the wire. */
   route?: string | null;
+  /** The model its call was admitted on, as usage records name it (with `route`: the wire's `asked`); null when it was never admitted. */
+  source?: "site" | "provider" | "external" | null;
+  model?: string | null;
+  /** Another of the site's models was answering for the one chosen (`agent_runs.site_price`): `model` is that one. */
+  stood_in?: boolean;
   /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
   greets?: boolean;
   /** Private link only. A failed follow-up has already spent the reply's one repair. */
@@ -209,19 +218,14 @@ export interface RunRow {
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq, r.auto_attempt";
+export const RUN_COLUMNS =
+  "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.follow_up_of, r.redraw_seq::text as redraw_seq, r.auto_attempt, r.source, r.model, r.route, r.site_price is not null as stood_in";
 
-/**
- * Each failed one of `rows` refused by one of `REFUSED_THERE` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
- * Agent's route now is the one refused. One statement, and only when there is such a run (no other read changes); others are left as
- * they are.
- */
-export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: readonly R[]): Promise<readonly R[]> {
-  const refused = rows.filter((r) => r.status === "failed" && REFUSED_THERE.has(r.error ?? "") && r.route === undefined);
-  if (refused.length === 0) return rows;
-  const found = await q.query<{ id: string; route: string | null }>("select id, route from agent_runs where id = any($1::uuid[])", [refused.map((r) => r.id)]);
-  for (const r of refused) r.route = found.rows.find((f) => f.id === r.id)?.route ?? null;
-  return rows;
+/** The model a run's call was made to (`wireRunSchema` `asked`), or null when none was. */
+function askedOf(r: RunRow): WireRun["asked"] | null {
+  if (r.source === "site") return { source: "site", ...(r.model && !r.stood_in ? { id: r.model } : {}) };
+  const providerId = r.source === "provider" ? providerOfRoute(r.route) : null;
+  return providerId !== null && r.model ? { source: "provider", providerId, model: r.model } : null;
 }
 
 /**
@@ -235,6 +239,7 @@ export async function withRefusedRoutes<R extends RunRow>(q: Queryable, rows: re
  */
 export function toWireRun(r: RunRow, route?: string | null, here?: { social: boolean; external?: boolean }): WireRun {
   const offered = retryHere(here?.social === true, here?.external === true) && retryable(r, route) && r.tellable !== false && r.greets !== true && !r.follow_up_of;
+  const asked = r.status === "failed" ? askedOf(r) : null;
   return {
     id: r.id,
     status: r.status,
@@ -245,6 +250,7 @@ export function toWireRun(r: RunRow, route?: string | null, here?: { social: boo
     ...(r.greets === true ? { greets: true as const } : {}),
     ...(typeof r.redraw_seq === "string" ? { redraws: Number(r.redraw_seq) } : {}),
     ...((r.auto_attempt ?? 0) > 0 && (r.status === "queued" || r.status === "running") ? { again: true as const } : {}),
+    ...(asked ? { asked } : {}),
   };
 }
 
@@ -298,7 +304,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.auto_attempt, x.lane, x.triggered_by, x.group_cause from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.auto_attempt, x.source, x.model, x.route, x.site_price, x.lane, x.triggered_by, x.group_cause from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -370,7 +376,6 @@ export async function groupRunsIn(
   // (By row: the same Agent may be in several of them, each with a run of its own there.)
   const usable = new Map(mine.map((row, i) => [row, i]));
   const now = [...(await modelRoutes(q, config, readerId, mine.map(agentModelOf)))];
-  await withRefusedRoutes(q, mine);
   for (const [i, row] of mine.entries()) {
     const s = standings.get(row.agent_id) ?? null;
     if (s === null) continue;

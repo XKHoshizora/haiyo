@@ -149,16 +149,10 @@ export async function connectTrial(deps: TrialDeps, operatorId: string, input: {
   if (input.vendor === OTHER_VENDOR) {
     const main = input.address === undefined ? null : rootUrl(input.address, deps.allowInsecureLocal === true);
     if (main === null) return { error: "address_refused" };
-    // (A key refused already at the listing detection starts from leaves no interface to ask: said as the key's refusal.)
-    let listingRefused = false;
-    const found = await detectWith(
-      deps.probe,
-      { baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: key, overrides: {}, keyOrigins: "typed" },
-      { onListingFailure: (failure) => void (listingRefused ||= failure.code === "provider_rejected") },
-    );
+    const found = await detectWith(deps.probe, { baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: key, overrides: {}, keyOrigins: "typed" });
     const present = ENDPOINT_ORDER.find((p) => found.some((d) => d.protocol === p && d.result === "present"));
     if (present === undefined) {
-      if (listingRefused || found.some((d) => d.result === "key_refused")) return { error: "key_refused" };
+      if (found.some((d) => d.result === "key_refused")) return { error: "key_refused" };
       if (found.some((d) => d.result === "unpaid")) return { error: "unpaid" };
       if (found.some((d) => d.result === "blocked")) return { error: "address_refused" };
       return { error: "nothing_answers" };

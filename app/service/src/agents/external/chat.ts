@@ -414,7 +414,8 @@ export async function recordDeskTurn(t: Tx, access: OwnerChatAccess, binding: Ow
   // session's first divider. The session's first turn without one starts its topic, as step 1 would have started it (a window
   // opened by the button whose first turn came from the phone still gets its divider, at the first turn typed in it).
   const seen = await t.query("select 1 from external_desk_turns where agent_id = $1 and session = $2 and request_id is null limit 1", [binding.agentId, session]);
-  const notice = job || (seen.rowCount ?? 0) > 0 ? null : (await resetTopic(t, access.ownerId, binding.conversationId)).notice;
+  const reset = job || (seen.rowCount ?? 0) > 0 ? null : await resetTopic(t, access.ownerId, binding.conversationId);
+  const notice = reset?.made ? reset.notice : null;
   const stored: StoredMessage[] = [];
   // The turn is recorded as step 1 records it: everything the owner typed in it, then the answer. The line sent from the phone is
   // stored already, as the send itself: it IS the turn's owner line (its seq), and only what the owner typed besides it natively is

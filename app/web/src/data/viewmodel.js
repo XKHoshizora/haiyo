@@ -356,13 +356,13 @@ function memoryChangeView(event) {
 
 /** How many invited members `group_created` names before "等N人" (as the service writes it). */
 const LISTED_NAMES = 10;
-const CANNOT_SEND_ANY_MORE = "双方不能再发送新消息，已有历史不受影响";
 
 /**
  * A system notice's sentence, rendered from its event (`system`, ids aliased) with the names known now ("你"
  * for me) in the service's wording. The service's own sentence (`fallback`, names of that moment) is shown for
  * a malformed event, or when someone it names is not known here; an event this client does not know is null (the
- * notice shows nothing).
+ * notice shows nothing). A block and its lifting are no line either, as in WeChat: while mine stands the chat says so over
+ * it, with 解除拉黑 (`holdOf`), and nobody is told that they were blocked (the service sends them no such notice).
  * @param {(id: string) => string | null} nameOf
  * @param {{agentId?: string | null, timeZone?: string}} [where] the conversation's Agent, for a notice that names it (`topic_reset`);
  *   `timeZone` (tests) the clock a time is said in, else the browser's
@@ -419,19 +419,10 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `${n(system.actorId)}将群名改为「${title}」`;
       break;
     case "friendship_ended":
-      text = `${n(system.actorId)}解除了与${n(system.principalId)}的好友关系，${CANNOT_SEND_ANY_MORE}`;
+      text = `${n(system.actorId)}解除了与${n(system.principalId)}的好友关系，双方不能再发送新消息，已有历史不受影响`;
       break;
     case "friendship_restored":
       text = `${n(system.actorId)}和${n(system.principalId)}重新成为好友，可以继续发送消息`;
-      break;
-    // A block and its lifting are read by the one who did it: nobody is told that they were blocked (the service sends them no such notice).
-    case "blocked":
-      if (system.actorId !== ME) return null;
-      text = `${n(system.actorId)}拉黑了${n(system.principalId)}。${CANNOT_SEND_ANY_MORE}`;
-      break;
-    case "unblocked":
-      if (system.actorId !== ME) return null;
-      text = `${n(system.actorId)}解除了对${n(system.principalId)}的拉黑`;
       break;
     case "memory_changed":
       // Only the owner's own conversation with the Agent shows it (the chip), never a group; the lines travel in the event.
@@ -1587,10 +1578,11 @@ export function externalFailureText(agent, run, conv = null) {
  * Whether 重试 is offered for `agent`'s failed `run` in `conv`: as the run says (`retryable`) — except an EXTERNAL Agent's run in an
  * errand's thread S (`conv.errand`; the errands page D4, fix wave W7): the errand's engine queues a lost turn or report once more by
  * itself, and the owner's 重试 there only ever answers busy or nothing to retry. (The wire does not say whether a run of S is a turn or a
- * report; neither needs the owner's 重试.) Everywhere else, and for an in-site Agent, unchanged.
+ * report; neither needs the owner's 重试.) Everywhere else, and for an in-site Agent, unchanged. A paused or deleted Agent answers nothing:
+ * 重试 is there again once it is resumed.
  */
 export function retryOffered(conv, agent, run) {
-  if (run?.retryable !== true) return false;
+  if (run?.retryable !== true || agent?.paused || agent?.deleted) return false;
   return !(agent?.external && conv?.errand);
 }
 

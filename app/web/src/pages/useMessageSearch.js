@@ -39,7 +39,7 @@ const pageHidden = () => document.visibilityState === "hidden";
  * The service looks for a moment and says how far back it has come; the search goes on from there by itself until it has found
  * SEARCH_PAGE more — asked to go on, also a row that was not there: a press that changes nothing on the screen would be none — or has come
  * to the beginning. Only while the person is there: not while `shown` is false (another page covers it on a
- * phone) or the tab is hidden, nor once it is closed — the request under way is ended. Back again, it goes on from where it was.
+ * phone, or a hit of it was opened) or the tab is hidden, nor once it is closed — the request under way is ended. Back again, it goes on from where it was.
  * @returns {{status: "idle"|"loading"|"ready"|"error", q: string, hits: object[], more: boolean, looking: boolean, lookedTo: string|null,
  *   error: object|null, goOn: () => void}} `looking`: it goes on by itself; `lookedTo`: how far back it has looked, when it has not come to
  *   the beginning; `goOn`: the next ones, or the request that failed once more

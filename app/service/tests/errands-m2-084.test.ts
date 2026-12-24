@@ -87,7 +87,8 @@ async function startUp(): Promise<void> {
   // (And settlement reads the prices a run was admitted at, `input_micro_per_token` / `output_micro_per_token`, since migration 124, and the
   // free allowance of its day, `free_daily_micro`, since migration 147; and its price for cached input, `cached_input_micro_per_token`, with
   // what a reply read from or wrote to a prompt cache, `usage_records.cache_read_tokens` / `cache_write_tokens`, since migration 148; and what another model answering cost the site, since migration 163.)
-  await db.query("alter table agent_runs add column redraw_seq bigint, add column input_micro_per_token bigint, add column output_micro_per_token bigint, add column follow_up_of uuid, add column free_daily_micro bigint, add column cached_input_micro_per_token bigint, add column site_price jsonb");
+  // (And the run list reads which model a run's call was made to: `route` since migration 085, and that `site_price`.)
+  await db.query("alter table agent_runs add column redraw_seq bigint, add column input_micro_per_token bigint, add column output_micro_per_token bigint, add column follow_up_of uuid, add column free_daily_micro bigint, add column cached_input_micro_per_token bigint, add column site_price jsonb, add column route text");
   await db.query("alter table usage_records add column cache_read_tokens integer, add column cache_write_tokens integer, add column site_cost_micro_points bigint");
   await db.query("alter table errands add column person_last_at timestamptz");
   await db.query("alter table errand_extensions add column held_text text, add column hold_until timestamptz");
@@ -97,7 +98,7 @@ async function startUp(): Promise<void> {
   } finally {
     await db.query("alter table errands drop column person_last_at");
   await db.query("alter table errand_extensions drop column held_text, drop column hold_until");
-    await db.query("alter table agent_runs drop column redraw_seq, drop column input_micro_per_token, drop column output_micro_per_token, drop column follow_up_of, drop column free_daily_micro, drop column cached_input_micro_per_token, drop column site_price");
+    await db.query("alter table agent_runs drop column redraw_seq, drop column input_micro_per_token, drop column output_micro_per_token, drop column follow_up_of, drop column free_daily_micro, drop column cached_input_micro_per_token, drop column site_price, drop column route");
     await db.query("alter table usage_records drop column cache_read_tokens, drop column cache_write_tokens, drop column site_cost_micro_points");
   }
 }

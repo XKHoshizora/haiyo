@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { initial, refillComposer, setDraft } from "../src/data/model.js";
 import { draftLines } from "../src/state/selectors.js";
-import { ANN, BO, D1, G1, apiError, at, direct, group, syncOf, wire } from "./fixtures.js";
+import { ANN, BO, D1, G1, ME_ID, apiError, at, direct, group, principal, syncOf, wire } from "./fixtures.js";
 import { D2, button, click, elapse, flush, installBrowser, openApp, push, rowNames, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -28,6 +28,36 @@ const type = async (text) => {
   fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: text } });
   await flush();
 };
+
+describe("a search that finds several friends of one name", () => {
+  const twins = (extra = []) => {
+    const conversations = [direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), group(G1, { lastSeq: 2, readSeq: 2 }), direct(D2, BO, { lastSeq: 3, readSeq: 3 }), ...extra];
+    const people = [principal(ME_ID, "me_one", "Mei"), principal(ANN, "xiaomin_hz", "小敏"), principal(BO, "min_bj", "小敏")];
+    return () => syncOf(structuredClone(conversations), [wire(D1, 1, ANN, "在吗"), wire(G1, 2, BO, "中午说的"), wire(D2, 3, BO, "在吗")], people);
+  };
+  const search = async (value) => {
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value } });
+    await elapse(300);
+  };
+  /** Each row of the list: its name, and the account name under it. */
+  const named = () => [...document.querySelectorAll(".list-col .row")].map((x) => [x.querySelector(".row-name").textContent, x.querySelector(".row-account")?.textContent ?? null]);
+
+  it("says each one's account name under the name, among the chats and in 聊天记录; without a search the list is as it was", async () => {
+    const searchAll = vi.fn(async ({ q }) => ({ messages: q === "在吗" ? [wire(D2, 3, BO, "在吗"), wire(D1, 1, ANN, "在吗"), wire(G1, 2, BO, "在吗")] : [], nextBefore: null, lookedTo: null, principals: {} }));
+    await openApp({ sync: twins(), api: { searchAll } });
+    expect(named()).toEqual([["小敏", null], ["周末小组", null], ["小敏", null]]);
+    await search("小敏");
+    expect(named()).toEqual([["小敏", "@min_bj"], ["小敏", "@xiaomin_hz"]]);
+    await search("在吗");
+    expect(named()).toEqual([["小敏", "@min_bj"], ["小敏", "@xiaomin_hz"], ["周末小组", null]]);
+  });
+
+  it("a name nobody else has stands alone", async () => {
+    await openApp({ ...world(), api: { searchAll: vi.fn(async () => ({ messages: [], nextBefore: null, lookedTo: null, principals: {} })) } });
+    await search("小安");
+    expect(named()).toEqual([["小安", null]]);
+  });
+});
 
 describe("[草稿]", () => {
   it("stands with the words in place of the last message, once another chat is open; the row keeps its place", async () => {

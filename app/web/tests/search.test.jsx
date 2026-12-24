@@ -552,6 +552,60 @@ describe("search inside a conversation", () => {
     expect(list.scrollTop).toBe(500);
   });
 
+  it("after a hit was opened, 搜索本会话 brings back the words, what they found and the place in it; closed, it begins anew", async () => {
+    const searchConversation = vi.fn(async () => page([hit(190, "最近的聚餐"), hit(50, "周末聚餐")]));
+    await inChat({ searchConversation, listMessages: history() });
+    const texts = () => [...document.querySelectorAll(".search-hits .row-preview")].map((x) => x.textContent);
+    typeInChat("聚餐");
+    await elapse(300);
+    document.querySelector(".search-hits").scrollTop = 40;
+    fireEvent.scroll(document.querySelector(".search-hits"));
+    await click(document.querySelectorAll(".search-hits .row")[1]);
+    expect([hasMessage("m50"), document.querySelector(".search-hits")]).toEqual([true, null]);
+    await openChatSearch();
+    expect([chatBox().value, texts(), document.querySelector(".search-hits").scrollTop]).toEqual(["聚餐", ["最近的聚餐", "周末聚餐"], 40]);
+    // (The other hit from there, and the same once more; asked for once in all.)
+    await click(document.querySelectorAll(".search-hits .row")[0]);
+    expect(document.querySelector(".msg.flash").textContent).toContain("m190");
+    await openChatSearch();
+    expect(texts()).toHaveLength(2);
+    await elapse(1000);
+    expect(searchConversation).toHaveBeenCalledTimes(1);
+    await click(button("关闭会话搜索"));
+    await openChatSearch();
+    expect([chatBox().value, texts()]).toEqual(["", []]);
+  });
+
+  it("a search put aside covers nothing: older messages are asked for as without one", async () => {
+    const listMessages = history();
+    await inChat({ searchConversation: vi.fn(async () => page([hit(190, "最近的聚餐")])), listMessages });
+    typeInChat("聚餐");
+    await elapse(300);
+    await click(document.querySelector(".search-hits .row"));
+    const list = tallList(500);
+    fireEvent.scroll(list);
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    await flush();
+    expect(listMessages).toHaveBeenCalledWith(G1, { before: 171, limit: 50 });
+  });
+
+  it("the chat left on a phone, a search put aside is over", async () => {
+    window.matchMedia = (query) => ({ matches: /max-width: (6|8|10)/.test(query), media: query, addEventListener() {}, removeEventListener() {} });
+    try {
+      await inChat({ searchConversation: vi.fn(async () => page([hit(190, "最近的聚餐")])) });
+      typeInChat("聚餐");
+      await elapse(300);
+      await click(document.querySelector(".search-hits .row"));
+      await click(button("返回列表"));
+      await openGroup();
+      await openChatSearch();
+      expect(chatBox().value).toBe("");
+    } finally {
+      delete window.matchMedia;
+    }
+  });
+
   it.each([["the chat", false], ["its 群资料", true]])("a tapped notification of the chat searched in, %s on screen, shows its messages, not the old results", async (_what, profile) => {
     const shell = installShell({ hello: { ...HELLO, push: "denied" } });
     await startShell();

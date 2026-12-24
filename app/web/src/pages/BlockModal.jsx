@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { isAgent, nameOf } from "../state/selectors.js";
 import { directConvWith, iBlocked, relationOf } from "../state/social.js";
@@ -35,6 +35,17 @@ export function BlockAndReport({ id, name, onBlock, report = true, lift = true, 
           举报
         </button>
       )}
+    </>
+  );
+}
+
+/** 解除拉黑 beside the line saying that my block shuts a chat (ChatView.jsx). */
+export function LiftBlock({ id }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Btn small variant="primary" onClick={() => setAsking(true)}>解除拉黑</Btn>
+      {asking && <BlockModal target={id} onClose={() => setAsking(false)} />}
     </>
   );
 }

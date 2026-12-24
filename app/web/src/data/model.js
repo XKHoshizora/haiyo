@@ -1055,6 +1055,13 @@ export function applySync(state, sync) {
   return next;
 }
 
+/** A new topic closes the failure shown before it, as its owner's 关闭提示 does: the message it left unanswered is out of what the Agent is shown. */
+const topicBegan = (state, wire) => {
+  const held = state.runs[wire.conversationId];
+  const began = state.conversations[wire.conversationId]?.type === "agent" && wire.kind === "system" && wire.system?.event === "topic_reset";
+  return began && held?.status === "failed" ? dismissRunOf(state, wire.conversationId, held.id) : state;
+};
+
 /**
  * Applies one pushed message by the seq rule: `seq <= position` is a duplicate; `position + 1` is
  * appended; beyond that is a gap to repair with catch-up from the position (nothing is appended).
@@ -1075,8 +1082,9 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, position) };
   if (conv.type === "agent" && wire.kind === "system" && wire.system?.event === "topic_reset") updated.gistAt = null;
   countArrivals(updated, list, state, conv.position);
-  const next = notePosted(putConversation(state, updated, list), id, [wire], pushed);
+  const posted = notePosted(putConversation(state, updated, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
+  const next = pushed ? topicBegan(posted, wire) : posted;
   return { state: awaitOpening(settleUnsent(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
 }
 
@@ -1467,7 +1475,9 @@ export function applyPosted(state, wire) {
   const position = wire.seq === conv.position + 1 ? advance(list, wire.seq) : conv.position;
   const updated = { ...conv, position, lastSeq: Math.max(conv.lastSeq, wire.seq, position) };
   countArrivals(updated, list, state, conv.position);
-  return putConversation(state, updated, list);
+  const next = putConversation(state, updated, list);
+  // (A notice held already was made earlier, and what failed since is of its topic.)
+  return wire.seq > conv.position ? topicBegan(next, wire) : next;
 }
 
 /**
@@ -2023,13 +2033,15 @@ export const selfTextOf = (answer) => (Array.isArray(answer?.lines) ? answer.lin
 /** How my new notes are sorted, as `GET /api/me` says it: "auto" (the default), "vault" or "open". */
 export const newNotesOf = (me) => (me?.newNotes === "vault" || me?.newNotes === "open" ? me.newNotes : "auto");
 
-/** The model I chose to tidy my memory, as `GET /api/me` says it: a site or a provider model, else null (the site's). */
-export const memoryModelOf = (me) => {
-  const m = me?.memoryModel;
+/** A model as the service names it: a site or a provider model, else null. */
+const wireModel = (m) => {
   if (m?.source === "site" && typeof m.id === "string") return { source: "site", id: m.id };
   if (m?.source === "provider" && typeof m.providerId === "string" && typeof m.model === "string") return { source: "provider", providerId: m.providerId, model: m.model };
   return null;
 };
+
+/** The model I chose to tidy my memory, as `GET /api/me` says it; null: the site's. */
+export const memoryModelOf = (me) => wireModel(me?.memoryModel);
 
 /** The one language my notes are written in, as `GET /api/me` says it: one of the codes, else null (automatic). */
 export const memoryLanguageOf = (me) => (isMemoryLanguage(me?.memoryLanguage) ? me.memoryLanguage : null);
@@ -2453,6 +2465,9 @@ function wireRun(run) {
   if (Number.isSafeInteger(run.redraws) && run.redraws > 0) out.redraws = run.redraws;
   // No answer came the time before: it is being tried again by itself. (A push of what its tool does says it no more: it has answered.)
   if (run.again === true) out.again = true;
+  // The model a failed reply asked, which need not be the Agent's now. (Of a site model another one stood in for: only that it was the site's.)
+  const asked = wireModel(run.asked) ?? (run.asked?.source === "site" ? { source: "site" } : null);
+  if (asked) out.asked = asked;
   return out;
 }
 

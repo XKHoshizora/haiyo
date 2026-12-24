@@ -380,6 +380,9 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   [", output_micro_per_token = $11, cached_input_micro_per_token = $12 where id = $1", ", output_micro_per_token = $11 where id = $1", "admission writes the price for cached input with the two others"],
   [", cached_input_micro_per_token::text as admitted_cached", "", "the admitted prices are read with the price for cached input (metering/prices.ts `ADMITTED_PRICE_SQL`)"],
   // A run's owner is told that it is an automatic retry (runs.ts `toWireRun` `again`): the run columns return it, the claim no longer beside them.
+  // The model a failed run asked is told its owner (runs.ts `askedOf`): the run columns return what says it — more columns of the same row.
+  [", r.source, r.model, r.route, r.site_price is not null as stood_in", "", "the run columns also return the model the run's call was made to"],
+  ["x.auto_attempt, x.source, x.model, x.route, x.site_price, x.lane", "x.auto_attempt, x.lane", "the same, of an Agent's latest run in a group (runs.ts `latestInStay`)"],
   ["r.redraw_seq::text as redraw_seq, r.auto_attempt", "r.redraw_seq::text as redraw_seq", "the run columns also return which automatic retry it is — a column more, no statement more"],
   ["x.redraw_seq, x.auto_attempt, x.lane", "x.redraw_seq, x.lane", "the same, of an Agent's latest run in a group (runs.ts `latestInStay`)"],
   ["r.held_back_by is not null as again, r.errand_id,", "r.held_back_by is not null as again, r.auto_attempt, r.errand_id,", "the claim reads that among the run columns now"],

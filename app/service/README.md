@@ -1595,7 +1595,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 400 | `invalid_request` | Malformed or not acceptable input (also 414 for an over-long path parameter, 415 for an unsupported content type) |
 | 400 | `address_not_allowed` | A call to a provider refused by the address guard: not `https`, credentials in the URL, or an address that is not public; or on an origin the provider's saved key was not entered for (see Model providers) |
 | 400 | `key_required` | An edit of a provider without `apiKey` after which its main address or an interface's address is on an origin the saved key was not entered for: send the key again (Model providers) |
-| 400 | `context_too_small` | A run's error (not an HTTP answer there): the model's context, less its output limit and the system text (the persona), cannot hold your newest message, or 200 tokens of it; no call was made. Not retryable: shorten the persona, choose a lower reasoning level (at a level the output limit includes its thinking allowance, so a long persona on a small-context model can fail so where `none` works) or a model with a larger context. As an HTTP answer only from `POST /api/agents/draft-persona`, when the model's context cannot hold the draft's instruction and data |
+| 400 | `context_too_small` | A run's error (not an HTTP answer there): the model's context, less its output limit and the system text (the persona), cannot hold your newest message, or 200 tokens of it; no call was made. Before a retry can help: shorten the persona, choose a lower reasoning level (at a level the output limit includes its thinking allowance, so a long persona on a small-context model can fail so where `none` works) or a model with a larger context. As an HTTP answer only from `POST /api/agents/draft-persona`, when the model's context cannot hold the draft's instruction and data |
 | 401 | `unauthenticated` | No valid session (or a WebSocket ticket that is unknown, used or expired) |
 | 401 | `account_disabled` | Any route with *Session: required*, `GET /api/me` included, when an operator disabled the account (停用账号, Back office): the session is deleted at once. A sign-in with the right password makes one, which its first use ends so; nothing was done |
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
@@ -2556,7 +2556,10 @@ waits is 409 `busy_run` (no second run). A 429 is passing whatever its cause, al
 an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
-"retryableUntil"?, "resetsAt"?, "greets"?, "again"?}`. `again` (only ever `true`, while `queued` or `running`): an automatic retry, for no
+"retryableUntil"?, "resetsAt"?, "greets"?, "again"?, "asked"?}`. `asked` (only when `failed`): the model its call was made to, written as an Agent's
+`model` is, which the Agent may have been given another of since — word the failure by this one. Absent when no call of it was admitted (a key that
+cannot be used is then a provider's: only its owner's own provider has one to refuse) and for an external Agent's; a site model's `id` is absent when
+another of the site's models was answering in its place. `again` (only ever `true`, while `queued` or `running`): an automatic retry, for no
 answer came the time before (Automatic retry); a `run` push with `activity` leaves it out, the model having answered. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
 the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unpaid`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
@@ -2591,8 +2594,9 @@ called or charged, and those whose calls it answered read why on their messages,
 others' use;
 or everyone whose call it answered has had a block with you, either way, since the call and before it began — a call from
 such a person is dropped and the others are still answered; with none left nothing was called or charged).
-`retryable`: it failed and trying again as it is may work (false
-for a follow-up to an announcement, after `provider_rejected`, `address_not_allowed` and `context_too_small`, while the Agent's model is not there to call —
+`retryable`: it failed and may be tried again — also after what its owner has to put right first, which nothing says was done:
+a key, an address, an account without money, a persona too long for the model (`provider_rejected`, `address_not_allowed`, `provider_unpaid`,
+`context_too_small`) (false for a follow-up to an announcement, while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
 `GET …/runs` —, after `model_refused` and `content_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
@@ -2723,13 +2727,15 @@ Agent (you are told nothing: you closed it). A group you are not a current membe
 
 *Session: required.* Body: none or `{}`. Starts a new topic (spec 6.2 "新话题"): a `topic_reset` notice from you is
 appended (see System notices), and from then on the Agent's replies are given only what comes after the latest such
-notice (Agents and runs). History, search and unread counts are unchanged; two in a row are fine. → 201
-`{"message": WireMessage}` (the notice; it is also pushed). Allowed while the Agent is paused; 403 `cannot_send`
+notice (Agents and runs). History, search and unread counts are unchanged. With nothing said since the last one, that one is the
+answer and nothing is written: pressed twice, on one device or two, it is one new topic. → 201
+`{"message": WireMessage}` (the notice; a new one is also pushed). Allowed while the Agent is paused; 403 `cannot_send`
 `{"reason": "agent_deleted"}` once it is deleted. It starts no reply, and a reply already under way goes on with what it
 was given (the old topic); a reply still queued is given the new topic, so one with nothing after the notice to answer
 ends `cancelled` with no error. The Agent's rolling summary of the conversation (Agents and runs, The rolling summary) is
 deleted in the same transaction: it was of the old topic. Choices still open in the conversation close with it (`moved_on`, pushed to
-the open pages): the Agent no longer remembers what it asked. Limit: 30 per minute with the Agent writes.
+the open pages): the Agent no longer remembers what it asked. A failed reply still shown there is dismissed as by `…/runs/dismiss` (the pages
+drop it at the notice): its message is no longer given to the model. Limit: 30 per minute with the Agent writes.
 
 ### External Agents' 留言
 
@@ -4336,11 +4342,12 @@ How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT
 | `anthropic` | `POST /messages` `{"model", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}` | 200, JSON with `type: "message"` |
 | `gemini` | `POST /models/{model}:generateContent` `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {"maxOutputTokens": 1}}` | 200, JSON with a `candidates` array |
 
-An account without money (`failureOf`) is `unpaid`, any other 401 or 403 `key_refused`; `unpaid` also where the model list was refused for that and left no
-model to ask; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
+An account without money (`failureOf`) is `unpaid`, any other 401 or 403 `key_refused`; both also where the model list was refused so and left no
+model to ask. A list that refuses the key is not the last word on it (a vendor may take a key only as its own interface sends it): with no saved
+model to ask, the other interfaces' own lists are asked too, each in its form, and any that answers gives the models. An address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
 other HTTP answer is `not_detected` with `upstreamStatus`. A failed probe without a response is `failed`; nothing else of an answer is
 kept. Only `present` passes detection for the candidate; the others are shown so that the owner can tick by hand. Cost: up to
-three model-list requests and four generation requests of a few input tokens and at most 1, 16, 1 and 1 output tokens,
+four model-list requests and four generation requests of a few input tokens and at most 1, 16, 1 and 1 output tokens,
 on the owner's key, billed by their provider. No points are charged.
 
 #### `POST /api/providers/:id/detect`
@@ -4622,7 +4629,7 @@ named `provider:<id>:<via>@<address>`, so each interface and each address is an 
 remembers (below). A model no interface can call (`unavailable`) resolves to nothing: a reply fails `model_gone` and
 nothing is called, also when the provider's saved key cannot be opened. Before anything is called, the interface's
 address must be on an origin the saved key was entered for; else `resolveModel` throws `KeyOriginError` — a reply ends
-`failed`, `address_not_allowed` (not retryable), a persona draft answers 400 `address_not_allowed`, a memory call is not
+`failed`, `address_not_allowed`, a persona draft answers 400 `address_not_allowed`, a memory call is not
 made. The call then carries those origins (`ModelCall.keyOrigins`), and the gateway checks every request of the call on
 the URL it is sent to (`keyBound`, the innermost wrapper of its `fetch`): one on another origin is `address_not_allowed`
 and is not sent. A site model's call carries none.
@@ -7489,7 +7496,7 @@ client can render its own:
 | `friendship_restored` | `actorId` (who accepted), `principalId` (who asked) | accepting a request when the pair already has a direct chat |
 | `blocked` | `actorId` (who blocked), `principalId` (who is blocked) | a new block, in the pair's direct chat if any; sent to `actorId` alone |
 | `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any; sent to `actorId` alone |
-| `withheld` | none, and `text` is empty | never stored: what the other of the two is sent in the place of a `blocked` or `unblocked` notice, so that no `seq` is missing. Clients show nothing for it |
+| `withheld` | none, and `text` is empty | never stored: what the other of the two is sent in the place of a `blocked` or `unblocked` notice, so that no `seq` is missing. Clients show nothing for it, and the web none of the two notices either: the chat of a standing block says so over it, with 解除拉黑 |
 | `topic_reset` | `actorId` (the owner) | `POST /api/conversations/:id/topic`, in an Agent's conversation: what comes before it is no longer shown to the Agent's model |
 | `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”, or, when nothing was written (no `lines`), “记忆没有更新” with “，有 {n} 件事没做成” where `notKept` names some; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`); `notKept`, only when there is some and only on an applied change (one that changed nothing has no `lines`, and nothing to undo): what the owner asked for and was not done, `[{"kind": "owner" \| "self", "why": "rule" \| "secret" \| "long" \| "full" \| "unsure" \| "failed" \| "untouched", "text": string \| null}]` — not written down because a model may not write it (its owner may, on the page), because it holds a password, a key or a card's number (`text` null: never repeated), is longer than an entry, or found no room; `unsure`, a note not forgotten; `failed`, a text that could not be written this time (`text` null when nobody can say more of it); `untouched`, a note that was to be changed, forgotten or locked and stands as it was (`text` null for a note that holds a secret) |
 | `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |
@@ -8230,8 +8237,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
       latest call left — and a run with no call left ends `cancelled` with no error (no call, nothing held or charged, no message,
       nothing to retry; its calls stored as none, a refused one not kept as its), recorded in this step's own transaction with what waited behind it taken, so a process that dies right
       after leaves no running row for recovery to answer or retry. Its lane and caller stay as its row was made. A model that no longer resolves ends `failed`
-      (`model_gone`, not retryable; `provider_rejected`, not retryable, when its provider's saved key cannot be opened;
-      `address_not_allowed`, not retryable, when the model's interface address is on an origin the saved key was not
+      (`model_gone`, not retryable; `provider_rejected` when its provider's saved key cannot be opened;
+      `address_not_allowed` when the model's interface address is on an origin the saved key was not
       entered for: Model providers, Where the saved key may go). The
       run takes on nothing that came after its row was made (a call meanwhile waits for a reply of its own: One identity per
       reply) — and a reply nobody had asked for (lane `proactive`) with a call waiting behind it ends here, `cancelled` with no
@@ -8244,7 +8251,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
       before a new topic, it ends
       `cancelled` with no error (the owner started over: nothing failed, nothing to retry); otherwise `failed`, `busy`.
       Nor is it called when the conversation's budget (below) holds neither the owner's newest message whole nor 200
-      tokens of it: `failed`, `context_too_small`, not retryable (the persona is too long for the model's context, or the
+      tokens of it: `failed`, `context_too_small` (the persona is too long for the model's context, or the
       context too small, or at a reasoning level its thinking allowance leaves too little room): nothing is admitted
       or charged. The model resolved here sizes the call — its level, output limit (Calling a model) and so what is
       shown and held — and the call is sent that level, whatever the Agent's is by step 3. The tools the reply is offered
@@ -9376,7 +9383,7 @@ In a group only the call behind a card it posted there can return.
 | Its tools did what was asked, and the round after them finished with no words | what it said before them, which stands already, is the reply (nothing said: it is asked once more, with no tools) | `done` |
 | An empty answer (no visible text, no reasoning; in a group, no visible text) | none | `failed`, `provider_unavailable`; charged only what the upstream reported (a reply with tools: and what its rounds before it used) |
 | Everything it was to answer is before a new topic (started while it was queued, or a retry after one) | none, no call made | `cancelled` with no error, not retryable; charged nothing; what the owner wrote meanwhile gets its own reply |
-| The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`, not retryable; charged nothing |
+| The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`; charged nothing |
 | Nothing to answer otherwise, or its attachments could not be read (two reads failed before any succeeded, or reading took longer than `AGENT_RUN_TIMEOUT_MS`) | none, no call made | `failed`, `busy`, retryable; charged nothing |
 | `AGENT_RUN_TIMEOUT_MS` (2 minutes) passed, or for a reply with tools `TOOLS.runTimeoutMs` (5 minutes) in all; for a model that may think, `MODEL_CALL_CEILING_MS` (30 minutes) in all, or its tools took `TOOLS.runTimeoutMs` | what had been said, `truncated: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that — and ALWAYS when it was `MODEL_CALL_CEILING_MS` that passed, whatever had been said, which is then discarded: `failed`, `took_too_long`, retryable, never tried again by itself (Automatic retry); a reply of one call charged nothing, one with tools what its finished rounds reported and, only if text or thinking of the unfinished round had come, that round's input and what it had written) | `done` |
 | The service closed during the call, or while its attachments were read | none | ended by the closing service itself as recovery ends one (Shutdown, below): `failed`, `provider_unavailable`, retryable; charged nothing. Only if that cannot be written (or the process died): left `running`, then recovered at the next start, or by the stale-run sweep of an instance still running |

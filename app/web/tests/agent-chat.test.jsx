@@ -1419,14 +1419,14 @@ it("the box of a chat of two names nobody to @", async () => {
 describe("the status line of a failed reply", () => {
   const tonight = new Date(2026, 10, 17, 0, 0).toISOString();
   const CASES = [
-    ["provider_rejected", false, {}, "供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。"],
+    ["provider_rejected", true, {}, "供应商拒绝了密钥，这次没有回复。改好密钥后可以重试，或换一个模型。"],
     ["provider_unavailable", true, {}, "暂时连不上模型服务，这次没有回复。可以重试。"],
-    ["address_not_allowed", false, {}, "模型的接口地址不被允许，这次没有回复。请到设置里检查地址。"],
-    ["context_too_small", false, {}, "人设加上你的消息太长，这个模型放不下。请缩短人设，或换一个模型。"],
+    ["address_not_allowed", true, {}, "模型的接口地址不被允许，这次没有回复。改好地址后可以重试，或换一个模型。"],
+    ["context_too_small", true, {}, "人设加上你的消息太长，模型放不下。缩短人设或换一个模型后，可以重试。"],
     ["busy", true, {}, "服务出了点问题，这次没有回复，也没有扣费。可以重试。"],
     ["rate_limited", true, {}, "发得太快了，请稍后重试。"],
-    ["no_quota", true, { resetsAt: tonight }, "今天的免费额度和余额都已用完，免费额度将在明天 00:00 重置。"],
-    ["no_quota", true, {}, "余额不足：这个模型需要余额才能使用。"],
+    ["no_quota", false, { resetsAt: tonight }, "今天的免费额度和余额都已用完，免费额度将在明天 00:00 重置。"],
+    ["no_quota", false, {}, "余额不足：这个模型需要余额才能使用。"],
     ["agent_paused", false, {}, "已暂停，这次没有回复。"],
     ["agent_deleted", false, {}, "已删除，这次没有回复。"],
     ["model_gone", false, {}, "这个模型不可用，换一个模型。"],
@@ -1452,20 +1452,156 @@ describe("the status line of a failed reply", () => {
     });
   }
 
-  it("a site model's key, address or outage is not mine to check: one sentence, 重试 only when retryable", async () => {
+  it("a site model's key, address or outage is not mine to check: one sentence, and no way to my providers", async () => {
     const SITE = "站点提供的这个模型暂时用不了，请稍后重试，或换一个模型。";
     const { transport } = await openAgentChat({ agent: { model: SITE_FREE } });
-    for (const [id, code, retryable] of [
-      [R1, "provider_rejected", false],
-      [R2, "provider_unavailable", true],
-      [STRAY, "address_not_allowed", false],
-    ]) {
-      await runPush(transport, runOf(id, "failed", { error: code, retryable }));
+    for (const [id, code] of [[R1, "provider_rejected"], [R2, "provider_unavailable"], [STRAY, "address_not_allowed"]]) {
+      await runPush(transport, runOf(id, "failed", { error: code, retryable: true, asked: SITE_FREE }));
       expect(statusLines(), code).toHaveLength(1);
       expect(statusLine().textContent, code).toContain(SITE);
       expect(statusLine().textContent, code).not.toMatch(/检查密钥|检查地址/);
-      expect(within(statusLine()).queryByRole("button", { name: "重试" }) !== null, code).toBe(retryable);
+      expect(within(statusLine()).getByRole("button", { name: "重试" }), code).toBeTruthy();
     }
+  });
+
+  it.each([
+    ["provider_rejected", true, "检查密钥"],
+    ["address_not_allowed", true, "检查地址"],
+    ["model_refused", false, "换一个接口"],
+  ])("%s of my provider: the way to that provider's page stands on the line, and the failure is still there to try again on the way back", async (error, retryable, name) => {
+    const { transport, api } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf(), providerOf(STRAY, { name: "另一家" })] });
+    await runPush(transport, runOf(R1, "failed", { error, retryable, asked: PROVIDER_MODEL }));
+    await click(within(statusLine()).getByRole("button", { name }));
+    expect(screen.getByDisplayValue(providerOf().name)).toBeTruthy();
+    // (A page of its own in the history, though my providers were not read before it opened: Back is this chat.)
+    expect(window.location.pathname).toBe(`/settings/providers/${providerOf().id}`);
+    await click(screen.getByRole("button", { name: /^消息/ }));
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    if (!retryable) return expect(statusLine()).toBeTruthy();
+    await click(within(statusLine()).getByRole("button", { name: "重试" }));
+    expect(api.retryRun).toHaveBeenCalledWith(A1, R1);
+  });
+
+  it("that page's own 返回 leads back to the chat, where 重试 waits", async () => {
+    const failed = runOf(R1, "failed", { error: "provider_rejected", retryable: true, asked: PROVIDER_MODEL });
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()], handlers: { run: () => ({ run: failed }) } });
+    await runPush(transport, failed);
+    await click(within(statusLine()).getByRole("button", { name: "检查密钥" }));
+    await click(screen.getByRole("button", { name: "返回" }));
+    await vi.waitFor(() => expect(window.location.pathname).toBe(`/chat/${A1}`));
+    await flush();
+    expect(within(statusLine()).getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+
+  it("refused before the run was told of any provider: my list of them, not the page of the one the Agent has now", async () => {
+    const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
+    await runPush(transport, runOf(R1, "failed", { error: "provider_rejected", retryable: true }));
+    await click(within(statusLine()).getByRole("button", { name: "检查密钥" }));
+    expect(window.location.pathname).toBe("/settings/providers");
+  });
+
+  it.each(["begun here", "begun on another page"])("a new topic %s closes it; what fails after stands", async (where) => {
+    const reset = { kind: "system", system: { event: "topic_reset", actorId: ME_ID } };
+    const { transport, layer } = await openAgentChat();
+    await runPush(transport, runOf(R1, "failed", { error: "provider_unavailable", retryable: true }));
+    expect(statusLine()).toBeTruthy();
+    if (where === "begun here") await act(async () => layer.actions.resetTopic(A1));
+    else await messagePush(transport, wire(A1, 3, ME_ID, "", reset));
+    await flush();
+    expect(statusLine()).toBeNull();
+    await runPush(transport, runOf(R2, "failed", { error: "provider_unavailable", retryable: true }));
+    expect(statusLine()).toBeTruthy();
+    await messagePush(transport, wire(A1, 3, ME_ID, "", reset)); // (The same notice again.)
+    expect(statusLine()).toBeTruthy();
+  });
+
+  it("a paused Agent answers no 重试, and a deleted one's failure is nothing to see to", async () => {
+    const failed = runOf(R1, "failed", { error: "provider_rejected", retryable: true, asked: PROVIDER_MODEL });
+    for (const [agent, names] of [
+      [{ paused: true }, ["检查密钥", "换一个模型", "关闭提示"]],
+      [{ deleted: true }, null],
+    ]) {
+      const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL, ...agent }, providers: [providerOf()] });
+      await runPush(transport, failed);
+      const line = statusLine();
+      expect(line && within(line).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim())).toEqual(names);
+      cleanup();
+    }
+  });
+
+  describe("the model that failed is not the Agent's any more", () => {
+    const NOW = "当时用的模型没能回复。现在可以重试。";
+    const buttons = () => within(statusLine()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
+
+    it.each(["provider_unpaid", "provider_unavailable", "answer_refused"])("%s of my provider, then a site model: nothing is said of the site's, and 重试 has the message answered", async (error) => {
+      const failed = runOf(R1, "failed", { error, retryable: true, asked: PROVIDER_MODEL });
+      let model = PROVIDER_MODEL;
+      const { transport, layer, api } = await openAgentChat({
+        agent: { model },
+        providers: [providerOf()],
+        api: { patchAgent: vi.fn(async () => agentOf(AG1, { model: (model = SITE_FREE) })) },
+        handlers: { agent: () => agentOf(AG1, { model }), run: () => ({ run: failed }) },
+      });
+      await runPush(transport, failed);
+      expect(buttons()).toEqual(["重试", "换一个模型", "关闭提示"]);
+      await act(async () => layer.actions.patchAgent(AG1, { model: SITE_FREE }));
+      await flush();
+      expect(statusLine().textContent).toContain(NOW);
+      expect(statusLine().textContent).not.toContain("站点");
+      expect(buttons()).toEqual(["重试", "关闭提示"]);
+      await click(within(statusLine()).getByRole("button", { name: "重试" }));
+      expect(api.retryRun).toHaveBeenCalledWith(A1, R1);
+    });
+
+    it.each([
+      ["provider_rejected", ["重试", "检查密钥", "换一个模型", "关闭提示"], ["重试", "关闭提示"]],
+      ["provider_unpaid", ["重试", "换一个模型", "关闭提示"], ["重试", "关闭提示"]],
+    ])("%s is of the provider as a whole: another model of the same one leaves the line as it is, one of another provider does not", async (error, stands, gone) => {
+      for (const [model, expected] of [
+        [{ ...PROVIDER_MODEL, model: "another-model" }, stands],
+        [{ ...PROVIDER_MODEL, providerId: STRAY }, gone],
+      ]) {
+        const { transport } = await openAgentChat({ agent: { model }, providers: [providerOf(), providerOf(STRAY, { name: "另一家" })] });
+        await runPush(transport, runOf(R1, "failed", { error, retryable: true, asked: PROVIDER_MODEL }));
+        expect(buttons()).toEqual(expected);
+        cleanup();
+      }
+    });
+
+    it("a site model that failed, then another of the site's, or one of mine: the same", async () => {
+      const failed = (id) => runOf(R1, "failed", { error: "provider_unavailable", retryable: true, asked: { source: "site", ...(id ? { id } : {}) } });
+      for (const [asked, model, over] of [
+        [SITE_PAID.id, SITE_FREE, true],
+        [SITE_FREE.id, PROVIDER_MODEL, true],
+        [null, PROVIDER_MODEL, true],
+        [SITE_FREE.id, SITE_FREE, false],
+        // (Another of the site's stood in: which one was chosen then is not said, so the site's is spoken of as it is.)
+        [null, SITE_FREE, false],
+      ]) {
+        const { transport } = await openAgentChat({ agent: { model }, providers: [providerOf()] });
+        await runPush(transport, failed(asked));
+        const text = statusLine().textContent;
+        expect(text.includes(NOW), JSON.stringify([asked, model])).toBe(over);
+        expect(text.includes("站点提供的这个模型暂时用不了"), JSON.stringify([asked, model])).toBe(!over);
+        cleanup();
+      }
+    });
+
+    it("a key refused before any call was made can only be a provider's: with a site model now, the site's is not blamed", async () => {
+      const { transport } = await openAgentChat({ agent: { model: SITE_FREE } });
+      await runPush(transport, runOf(R1, "failed", { error: "provider_rejected", retryable: true }));
+      expect(statusLine().textContent).toContain(NOW);
+      expect(statusLine().textContent).not.toContain("站点");
+    });
+
+    it("model_gone, model_refused, content_refused: once 重试 is offered the line no longer tells me to change the model I just chose", async () => {
+      const { transport } = await openAgentChat({ agent: { model: SITE_FREE } });
+      for (const [id, error] of [[R1, "model_gone"], [R2, "model_refused"], [STRAY, "content_refused"]]) {
+        await runPush(transport, runOf(id, "failed", { error, retryable: true }));
+        expect(statusLine().textContent, error).toContain(NOW);
+        expect(buttons(), error).toEqual(["重试", "关闭提示"]);
+      }
+    });
   });
 
   it("a paid greeting refused for lack of balance offers the free model while allowance remains", async () => {
@@ -1507,6 +1643,15 @@ describe("the status line of a failed reply", () => {
       await click(screen.getByRole("button", { name: /^消息/ }));
       await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
       expect(retry()).toBeTruthy();
+      expect(statusLine().textContent).toContain("当时点数不够，这次没有回复。现在可以重试。");
+      expect(within(statusLine()).queryByRole("button", { name: "查看用量与余额" })).toBeNull();
+    });
+
+    it("my own provider's model since: the line does not say that this one needs points", async () => {
+      const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()], api: { getUsage: vi.fn(async () => usageOf(spent)) } });
+      await runPush(transport, short());
+      expect(retry()).toBeTruthy();
+      expect(statusLine().textContent).toContain("当时点数不够，这次没有回复。现在可以重试。");
     });
 
     it("a model that takes the balance only: what is left of the free allowance does not bring 重试", async () => {
@@ -1551,7 +1696,9 @@ describe("the status line of a failed reply", () => {
 
   it("context_too_small links to the Agent's edit page", async () => {
     const { transport } = await openAgentChat({ api: { getModels: vi.fn(async () => MODELS), getUsage: vi.fn(() => new Promise(() => {})) } });
-    await runPush(transport, runOf(R1, "failed", { error: "context_too_small", retryable: false }));
+    await runPush(transport, runOf(R1, "failed", { error: "context_too_small", retryable: true }));
+    // (Its sentence names another model too: the way there stands beside.)
+    expect(within(statusLine()).getByRole("button", { name: "换一个模型" })).toBeTruthy();
     await click(within(statusLine()).getByRole("button", { name: "修改 Agent" }));
     expect(screen.getByLabelText("人设")).toBeTruthy();
   });
@@ -1607,17 +1754,17 @@ describe("the status line of a failed reply", () => {
   });
 
   it.each([
-    ["provider_rejected", false],
+    ["provider_rejected", true, "检查密钥"],
     ["provider_unpaid", true],
     ["provider_unavailable", true],
-    ["address_not_allowed", false],
-    ["model_refused", false],
+    ["address_not_allowed", true, "检查地址"],
+    ["model_refused", false, "换一个接口"],
     ["answer_refused", true],
-  ])("%s: its model refuses or is away, so 换一个模型 stands beside 重试 (when there is one) and opens the model menu right here", async (error, retryable) => {
+  ])("%s: its model refuses or is away, so 换一个模型 stands beside 重试 (when there is one) and opens the model menu right here", async (error, retryable, there) => {
     const { transport } = await openAgentChat({ agent: { model: PROVIDER_MODEL }, providers: [providerOf()] });
     await runPush(transport, runOf(R1, "failed", { error, retryable }));
     const names = within(statusLine()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
-    expect(names).toEqual([...(retryable ? ["重试"] : []), "换一个模型", "关闭提示"]);
+    expect(names).toEqual([...(retryable ? ["重试"] : []), ...(there ? [there] : []), "换一个模型", "关闭提示"]);
     await click(within(statusLine()).getByRole("button", { name: "换一个模型" }));
     expect(pickerList()).toBeTruthy();
   });
@@ -1805,6 +1952,7 @@ describe("a paused or deleted Agent", () => {
     expect(screen.queryByLabelText("消息内容")).toBeNull();
     expect(screen.queryByRole("button", { name: "发送文件" })).toBeNull();
     expect(within(document.querySelector("section.chat")).getAllByText(DELETED_TEXT)).toHaveLength(1);
+    expect(document.querySelector(".msg-action")).toBeNull(); // 回复 would quote into nothing
     expect(storedLi(1)).not.toBeNull();
     expect(mainText()).not.toContain(PAUSE_TEXT);
   });
@@ -1828,6 +1976,22 @@ describe("a new topic", () => {
     const divider = storedLi(3);
     expect(divider.classList.contains("msg-divider")).toBe(true);
     expect(divider.textContent).toBe("新话题");
+  });
+
+  it("then the chat is shown at it: the panel that lies over the chat on a phone is gone, and the reader scrolled up is taken there", async () => {
+    await openAgentChat();
+    await openDetails();
+    expect(document.querySelector(".side-col")).not.toBeNull();
+    const shown = vi.fn();
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function here() {
+      shown(this.dataset?.msg);
+    });
+    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "开始新话题" }));
+    await click(within(dialog()).getByRole("button", { name: "开始新话题" }));
+    await elapse(60);
+    expect(document.querySelector(".side-col")).toBeNull();
+    expect(storedLi(3).textContent).toBe("新话题");
+    expect(shown).toHaveBeenCalledWith("m3");
   });
 
   it("a topic notice from the history is a divider too; a deleted Agent offers no new topic", async () => {
@@ -2710,7 +2874,9 @@ describe("Agents in a group (batch 2C)", () => {
 
   it("a failed reply: its owner gets the status line with why, 重试 and 关闭; everyone else one muted line, no reason", async () => {
     const api = { retryRun: vi.fn(async () => ({ run: runOf(R2, "queued") })), dismissRun: vi.fn(async () => ({ ok: true })) };
-    const { transport } = await openGroup([], { api });
+    // (A paused one is not offered 重试.)
+    const handlers = { agents: () => ({ agents: [agentOf(AG1, { model: SITE_FREE })] }) };
+    const { transport } = await openGroup([], { api, handlers });
     await push(transport, groupRun(AG1, { run: runOf(R1, "failed", { error: "busy", retryable: true }) }));
     await push(transport, groupRun(OAG, { state: "unavailable" }));
     expect(statusLines()).toHaveLength(1);

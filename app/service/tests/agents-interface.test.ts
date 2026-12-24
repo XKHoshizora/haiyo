@@ -721,7 +721,8 @@ describe("a reply goes through its model's interface, and a refusal there is fin
     const s = await refusedOnAnthropic("aif_switch_model");
     const config: Config = { ...app.deps.config, siteModels: app.deps.config.siteModels.map((m) => (m.id === "fast" ? { ...m, baseUrl: stub.baseUrl } : m)) };
     expect((await api(app, s.owner, "PATCH", `/api/agents/${s.agent.id}`, { model: { source: "site", id: "fast" } })).status).toBe(200);
-    expect(await shown(s)).toMatchObject({ status: "failed", error: "model_refused", retryable: true });
+    // What failed is still said of the model that was asked, not of the one that stands now.
+    expect(await shown(s)).toMatchObject({ status: "failed", error: "model_refused", retryable: true, asked: { source: "provider", providerId: s.provider.id, model: GPT } });
     expect((await api(app, s.owner, "POST", `/api/conversations/${s.conv}/runs/retry`, { runId: s.runId })).status).toBe(201);
     stub.answer(answerCanned);
     expect(await instance(config).runOnce()).toBe(true);

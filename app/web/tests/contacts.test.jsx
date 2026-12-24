@@ -4,7 +4,7 @@ import { PRODUCT_NAME } from "../src/brand.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, A2, AG1, AG2, ANN, BO, D1, PRINCIPALS, agentConv, agentPrincipal, direct, emptySocial, apiError, deferred, notice, syncOf, wire } from "./fixtures.js";
+import { A1, A2, AG1, AG2, ANN, BO, D1, ME_ID, PRINCIPALS, agentConv, agentPrincipal, direct, emptySocial, apiError, deferred, notice, syncOf, wire } from "./fixtures.js";
 import {
   CY,
   D2,
@@ -597,6 +597,27 @@ describe("friends: message and unfriend", () => {
 });
 
 describe("blocks", () => {
+  it("a chat with somebody I blocked says so once, with 解除拉黑 beside it, by the dialog; lifted, I can write again", async () => {
+    const line = "你拉黑了小安。双方不能再发送新消息，已有历史不受影响";
+    const sync = (canSend) => () => syncOf([direct(D1, ANN, { lastSeq: 2, readSeq: 2, canSend })], [wire(D1, 1, ANN, "几点？"), notice(D1, 2, line, { event: "blocked", actorId: ME_ID, principalId: ANN })]);
+    const unblockPrincipal = vi.fn(async () => {
+      env.social = socialWith();
+      env.sync = sync({ ok: true });
+      return { ok: true };
+    });
+    const { env, transport } = await openApp({ sync: sync({ ok: false, reason: "blocked" }), social: socialWith({ blocked: [PEOPLE[ANN]] }), api: { unblockPrincipal } });
+    await click(screen.getByText("小安", { selector: ".row-name" }));
+    const chat = document.querySelector("section.chat");
+    expect(within(chat).getAllByText(/拉黑了?小安/)).toHaveLength(1);
+    await click(within(chat.querySelector(":scope > .notice")).getByRole("button", { name: "解除拉黑" }));
+    expect(dialog().textContent).toContain("解除后，你不再拒收小安的消息和好友申请。");
+    await click(dialogButton("解除拉黑"));
+    expect(unblockPrincipal).toHaveBeenCalledWith(ANN);
+    await push(transport, { type: "conversation", conversationId: D1 });
+    expect([dialog(), chat.querySelector(":scope > .notice")]).toEqual([null, null]);
+    expect(screen.getByLabelText("消息内容")).toBeTruthy();
+  });
+
   it("blocking from the card asks first, then shows the blocked state with a way back", async () => {
     const blockPrincipal = vi.fn(async () => {
       env.social = socialWith({ blocked: [PEOPLE[ANN]] });

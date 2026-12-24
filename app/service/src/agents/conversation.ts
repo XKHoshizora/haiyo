@@ -45,6 +45,7 @@ import {
   askersHandedDown,
   callerOf,
   callsForRecall,
+  dismissRun,
   noneTriggered,
   overLaneLimit,
   ownedAgentOf,
@@ -1357,17 +1358,27 @@ export async function standingAcknowledgement(q: Queryable, conversationId: stri
 
 /**
  * `POST /api/conversations/:id/topic` (spec 6.2 "新话题"): appends a `topic_reset` notice from the owner to their
- * Agent's conversation (answered with the notice and the Agent's id, for the route to tell the reviewer after commit), under `lockAgent` (the conversation row, then the `agents` row) like every write there. What the
+ * Agent's conversation (answered with the notice and the Agent's id, for the route to tell the reviewer after commit; `made` false: nothing
+ * has been said since the last one, which stands for this press too — made once however often it is pressed, on whatever device), under `lockAgent` (the conversation row, then the `agents` row) like every write there. What the
  * model is shown starts after the latest one (`buildContext`); history and search keep everything. 404 unless it is
  * `ownerId`'s Agent conversation; 403 `cannot_send` (`agent_deleted`) once the Agent is deleted, as a send; allowed
  * while it is paused. It neither starts a reply nor ends one under way (which was given the old topic). The Agent's rolling
- * summary of the conversation (agents/summary/) is deleted with it: it was of the old topic; the choices still open there are over.
+ * summary of the conversation (agents/summary/) is deleted with it: it was of the old topic; the choices still open there are over, and
+ * a failure shown there is closed (`dismissRun`; the pages by the notice): its message is shown to the model no more, so 重试 would answer nothing.
  */
-export async function resetTopic(t: Tx, ownerId: string, conversationId: string): Promise<{ notice: StoredMessage; agentId: string }> {
+export async function resetTopic(t: Tx, ownerId: string, conversationId: string): Promise<{ notice: StoredMessage; agentId: string; made: boolean }> {
   const agentId = await ownedAgentOf(t, ownerId, conversationId);
   if (!agentId) throw notFound();
   const agent = await lockAgent(t, agentId, conversationId);
   if (agent.deleted) throw new AppError(403, "cannot_send", { reason: "agent_deleted" });
+  const standing = await t.query<MessageRow>(
+    `select ${MESSAGE_COLUMNS} from messages m
+      where m.conversation_id = $1 and m.kind = 'system' and m.body ->> 'event' = 'topic_reset'
+        and not exists (select 1 from messages s where s.conversation_id = m.conversation_id and s.seq > m.seq and s.kind <> 'system')
+      order by m.seq desc limit 1`,
+    [conversationId],
+  );
+  if (standing.rows[0]) return { notice: toStored(standing.rows[0]), agentId, made: false };
   const notice = await appendSystem(t, conversationId, { event: "topic_reset", actorId: ownerId });
   // This conversation and Agent are locked. A waiting second line belongs to the old topic just as much as the first one.
   if (hubControl()) {
@@ -1377,7 +1388,8 @@ export async function resetTopic(t: Tx, ownerId: string, conversationId: string)
     await t.query("update external_desk_jobs set state = 'topic', command = null where agent_id = $1 and state = 'waiting'", [agentId]);
   }
   await forgetSummaries(t, conversationId, [agentId]);
+  await dismissRun(t, ownerId, conversationId, undefined);
   // A question it asked before is one it no longer remembers: its buttons are over, on the open pages too.
   await closeChoices(t, notice, agentId);
-  return { notice, agentId };
+  return { notice, agentId, made: true };
 }

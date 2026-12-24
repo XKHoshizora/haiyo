@@ -100,7 +100,7 @@ export function lookFromMessageAgent(state, conv, msg) {
 /**
  * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
  * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
- * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it; `dispatch`
+ * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it (null: nothing can be written here, so nothing is quoted); `dispatch`
  * shows the toast; `actions` is the store's (设为形象 is one).
  */
 export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null }) {
@@ -111,7 +111,7 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
     id, label, icon, photo: url,
     run: () => (shellOffers("photo.save") ? savePicture(url, name, type, dispatch) : save(url, name)),
   });
-  if (canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
+  if (onReply && canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   // (A message an operator removed has nothing left to quote or copy.)
   if (msg.kind === "text" && !msg.removed && plainText(state, msg).trim() !== "") out.push(copyAction(dispatch, copiedText(state, msg)));
   if (link) out.push({ ...copyAction(dispatch, link), id: "copy-link", label: "复制链接", icon: Link });

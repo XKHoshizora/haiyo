@@ -141,7 +141,7 @@ describe("a reply in progress when the service stops", () => {
     const after = scriptedGateway();
     const fresh = await start(after);
     expect(after.calls).toHaveLength(0);
-    expect(await latestRun(fresh, owner, conv)).toEqual({ id: run.id, status: "failed", error: "provider_unavailable", retryable: true });
+    expect(await latestRun(fresh, owner, conv)).toEqual({ id: run.id, status: "failed", error: "provider_unavailable", retryable: true, asked: FAST });
     expect(await records(run.id)).toHaveLength(1);
     expect(await fromAgent(fresh, owner, conv, agent.id)).toEqual([]);
     expect(await fresh.agentWorker.runOnce()).toBe(false);
@@ -398,6 +398,7 @@ describe("a second instance started while the first still answers (a deploy wher
       status: "failed",
       error: "provider_unavailable",
       retryable: true,
+      asked: FAST,
     });
   });
 });
@@ -503,7 +504,7 @@ describe("the stale-run sweep", () => {
     expect(await statusOf(ticket.id)).toMatchObject({ status: "failed", error: "provider_unavailable", hold: "0" });
     expect(await holds()).toBe("0");
     expect(await records(ticket.id)).toEqual([{ outcome: "failed", source: "site", model: "fast", estimated: true, cost: "0", free: "0", balance: "0" }]);
-    expect(await latestRun(app, owner, conv)).toEqual({ id: ticket.id, status: "failed", error: "provider_unavailable", retryable: true });
+    expect(await latestRun(app, owner, conv)).toEqual({ id: ticket.id, status: "failed", error: "provider_unavailable", retryable: true, asked: FAST });
     // Its owner is told (unlike at start-up, sockets are open now).
     expect(await socket.next((e) => e.type === "run" && e.run.id === ticket.id && e.run.status === "failed")).toMatchObject({ conversationId: conv });
     expect(gateway.calls).toHaveLength(0);

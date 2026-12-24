@@ -331,7 +331,9 @@ describe("the sentences batch 2A names", () => {
       expect(runFailureText(failed(code), NOW, "provider"), code).toBe(runFailureText(failed(code), NOW));
       expect(runFailureText(failed(code), NOW, null), code).not.toBe(SITE);
     }
-    expect(runFailureText(failed("provider_rejected"), NOW, "provider")).toBe("供应商拒绝了密钥，这次没有回复。请到设置里检查密钥。");
+    expect(runFailureText(failed("provider_rejected"), NOW, "provider")).toBe("供应商拒绝了密钥，这次没有回复。改好密钥后可以重试，或换一个模型。");
+    // (Where no 重试 stands beside it, none is spoken of.)
+    expect(runFailureText(failed("provider_rejected"), NOW, "provider", false)).toBe("供应商拒绝了密钥，这次没有回复。改好密钥后再发一次，或换一个模型。");
     // The other codes read the same whatever the model.
     for (const code of ["context_too_small", "busy", "rate_limited", "no_quota", "model_gone"]) {
       expect(runFailureText(failed(code), NOW, "site"), code).toBe(runFailureText(failed(code), NOW, "provider"));

@@ -520,7 +520,7 @@ describe("an album, on the real port", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(gateway.calls.length).toBe(calls);
     const run = (await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run;
-    expect(run).toMatchObject({ status: "failed", error: "context_too_small", retryable: false });
+    expect(run).toMatchObject({ status: "failed", error: "context_too_small", retryable: true });
 
     const single = await owned("onetiny", "tiny");
     const id = await upload(single.owner, single.conv, "a.txt", "甲");

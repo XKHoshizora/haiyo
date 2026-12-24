@@ -2152,12 +2152,39 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(app.api.createProvider).toHaveBeenCalledWith({ name: "中转站", baseUrl: "https://relay.example/v1", apiKey: KEY, interfaces: ["anthropic"] });
     });
 
-    it("a key every interface refused: the next step is the key", async () => {
-      const detectInterfaces = vi.fn(async () => detected("key_refused", "key_refused", "not_detected", "not_detected"));
-      const app = await start({ detectInterfaces });
-      await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+    const REFUSED = "供应商拒绝了这个密钥。请检查密钥是否填对，再保存。";
+    const saidOfKey = () => document.getElementById(keyBox().getAttribute("aria-describedby")).textContent;
+
+    it.each(["检测接口", "保存并选择模型"])("a refused key (%s): said at once at the key's field, once, with nothing to tick by hand; a new key takes it away", async (press) => {
+      const frames = []; // (focusInvalid moves the focus on the next frame)
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => frames.push(run));
+      const app = await start({ detectInterfaces: vi.fn(async () => detected("key_refused", "key_refused", "not_detected", "not_detected")) });
+      await click(inMain().getByRole("button", { name: press }));
       expect(app.api.createProvider).not.toHaveBeenCalled();
-      expect(inMain().getByText("供应商拒绝了这个密钥。请检查密钥是否填对，再保存。").getAttribute("role")).toBe("alert");
+      expect(inMain().getAllByRole("alert").map((e) => e.textContent)).toEqual([REFUSED]);
+      expect(saidOfKey()).toBe(REFUSED);
+      for (const run of frames) run(0);
+      expect(document.activeElement).toBe(keyBox());
+      expect(interfaceList()).toBeNull();
+      fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+      await flush();
+      expect(inMain().queryByText(REFUSED)).toBeNull();
+    });
+
+    it("one interface refuses the key and another took it: never called a wrong key", async () => {
+      for (const answers of [
+        detected("key_refused", "key_refused", "present", "not_detected"),
+        detected("key_refused", "key_refused", "unpaid", "not_detected"),
+        detected("key_refused", "key_refused", "failed", "not_detected"), // (Read there and then too slow: that one may take it.)
+        { detected: detected("key_refused", "key_refused", "not_detected", "not_detected").detected.map((d) => (d.protocol === "anthropic" ? { ...d, upstreamStatus: "400" } : d)) },
+      ]) {
+        await start({ detectInterfaces: vi.fn(async () => structuredClone(answers)) });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(detectLine()).toContain("OpenAI Chat Completions 检测失败（密钥被拒绝）");
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(document.body.textContent).not.toContain(REFUSED);
+        cleanup();
+      }
     });
 
     it("an account without money: nothing is wrong with the key or the address, and it can still be saved by ticking", async () => {
@@ -2220,6 +2247,19 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     await click(inMain().getByRole("button", { name: "检测接口" }));
     expect(interfaceRow("Anthropic Messages").textContent).toContain(words);
     expect(detectLine()).toContain(`Anthropic Messages ${words}`);
+  });
+
+  it.each([
+    ["taken by that one alone", "present", false],
+    ["refused by all", "key_refused", true],
+  ])("the saved key %s, then 测试 of the one passes: the key is not called a wrong one", async (_said, result, before) => {
+    const REFUSED = "供应商拒绝了这个密钥。请检查密钥是否填对，再保存。";
+    await openEdit(relayOf(), { detectProviderInterfaces: vi.fn(async () => detected("key_refused", "key_refused", result, "key_refused")) });
+    await openInterfaces();
+    await click(inMain().getByRole("button", { name: "检测接口" }));
+    expect(document.body.textContent.includes(REFUSED)).toBe(before);
+    await click(inMain().getByRole("button", { name: "测试：Anthropic Messages" }));
+    expect(document.body.textContent).not.toContain(REFUSED);
   });
 
   it("tests the chosen refused model and shows only its own fresh proof without losing edits", async () => {

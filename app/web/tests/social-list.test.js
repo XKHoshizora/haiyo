@@ -292,6 +292,10 @@ describe("the composer's reason, by the service's code", () => {
     const state = { ...view([{ ...visiting(1), canSend: { ok: false, reason: "blocked" } }]), blocks: [{ by: ME, target: AGB }] };
     expect(publishBlock(state, state.convs[sid(1)]).text).toBe("你拉黑了小帮手。解除拉黑后才能再聊。");
   });
+  it("my own block of the person whose Agent it is says that", () => {
+    const state = { ...view([{ ...visiting(1), canSend: { ok: false, reason: "blocked" } }]), blocks: [{ by: ME, target: BO }] };
+    expect(publishBlock(state, state.convs[sid(1)]).text).toBe("你拉黑了阿波，也就不能和小帮手聊天了。");
+  });
   it("never names whose stop or block it was: the same sentence whatever ended it", () => {
     const state = view([visiting(1, { canSend: { ok: false, reason: "no_access" } })]);
     const text = publishBlock(state, state.convs[sid(1)]).text;

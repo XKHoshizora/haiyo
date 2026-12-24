@@ -4,9 +4,10 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { agentPaused, convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { FriendChatBar, WatcherBar } from "./AgentFriends.jsx";
+import { LiftBlock } from "./BlockModal.jsx";
 import { FriendAgain } from "./Contacts.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
-import { disclosureOf, errandBanner, isGroupConv, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
+import { blockedHere, disclosureOf, errandBanner, isGroupConv, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { composerQuestion, writingHeld } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
@@ -256,8 +257,21 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const { state, dispatch, actions } = useStore();
   const oneColumn = useOneColumn();
   const up = useUp();
+  /**
+   * 搜索本会话 is open, and what is looked for. A hit that is opened puts the search aside with its words, what it found and where I was in it
+   * (`hitsTop`): 搜索本会话 brings all of it back, until it is closed (`closeSearch`) or the chat is left.
+   */
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
+  const hitsTop = useRef(0);
+  const hitsList = useCallback((list) => {
+    if (list) list.scrollTop = hitsTop.current;
+  }, []);
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery("");
+    hitsTop.current = 0;
+  };
   /** Bumped when the person may have started looking (tab shown, window focused, scrolled to the newest). */
   const [attention, setAttention] = useState(0);
   const listRef = useRef(null);
@@ -296,6 +310,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // Closed to ordinary messages (`canSend.ok` false) while P's card is open: the composer stays, for the answer alone (text, with the chip).
   const block = writingHeld(state, conv, question);
   const answerOnly = sendBlock !== null && block === null;
+  /** Whose block of mine it is that shuts the chat: lifted right there. */
+  const lift = block?.reason === "blocked" && !isObserved(conv) ? blockedHere(state, conv) : null;
   const group = conv.type === "group";
   const watchingGroup = (group || (conv.social?.kind === "group" && state.social?.groups)) && conv.myRole === "observer";
   /** The page about this chat, behind the head's one button: a group's 群资料 (an address of its own), any other chat's 会话资料. */
@@ -332,7 +348,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useLayoutEffect(() => {
     previous.current = { id: conv.id, seq: conv.lastSeq, sending: last?.seq === null };
   }, [conv.id, conv.lastSeq, last?.seq]);
-  const search = useMessageSearch(searching ? query : "", (term, before, signal) => actions.searchConversation(conv.id, { q: term, before, signal }), { scope: conv.id, recalls: state.recalls, shown });
+  const search = useMessageSearch(query, (term, before, signal) => actions.searchConversation(conv.id, { q: term, before, signal }), { scope: conv.id, recalls: state.recalls, shown: shown && searching });
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const focus = state.nav.focus;
@@ -405,7 +421,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
         return mark ? [{ id, text: `${nameOf(state, id)} · ${mark}` }] : [];
       })
     : [];
-  const failedRun = run?.status === "failed" ? run : null;
+  // (A deleted Agent's: there is nothing to see to any more, and its chat says why.)
+  const failedRun = run?.status === "failed" && !agent?.deleted ? run : null;
   // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
   const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
   const paused = !block && agentPaused(state, conv);
@@ -565,14 +582,15 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const [announcement, setAnnouncement] = useState("");
   const announced = useRef({ convId: null, seq: 0 });
 
+  // Left on a phone (its list is shown again): a search put aside is over.
   useEffect(() => {
-    setSearching(false);
-    setQuery("");
-  }, [conv.id]);
+    if (!shown && !searching) closeSearch();
+  }, [shown]);
   // Opened for what the list's search found here: with those words already looked for (nav.find, asked for once); without words, for its messages.
   const find = state.nav.find;
   useEffect(() => {
     if (find?.convId !== conv.id) return;
+    closeSearch();
     setSearching(find.q !== "");
     setQuery(find.q);
     dispatch({ type: "nav", patch: { find: null } });
@@ -750,10 +768,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const citedCard = useRef(null);
   useLayoutEffect(() => {
     if (!focus || focus.convId !== conv.id) return;
-    // (The chat's own results would lie over the message: they close, and the jump is made once the messages are back.)
+    // (The chat's own results would lie over the message: they are put aside, and the jump is made once the messages are back.)
     if (showHits) {
       setSearching(false);
-      setQuery("");
       return;
     }
     const seq = drawnFrom(focus.seq)?.seq;
@@ -828,7 +845,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   function loadOlder({ byScroll, again = false }) {
     const list = listRef.current;
     const { busy, failedAt } = older.current;
-    if (!list || q || !hasOlder || busy.has(topSeq)) return;
+    if (!list || showHits || !hasOlder || busy.has(topSeq)) return;
     if (failedAt.has(topSeq) && !again && (!byScroll || Date.now() - failedAt.get(topSeq) < OLDER_RETRY_MS)) return;
     busy.add(topSeq);
     actions.loadOlder(conv.id).then((res) => {
@@ -844,7 +861,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => {
     const list = listRef.current;
     if (list && hasOlder && list.clientHeight > 0 && (firstRead || list.scrollHeight <= list.clientHeight)) loadOlder({ byScroll: false });
-  }, [conv.id, listNo, hasOlder, messages.length, q, firstRead, shown, dropped]);
+  }, [conv.id, listNo, hasOlder, messages.length, showHits, firstRead, shown, dropped]);
 
   // Without that first page a chat is one line nobody can scroll: while there is a connection it is asked for until it comes, each time after
   // a longer wait (a short one again once the connection is back) — but not where the service says that there is no such chat for me.
@@ -852,10 +869,10 @@ export function ChatView({ conv, covered = false, shown = true }) {
     setMissed((n) => Math.min(n, 1));
   }, [shown, live]);
   useEffect(() => {
-    if (!firstRead || missed === 0 || !shown || !live || q) return undefined;
+    if (!firstRead || missed === 0 || !shown || !live || showHits) return undefined;
     const timer = setTimeout(() => loadOlder({ byScroll: false, again: true }), Math.min(FIRST_AGAIN_MS * 2 ** (missed - 1), FIRST_AGAIN_MAX_MS));
     return () => clearTimeout(timer);
-  }, [firstRead, missed, shown, live, q]);
+  }, [firstRead, missed, shown, live, showHits]);
 
   /**
    * Loads the messages after a detached window's newest one (the window joins the newest ones when it reaches them).
@@ -863,7 +880,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
    */
   function loadNewer({ byScroll }) {
     const { busy, failedAt } = newer.current;
-    if (!detached || q || busy.has(listNo)) return;
+    if (!detached || showHits || busy.has(listNo)) return;
     if (byScroll && Date.now() - (failedAt.get(listNo) ?? 0) < OLDER_RETRY_MS) return;
     busy.add(listNo);
     actions.loadNewer(conv.id).then((res) => {
@@ -879,7 +896,6 @@ export function ChatView({ conv, covered = false, shown = true }) {
 
   function pickHit(hit) {
     setSearching(false);
-    setQuery("");
     jumpTo(conv.id, hit.seq);
   }
 
@@ -937,7 +953,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // failed attempt is not repeated until something changes (a new message, the person looks again, the chat pane is shown again).
   const pane = state.nav.pane;
   useEffect(() => {
-    if (covered || (conv.unread === 0 && !conv.hasNew) || newestSeq === 0 || q || detached || firstRead) return undefined;
+    if (covered || (conv.unread === 0 && !conv.hasNew) || newestSeq === 0 || showHits || detached || firstRead) return undefined;
     const key = `${conv.id}:${newestSeq}`;
     if (readFailed.current === key) return undefined;
     const timer = setTimeout(() => {
@@ -948,7 +964,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       });
     }, READ_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [conv.id, conv.unread, conv.hasNew, newestSeq, q, detached, firstRead, covered, attention, pane, actions]);
+  }, [conv.id, conv.unread, conv.hasNew, newestSeq, showHits, detached, firstRead, covered, attention, pane, actions]);
 
   // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
@@ -1008,7 +1024,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
           )}
         </div>
         <div className="chat-head-actions">
-          <IconBtn label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (setSearching(!searching), setQuery(""))}><Search size={22} /></IconBtn>
+          <IconBtn label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (searching ? closeSearch() : setSearching(true))}><Search size={22} /></IconBtn>
           <IconBtn label={about.label} className="boxed" aria-pressed={about.open} onClick={() => (about.open ? up() : dispatch({ type: "nav", patch: about.patch }))}><Menu size={22} /></IconBtn>
         </div>
       </header>
@@ -1026,14 +1042,22 @@ export function ChatView({ conv, covered = false, shown = true }) {
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
           {/* (Opened with words in it there is something to read: no keyboard comes up over it.) */}
-          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={e=>{if(isEscape(e)){setQuery("");setSearching(false);}}} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
+          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => isEscape(e) && closeSearch()} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
           <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
-          <IconBtn label="关闭会话搜索" onClick={()=>{setQuery("");setSearching(false);}}><X size={16}/></IconBtn>
+          <IconBtn label="关闭会话搜索" onClick={closeSearch}><X size={16}/></IconBtn>
         </div>
       )}
       {/* (While P's question card is open in a conversation closed to ordinary messages, nothing says a rule: the chip is simply the way.) */}
       {block && (
-        <Notice tone="pause" action={block.reason === "not_friends" && conv.type === "human" ? <FriendAgain id={conv.peerId} /> : null}>
+        <Notice
+          tone="pause"
+          action={
+            lift ? <LiftBlock id={lift} />
+            : block.reason === "not_friends" && conv.type === "human" ? <FriendAgain id={conv.peerId} />
+            : block.again ? <Btn small onClick={() => dispatch({ type: "nav", patch: { agentCard: block.again } })}>重新添加</Btn>
+            : null
+          }
+        >
           <strong>{block.text}</strong>
         </Notice>
       )}
@@ -1052,7 +1076,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         </Notice>
       )}
       {showHits && (
-        <ul className="rows search-hits" aria-label="搜索结果">
+        <ul className="rows search-hits" aria-label="搜索结果" ref={hitsList} onScroll={(e) => (hitsTop.current = e.currentTarget.scrollTop)}>
           {hits.map((hit) => (
             <ChatHitRow key={hit.key} hit={hit} q={search.q} onPick={pickHit} />
           ))}
@@ -1095,7 +1119,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
               ) : [
                 news && msg.seq !== null && msg.seq === newLine ? <li key="first-new" className="msg-divider">以下是新消息</li> : null,
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
-                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
+                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? null : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}

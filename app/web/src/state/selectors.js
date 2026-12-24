@@ -5,7 +5,7 @@ import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
-import { agentContactsOf, errandBanner, friendChatOf, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
+import { agentContactsOf, blockedHere, errandBanner, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { remarkOf } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
@@ -69,6 +69,18 @@ export function convTitle(state, conv) {
     return nameOf(state, agentId ?? otherId);
   }
   return nameOf(state, otherMember(conv));
+}
+
+/**
+ * The account names that tell my chats apart where their names do not (several friends may bear one): `{conversationId: "@account"}`, for
+ * each chat with one person or Agent whose name another chat of mine is shown by too. A search's rows say it under the name.
+ */
+export function accountNames(state) {
+  const convs = listedConvs(state).map((conv) => pictureConv(state, conv));
+  const times = {};
+  for (const conv of convs) times[convTitle(state, conv)] = (times[convTitle(state, conv)] ?? 0) + 1;
+  const alike = convs.filter((conv) => conv.type !== "group" && times[convTitle(state, conv)] > 1);
+  return Object.fromEntries(alike.map((conv) => [conv.id, entity(state, otherMember(conv))?.handle]));
 }
 
 /**
@@ -253,13 +265,17 @@ function socialBlock(state, conv) {
   const cardOnly = !watching && card && card.targetId === state.account?.id && (reason === "no_access" || reason === "not_friends");
   // A friend chat that is shut (Agent friends): the two Agents are no longer friends — said with their names, and how to go on.
   const friends = reason === "no_access" ? friendChatOf(state, conv) : null;
+  const mine = reason === "blocked" && !watching ? blockedHere(state, conv) : null;
+  // What ended a visitor's chat is not told, so neither is whether adding the Agent again will be taken: `again` is offered whichever it was.
+  const ended = !watching && !cardOnly && !friends && !mine && reason !== "agent_deleted" && reason !== "agent_unavailable";
   const text =
     cardOnly ? `${QUESTION_ENDED}。`
     : friends ? `${notFriendsText(nameOf(state, friends.mineId), nameOf(state, friends.theirsId))}${READD_HINT}`
     : reason === "agent_deleted" ? AGENT_DELETED_TEXT
     : reason === "agent_unavailable" ? "这个 Agent 现在不可用。"
-    : reason === "blocked" && !watching && iBlocked(state, socialEnds(state, conv).agentId) ? `你拉黑了${nameOf(state, socialEnds(state, conv).agentId)}。解除拉黑后才能再聊。`
+    : mine && mine === socialEnds(state, conv).agentId ? `你拉黑了${nameOf(state, mine)}。解除拉黑后才能再聊。`
+    : mine ? `你拉黑了${nameOf(state, mine)}，也就不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`
     : watching ? "这段对话已结束，不能再发送消息。"
     : `你现在不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`;
-  return { kind: "social", reason, text, pending: [], canRestore: false };
+  return { kind: "social", reason, text, pending: [], canRestore: false, again: ended ? socialEnds(state, conv).agentId : null };
 }

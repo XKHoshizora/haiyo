@@ -322,12 +322,12 @@ export const runStatusLine = (chat) => messageList(chat).locator("li.run-status"
 /** The messages from the Agent (the stored ones) whose text contains `text`. */
 export const agentMessagesWith = (chat, text) => messageList(chat).locator("li.msg.theirs:not(.streaming)").filter({ hasText: withTags(text) });
 
-/** The open Agent conversation's 会话资料 → 开始新话题 → confirm; the panel is closed again. */
+/** The open Agent conversation's 会话资料 → 开始新话题 → confirm; the panel goes with the question. */
 export async function newTopicUi(page, chat) {
   await chat.getByRole("button", { name: "会话资料" }).click();
   await page.getByRole("button", { name: "开始新话题" }).click();
   const dialog = page.getByRole("dialog", { name: "开始新话题" });
   await dialog.getByRole("button", { name: "开始新话题" }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(page.locator(".side-col")).toHaveCount(0);
 }

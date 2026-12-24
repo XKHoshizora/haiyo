@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { InjectOptions } from "fastify";
 import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -233,6 +234,32 @@ describe("the run push in a group", () => {
       for (const secret of [failed.id, "error", "no_quota", "retryable", "resetsAt", RESETS_AT, "2031", String(TOKENS.input), String(TOKENS.output), String(TOKENS.cost)]) {
         expect([secret, frames.filter((f) => f.includes(secret))]).toEqual([secret, []]);
       }
+    }
+  });
+
+  it("failed: its owner reads which model was asked, pushed and read again, and nobody else does", async () => {
+    const w = await world();
+    const [ownerS, memberS] = await connectAll(w.owner, w.member);
+    const provider = randomUUID();
+    for (const [on, asked] of [
+      [{ source: "site", model: "fast", route: "site:fast openai_chat fast-upstream" }, { source: "site", id: "fast" }],
+      // (Another of the site's models answered for the one chosen: that one is not the one its owner chose.)
+      [{ source: "site", model: "spare", route: "site:spare openai_chat spare-upstream", site_price: "{}" }, { source: "site" }],
+      [{ source: "provider", model: "gpt-x", route: `provider:${provider}:anthropic@https://llm.example.com/v1 anthropic gpt-x` }, { source: "provider", providerId: provider, model: "gpt-x" }],
+      // Never admitted, and an external Agent's: no model of the site's was asked.
+      [{}, undefined],
+      [{ source: "external", billing: "key" }, undefined],
+    ] as const) {
+      const from = [ownerS.events.length, memberS.events.length];
+      const run = await seedRun(w.anna, w.owner, w.g, { status: "failed", error: "provider_unavailable" });
+      const { source = null, model = null, route = null, site_price = null, billing = null } = on as Record<string, string>;
+      await db.query("update agent_runs set source = $2, model = $3, route = $4, site_price = $5::jsonb, billing = $6, charge_to = case when $2 = 'site' then 'balance' end where id = $1", [run.id, source, model, route, site_price, billing]);
+      announce(w.owner, w.g, await rowOf(run.id));
+      expect((await ownerS.next((e) => e.type === "run" && e.conversationId === w.g, { from: from[0]! })).run.asked).toEqual(asked);
+      const read = await api(app, w.owner, "GET", `/api/conversations/${w.g}/runs`);
+      expect(read.json.runs.find((r: { agentId: string }) => r.agentId === w.anna.id).run.asked).toEqual(asked);
+      expect((await nextState(memberS, w.g, w.anna.id, from[1]!)).state).toBe("unavailable");
+      expect(JSON.stringify((await api(app, w.member, "GET", `/api/conversations/${w.g}/runs`)).json)).not.toContain("asked");
     }
   });
 

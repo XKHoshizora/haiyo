@@ -1005,7 +1005,7 @@ describe("a reply with no call", () => {
     expect(lastCall().messages).toEqual([{ role: "user", parts: [{ type: "text", text: "新话题的第一句" }] }]);
   });
 
-  it("a model whose context cannot hold the owner's message fails context_too_small, not retryable, and is not called", async () => {
+  it("a model whose context cannot hold the owner's message fails context_too_small and is not called; retryable, for the persona or the model can be changed", async () => {
     const owner = await signUp(app, "smallctx");
     const provider = (await api(app, owner, "POST", "/api/providers", providerBody({ models: [{ name: "small", contextTokens: 16_000 }] }))).json;
     const agent = await mustCreateAgent(app, owner, { model: { source: "provider", providerId: provider.id, model: "small" }, persona: PERSONA });
@@ -1021,7 +1021,7 @@ describe("a reply with no call", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(gateway.calls.length).toBe(calls);
     const run = await latestRun(owner, agent.conversationId);
-    expect(run).toEqual({ id: run.id, status: "failed", error: "context_too_small", retryable: false });
+    expect(run).toEqual({ id: run.id, status: "failed", error: "context_too_small", retryable: true });
     expect((await db.query("select source, cost_micro::text as cost from usage_records where run_id = $1", [run.id])).rows).toEqual([
       { source: null, cost: "0" },
     ]);
@@ -1042,7 +1042,7 @@ describe("a reply with no call", () => {
     await say(owner, conv, "长".repeat(300));
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(gateway.calls.length).toBe(calls);
-    expect(await latestRun(owner, conv)).toMatchObject({ status: "failed", error: "context_too_small", retryable: false });
+    expect(await latestRun(owner, conv)).toMatchObject({ status: "failed", error: "context_too_small", retryable: true });
 
     // A message that fits whole is answered (what does not fit before it is left out).
     await say(owner, conv, "短一点：".concat("字".repeat(40)));

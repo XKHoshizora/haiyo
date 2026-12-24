@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
+import { appendSystem } from "../src/conversations/system.ts";
 import { api, befriend, group, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -44,14 +45,44 @@ describe("a new topic", () => {
     expect(res.json).toEqual({ message: notice });
     expect((await socket.next((e) => e.type === "message")).message).toEqual(notice);
 
-    // Two in a row are fine.
-    expect((await topic(owner, conv)).json.message).toMatchObject({ seq: 2, system: { event: "topic_reset" } });
     const history = await api(app, owner, "GET", `/api/conversations/${conv}/messages`);
-    expect(history.json.messages.map((m: any) => m.system?.event)).toEqual(["topic_reset", "topic_reset"]);
+    expect(history.json.messages.map((m: any) => m.system?.event)).toEqual(["topic_reset"]);
     expect(history.json.principals[owner.id]).toMatchObject({ displayName: "olive" });
-    expect((await api(app, owner, "GET", `/api/conversations/${conv}`)).json).toMatchObject({ lastSeq: 2, unread: 0 });
+    expect((await api(app, owner, "GET", `/api/conversations/${conv}`)).json).toMatchObject({ lastSeq: 1, unread: 0 });
     expect(await runCount()).toBe(0);
     expect(await app.agentWorker.runOnce()).toBe(false);
+  });
+
+  it("pressed again with nothing said since, on one device or two at once, it is the same one; after a word, a new one", async () => {
+    const owner = await signUp(app, "tess");
+    const conv = (await mustCreateAgent(app, owner, { model: FAST, persona: "简短。", name: "小助手" })).conversationId;
+    const say = async (text: string, clientTxn: string) => expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn })).status).toBe(201);
+    await say("旧话题", "old");
+    gateway.reply("好。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const twice = await Promise.all([topic(owner, conv), topic(owner, conv)]);
+    expect(twice.map((r) => [r.status, r.json.message.seq])).toEqual([[201, 3], [201, 3]]);
+    // (A line of the system's meanwhile is nobody's word.)
+    await db.tx((t) => appendSystem(t, conv, { event: "agents_halted", actorId: owner.id }));
+    expect(await topic(owner, conv)).toEqual(twice[0]);
+    await say("新话题里的话", "new");
+    expect((await topic(owner, conv)).json.message).toMatchObject({ seq: 6, system: { event: "topic_reset" } });
+  });
+
+  it("closes the failure shown before it: its message is of the old topic, and 重试 would answer nothing; one of the new topic is shown", async () => {
+    const owner = await signUp(app, "tove");
+    const conv = (await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" })).conversationId;
+    const shown = async () => (await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run;
+    const fail = async (text: string, clientTxn: string) => {
+      gateway.fail("provider_unavailable");
+      expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn })).status).toBe(201);
+      await app.agentWorker.runOnce();
+      expect(await shown()).toMatchObject({ status: "failed", error: "provider_unavailable" });
+    };
+    await fail("旧问题", "old");
+    expect((await topic(owner, conv)).status).toBe(201);
+    expect(await shown()).toBeNull();
+    await fail("新问题", "new");
   });
 
   it("is allowed while the Agent is paused and refused once it is deleted", async () => {

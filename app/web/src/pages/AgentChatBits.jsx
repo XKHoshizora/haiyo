@@ -7,13 +7,14 @@
 import { useMounted } from "../ui/lifecycle.js";
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { ANOTHER_MODEL_HELPS, MODEL_GONE, noQuotaText, runFailureText } from "../data/errorTexts.js";
+import { ANOTHER_MODEL_HELPS, MODEL_GONE, ON_ITS_PROVIDER, OVER_ONCE_RETRYABLE, noQuotaText, runFailureText } from "../data/errorTexts.js";
 import { isPast } from "../data/deadline.js";
 import { providerAbilities } from "../data/model.js";
 import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { notKeptLine } from "../data/memoryPhrases.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
+import { useUp } from "../state/appHistory.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
 import { PictureWaitBox } from "../ui/PictureWait.jsx";
@@ -22,7 +23,8 @@ import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, p
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
-import { agentLevel, hasBalance, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
+import { useJumpTo } from "./useJumpTo.js";
+import { PROVIDERS_PAGE, agentLevel, hasBalance, modelKey, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
@@ -604,25 +606,43 @@ function QuotaAction({ agent }) {
 }
 
 /**
+ * Whose the model a failed `run` asked was. The run says it (`run.asked`) once a call of it was admitted; before that only a provider's key
+ * can be refused, and anything else is said of the Agent's `model`.
+ */
+const askedSource = (run, model) =>
+  run.asked?.source ?? (run.error === "provider_rejected" || run.error === "address_not_allowed" ? "provider" : (model?.source ?? null));
+
+/**
+ * Whether the Agent has another `model` now than the one a failed `run` asked. (Which site model it was is not said when another stood in.)
+ * Where what refused is the provider's own (its key, its account, its address), another model of the same provider is no other.
+ */
+const askedAnother = (run, model) => {
+  if (!model) return false;
+  if (askedSource(run, model) !== model.source) return true;
+  if (ITS_PROVIDERS_OWN.has(run.error) && model.source === "provider" && run.asked?.providerId === model.providerId) return false;
+  return Boolean(run.asked?.id ?? run.asked?.model) && modelKey(run.asked) !== modelKey(model);
+};
+const ITS_PROVIDERS_OWN = new Set(["provider_rejected", "provider_unpaid", "address_not_allowed"]);
+
+/**
  * A failed reply, at the end of the list: not a message (no seq, no avatar, no time, nothing to quote or find). Its
- * sentence, 重试 when trying again may work, where to fix it (another model, usage and balance, the Agent's edit page), and a close
+ * sentence, 重试 when trying again may work, where to fix it (its provider's page, another model, usage and balance, the Agent's edit page), and a close
  * control. A retry refused because a reply is already going says nothing (that reply shows as it comes); any other
- * refusal says why here. In a group (`agentId`: which of my Agents) the line names the Agent, and also tells of a reply
+ * refusal says why here. It speaks of the model that was asked: once the Agent has another, or points again, what stopped the reply is over
+ * and the line only offers to try again. In a group (`agentId`: which of my Agents) the line names the Agent, and also tells of a reply
  * a member halted or whose Agent was taken out of the group — neither can be retried.
  */
 export function RunStatusLine({ conv, run, agentId = null }) {
   const { state, dispatch, actions } = useStore();
   const agent = agentId ?? conv.agentId;
-  // (A site model's key and address are the site's: its sentence does not send me to my settings.)
   const model = state.agents[agent]?.model;
-  const source = model?.source ?? null;
   const quota = run.error === "no_quota";
   const mounted = useMounted();
   // (A reset time reads 今天 / 明天 from now: kept current while the line is shown.)
   const now = useNow();
   // Points used up: 重试 comes when there are points for it again, by the service's own count, read as the line is shown (I may have been
   // at 用量与余额 meanwhile), when another model is chosen and once the day has turned. Until it is read, none.
-  const short = quota && source === "site";
+  const short = quota && model?.source === "site";
   const [counted, setCounted] = useState(false);
   const turned = isPast(run.resetsAt, now);
   useEffect(() => {
@@ -648,6 +668,12 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   };
   // The failure this line rendered, by its id; refused because a reply is going, or because nothing of it is left to answer: quiet.
   const offered = retryOffered(conv, state.agents[agent], run) && !ENDED_IN_GROUP.has(run.error) && payable;
+  const another = askedAnother(run, model);
+  const over = quota ? offered : OVER_ONCE_RETRYABLE.has(run.error) ? run.retryable || another : ANOTHER_MODEL_HELPS.has(run.error) && another;
+  // (An external Agent's model is its own product's: nothing to see to or to choose here.)
+  const mine = !over && state.agents[agent]?.mine && !state.agents[agent].external;
+  // (Refused before a call of it was admitted, the run does not say which provider it was, and the Agent may have another by now: my list of them.)
+  const itsProvider = askedSource(run, model) === "provider" ? { ...PROVIDERS_PAGE, providerId: run.asked?.providerId ?? null } : null;
   const retry = () =>
     act("retry", () => actions.retryRun(conv.id, agentId, run.id), (error) => error?.code === "busy_run" || error?.code === "nothing_to_retry");
   const dismiss = () => act("dismiss", () => (agentId ? actions.dismissRun(conv.id, agentId) : actions.dismissRun(conv.id)));
@@ -662,20 +688,23 @@ export function RunStatusLine({ conv, run, agentId = null }) {
                 <RotateCw size={13} aria-hidden="true" /> 重试
               </Btn>
             )}
-            {quota && <QuotaAction agent={agent} />}
+            {quota && !over && <QuotaAction agent={agent} />}
+            {mine && itsProvider && ON_ITS_PROVIDER[run.error] && (
+              <Btn small onClick={() => go(itsProvider)}>
+                {ON_ITS_PROVIDER[run.error]}
+              </Btn>
+            )}
             {run.error === "context_too_small" && (
               <Btn small onClick={() => go({ section: "agents", agentId: agent, agentView: "edit" })}>
                 修改 Agent
               </Btn>
             )}
-            {/* (An external Agent's model is its own product's: nothing to choose here. A message its model's provider refused: once another
-                model was chosen, 重试 stands here instead.) */}
-            {(run.error === "content_refused" ? !offered : ANOTHER_MODEL_HELPS.has(run.error)) && state.agents[agent]?.mine && !state.agents[agent].external && (
+            {mine && (run.error === "content_refused" || ANOTHER_MODEL_HELPS.has(run.error)) && (
               <Btn small onClick={() => openModelChoice(dispatch, agent)}>
                 {MODEL_GONE.action}
               </Btn>
             )}
-            {run.error === "content_refused" && !offered && !agentId && (
+            {run.error === "content_refused" && !over && !agentId && (
               <Btn small onClick={() => setTopicOpen(true)}>开始新话题</Btn>
             )}
             <IconBtn label="关闭提示" disabled={busy !== null} onClick={dismiss}>
@@ -690,7 +719,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
           </>
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
-        {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source, !agentId || offered)}
+        {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, askedSource(run, model), offered, over)}
         {run.greets && !quota && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
@@ -708,13 +737,19 @@ export function TopicDivider({ msg }) {
   );
 }
 
-/** Asks before starting a new topic in the Agent's conversation. */
+/** Asks before starting a new topic in the Agent's conversation; then the chat is shown where it began, without the panel it was asked in. */
 export function NewTopicModal({ conv, onClose }) {
   const { state, actions } = useStore();
   const { busy, run } = useAction();
+  const up = useUp();
+  const jumpTo = useJumpTo();
+  const here = useMounted();
   const confirm = async () => {
     const res = await run("topic", () => settled(actions.resetTopic(conv.id)), refusalText);
-    if (res.ok) onClose();
+    if (!res.ok || !here.current) return;
+    if (state.nav.detailsOpen) up();
+    onClose();
+    jumpTo(conv.id, res.value.message.seq);
   };
   return (
     <Modal

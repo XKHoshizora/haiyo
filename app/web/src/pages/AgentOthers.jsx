@@ -6,7 +6,7 @@ import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
-import { lastPreview, nameOf, shownNameOf } from "../state/selectors.js";
+import { entity, lastPreview, nameOf, shownNameOf } from "../state/selectors.js";
 import { friendIds, isObserved, socialOn } from "../state/social.js";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { Avatar, Btn, Modal, Tag } from "../ui/primitives.jsx";
@@ -198,7 +198,7 @@ export function AgentOthersTab({ agent }) {
                     <label className="social-option">
                       <input type="checkbox" checked={form.picks.includes(id)} onChange={() => pick(id)} />
                       <Avatar id={id} size={28} />
-                      <span>{nameOf(state, id)}</span>
+                      <span>{nameOf(state, id)}<small>{entity(state, id)?.handle}</small></span>
                     </label>
                   </li>
                 ))}

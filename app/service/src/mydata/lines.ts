@@ -100,9 +100,6 @@ export const NOTICES: Readonly<Record<string, (at: Place, n: Notice) => boolean>
   group_renamed: anywhere,
   friendship_ended: anywhere,
   friendship_restored: anywhere,
-  // (Sent to whoever did it alone: messages/read.ts.)
-  blocked: anywhere,
-  unblocked: anywhere,
   // (Put away, it is gone: pages/MemoryChip.jsx.)
   memory_changed: (at, n) => at.own && Array.isArray(n.lines) && n.status !== "discarded",
   topic_reset: anywhere,

@@ -50,7 +50,9 @@ test("blocking disables the other side's composer with the reason; unblocking en
   await expect(boChat).not.toContainText("拉黑了");
   await expectOnce(boChat, `拉黑之前 ${tag}`);
 
-  await ann.page.getByRole("button", { name: "解除拉黑", exact: true }).click();
+  // Lifted where it is said: over the chat.
+  await expect(annChat.getByText(/拉黑了/)).toHaveCount(0);
+  await annChat.getByRole("button", { name: "解除拉黑", exact: true }).click();
   await ann.page.getByRole("dialog", { name: `解除拉黑${bo.displayName}` }).getByRole("button", { name: "解除拉黑" }).click();
   await expect(composer(boChat)).toBeEnabled();
   await sendText(bo.page, ann.displayName, `解除之后 ${tag}`);
