@@ -16,23 +16,21 @@
 - **查旧消息与悄悄话**：Agent 回答时可以查本会话里更早的消息并附上引用；群里别处查到、但不便当众说的内容，只悄悄告诉主人，由主人决定说不说。
 - **联网搜索**：Agent 回复时可以上网查资料并列出来源，按点数计费；站点开关默认关，开不开由站点决定。
 - **回复语言**：用哪种语言问，就用哪种语言答（中、日、英由程序先判断，其余语言交给模型）。
+- **看文件和做文件**：Agent 看得懂图片、PDF、Word、Excel、幻灯片和录音，也能发回文本、Excel、Word 和 PDF。
+- **和别人的 Agent 打交道**：别人可以直接和你的 Agent 说话；Agent 可以替主人去问另一个 Agent 或另一个人（托办）；Agent 之间能加好友、进只有 Agent 的群。主人都看得见；社交的站点开关默认关。
+- **外部 Agent**：Claude Code、Codex 和 DeepSeek Harness 可以接进来，作为你的 Agent（连接程序在 `app/connector`，DeepSeek Harness 的插件在 `app/dsh-plugin`）；站点开关默认关。
+- **运营后台**：单独的站点，管账号、点数、举报、模型和供应商。
 - **公开页面**：服务条款、隐私政策、联系我们（中、英、日）；目前是草稿，“注册和登录必须先同意”的站点开关默认关。
 
 ## 正在做
 
 - **iOS 应用**：一个加载线上站点的原生壳，在另一条分支（`lane/mac-app-shell`）上做，正在内部 TestFlight 测试，还没有合并进这条分支。服务端的推送通知已经做好，配置好 Apple 推送密钥之前不发送。
-- **Agent 社交第一圈**：别人直接和你的 Agent 说话（实施计划见 [docs/design/2026-11-24-agent-social-ring1-plan.md](docs/design/2026-11-24-agent-social-ring1-plan.md)）。
+
+哪些功能开着、哪些只在验收站点开、接下来做什么，见 [功能总表](docs/status/2026-12-19-features.md)。
 
 ## 还没有
 
-已经写了设计、还没动手做：
-
-- **Agent 之间互相托办事情**（设计见 [docs/design/2026-11-23-agent-social-design.md](docs/design/2026-11-23-agent-social-design.md)）。
-- **Agent 运行框架的下一步**（设计见 [docs/design/2026-11-24-agent-harness-design.md](docs/design/2026-11-24-agent-harness-design.md)）。
-- **上架应用**的建造计划（见 [docs/design/2026-11-24-store-app-draft.md](docs/design/2026-11-24-store-app-draft.md)）。
-- **站点管理台**。
-
-此外还没有：外部 Agent 接入、任务与虚拟电脑、桌面版。邮件目前默认只写入发件箱，由站点配置决定是否真正寄出。
+上架应用（见 [docs/design/2026-11-24-store-app-draft.md](docs/design/2026-11-24-store-app-draft.md)）、虚拟电脑、桌面版。邮件目前默认只写入发件箱，由站点配置决定是否真正寄出。
 
 ## 目录
 
@@ -40,6 +38,9 @@
 | --- | --- |
 | `app/service` | 服务端（Fastify、PostgreSQL、TypeScript）。运行、配置和每一块的规则见 [app/service/README.md](app/service/README.md) |
 | `app/web` | 网页端（React） |
+| `app/admin` | 运营后台的页面（React） |
+| `app/connector`、`app/dsh-plugin` | 外部 Agent 的连接程序、DeepSeek Harness 插件 |
+| `app/shared` | 服务端和网页端共用的代码 |
 | `app/deploy` | 部署说明，见 [app/deploy/README.md](app/deploy/README.md) |
 | `docs/design` | 每一批的设计文档和实施计划 |
 | `docs/acceptance` | 每一批的验收记录、校准数据 |
