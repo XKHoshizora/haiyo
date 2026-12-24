@@ -94,6 +94,23 @@ describe("applySync", () => {
     expect(M.behindSync(s, tail(60, 60))).toEqual([D1]);
   });
 
+  it("a whole window the sync names in `short` (a notice nobody is sent any more was among its thirty) is not all there is", () => {
+    const entry = direct(D1, ANN, { lastSeq: 60 });
+    const s = M.applySync(M.initial(), { ...syncOf([entry], range(D1, 31, 59)), short: [D1] });
+    expect(s.conversations[D1]).toMatchObject({ hasOlder: true, position: 60 });
+    // Of one named of which not one line could be sent there is all the more to load.
+    const none = M.applySync(s, { ...syncOf([entry], []), short: [D1] });
+    expect([seqs(none, D1), none.conversations[D1].hasOlder, none.conversations[D1].position]).toEqual([[], true, 60]);
+    expect(seqs(M.applyOlder(none, D1, { messages: range(D1, 11, 60), nextBefore: 11 }), D1)).toHaveLength(50);
+  });
+
+  it("names the conversations held to the sync, and none when they are more than it takes: then it is asked for everybody's newest", () => {
+    const ids = Array.from({ length: 101 }, (_, i) => `00000000-0000-4000-8000-000000001${String(i).padStart(3, "0")}`);
+    const holding = (n) => M.applySync(M.initial(), syncOf(ids.slice(0, n).map((id) => direct(id, ANN, { lastSeq: 2 })), ids.slice(0, n).flatMap((id) => range(id, 1, 2))));
+    expect(M.heldIds(holding(100))).toEqual(ids.slice(0, 100));
+    expect(M.heldIds(holding(101))).toBeNull();
+  });
+
   it("replaces held messages when the new window does not join up with them (no hole is kept)", () => {
     let s = M.applySync(M.initial(), syncOf([direct(D1, ANN, { lastSeq: 3 })], range(D1, 1, 3)));
     s = M.applySync(s, syncOf([direct(D1, ANN, { lastSeq: 100 })], range(D1, 71, 100)));
@@ -338,6 +355,25 @@ describe("other updates", () => {
     s = M.applyOlder(s, D1, { messages: range(D1, 1, 10), nextBefore: null });
     expect(seqs(s, D1)).toEqual(range(D1, 1, 40).map((m) => m.seq));
     expect(s.conversations[D1].hasOlder).toBe(false);
+  });
+
+  it("a message of mine that arrived after all and is read with an older page, or the page around a line looked for, does not stay unsent beside its copy", () => {
+    const file = { id: "00000000-0000-4000-8000-0000000000f1", name: "a.pdf", size: 9 };
+    // One line was here when I wrote; forty came before the page was open again, and its row is all the sync brought.
+    let s = M.applySync(M.initial(), syncOf([direct(D1, ANN, { lastSeq: 1 })], range(D1, 1, 1)));
+    s = M.markSending(s, { clientTxn: "words", conversationId: D1, text: "在吗", at: 1 });
+    s = M.markFailed(s, "words", { code: "unknown", status: 502 }, { lost: "unknown" });
+    s = M.markSending(s, { clientTxn: "file", conversationId: D1, attachment: file, at: 2 });
+    s = M.markFailed(s, "file", { code: "unknown", status: 502 }, { lost: "unknown" });
+    s = M.applySync(s, { ...syncOf([direct(D1, ANN, { lastSeq: 41 })], range(D1, 41, 41)), short: [D1] });
+    expect(Object.values(s.pending).map((p) => p.status)).toEqual(["failed", "failed"]);
+
+    const page = { messages: [wire(D1, 1, ANN), wire(D1, 2, ME_ID, "在吗"), wire(D1, 3, ME_ID, "", { kind: "file", attachment: file }), ...range(D1, 4, 40)], nextBefore: null };
+    for (const read of [M.applyOlder(s, D1, page), M.openWindow(s, D1, page, { focusSeq: 2, n: 1 })]) {
+      expect(seqs(read, D1)).toHaveLength(41);
+      // (The file is that message. The same words may have been said twice: they are asked about, and read 正在确认 meanwhile.)
+      expect(Object.values(read.pending).map((p) => [p.clientTxn, p.status])).toEqual([["words", "checking"]]);
+    }
   });
 
   it("applyOlder adds the principals the page names (a map by id), so a sender who left is known", () => {

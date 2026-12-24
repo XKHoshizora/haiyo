@@ -137,8 +137,9 @@ export interface SyncView {
   /** Per conversation (in `conversations` order) its newest visible messages, ascending by seq. */
   messages: WireMessage[];
   /**
-   * A short sync only, and only when there are any: the conversations of which `messages` holds no more than their row in the list needs,
-   * and that have older ones. Of any other conversation fewer than SYNC_MESSAGES_PER_CONVERSATION are all there are.
+   * Only when there are any: the conversations of which `messages` holds fewer than SYNC_MESSAGES_PER_CONVERSATION although they have older
+   * ones — in a short sync those of which only their row in the list was read; in any, one with a notice among the newest that nobody is sent
+   * any more (`toWireForReaders`). Of a conversation not named here fewer than that many are all there are.
    */
   short?: string[];
   /**
@@ -481,8 +482,7 @@ export async function syncConversation(db: Db, me: string, conversationId: strin
  * `held`: a short sync, for somebody in many conversations who looks at the first screen of a list and opens one of them: thirty messages
  * of each were six thousand to read, to open and to send before anything was seen. The SYNC_WHOLE_CONVERSATIONS with the newest messages
  * and those named in `held` (their messages are on the page already, and may have changed) come as ever; of every other what its row in the
- * list is made of, back to what was last said there. The rest is read when it is opened, as any older page is. Without `held`: everything,
- * for a client that takes fewer than thirty for all there are.
+ * list is made of, back to what was last said there. The rest is read when it is opened, as any older page is. Without `held`: everything.
  */
 export async function syncView(db: Db, me: string, config: SyncConfig, held?: readonly string[]): Promise<SyncView & { timeZone: string | null }> {
   return onSnapshot(db, async (t) => {
@@ -514,33 +514,36 @@ export async function syncView(db: Db, me: string, config: SyncConfig, held?: re
     );
     const recentOf = new Map<string, StoredMessage[]>();
     const joinedAt = new Map<string, number>();
+    const rowOnly = new Set<string>();
     for (const row of recent.rows) {
       const m = toStored(row);
       const list = recentOf.get(m.conversationId) ?? [];
       list.push(m);
       recentOf.set(m.conversationId, list);
-      if (!row.whole) joinedAt.set(m.conversationId, Number(row.joined_seq));
+      joinedAt.set(m.conversationId, Number(row.joined_seq));
+      if (!row.whole) rowOnly.add(m.conversationId);
     }
     for (const list of recentOf.values()) list.sort((x, y) => x.seq - y.seq);
-    const short: string[] = [];
-    for (const [id, joined] of joinedAt) {
+    for (const id of rowOnly) {
       const list = recentOf.get(id)!;
-      const tail = list.slice(Math.max(0, list.findLastIndex((m) => m.kind !== "system")));
-      recentOf.set(id, tail);
-      if (tail.length < SYNC_MESSAGES_PER_CONVERSATION && tail[0]!.seq > joined + 1) short.push(id);
+      recentOf.set(id, list.slice(Math.max(0, list.findLastIndex((m) => m.kind !== "system"))));
     }
-    const isShort = new Set(short);
     const ordered = out.flatMap((c) => recentOf.get(c.id) ?? []);
     // The messages' cards of the same milestone as the entries (S2 fix round 2, #7).
     const messages = await toWireFor(t, me, ordered, config);
+    // (By what is sent of each, for that is what the client counts: of thirty read, one that nobody is sent any more leaves twenty-nine.)
+    const sent = new Map<string, number>();
+    for (const m of messages) sent.set(m.conversationId, (sent.get(m.conversationId) ?? 0) + 1);
+    const short = [...recentOf].filter(([id, list]) => (sent.get(id) ?? 0) < SYNC_MESSAGES_PER_CONVERSATION && list[0]!.seq > joinedAt.get(id)! + 1).map(([id]) => id);
+    const isShort = new Set(short);
     // The caller's whispers: open ones, and those that follow a message returned here (of a conversation whose visible
     // messages are all here, every one).
     const whispers = await whispersFrom(
       t,
       me,
       (mine.whispered ? out : []).map((c) => {
-        const sent = recentOf.get(c.id) ?? [];
-        return { conversationId: c.id, seq: sent.length < SYNC_MESSAGES_PER_CONVERSATION && !isShort.has(c.id) ? 0 : sent[0]!.seq };
+        const read = recentOf.get(c.id) ?? [];
+        return { conversationId: c.id, seq: read.length < SYNC_MESSAGES_PER_CONVERSATION && !isShort.has(c.id) ? 0 : read[0]!.seq };
       }),
       config.whispers.elsewhereTtlHours,
     );

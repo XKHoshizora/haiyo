@@ -7553,7 +7553,7 @@ downloads.
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
   "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
   "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ],
-  "short": [ /* only of a short one: the ids of the conversations that have more than came of them */ ]
+  "short": [ /* only when there are any: the ids of the conversations of which fewer than 30 came though they have older ones */ ]
   // "takenOut": [{ "conversationId", "title": string | null }] only when somebody took you out of a group and you have not said 知道了
 }
 ```
@@ -7562,9 +7562,10 @@ downloads.
 ids of the conversations whose messages it holds, or nothing after the `=` at its start. Then the 20 conversations with the newest messages
 (`SYNC_WHOLE_CONVERSATIONS`) and those in `held` come with their newest 30 as ever, and any other with what its row shows: the newest
 message, and when that is a system notice, back to the newest one somebody sent. Everything else in the answer is the same, `unread` and
-`unreadTotal` too. `short` names the conversations of which older messages were left out: fewer than 30 is not all there is of them, and
-the others are read when the conversation is opened (`GET /api/conversations/:id/messages?before=`). Without `held` nothing is left out
-and there is no `short`.
+`unreadTotal` too. `short` names the conversations of which fewer than 30 came though they have older ones; the others are read when the
+conversation is opened (`GET /api/conversations/:id/messages?before=`), and of a conversation not named fewer than 30 is all there is.
+Without `held` nothing is left out, and `short` names only a conversation with a notice among its newest 30 that nobody is sent any more
+(a weekly note of which no note is left).
 
 `principals` lists you, every member, and everyone a returned message names (sender, a visible
 quote's sender, a system notice's participants) — including people who have since left, but only
