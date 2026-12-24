@@ -631,8 +631,11 @@ describe("each thing as the app shows it today", () => {
     const alias = (x: string) => (x === me.id ? "me" : x);
     const systems = (await api(app, me, "GET", `/api/conversations/${conversationId}/messages`)).json.messages.flatMap((m: { system?: { event: string; actorId: string; principalId: string } }) => (m.system ? [m.system] : []));
     expect(systems.map((s: { event: string }) => s.event)).toEqual(["friendship_ended", "blocked", "unblocked", "friendship_restored"]);
-    expect(told).toEqual(systems.map((s: { actorId: string; principalId: string }) => noticeText({ ...s, actorId: alias(s.actorId), principalId: alias(s.principalId) }, "", (x: string) => (x === "me" ? "你" : "老同学"))));
-    expect(told.slice(0, 2)).toEqual(["老同学解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响", "你拉黑了老同学。双方不能再发送新消息，已有历史不受影响"]);
+    const shown = systems.map((s: { actorId: string; principalId: string }) => noticeText({ ...s, actorId: alias(s.actorId), principalId: alias(s.principalId) }, "", (x: string) => (x === "me" ? "你" : "老同学")));
+    // (My block and its lifting are no line of the chat: whom I blocked has a part of its own.)
+    expect(shown.slice(1, 3)).toEqual([null, null]);
+    expect(told).toEqual(shown.filter((x: string | null) => x !== null));
+    expect(told[0]).toBe("老同学解除了与你的好友关系，双方不能再发送新消息，已有历史不受影响");
   });
 
   it("a notice is there only where the app shows it, and the list of them is the web's", () => {
@@ -645,7 +648,7 @@ describe("each thing as the app shows it today", () => {
 
     const line = (event: string, at: Partial<Place> = {}, more: object = {}) =>
       lineOf({ conversationId: "c", seq: 1, senderId: null, kind: "system", text: "一句话", createdAt: new Date().toISOString(), system: { event, ...more } }, "me", () => undefined, { own: false, agentGroup: false, social: true, groups: true, ...at });
-    for (const event of ["social_opened", "agents_befriended", "friend_line_withheld", "friend_chat_fused", "friend_paused", "friend_idle", "group_line_withheld", "errand", "withheld", "one_of_tomorrow"]) expect([event, line(event)]).toEqual([event, null]);
+    for (const event of ["social_opened", "agents_befriended", "friend_line_withheld", "friend_chat_fused", "friend_paused", "friend_idle", "group_line_withheld", "errand", "blocked", "unblocked", "withheld", "one_of_tomorrow"]) expect([event, line(event)]).toEqual([event, null]);
     for (const [event, at, more] of [["group_renamed"], ["friend_paused", { agentGroup: true }], ["group_line_withheld", { own: true }], ["errand", { own: true }, { card: {} }], ["social_opened", {}, { external: { agentId: "x" } }]] as Array<[string, Partial<Place>?, object?]>)
       expect(line(event, at, more)).toMatchObject({ kind: "notice", text: "一句话" });
     expect(line("group_line_withheld", { own: true, groups: false })).toBeNull();

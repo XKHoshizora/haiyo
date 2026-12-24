@@ -361,7 +361,8 @@ const LISTED_NAMES = 10;
  * A system notice's sentence, rendered from its event (`system`, ids aliased) with the names known now ("你"
  * for me) in the service's wording. The service's own sentence (`fallback`, names of that moment) is shown for
  * a malformed event, or when someone it names is not known here; an event this client does not know is null (the
- * notice shows nothing).
+ * notice shows nothing). A block and its lifting are no line either, as in WeChat: while mine stands the chat says so over
+ * it, with 解除拉黑 (`holdOf`), and nobody is told that they were blocked (the service sends them no such notice).
  * @param {(id: string) => string | null} nameOf
  * @param {{agentId?: string | null, timeZone?: string}} [where] the conversation's Agent, for a notice that names it (`topic_reset`);
  *   `timeZone` (tests) the clock a time is said in, else the browser's
@@ -423,11 +424,6 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "friendship_restored":
       text = `${n(system.actorId)}和${n(system.principalId)}重新成为好友，可以继续发送消息`;
       break;
-    // No line, as in WeChat: while my block stands the chat says so over it, with 解除拉黑 (`holdOf`), and nobody is told that they were blocked
-    // (the service sends them no such notice).
-    case "blocked":
-    case "unblocked":
-      return null;
     case "memory_changed":
       // Only the owner's own conversation with the Agent shows it (the chip), never a group; the lines travel in the event.
       if (!where.agentId || !Array.isArray(system.lines)) return null;
