@@ -5,7 +5,7 @@
 /** The keys of the navigation that are pages (an address and its overlay say all of them). */
 export const PAGE_KEYS = ["section", "pane", "convId", "view", "contactId", "agentId", "agentView", "settingsPage", "providerId", "detailsOpen"];
 /** Keys that are the state of a page, not a page: kept in the entry for Forward, never a new entry. */
-export const SOFT_KEYS = ["agentTab", "profileTab"];
+export const SOFT_KEYS = ["agentTab"];
 /** Keys that are neither: a one-off request or note that is not a place (a message to scroll to, a conversation waited for, a form's field to focus...). */
 export const TRANSIENT_KEYS = ["addFriend", "opening", "focus", "agentFocus", "agentNote", "providerCreated", "navIntent", "agentCard", "visit"];
 /**

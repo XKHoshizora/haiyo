@@ -114,6 +114,50 @@ describe("two columns (1280 px)", () => {
   });
 });
 
+describe("a group's 群资料 is that same panel, with an address of its own", () => {
+  it.each([375, 1280])("%i px: it takes the focus to its heading and gives it back to the button that opened it, by its 关闭 and by Back; the chat under it stays as it was", async (width) => {
+    windowOf(width);
+    await openApp({ sync, social: social() });
+    await press(row("周末小组"));
+    const main = document.querySelector(".main-col");
+    const box = screen.getByLabelText("消息内容");
+    for (const close of [() => press(within(document.querySelector(".side-col")).getByRole("button", { name: "关闭" })), back]) {
+      await press(screen.getByRole("button", { name: "群资料" }));
+      expect(window.location.pathname).toBe(`/chat/${G1}/info`);
+      expect(document.activeElement).toBe(within(document.querySelector(".side-col")).getByRole("heading", { name: "群资料" }));
+      expect(main.hasAttribute("inert")).toBe(width === 375);
+      await close();
+      await act(async () => vi.advanceTimersByTimeAsync(60));
+      expect(window.location.pathname).toBe(`/chat/${G1}`);
+      expect(document.querySelector(".side-col")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "群资料" }));
+    }
+    // (The same box all along: what was being written in it is not lost.)
+    expect(screen.getByLabelText("消息内容")).toBe(box);
+  });
+
+  it("its address opened as a link: the page is there, and its 关闭 is the chat", async () => {
+    windowOf(375);
+    window.history.replaceState(null, "", `/chat/${G1}/info`);
+    await openApp({ sync, social: social() });
+    const side = within(document.querySelector(".side-col"));
+    expect(side.getByRole("heading", { name: "群资料" })).toBeTruthy();
+    expect(side.getByText("共 3 位成员")).toBeTruthy();
+    await press(side.getByRole("button", { name: "关闭" }));
+    await act(async () => vi.advanceTimersByTimeAsync(60));
+    expect(window.location.pathname).toBe(`/chat/${G1}`);
+    expect(document.querySelector(".side-col")).toBeNull();
+  });
+
+  it("an entry from when a group had 会话资料 too draws 群资料", async () => {
+    windowOf(1280);
+    window.history.replaceState({ af: 1, index: 0, prev: null, path: `/chat/${G1}`, overlay: "details", layers: [], nav: {} }, "", `/chat/${G1}`);
+    await openApp({ sync, social: social() });
+    expect(window.location.pathname).toBe(`/chat/${G1}/info`);
+    expect(within(document.querySelector(".side-col")).getByRole("heading", { name: "群资料" })).toBeTruthy();
+  });
+});
+
 describe("会话资料 beside the chat, or over it", () => {
   const openDetails = async (width) => {
     windowOf(width);

@@ -81,7 +81,6 @@ describe("a dialog's action changes the page", () => {
     const { transport } = await openApp({ sync, social: social(), api: { leaveGroup } });
     await press(row("周末小组"));
     await press(screen.getByRole("button", { name: "群资料" }));
-    await press(screen.getByRole("tab", { name: "群设置" }));
     const said = listen();
     await press(screen.getByRole("button", { name: "退出群聊" }));
     await press(inDialog("确认退出"));
@@ -107,16 +106,16 @@ describe("a dialog's action removes the control that opened it; the page stays",
     await openApp({ sync: () => syncOf([group(G1, { members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")]), social: social(), api: { removeMember } });
     await press(row("周末小组"));
     await press(screen.getByRole("button", { name: "群资料" }));
-    const memberRow = (name) => within(document.querySelector(".main-col")).getByText(name, { selector: ".member-rows strong" }).closest("li");
+    const memberRow = (name) => within(document.querySelector(".side-col")).getByText(name, { selector: ".member-rows strong" }).closest("li");
     await press(within(memberRow("小安")).getByRole("button", { name: "移除" }));
     const said = listen();
     await press(inDialog("确认移除"));
     said.stop();
     expect(removeMember).toHaveBeenCalled();
     // (The row of 小安 and its 移除 went with the action.)
-    expect(within(document.querySelector(".main-col")).queryByText("小安", { selector: ".member-rows strong" })).toBeNull();
+    expect(within(document.querySelector(".side-col")).queryByText("小安", { selector: ".member-rows strong" })).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement.closest(".main-col")).toBeTruthy();
+    expect(document.activeElement.closest(".side-col")).toBeTruthy();
     // (The neighbouring member, not some other row's 移除: the place nearest to where the removed one was.)
     expect(document.activeElement.matches(".member-rows li")).toBe(true);
     expect(document.activeElement.textContent).toContain("阿波");

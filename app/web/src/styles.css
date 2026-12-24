@@ -1719,12 +1719,21 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .side-head h2 { font-size: 19px; font-weight: 700; }
 .side-body { flex: 1; overflow-y: auto; padding: 12px 20px 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 .side-hero { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 12px; font-size: 17px; }
+.side-hero > .muted { font-size: 14px; }
 /* My own choices about this chat, one under the other. */
 .side-choices { display: grid; justify-items: start; }
 .side-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .side-list .identity-line { font-size: 14.5px; gap: 6px; }
-/* A group's details panel: an Agent of mine has its model at the row's right, cut short before its name is. */
-.side-list .side-model { flex: none; min-width: 0; max-width: 50%; margin-left: auto; display: flex; justify-content: flex-end; font-size: 13px; color: var(--ink-2); }
+/* 群资料's members: the panel is narrow, so a long name wraps and one control stays beside it; an Agent with more of them has them on the line
+   under it, where its name begins. */
+.side .member-rows .member-body { min-width: 0; }
+.side .member-rows li > :is(.member-open, .member-body) { flex: 1 1 120px; }
+.side .member-body > .muted { font-size: 13px; color: var(--ink-2); }
+.side .member-actions { align-items: center; font-size: 13px; color: var(--ink-2); }
+.side .member-actions:has(> :nth-child(2)) { flex: 1 1 100%; padding-left: 54px; }
+.side .member-actions:has(> :nth-child(3)) > .model-select { flex: 1 1 100%; }
+.side .member-actions > .model-select { margin-left: -10px; }
+.side .kv + .stack-actions { margin-top: 18px; }
 .side .kv-row { flex-direction: column; gap: 2px; font-size: 14px; }
 .side .kv-row dt { width: auto; color: var(--ink-3); font-weight: 500; font-size: 13px; }
 
@@ -1782,12 +1791,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 /* 正在打开…: not for a chat that is there within a blink. */
 .toast-waiting { animation: model-fade 0.15s 0.35s backwards; }
 
-/* ───────── 会话资料 beside the chat in a window not much wider than the columns: the chat's header keeps who it is with. 群资料 gives way (the panel has
-   打开群资料), and so does what stands before the model, as on a phone. */
+/* ───────── a chat's panel (会话资料, a group's 群资料) beside it in a window not much wider than the columns: the chat's header keeps who it is with, and what stands
+   before the model gives way, as on a phone. */
 @media (min-width: 1100px) and (max-width: 1279px) {
   .app[data-side="open"] .chat-head { gap: 10px; padding: 12px 14px 10px; }
   .app[data-side="open"] .chat-head-actions { gap: 6px; }
-  .app[data-side="open"] .chat-head-actions > .btn { display: none; }
   .app[data-side="open"] .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
 }
 

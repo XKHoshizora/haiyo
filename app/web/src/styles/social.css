@@ -97,7 +97,6 @@
 }
 .member-open .member-body { min-width: 0; }
 .member-open .member-body > .muted { display: block; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
-.side-list .member-open { gap: 10px; }
 @media (hover: hover) { .member-open:hover strong { color: var(--purple-dark); } }
 .person-sheet .member-rows li { border-bottom: 0; padding-left: 0; padding-right: 0; }
 .person-sheet .reason { margin-top: 0; }

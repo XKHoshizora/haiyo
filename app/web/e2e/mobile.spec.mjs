@@ -381,18 +381,16 @@ test("the chat header is one row at 375 and at 320: back, picture, title, then s
       head.locator(".chat-title"),
       head.getByRole("button", { name: "搜索本会话" }),
       head.getByRole("button", { name: "群资料" }),
-      head.getByRole("button", { name: "会话资料" }),
     ];
     const boxes = [];
     for (const part of parts) boxes.push(await part.boundingBox());
     const middle = boxes[0].y + boxes[0].height / 2;
     for (const box of boxes) expect(Math.abs(box.y + box.height / 2 - middle), `${width}px: one row`).toBeLessThanOrEqual(30);
-    for (const box of [boxes[0], boxes[2], boxes[3], boxes[4]]) expect(box.width).toBeGreaterThanOrEqual(43.5);
+    for (const box of [boxes[0], boxes[2], boxes[3]]) expect(box.width).toBeGreaterThanOrEqual(43.5);
     // Left to right, no overlap (the picture's box is not counted: it is drawn smaller than its place).
     expect(boxes[1].x + boxes[1].width).toBeLessThanOrEqual(boxes[2].x + 0.5);
     expect(boxes[2].x + boxes[2].width).toBeLessThanOrEqual(boxes[3].x + 0.5);
-    expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(boxes[4].x + 0.5);
-    expect(boxes[4].x + boxes[4].width).toBeLessThanOrEqual(width);
+    expect(boxes[3].x + boxes[3].width).toBeLessThanOrEqual(width);
     expect(await noSideways(page)).toBe(true);
     if (width === 375) await polishShot(page, "mobile-chat-header-375");
     await chat.getByRole("button", { name: "返回列表" }).click();
@@ -438,26 +436,24 @@ test("history at 375: group info and the details panel are pages; the viewer sur
   await createGroupApi(ann, [bo, cy], title);
   const page = ann.page;
   await page.reload();
+  // The page about a chat — 会话资料, and a group's 群资料, which has an address of its own — is a page like any other: Back closes it and shows
+  // the chat. Closed by its own button it goes back too: the chat is the entry underneath, and Back from the chat is the list.
+  const pageAbout = async (opened, name, url) => {
+    for (const close of [() => page.goBack(), () => page.locator(".side-col").getByRole("button", { name: "关闭" }).click()]) {
+      await opened.getByRole("button", { name }).click();
+      await expect(page.getByRole("region", { name })).toBeVisible();
+      await expect(page).toHaveURL(url);
+      await close();
+      await expect(page.locator(".side-col")).toHaveCount(0);
+      await expect(opened).toBeVisible();
+    }
+  };
+  await pageAbout(await openChat(page, bo.displayName), "会话资料", /\/chat\/[0-9a-f-]{36}$/);
+  await page.goBack();
+  await expect(bar(page)).toBeVisible();
   const chat = await openChat(page, title);
   await sendFile(page, title, picture("轮转.png", 120, 80), "选择图片或视频");
-
-  // The details panel is a page of its own: Back closes it and shows the chat.
-  await chat.getByRole("button", { name: "会话资料" }).click();
-  await expect(page.locator(".side-col")).toBeVisible();
-  await page.goBack();
-  await expect(page.locator(".side-col")).toHaveCount(0);
-  await expect(chat).toBeVisible();
-  // Closed by its own button it goes back too: the chat is the entry underneath, and Back from the chat is the list.
-  await chat.getByRole("button", { name: "会话资料" }).click();
-  await page.locator(".side-col").getByRole("button", { name: "关闭" }).click();
-  await expect(page.locator(".side-col")).toHaveCount(0);
-
-  // Group info: Back is the chat, and Back again the list.
-  await chat.getByRole("button", { name: "群资料" }).click();
-  await expect(page.getByRole("region", { name: "群资料" })).toBeVisible();
-  await expect(page).toHaveURL(/\/chat\/[0-9a-f-]{36}\/info$/);
-  await page.goBack();
-  await expect(chat).toBeVisible();
+  await pageAbout(chat, "群资料", /\/chat\/[0-9a-f-]{36}\/info$/);
 
   // The viewer stays open while the phone turns (a width across 860px) and its entry is as it was.
   await chat.getByRole("button", { name: "轮转.png" }).click();
@@ -927,9 +923,10 @@ test("profile-style headers at 320 and 375: the title keeps a sensible width (a 
     await expect(bar(page)).toBeVisible();
     const chat = await openChat(page, groupTitle);
     await chat.getByRole("button", { name: "群资料" }).click();
-    await check(page.getByRole("region", { name: "群资料" }).locator(".profile-head"), `group info at ${width}`);
+    const about = page.getByRole("region", { name: "群资料" });
+    expect((await about.locator(".side-hero strong").boundingBox()).width, `the group's name at ${width}`).toBeGreaterThanOrEqual(120);
     expect(await noSideways(page)).toBe(true);
-    await page.getByRole("button", { name: /^返回群聊/ }).click();
+    await about.getByRole("button", { name: "关闭" }).click();
     await chat.getByRole("button", { name: "返回列表" }).click();
     // A contact's card, and my profile.
     await bar(page).getByRole("button", { name: "通讯录" }).click();
@@ -1116,14 +1113,14 @@ test("ui2 H, I, J, N, O: deleted Agents behind one entry and quiet in the list, 
   await expect(page.locator(".toast")).toHaveCount(0); // (an earlier notice is gone: nothing covers the last paragraph)
   await polishShot(page, "ui2-usage");
   await page.getByRole("button", { name: /^返回/ }).first().click();
-  // N: a long group title takes two lines, the three controls stay.
+  // N: a long group title takes two lines, the controls stay.
   const title = `一个名字特别特别长的三人群聊${uniq(3)}`;
   await createGroupApi(ann, [bo, cy], title);
   await page.reload();
   const chat = await openChat(page, title);
   const h2 = await chat.locator(".chat-head h2").boundingBox();
   expect(h2.height).toBeGreaterThan(30); // (two lines)
-  for (const control of ["搜索本会话", "群资料", "会话资料"]) expect((await chat.getByRole("button", { name: control }).boundingBox()).height).toBeGreaterThanOrEqual(44);
+  for (const control of ["搜索本会话", "群资料"]) expect((await chat.getByRole("button", { name: control }).boundingBox()).height).toBeGreaterThanOrEqual(44);
   await polishShot(page, "ui2-long-title-header");
 });
 

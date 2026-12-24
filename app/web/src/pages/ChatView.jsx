@@ -3,9 +3,9 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
-import { AgentGroupBar, FriendChatBar } from "./AgentFriends.jsx";
+import { FriendChatBar, WatcherBar } from "./AgentFriends.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
-import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
+import { disclosureOf, errandBanner, isGroupConv, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText, visitHint } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { composerQuestion } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
@@ -47,7 +47,7 @@ import { useMessageSearch } from "./useMessageSearch.js";
 import { externalRunLine, isReplying, placeWhispers, searchHitView, whispersBeside } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
-import { Search, Menu, ChevronLeft, ChevronsUp, X, Users } from "../icons.js";
+import { Search, Menu, ChevronLeft, ChevronsUp, X } from "../icons.js";
 import { NetLine } from "../ui/NetLine.jsx";
 import { useOneColumn, usePhone } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
@@ -227,7 +227,7 @@ function useRoomForGroupName(head, title, picture) {
   }, [head, title, picture]);
 }
 
-/** `covered`: the details panel lies over the chat (AppShell.jsx `sideOver`); `shown`: on screen, not behind a phone's list. */
+/** `covered`: the chat's panel (会话资料, a group's 群资料) lies over it (AppShell.jsx `sideOver`); `shown`: on screen, not behind a phone's list. */
 export function ChatView({ conv, covered = false, shown = true }) {
   const { state, dispatch, actions } = useStore();
   const phone = usePhone();
@@ -263,6 +263,10 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const block = answerOnly ? null : sendBlock;
   const group = conv.type === "group";
   const watchingGroup = (group || (conv.social?.kind === "group" && state.social?.groups)) && conv.myRole === "observer";
+  /** The page about this chat, behind the head's one button: a group's 群资料 (an address of its own), any other chat's 会话资料. */
+  const about = isGroupConv(conv)
+    ? { label: "群资料", open: state.nav.view === "profile", patch: { view: "profile" } }
+    : { label: "会话资料", open: state.nav.detailsOpen, patch: { detailsOpen: true } };
   const q = query.trim();
   // A detached window (around a search hit) is shown instead of the newest messages while it exists.
   const detached = Boolean(conv.detached);
@@ -898,14 +902,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         </div>
         <div className="chat-head-actions">
           <IconBtn label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (setSearching(!searching), setQuery(""))}><Search size={22} /></IconBtn>
-          {group ? (
-            phone ? (
-              <IconBtn label="群资料" className="boxed" onClick={() => dispatch({ type: "nav", patch: { view: "profile", profileTab: "members" } })}><Users size={22} /></IconBtn>
-            ) : (
-              <Btn className="boxed" onClick={() => dispatch({ type: "nav", patch: { view: "profile", profileTab: "members" } })}>群资料</Btn>
-            )
-          ) : null}
-          <IconBtn label="会话资料" className="boxed" aria-pressed={state.nav.detailsOpen} onClick={() => (state.nav.detailsOpen ? up() : dispatch({ type: "nav", patch: { detailsOpen: true } }))}><Menu size={22} /></IconBtn>
+          <IconBtn label={about.label} className="boxed" aria-pressed={about.open} onClick={() => (about.open ? up() : dispatch({ type: "nav", patch: about.patch }))}><Menu size={22} /></IconBtn>
         </div>
       </header>
       {/* (Where the list stands beside the chat, the line is under the list's header.) */}
@@ -1047,7 +1044,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       </ImageViewerProvider>
 
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
-      {watchingGroup && <AgentGroupBar key={`agent-group:${conv.id}`} conv={conv} />}
+      {watchingGroup && <WatcherBar key={`watcher:${conv.id}`} conv={conv} />}
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
       {paused && <Notice tone="pause">{AGENT_PAUSED_TEXT}</Notice>}
       {agentChat && !block && !paused && agent && <NoModelNotice agent={agent} />}

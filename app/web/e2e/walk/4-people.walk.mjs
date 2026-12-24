@@ -19,9 +19,9 @@ async function menuOf(page, bubble) {
   await expect(menu).toBeVisible();
   return menu;
 }
-/** 会话资料 of the open chat. */
-const openDetails = async (page) => {
-  await page.getByRole("button", { name: "会话资料" }).click();
+/** The page about the open chat: 会话资料, a group's 群资料. */
+const openDetails = async (page, name = "会话资料") => {
+  await page.getByRole("button", { name }).click();
   return page.locator(".side");
 };
 
@@ -114,10 +114,8 @@ test("a group of two people and two Agents: made, named, each Agent brought by i
   const chat = chatPane(page, "杭州三日游");
   await expect(chat).toBeVisible();
   await look(page, "424-group-empty");
-  await openDetails(page);
-  await look(page, "425-group-details");
-  await page.getByRole("button", { name: "打开群资料" }).click();
-  await look(page, "425b-group-profile");
+  await openDetails(page, "群资料");
+  await look(page, "425-group-profile");
   await page.getByRole("button", { name: "添加成员" }).first().click();
   const add = page.getByRole("dialog", { name: "添加成员" });
   await expect(add).toBeVisible();
@@ -144,8 +142,8 @@ test("a group of two people and two Agents: made, named, each Agent brought by i
   const theirs = await openChat(bo.page, "杭州三日游");
   await expect(messageList(theirs)).toContainText("更稳");
   await look(bo.page, "434-the-friend-sees-it");
-  await openDetails(bo.page);
-  await look(bo.page, "435-group-details-of-a-member");
+  await openDetails(bo.page, "群资料");
+  await look(bo.page, "435-group-profile-of-a-member");
   expect(x.id).toBeTruthy();
 });
 
@@ -300,9 +298,7 @@ test("a member leaves a group", async ({ people }) => {
   const { title } = await groupApi(ann, [bo, cy], "周末吃什么");
   await bo.page.goto("/");
   await openChat(bo.page, title);
-  await openDetails(bo.page);
-  await bo.page.getByRole("button", { name: "打开群资料" }).click();
-  await bo.page.getByText("群设置", { exact: true }).first().click();
+  await openDetails(bo.page, "群资料");
   await bo.page.getByRole("button", { name: /^退出/ }).first().scrollIntoViewIfNeeded();
   await look(bo.page, "471-before-leaving");
   await bo.page.getByRole("button", { name: /^退出/ }).first().click();

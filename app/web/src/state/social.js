@@ -97,6 +97,8 @@ export const myOwnAgentRows = (state) => agentContactsOf(state).mine.filter((r) 
  */
 export const myAgentsAsks = (state) => agentContactsOf(state).mine.filter((r) => isAgentsRow(state, r) && r.state === "requested");
 
+/** A group, however it began (with people, or with Agents) and whatever my place in it: it has 群资料, any other chat 会话资料. */
+export const isGroupConv = (conv) => conv?.type === "group" || conv?.social?.kind === "group";
 /** A conversation of the social kind (an Agent and one other person, or two Agents), whoever is looking. */
 export const isSocialConv = (conv) => conv?.type === "social";
 /** One I only watch: it is my Agent's with someone else (a supervising owner's membership). */
@@ -164,7 +166,7 @@ export function friendChatOf(state, conv) {
 /** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. */
 export function supervisionText(state, conv) {
   if (conv.removed) return "你已被移出群聊。你的 Agent 还在群里，你仍可旁观和发言。想重新加入，可以请群里的好友邀请你。";
-  if (conv.social?.kind === "group" || conv.type === "group") {
+  if (isGroupConv(conv)) {
     // The list of owners is a disclosure. The full roster is one tap away even in a large group.
     const owners = socialOwners(state, conv);
     const list = owners.slice(0, 5).map((id) => nameOf(state, id)).join("、") + (owners.length > 5 ? `等 ${owners.length} 位` : "");

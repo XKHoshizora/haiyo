@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
 import { quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
-import { isSocialConv, pictureConv } from "../state/social.js";
+import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { useOneColumn } from "../ui/pointer.js";
@@ -88,7 +88,7 @@ export function ChatList({ shown = true }) {
   // Groups stay in this list even when I only watch. The social kind distinguishes a group of Agents
   // from a pair chat, which never belongs under 群聊 however many of their owners can read it.
   const rows = listedConvs(state)
-    .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? c.type === "group" || c.social?.kind === "group" : true))
+    .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? isGroupConv(c) : true))
     .filter((c) => matches(state, c, q, draftOn(c)));
 
   return (

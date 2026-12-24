@@ -597,9 +597,7 @@ describe("carried fixes", () => {
     const sync = () => syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")]);
     await openApp({ sync, social: { ...emptySocial(), friends: [PEOPLE[ANN], PEOPLE[BO], PEOPLE[DORA]] } });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    fireEvent.click(button("会话资料"));
-    await flush();
-    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
+    await click(button("群资料"));
     await click(button("添加成员"));
     expect(document.activeElement).toBe(within(dialog()).getByLabelText("搜索好友或我的 Agent"));
   });
