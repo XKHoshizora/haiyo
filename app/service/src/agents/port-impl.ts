@@ -655,7 +655,7 @@ export class DbAgentPort implements AgentPort {
             );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // What it wrote about itself (memory/self.ts) is for its owner alone: read for a reply to their own words in their own conversation,
-      // and nowhere else. Every other request is as if there were none. (No private words of its owner's: a search may ask for what it likes.)
+      // and nowhere else. Every other request is as if there were none.
       const self = activity ? await selfFor(t, config, agent) : [];
       // How its owner likes to be spoken to stands beside the message being answered (port/begin.ts): the plan keeps its room. An external
       // Agent's request names every part of its messages by the message it came from (external/view.ts): there it ends the system text.
@@ -1019,7 +1019,7 @@ export class DbAgentPort implements AgentPort {
         : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id));
       // A search can leave before the guard ever sees Y's reply. Protect the words Y actually read, after
       // the same substitutions as in its prompt, just as we protect a note (without the prompt's wording).
-      const shown = offer?.web === "offered" ? { shown: [...shownTexts(notes), ...instructions], ownerAsked: ownerWrote, ownerSeq: ownerCall?.seq } : {};
+      const shown = offer?.web === "offered" ? { shown: [...shownTexts(notes), ...self, ...instructions], ownerAsked: ownerWrote, ownerSeq: ownerCall?.seq } : {};
       // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
       // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
       const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}), ...(portrait ? { portrait } : {}) } } : {};

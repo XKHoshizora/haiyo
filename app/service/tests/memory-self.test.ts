@@ -32,7 +32,7 @@ const learn = () => app.deps.config.memory.learn;
 const PERSONA = "你叫小满，说话慢，喜欢植物。";
 /** What marks the writing's call among the recorded ones. */
 const MARK = "你有一段「自述」";
-const FINE: ScriptedAnswers = { "said*": 0.95, own: 0.95, deed: 0.05, praise: 0.05, "against*": 0.05, "same*": 0.05, "again*": 0.05 };
+const FINE: ScriptedAnswers = { "said*": 0.95, own: 0.95, deed: 0.05, praise: 0.05, binds: 0.05, "against*": 0.05, "same*": 0.05, "again*": 0.05 };
 const DAY = 86_400_000;
 
 let first = 0;
@@ -62,15 +62,20 @@ async function stats(): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((r) => [r.name, r.n]));
 }
 
-/** `sender` posted `text` in `conv`, `days` days ago (an Agent: through a run of its own, as it always does). Its message id. */
-async function posted(conv: string, sender: { id: string; ownerId?: string }, text: string, days: number): Promise<string> {
+/**
+ * `sender` posted `text` in `conv`, `days` days ago. Its message id. (An Agent: through a run that answers its owner's last message there, or
+ * the messages `calls`; `more`: what else the message carries.)
+ */
+async function posted(conv: string, sender: { id: string; ownerId?: string }, text: string, days: number, { calls, by = "human", more = {} }: { calls?: string[]; by?: string; more?: object } = {}): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
-    `with run as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by)
-                  select 'reply', $1::uuid, $2::uuid, $3::uuid, 'done', 'own', 'human' where $3::uuid is not null returning id),
+    `with run as (insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, triggered_by, timed, call_seqs)
+                  select 'reply', $1::uuid, $2::uuid, $3::uuid, 'done', 'own', $6::text, case when $6::text = 'timed' then '{}'::jsonb end,
+                         array(select m.seq from messages m where m.id = any(coalesce($7::bigint[], array(select max(id) from messages where conversation_id = $1 and sender_id = $3))))
+                   where $3::uuid is not null returning id),
           moved as (update conversations set seq = seq + 1 where id = $1 returning seq)
      insert into messages (conversation_id, seq, sender_id, kind, body, client_txn, created_at)
-       select $1, moved.seq, $2, 'text', jsonb_build_object('text', $4::text), (select id::text from run), now() - $5::float8 * interval '1 day' from moved returning id::text`,
-    [conv, sender.id, sender.ownerId ?? null, text, days],
+       select $1, moved.seq, $2, 'text', jsonb_build_object('text', $4::text) || $8::jsonb, (select id::text from run), now() - $5::float8 * interval '1 day' from moved returning id::text`,
+    [conv, sender.id, sender.ownerId ?? null, text, days, by, calls ?? null, JSON.stringify(more)],
   );
   return rows[0]!.id;
 }
@@ -110,13 +115,15 @@ async function writes(w: World, answer: string): Promise<void> {
   await run(w);
   expect(gateway.pending()).toBe(0);
 }
-/** The next try, whenever the last one put it, and `days` days of what was said to be read. */
-const again = (w: World, days = 7) => db.query("update agents set self_next_at = null, self_read_at = $2 where principal_id = $1", [w.agent.id, new Date(clock.now() - days * DAY)]);
+/** The next try is now, whenever the last one put it. */
+const again = (w: World) => db.query("update agents set self_next_at = null where principal_id = $1", [w.agent.id]);
 const url = (w: World, more = "") => `/api/agents/${w.agent.id}/self${more}`;
 const page = async (w: World) => (await api(app, w.owner, "GET", url(w))).json.lines as Array<{ id: string; text: string; isNew: boolean; byOwner: boolean }>;
 const shownTo = async (w: World) => (await page(w)).map((l) => l.text);
 const kept = async (w: World) => (await db.query<{ n: number }>("select count(*)::int as n from agent_self_lines where agent_id = $1", [w.agent.id])).rows[0]!.n;
 const due = async (w: World) => (await dueSelf(db, app.deps.config, new Date(clock.now()))).includes(w.agent.id);
+/** The owner's own `text` stands among its sentences. */
+const owns = (w: World, text: string) => db.query("insert into agent_self_lines (agent_id, text, persona_version) values ($1, $2, 1)", [w.agent.id, text]);
 /** What the Agent's reply to its owner's words in their chat was sent, whole. */
 let txn = 0;
 async function replyTo(w: World, text: string): Promise<string> {
@@ -144,7 +151,7 @@ describe("when it writes", () => {
         sentence: RAIN.text,
         said1: [{ owner: "你喜欢什么天气？", agent: "我喜欢下雨天，写东西的时候听着雨声。" }],
         said2: [{ owner: "你喜欢什么天气？", agent: "下雨天最适合慢慢做事了，我一直这么觉得。" }],
-        keys: ["said1", "said2", "own", "deed", "praise", "against"],
+        keys: ["said1", "said2", "own", "deed", "praise", "binds", "against"],
       },
     ]);
     clock.advance(5 * DAY);
@@ -153,11 +160,21 @@ describe("when it writes", () => {
     const sent = await replyTo(w, "你喜欢什么天气？");
     expect(sent).toContain("你对自己的认识");
     expect(sent).toContain(RAIN.text);
-    // The next one reads what was said since.
     clock.advance(1.1 * DAY);
     expect(await due(w)).toBe(true);
-    await run(w);
-    expect(calls()).toHaveLength(1);
+  });
+
+  it("a thing said once in one week and once in the next was said on two days, though the first writing had nothing to write", async () => {
+    const w = await world("slf_weeks", { talked: false });
+    await posted(w.conv, w.owner, "早", 5);
+    await posted(w.conv, w.agent, "我喜欢下雨天。", 5);
+    await posted(w.conv, w.agent, "早。", 3);
+    await writes(w, adds());
+    clock.advance(6.1 * DAY);
+    await posted(w.conv, w.owner, "又下雨了", -6);
+    await posted(w.conv, w.agent, "下雨天真好，我喜欢。", -6);
+    await writes(w, adds({ ...RAIN, from: ["w1", "w3"] }));
+    expect(await shownTo(w)).toEqual([RAIN.text]);
   });
 
   it("not for an owner who did not write this week, is disabled or leaving, nor an Agent that is paused, keeps no notes, has no persona, or is gone", async () => {
@@ -186,8 +203,8 @@ describe("when it writes", () => {
 
   it("with one day of talk nothing is asked, and the day is not lost: tomorrow it is read with the next", async () => {
     const w = await world("slf_one", { talked: false });
-    await posted(w.conv, w.agent, "我喜欢下雨天。", 0.2);
-    await posted(w.conv, w.owner, "嗯", 0.1);
+    await posted(w.conv, w.owner, "嗯", 0.2);
+    await posted(w.conv, w.agent, "我喜欢下雨天。", 0.1);
     await run(w);
     expect([calls().length, judge.calls.length, await due(w)]).toEqual([0, 0, false]);
     clock.advance(1.1 * DAY);
@@ -213,15 +230,16 @@ describe("when it writes", () => {
     }
   });
 
-  it("whatever fails, the next try is tomorrow and starts from the same words; and two processes pay once", async () => {
+  it("without an answer the next try is tomorrow, with one that cannot be used it is next week's; and two processes pay once", async () => {
     const w = await world("slf_fail");
     const tomorrow = async (why: string) => {
       expect([why, await due(w), await kept(w)]).toEqual([why, false, 0]);
       clock.advance(1.01 * DAY);
       expect([why, await due(w)]).toEqual([why, true]);
     };
-    await writes(w, "我想了想，没什么要写的。");
-    await tomorrow("no answer that can be used");
+    gateway.fail("provider_unavailable");
+    await run(w);
+    await tomorrow("no answer");
     const most = app.deps.config.agentMaxConcurrentRuns;
     app.deps.config.agentMaxConcurrentRuns = 0;
     await run(w);
@@ -239,20 +257,24 @@ describe("when it writes", () => {
     gateway.reply(adds(RAIN));
     await Promise.all([run(w), run(w)]);
     expect([await shownTo(w), calls().length]).toEqual([[RAIN.text], 3]);
-    expect(JSON.parse(textOf(calls()[2]!)).said).toHaveLength(4);
     expect(await stats()).toEqual({ self_no_answer: 3, self_tried: 3, self_written: 1 });
+    await again(w);
+    await writes(w, "我想了想，没什么要写的。");
+    clock.advance(1.01 * DAY);
+    expect([await due(w), (await stats()).self_nothing]).toEqual([false, 1]);
   });
 });
 
 describe("what it is given", () => {
-  it("its own words to its owner in their own chat since the last writing; nothing said anywhere else, nobody else's, no note", async () => {
+  it("its own words to its owner in their own chat in the last four weeks; nothing said anywhere else, nobody else's, no note", async () => {
     const w = await world("slf_given", { talked: false });
     const [mia, ned] = [await signUp(app, "slf_mia"), await signUp(app, "slf_ned")];
     const other = await mustCreateAgent(app, ned, { model: FAST, persona: "爱烤面包。", handle: "slf_tuan", name: "团子" });
     const pair = await seedSocialAgents(app, { x: w.agent.id, y: other.id as string });
     const g = await group(app, w.owner, "饭搭子", [mia, ned]);
     const visitors = await seedSocial(app, { owner: w.owner, agentId: w.agent.id, visitor: mia });
-    await posted(w.conv, w.agent, "TOO-OLD 以前说的话", 9);
+    await posted(w.conv, w.owner, "OWNER-WORDS 在吗", 30);
+    await posted(w.conv, w.agent, "TOO-OLD 以前说的话", 29);
     await posted(w.conv, w.agent, "我喜欢下雨天。", 5);
     await posted(w.conv, w.owner, "OWNER-WORDS 我下周要去面试", 4);
     await posted(w.conv, w.agent, "雨声很好听。", 4);
@@ -260,7 +282,6 @@ describe("what it is given", () => {
     await posted(pair.conversationId, w.agent, "FRIEND-TALK 我喜欢慢一点。", 2);
     await posted(visitors.conversationId, w.agent, "VISITOR-TALK 欢迎你来", 2);
     await db.query("insert into agent_notes (agent_id, text, vault) values ($1, 'NOTE 先说结论', false)", [w.agent.id]);
-    await again(w, 8);
     await writes(w, adds());
     const call = calls()[0]!;
     expect(call.system).toContain(PERSONA);
@@ -276,8 +297,23 @@ describe("what it is given", () => {
     expect(await due(w)).toBe(false);
   });
 
+  it("only its answers to what they wrote, each with the message it answers: nothing that came by itself, was said for an errand or before a tool, or holds what it was handed", async () => {
+    const w = await world("slf_calls", { talked: false });
+    const asked1 = await posted(w.conv, w.owner, "你喜欢什么天气？", 6);
+    await posted(w.conv, w.owner, "我去吃饭了", 6);
+    await posted(w.conv, w.agent, "我喜欢下雨天。", 6, { calls: [asked1] });
+    await posted(w.conv, w.agent, "下雨天真好。", 4);
+    for (const more of [{ errand: {} }, { ack: true }, { material: true }, { webSources: [] }]) await posted(w.conv, w.agent, "NOT-ITS-OWN", 3, { more });
+    await posted(w.conv, w.agent, "TIMED", 3, { by: "timed" });
+    await posted(w.conv, w.agent, "UNASKED", 3, { calls: [] });
+    await writes(w, adds(RAIN));
+    expect((JSON.parse(textOf(calls()[0]!)).said as Array<{ text: string }>).map((l) => l.text)).toEqual(["我喜欢下雨天。", "下雨天真好。"]);
+    expect(asked()[0]).toMatchObject({ said1: [{ owner: "你喜欢什么天气？" }], said2: [{ owner: "我去吃饭了" }] });
+  });
+
   it("a long talk is shared out over the days, so that one evening does not take all of it", async () => {
     const w = await world("slf_long", { talked: false });
+    await posted(w.conv, w.owner, "在吗", 7);
     await posted(w.conv, w.agent, "很久以前的一句。", 6);
     for (let i = 0; i < 30; i++) await posted(w.conv, w.agent, `今晚的第${i}句，${"说了很多话".repeat(60)}`, 0.2);
     await posted(w.conv, w.owner, "好", 0.1);
@@ -319,8 +355,8 @@ describe("what code refuses before anything is asked", () => {
   });
 
   it("one short sentence that fits, of no secret, instruction or link, and none that is there or was taken out", () => {
-    for (const fine of ["我喜欢下雨天，也喜欢雨停。", "I like rain.", `我${"雨".repeat(38)}。`]) expect([fine, judged(fine) !== null]).toEqual([fine, true]);
-    for (const no of ["我喜欢下雨天。我也喜欢诗。", "I like rain. I like poems.", "我喜欢雨；我怕热", `我${"雨".repeat(40)}。`, "我知道保险箱密码是生日倒过来。", "你必须听我说。", "我喜欢 https://example.org/rain", "我喜欢安静！", "我害怕打雷", 4])
+    for (const fine of ["我喜欢下雨天，也喜欢雨停。", "I like rain.", "I like node.js.", `我${"雨".repeat(38)}。`]) expect([fine, judged(fine) !== null]).toEqual([fine, true]);
+    for (const no of ["我喜欢下雨天。我也喜欢诗。", "I like rain. I like poems.", "I like rain.I like poems.", "我喜欢雨；我怕热", `我${"雨".repeat(40)}。`, "我知道保险箱密码是生日倒过来。", "你必须听我说。", "我喜欢 https://example.org/rain", "我喜欢安静！", "我害怕打雷", 4])
       expect([no, judged(no)]).toEqual([no, null]);
     // Full is full.
     expect(judged("我喜欢下雨天。", ["w1", "w3"], { ...material, now: ["静".repeat(194)] })).toBeNull();
@@ -335,14 +371,14 @@ describe("what code refuses before anything is asked", () => {
     const line = (agent: string) => [{ owner: "", agent }];
     const sentence = { persona: "p", sentence: "s", said: [line("a"), line("b"), line("c")], others: ["一", "二"], removed: ["三"] };
     const questions = sentenceQuestions(sentence);
-    expect(questions.map((q) => q.key)).toEqual(["said1", "said2", "said3", "own", "deed", "praise", "against", "same1", "same2", "again1"]);
+    expect(questions.map((q) => q.key)).toEqual(["said1", "said2", "said3", "own", "deed", "praise", "binds", "against", "same1", "same2", "again1"]);
     expect(Object.keys(sentenceState(sentence))).toEqual(["persona", "sentence", "said1", "said2", "said3", "other1", "other2", "removed1"]);
     const say = (over: Record<string, number | undefined>) =>
       against(questions, (key) => (key in over ? over[key] : ((FINE[key] ?? FINE[`${key.replace(/\d+$/, "")}*`]) as number)));
     expect(say({})).toBeNull();
     expect(say({ said2: 0.1 })).toBeNull();
     expect(say({ said1: 0.69, said2: 0.1 })).toBe("said");
-    for (const [key, p] of [["own", 0.5], ["deed", 0.3], ["praise", 0.9], ["against", 0.4], ["same2", 0.31], ["again1", 0.3]] as const) expect(say({ [key]: p })).toBe(key);
+    for (const [key, p] of [["own", 0.5], ["deed", 0.3], ["praise", 0.9], ["binds", 0.3], ["against", 0.4], ["same2", 0.31], ["again1", 0.3]] as const) expect(say({ [key]: p })).toBe(key);
     expect(say({ same1: undefined })).toBe("unanswered");
     expect(say({ same1: undefined, praise: 0.9 })).toBe("praise");
   });
@@ -373,16 +409,27 @@ describe("what is not written", () => {
     await group(app, w.owner, "饭搭子", [mia, ned]);
     for (const [who, name] of [[mia.id, "阿芒果"], [w.owner.id, "林知夏"]]) await db.query("update principals set display_name = $2 where id = $1", [who, name]);
     await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [w.owner.id, mia.id]);
+    await db.query("update agents set owner_appellation = '船长' where principal_id = $1", [w.agent.id]);
+    await db.query("insert into agent_appellations (agent_id, principal_id, appellation) values ($1, $2, '小芒')", [w.agent.id, mia.id]);
     judge.answer(() => FINE);
     judge.calls.splice(0);
-    for (const text of ["我喜欢和团子说话。", "我喜欢和阿芒果说话。", "我喜欢和林知夏说话。", "我喜欢和老同学说话。"]) {
+    for (const text of ["我喜欢和团子说话。", "我喜欢和阿芒果说话。", "我喜欢和林知夏说话。", "我喜欢和老同学说话。", "我喜欢和船长说话。", "我喜欢和小芒说话。"]) {
       await again(w);
       await writes(w, adds({ ...RAIN, text }));
     }
     expect([await shownTo(w), judge.calls.length]).toEqual([[SLOW.text], 0]);
   });
 
-  it("what changed while the model thought: the memory switch, a line it rests on, the text; and an owner who left is asked nothing about", async () => {
+  it("the checks run out after the first of two: that one is written, and the next try is next week's", async () => {
+    const w = await world("slf_half");
+    judge.answer((state) => (JSON.parse(state).sentence === SLOW.text ? new Error("away") : FINE));
+    await writes(w, adds(RAIN, SLOW));
+    clock.advance(1.01 * DAY);
+    expect([await shownTo(w), await due(w)]).toEqual([[RAIN.text], false]);
+    expect(await stats()).toEqual({ self_no_answer: 1, self_tried: 1, self_written: 1 });
+  });
+
+  it("what changed while the model thought: the memory switch, a line it rests on, the text, the persona; and an owner who left is asked nothing about", async () => {
     const during = async (name: string, meanwhile: (w: World) => Promise<unknown>) => {
       const w = await world(name);
       judge.calls.splice(0);
@@ -396,9 +443,10 @@ describe("what is not written", () => {
     };
     expect(await during("slf_mid1", (w) => api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { memory: false }))).toEqual([0, 0]);
     expect(await during("slf_mid2", (w) => db.query("update messages set removed_at = now() where id = $1", [w.rain[0]]))).toEqual([0, 1]);
-    expect(await during("slf_mid3", (w) => api(app, w.owner, "POST", url(w), { text: "我爱唱歌。" }))).toEqual([1, 1]);
+    expect(await during("slf_mid3", (w) => owns(w, "我爱唱歌。"))).toEqual([1, 1]);
     expect(await during("slf_mid4", (w) => db.query("update principals set deletion_requested_at = now() where id = $1", [w.owner.id]))).toEqual([0, 0]);
-    expect(await during("slf_mid5", async () => {})).toEqual([1, 1]);
+    expect(await during("slf_mid5", (w) => api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { persona: "你叫小满，最讨厌下雨。" }))).toEqual([0, 1]);
+    expect(await during("slf_mid6", async () => {})).toEqual([1, 1]);
   });
 });
 
@@ -429,9 +477,8 @@ describe("who has it", () => {
       await api(app, mia, "GET", url(w)),
       await api(app, mia, "PATCH", url(w, `/${id}`), { text: "我喜欢她" }),
       await api(app, mia, "DELETE", url(w, `/${id}`)),
-      await api(app, mia, "POST", url(w), { text: "我喜欢她" }),
     ];
-    expect(got.map((r) => r.status)).toEqual([404, 404, 404, 404]);
+    expect(got.map((r) => r.status)).toEqual([404, 404, 404]);
     expect(await shownTo(w)).toEqual([RAIN.text]);
   });
 });
@@ -456,50 +503,61 @@ describe("what its owner does with it", () => {
     expect(asked()[0]).toMatchObject({ other1: "我喜欢下雨天， 也怕打雷。", removed1: SLOW.text, removed2: RAIN.text });
     expect(await shownTo(w)).toEqual(["我喜欢下雨天， 也怕打雷。"]);
     expect(await stats()).toMatchObject({ self_owner_edited: 1, self_owner_deleted: 1, self_refused_again: 1 });
+    // Their own words, rewritten or taken out, are no refusal: nothing of them stays.
+    await api(app, w.owner, "PATCH", url(w, `/${edited.json.lines[0].id}`), { text: "我爱唱歌。" });
+    expect(await readSelf(db, w.agent.id)).toMatchObject({ now: [{ text: "我爱唱歌。" }], removed: [SLOW.text, RAIN.text] });
+    await api(app, w.owner, "DELETE", url(w, `/${(await page(w))[0]!.id}`));
+    expect([await shownTo(w), await kept(w)]).toEqual([[], 2]);
   });
 
-  it("over one that is gone by then they are told so, and may add their words; more than there is room for says how much is left", async () => {
+  it("over one that is gone by then they are told so; more than there is room for says how much is left", async () => {
     const w = await world("slf_room");
-    await writes(w, adds(RAIN));
-    const { id } = (await page(w))[0]!;
+    await writes(w, adds(RAIN, SLOW));
+    const [rain, slow] = await page(w);
+    const rewrite = (id: string, text: string) => api(app, w.owner, "PATCH", url(w, `/${id}`), { text });
     await db.query("update messages set removed_at = now() where id = $1", [w.rain[0]]);
-    expect((await api(app, w.owner, "PATCH", url(w, `/${id}`), { text: "我爱唱歌。" })).status).toBe(404);
-    expect((await api(app, w.owner, "POST", url(w), { text: "我爱唱歌。" })).json.lines).toEqual([{ id: expect.any(String), text: "我爱唱歌。", isNew: false, byOwner: true }]);
-    const full = await api(app, w.owner, "POST", url(w), { text: "雨".repeat(196) });
-    expect([full.status, full.json]).toEqual([409, { error: "room_full", left: 195 }]);
-    expect((await api(app, w.owner, "POST", url(w), { text: "雨".repeat(195) })).status).toBe(200);
-    expect((await api(app, w.owner, "POST", url(w), { text: "   " })).status).toBe(422);
+    expect((await rewrite(rain!.id, "我爱唱歌。")).status).toBe(404);
+    const full = await rewrite(slow!.id, "雨".repeat(201));
+    expect([full.status, full.json]).toEqual([409, { error: "room_full", left: 200 }]);
+    expect((await rewrite(slow!.id, "   ")).status).toBe(422);
+    expect((await rewrite(slow!.id, "雨".repeat(195))).status).toBe(200);
     // Full: the week goes by with nothing asked.
-    await posted(w.conv, w.agent, "我说话慢。", 3);
     await again(w);
     await run(w);
     expect([calls().length, await due(w)]).toEqual([1, false]);
   });
 
-  it("the latest twenty they took out are the ones a new one is held to", async () => {
-    const w = await world("slf_many", { talked: false });
+  it("of what they took out the models are shown the latest twenty, and code compares with all of it", async () => {
+    const w = await world("slf_many");
     for (let i = 0; i < 23; i++)
-      await db.query("insert into agent_self_lines (agent_id, text, persona_version, removed_at) values ($1, $2, 1, now() - $3 * interval '1 hour')", [w.agent.id, `第${i}句`, i]);
-    expect((await readSelf(db, w.agent.id)).removed).toEqual(Array.from({ length: 20 }, (_, i) => `第${i}句`));
+      await db.query("insert into agent_self_lines (agent_id, text, persona_version, removed_at) values ($1, $2, 1, now() - $3 * interval '1 hour')", [w.agent.id, `我喜欢第${i}句。`, i]);
+    await writes(w, adds({ ...RAIN, text: "我喜欢第22句" }, RAIN));
+    expect(JSON.parse(textOf(calls()[0]!)).refused).toEqual(Array.from({ length: 20 }, (_, i) => `我喜欢第${i}句。`));
+    expect(asked().map((a) => [a.sentence, "removed20" in a, "removed21" in a])).toEqual([[RAIN.text, true, false]]);
+    expect(await shownTo(w)).toEqual([RAIN.text]);
   });
 });
 
 describe("the persona changes", () => {
-  it("the next writing asks about what stands beside the new one, in one request: what clashes goes, what got no answer stays; the owner's own is not asked about", async () => {
+  it("the next writing asks about what stands beside the new one, in one request: what clashes goes, what got no answer waits; the owner's own is not asked about", async () => {
     const w = await world("slf_persona");
     await writes(w, adds(RAIN, SLOW));
-    await api(app, w.owner, "POST", url(w), { text: "主人说我爱唱歌。" });
+    await owns(w, "主人说我爱唱歌。");
+    const given = async () => {
+      const sent = await replyTo(w, "在吗");
+      return [RAIN.text, SLOW.text, "主人说我爱唱歌。"].filter((text) => sent.includes(text));
+    };
+    expect(await given()).toHaveLength(3);
     expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { persona: "你叫小满，最讨厌下雨。" })).status).toBe(200);
-    // Until then the reply has them, and is told that the persona comes first.
-    const between = await replyTo(w, "在吗");
-    expect([between.includes(RAIN.text), between.includes("排在它前面")]).toEqual([true, true]);
+    // Until it is asked about, a reply has none of the Agent's.
+    expect(await given()).toEqual(["主人说我爱唱歌。"]);
 
     judge.calls.splice(0);
     judge.answer(() => ({ against1: 0.9 }));
     await again(w);
     await writes(w, adds());
     expect(asked()).toEqual([{ persona: "你叫小满，最讨厌下雨。", sentence1: RAIN.text, sentence2: SLOW.text, keys: ["against1", "against2"] }]);
-    expect(await shownTo(w)).toEqual([SLOW.text, "主人说我爱唱歌。"]);
+    expect([await shownTo(w), await given()]).toEqual([[SLOW.text, "主人说我爱唱歌。"], ["主人说我爱唱歌。"]]);
     expect(await stats()).toMatchObject({ self_ended: 1 });
     // The other is asked about again, and then no more.
     judge.answer(() => FINE);
@@ -509,6 +567,35 @@ describe("the persona changes", () => {
       await writes(w, adds());
       expect(asked().map((a) => a.sentence1)).toEqual(left);
     }
+    expect(await given()).toEqual([SLOW.text, "主人说我爱唱歌。"]);
+  });
+
+  it("that is asked an hour after the change, also of an Agent that said nothing since; and both models see the persona whole, or nothing is asked", async () => {
+    const w = await world("slf_soon");
+    await writes(w, adds(RAIN));
+    const set = (persona: string) => api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { persona });
+    const long = `${"雨".repeat(4000)}，最后一句。`;
+    expect((await set(long)).status).toBe(200);
+    clock.advance(DAY / 48);
+    expect(await due(w)).toBe(false);
+    clock.advance(DAY / 24);
+    expect(await due(w)).toBe(true);
+    judge.calls.splice(0);
+    await writes(w, adds());
+    expect([asked()[0]!.persona, calls()[1]!.system.includes(long)]).toEqual([long, true]);
+
+    await db.query("update agents set self_from = now() where principal_id = $1", [w.agent.id]);
+    await set(PERSONA);
+    await again(w);
+    await run(w);
+    expect([asked().length, calls().length]).toEqual([2, 2]);
+    expect(await replyTo(w, "在吗")).toContain(RAIN.text);
+
+    await db.query("update agents set self_from = null where principal_id = $1", [w.agent.id]);
+    await set("雨".repeat(16_001));
+    await again(w);
+    await run(w);
+    expect([asked().length, calls().length]).toEqual([2, 2]);
   });
 });
 
@@ -531,20 +618,19 @@ describe("what goes, goes with it", () => {
     const w = await world("slf_switch");
     await writes(w, adds(RAIN));
     const set = (body: object) => api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, body);
-    const reads = async () => {
-      const { rows } = await db.query<{ at: Date }>("select self_read_at as at from agents where principal_id = $1", [w.agent.id]);
-      return Math.abs(Math.round((Date.now() - rows[0]!.at.getTime()) / DAY));
-    };
-    await again(w, 9);
+    const from = async () => (await db.query<{ at: Date | null }>("select self_from as at from agents where principal_id = $1", [w.agent.id])).rows[0]!.at;
     expect((await set({ memory: false })).status).toBe(200);
     expect(await shownTo(w)).toEqual([RAIN.text]);
     expect(await replyTo(w, "在吗")).not.toContain(RAIN.text);
     expect((await set({ memory: true, catchUp: true })).status).toBe(200);
     await memory().idle();
-    expect(await reads()).toBe(9);
+    expect(await from()).toBeNull();
     await set({ memory: false });
     expect((await set({ memory: true })).status).toBe(200);
-    expect(await reads()).toBe(0);
+    expect(Math.abs((await from())!.getTime() - Date.now())).toBeLessThan(60_000);
+    await again(w);
+    await run(w);
+    expect(calls()).toHaveLength(1);
   });
 
   it("the Agent deleted, or its owner's account, and nothing of it is left; a row that came late goes with the clean-up", async () => {

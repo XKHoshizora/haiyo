@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp } from "./harness.jsx";
-import { asSentence, NONE_NOW, SELF_TITLE, selfAsleep, selfUnread } from "../src/pages/SelfText.jsx";
+import { asSentence, NONE_NOW, SELF_TITLE, selfAsleep } from "../src/pages/SelfText.jsx";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -19,7 +19,7 @@ const rail = (name) => within(screen.getByRole("navigation", { name: "主导航"
 const AGENT = agentOf(AG1, { model: { source: "site", id: "free-1" }, memory: true });
 const its = (id, text, over = {}) => ({ id, text, isNew: false, byOwner: false, ...over });
 
-/** A fake service: the Agent's text, and the three writes as the real one makes them (each answers with the text as it is then). */
+/** A fake service: the Agent's text, and the two writes as the real one makes them (each answers with the text as it is then). */
 function service(lines, over = {}) {
   const s = { lines: [...lines] };
   const page = () => structuredClone({ lines: s.lines });
@@ -30,10 +30,6 @@ function service(lines, over = {}) {
     getAgentSelf: vi.fn(async () => page()),
     patchSelfLine: vi.fn(async (_agent, id, text) => {
       s.lines = s.lines.map((l) => (l.id === id ? its(`${id}x`, text, { byOwner: true }) : l));
-      return page();
-    }),
-    addSelfLine: vi.fn(async (_agent, text) => {
-      s.lines.push(its("added", text, { byOwner: true }));
       return page();
     }),
     deleteSelfLine: vi.fn(async (_agent, id) => {
@@ -66,29 +62,22 @@ async function editing(i, text) {
 }
 
 describe("自述", () => {
-  it("is not there until there is a text", async () => {
+  it("is not there until there is a text, nor when it could not be read", async () => {
     const svc = service([]);
     await openProfile(svc);
     expect(svc.api.getAgentSelf).toHaveBeenCalledWith(AG1);
     expect(block()).toBeNull();
     expect(inMain().getByText("主人")).toBeTruthy();
+    cleanup();
+    await openProfile(service([its("a", "我喜欢下雨天。")], { getAgentSelf: vi.fn(async () => { throw apiError(500, "internal"); }) }));
+    expect(block()).toBeNull();
+    expect(inMain().getByText("主人")).toBeTruthy();
   });
 
-  it("one that could not be read says so, and is read again on asking", async () => {
-    const svc = service([its("a", "我喜欢下雨天。")]);
-    const read = svc.api.getAgentSelf.getMockImplementation();
-    svc.api.getAgentSelf.mockImplementation(async () => { throw apiError(500, "internal"); });
-    await openProfile(svc);
-    expect(block().textContent).toContain(selfUnread("小助手"));
-    svc.api.getAgentSelf.mockImplementation(read);
-    await click(button("重试"));
-    expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。");
-  });
-
-  it("stands at the top of the tab as one paragraph, the new sentence marked, saying whose words they are and who sees them", async () => {
+  it("stands at the top of the tab as one paragraph, the new sentence marked, saying who sees them", async () => {
     await openProfile(service([its("a", "我喜欢下雨天"), its("b", "I like tea."), its("c", "我爱看星星。", { isNew: true })]));
     expect(block().querySelector("h3").textContent).toBe("自述");
-    expect(block().querySelector(".memory-head .muted").textContent).toBe("小助手自己写的，只有你看得到");
+    expect(block().querySelector(".memory-head .muted").textContent).toBe("只有你看得到");
     expect(block().querySelector(".self-text").textContent).toBe("我喜欢下雨天。I like tea. 我爱看星星。新");
     expect(block().compareDocumentPosition(document.querySelector(".kv")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect([...block().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["改一改"]);
@@ -156,24 +145,18 @@ describe("自述", () => {
     expect([texts(), within(block()).queryByRole("alert")]).toEqual([["我喜欢下雨天。"], null]);
   });
 
-  it("the sentence gone meanwhile, it says so and keeps my words: saved once more they are one of their own, and let go the row goes", async () => {
+  it("the sentence gone meanwhile, the text is read again and it says so under it", async () => {
     const gone = { patchSelfLine: vi.fn(async () => { throw apiError(404, "not_found"); }) };
     const svc = service([its("a", "我喜欢下雨天。"), its("b", "我慢慢说话。")], gone);
     await openProfile(svc);
     svc.lines.shift();
     await editing(0, "我怕打雷。");
     await click(button("保存"));
-    expect(within(rows()[0]).getByRole("alert").textContent).toBe("原来那句刚才已经不在了。你写的还在这里：再按一次「保存」，就把它加成新的一句。");
-    expect(box().value).toBe("我怕打雷。");
-    await click(button("保存"));
-    expect(svc.api.addSelfLine).toHaveBeenCalledWith(AG1, "我怕打雷。");
-    expect(texts()).toEqual(["我慢慢说话。", "我怕打雷。"]);
-
-    svc.lines.shift();
-    await editing(0, "我说话快。");
-    await click(button("保存"));
-    await click(button("取消"));
-    expect(texts()).toEqual(["我怕打雷。"]);
+    expect(texts()).toEqual(["我慢慢说话。"]);
+    expect(within(block()).getByRole("alert").textContent).toBe("原来那句刚才已经不在了，所以没有改成。上面是现在的自述。");
+    expect(rows()[0].contains(document.activeElement)).toBe(true);
+    await click(button("编辑", rows()[0]));
+    expect(within(block()).queryByRole("alert")).toBeNull();
   });
 
   it("each sentence is closed as its own writing closes one", () => {

@@ -19,11 +19,11 @@ create table agent_self_lines (
 create index agent_self_lines_agent_idx on agent_self_lines (agent_id);
 create index agent_self_lines_text_open_words on agent_self_lines ((0)) where public.words_open(text);
 
--- Two moments, because a try that failed waits a day and has read nothing: up to when what an Agent said was read for its text, and when
--- it may try next. Null is an Agent made from now on. One made before begins now: what was said while its memory was off is nowhere marked.
-alter table agents add column self_read_at timestamptz default now(), add column self_next_at timestamptz;
-alter table agents alter column self_read_at drop default;
+-- When its memory was last switched on: nothing it said before that is read for its text. (Null: an Agent made from now on, whose memory was
+-- never off. One made before begins now: what was said while its memory was off is nowhere marked.) And when it may try to write next.
+alter table agents add column self_from timestamptz default now(), add column self_next_at timestamptz;
+alter table agents alter column self_from drop default;
 
 -- Down Migration
-alter table agents drop column self_next_at, drop column self_read_at;
+alter table agents drop column self_next_at, drop column self_from;
 drop table agent_self_lines;

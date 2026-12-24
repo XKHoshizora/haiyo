@@ -7,7 +7,7 @@ import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
- * Migration 179 (自述): `agent_self_lines` — the sentences an Agent wrote about itself — and up to when its words were read for it and when
+ * Migration 179 (自述): `agent_self_lines` — the sentences an Agent wrote about itself — and from when on its words are read for it and when
  * it may try next. Nothing in it outlives the Agent. Through the real runner on this database; whatever happens the last step puts
  * every migration back.
  */
@@ -23,7 +23,7 @@ afterAll(async () => {
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
 const there = async () => (await db.query<{ t: string | null }>("select to_regclass('public.agent_self_lines')::text as t")).rows[0]!.t !== null;
 const n = async (agent: string) => (await db.query("select 1 from agent_self_lines where agent_id = $1", [agent])).rowCount;
-const read = async (agent: string) => (await db.query<{ at: Date | null }>("select self_read_at as at from agents where principal_id = $1", [agent])).rows[0]!.at;
+const read = async (agent: string) => (await db.query<{ at: Date | null }>("select self_from as at from agents where principal_id = $1", [agent])).rows[0]!.at;
 const line = (agent: string, more: Record<string, string> = {}) => {
   const row = { agent_id: "$1", text: "'我喜欢下雨天。'", persona_version: "1", ...more };
   return db.query(`insert into agent_self_lines (${Object.keys(row).join()}) values (${Object.values(row).join()})`, [agent]);

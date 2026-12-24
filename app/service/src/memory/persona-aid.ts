@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
-import { lockAgent, lockOwnedAgent } from "../agents/store.ts";
+import { lockAgent, lockOwnedAgent, updateAgent } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -268,7 +268,7 @@ export type PersonaFactAnswer = { moved: boolean };
 /**
  * The owner answers the `persona_fact` card at `seq` of their Agent's own conversation, in one transaction under `lockOwnedAgent`.
  * 404 for what is no card of this Agent; 409 `answered` / `expired`. `move`: the card's sentence is taken out of the persona (its first
- * occurrence, by a guarded update, `persona_version + 1`), `persona_checked_version` follows so the owner's own edit is not read again,
+ * occurrence: a new version), `persona_checked_version` follows so the owner's own edit is not read again,
  * and the sentence becomes an owner note (in the vault, as a hearsay taken as true is); a room that cannot take it is 409 `room_full`
  * and nothing is changed. A sentence no longer in the persona changes nothing and is answered `kept`. No move: the answer is `kept`.
  * One `social_card_answers` row per card.
@@ -308,11 +308,8 @@ export async function answerPersonaFact(
       const left = Math.max(0, roomLimit(rooms, "owner") - weightOf(held));
       if (held.length >= rooms.notes! || !fits(weightOf(held), weight(text), roomLimit(rooms, "owner"))) throw new AppError(409, "room_full", { left } as never);
       const next = `${agent.persona.slice(0, span.start)}${agent.persona.slice(span.end)}`.trim();
-      const changed = await t.query(
-        "update agents set persona = $2, persona_version = persona_version + 1, persona_checked_version = persona_version + 1 where principal_id = $1 and persona = $3",
-        [agent.id, next, agent.persona],
-      );
-      if ((changed.rowCount ?? 0) === 0) throw new AppError(409, "answered");
+      await updateAgent(t, agent, { persona: next });
+      await t.query("update agents set persona_checked_version = persona_version where principal_id = $1", [agent.id]);
       await insertNote(t, room, { text, vault: true, vaultBy: "auto", unsure: false, origin: "owner", originConversationId: null });
     }
     await t.query("insert into social_card_answers (message_id, answer) values ($1::bigint, $2)", [card.id, moves ? "moved" : "kept"]);

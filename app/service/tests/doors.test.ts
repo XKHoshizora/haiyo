@@ -195,7 +195,6 @@ const DOORS: Record<string, Row> = {
   "DELETE /api/agents/:id/manners/:mannerId": [200, { mannerId: the.manner }],
   "PATCH /api/agents/:id/self/:lineId": [200, { lineId: the.selfLine, text: "x" }],
   "DELETE /api/agents/:id/self/:lineId": [200, { lineId: the.selfLine }],
-  "POST /api/agents/:id/self": [200, { text: "x" }],
   "POST /api/agents/:id/memory/notes": [201, { text: "x" }],
   "PATCH /api/agents/:id/memory/notes/:noteId": [200, { noteId: the.note, text: "x" }],
   "DELETE /api/agents/:id/memory/notes/:noteId": [200, { noteId: the.note }],

@@ -1575,7 +1575,6 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadSelf: (agentId) => attempt(() => api.getAgentSelf(agentId), { map: selfTextOf, text: commonErrorText }),
     rewriteSelfLine: (agentId, lineId, text) => attempt(() => api.patchSelfLine(agentId, lineId, text), selfWrite(agentId)),
     dropSelfLine: (agentId, lineId) => attempt(() => api.deleteSelfLine(agentId, lineId), selfWrite(agentId)),
-    addSelfLine: (agentId, text) => attempt(() => api.addSelfLine(agentId, text), selfWrite(agentId)),
     /**
      * Timers (pages/Timers.jsx): a conversation's (the lines under its answers) and an Agent's (its page) → value: the list; 停掉, 继续 and
      * 改 → value: the timer as it is now. 改 to a moment already past says so.

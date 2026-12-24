@@ -393,15 +393,20 @@ export interface AgentPatch {
   model?: AgentModel;
 }
 
-/** Applies an edit to a locked, undeleted Agent; a persona that differs from the stored one is a new version. */
-export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch): Promise<AgentRow> {
+/**
+ * Applies an edit to a locked, undeleted Agent, and is the one place that writes a persona: one that differs from the stored one is a new
+ * version, and so is one its owner `confirmed` as it was. What the Agent wrote of itself is asked about beside a new version within the hour
+ * (memory/self-writer.ts).
+ */
+export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch, confirmed = false): Promise<AgentRow> {
   const next = { ...current, ...patch };
-  const personaVersion = next.persona === current.persona ? current.personaVersion : current.personaVersion + 1;
+  const personaVersion = current.personaVersion + Number(confirmed || next.persona !== current.persona);
   await t.query(
     `update agents set intro = $2, field = $3, persona = $4, persona_version = $5, reply_mode = $6, group_mentions = $7,
             reasoning = $8, model_source = $9, site_model_id = $10, provider_id = $11, provider_model = $12, chain_budget_micro = $13,
             owner_appellation = $14, proactive = $15, proactive_level = $16, memory = $17, memory_ask = $18, shared_notes = $19,
-            whisper_elsewhere = $20, web_search = $21, others_reasoning = $22, proactive_reasoning = $23
+            whisper_elsewhere = $20, web_search = $21, others_reasoning = $22, proactive_reasoning = $23,
+            self_next_at = case when persona_version = $5 then self_next_at else least(self_next_at, now() + interval '1 hour') end
       where principal_id = $1`,
     [
       current.id,

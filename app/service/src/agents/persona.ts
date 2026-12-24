@@ -364,17 +364,13 @@ export async function confirmProposal(t: Tx, ownerId: string, agentId: string, p
   // none shows): the profile's stays.
   const profile = shownAppellation(agent.ownerAppellation);
   const keptAppellation = edit.appellation === undefined && appellation?.success === true && profile !== null && agent.ownerAppellation !== appellation.data ? agent.ownerAppellation : null;
-  const updated = await updateAgent(t, agent, {
+  const edited = {
     persona: persona.data,
     intro: intro.data,
     field: field.data,
     ...(appellation?.success && keptAppellation === null ? { ownerAppellation: appellation.data } : {}),
-  });
-  // Confirming is always a new version, even of a persona text that did not change.
-  const personaVersion = agent.personaVersion + 1;
-  if (updated.personaVersion !== personaVersion) {
-    await t.query("update agents set persona_version = $2 where principal_id = $1", [agent.id, personaVersion]);
-  }
+  };
+  const updated = await updateAgent(t, agent, edited, true);
   const items = [...new Set(about.map((a) => a.data!))];
   await t.query(
     `update persona_proposals set status = 'confirmed', confirmed_at = clock_timestamp(), persona = $2, intro = $3, field = $4, appellation = $5, about = $6::jsonb, kept_appellation = $7
@@ -389,7 +385,7 @@ export async function confirmProposal(t: Tx, ownerId: string, agentId: string, p
       keptAppellation,
     ],
   );
-  return { agent: { ...updated, personaVersion }, proposalId: proposal.id, about: items, keptAppellation };
+  return { agent: updated, proposalId: proposal.id, about: items, keptAppellation };
 }
 
 /**

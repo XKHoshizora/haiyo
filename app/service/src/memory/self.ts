@@ -12,7 +12,7 @@ import { weight, weightOf } from "./weight.ts";
  *
  * This file is the only code that names the table (migration 179; tests/self-places.test.ts holds it to that). self-writer.ts adds to it,
  * once a week at most; nothing of the Agent's changes a sentence or takes one out, but a persona that no longer goes with it. The owner
- * may rewrite one or take it out: it stays in the table then, so that it is not written again. A sentence is there only while the Agent's
+ * may rewrite one or take it out: the Agent's stays in the table then, so that it is not written again. It is there only while the Agent's
  * own lines it rests on are (`HOLDS`); the hourly clean-up deletes what is not (`clearSelf`). Nothing of it is ever logged.
  */
 
@@ -20,14 +20,12 @@ import { weight, weightOf } from "./weight.ts";
 export const SELF_MAX = 200;
 /** Days from one writing to the next: under a week, so that an Agent met every Saturday is met by it on Saturdays. */
 export const EVERY_DAYS = 6;
-/** How far back a writing looks, when the last one is further back or there was none. */
-const WINDOW_DAYS = 14;
+/** How far back every writing looks: a thing said once in one week and once in another was said on two days. */
+export const WINDOW_DAYS = 28;
 /** An owner who has not written to the Agent for this long is not written for. */
 const OWNER_WROTE_DAYS = 7;
 /** The most Agents one sweep sends to write: the rest are found by the next one, a quarter of an hour later. */
-const AT_ONCE = 100;
-/** How many of the sentences the owner took out a new one is compared with, the latest. */
-const REMOVED = 20;
+const AT_ONCE = 20;
 /** A sentence is new on the page for this long. */
 const NEW_MS = 7 * 86_400_000;
 
@@ -49,7 +47,7 @@ export interface SelfLine {
   byOwner: boolean;
 }
 
-/** The text as it stands, in order, and what the owner took out of it, the latest first. */
+/** The text as it stands, in order, and what the owner took out of the Agent's, the latest first. */
 export async function readSelf(q: Queryable, agentId: string): Promise<{ now: SelfLine[]; removed: string[] }> {
   const { rows } = await q.query<SelfLine & { removedAt: Date | null }>(
     `select s.id, s.text, s.written_at as "writtenAt", s.persona_version as "personaVersion", cardinality(s.message_ids) = 0 as "byOwner", s.removed_at as "removedAt"
@@ -58,17 +56,18 @@ export async function readSelf(q: Queryable, agentId: string): Promise<{ now: Se
   );
   return {
     now: rows.filter((r) => r.removedAt === null).map(({ removedAt: _no, ...line }) => line),
-    removed: rows.filter((r) => r.removedAt !== null).sort((a, b) => b.removedAt!.getTime() - a.removedAt!.getTime()).slice(0, REMOVED).map((r) => r.text),
+    removed: rows.filter((r) => r.removedAt !== null).sort((a, b) => b.removedAt!.getTime() - a.removedAt!.getTime()).map((r) => r.text),
   };
 }
 
 /**
- * THE one way the text reaches a model that answers somebody: none unless it is there for this owner (`selfOn`) and the Agent keeps notes.
- * The caller is agents/port-impl.ts, for a reply to the owner's own words in their own conversation and nothing else.
+ * THE one way the text reaches a model that answers somebody: none unless it is there for this owner (`selfOn`) and the Agent keeps notes;
+ * then the owner's own sentences, and the Agent's that were asked about beside the persona as it is now. The caller is agents/port-impl.ts,
+ * for a reply to the owner's own words in their own conversation and nothing else.
  */
-export async function selfFor(q: Queryable, config: LearnConfig, agent: Pick<AgentRow, "id" | "ownerId" | "memory" | "persona">): Promise<string[]> {
+export async function selfFor(q: Queryable, config: LearnConfig, agent: Pick<AgentRow, "id" | "ownerId" | "memory" | "persona" | "personaVersion">): Promise<string[]> {
   if (!selfOn(config, agent.ownerId) || !agent.memory || agent.persona === "") return [];
-  return (await readSelf(q, agent.id)).now.map((l) => l.text);
+  return (await readSelf(q, agent.id)).now.filter((l) => l.byOwner || l.personaVersion === agent.personaVersion).map((l) => l.text);
 }
 
 export interface SelfPage {
@@ -81,29 +80,29 @@ export async function selfPage(q: Queryable, config: LearnConfig, agent: Pick<Ag
   return { lines: lines.map(({ id, text, byOwner, writtenAt }) => ({ id, text, byOwner, isNew: !byOwner && now.getTime() - writtenAt.getTime() < NEW_MS })) };
 }
 
-/** The owner takes a sentence out: not to be written again. False: it was gone already, as they want it. */
+/** The owner takes a sentence out: their own is gone, the Agent's not to be written again. False: it was gone already, as they want it. */
 export async function dropSelf(t: Tx, agentId: string, id: string): Promise<boolean> {
-  const { rowCount } = await t.query("update agent_self_lines set removed_at = now() where agent_id = $1 and id = $2 and removed_at is null", [agentId, id]);
-  return rowCount === 1;
+  const its = await t.query("update agent_self_lines set removed_at = now() where agent_id = $1 and id = $2 and removed_at is null", [agentId, id]);
+  await t.query("delete from agent_self_lines where agent_id = $1 and id = $2 and message_ids = '{}'", [agentId, id]);
+  return its.rowCount === 1;
 }
 
 /**
- * The owner's own words (the Agent's row locked by the caller), in place of the sentence `id` or, with none, at the end. "gone": there is no
- * such sentence any more; `left`: how much there is room for, when it is too much.
+ * The owner's own words (the Agent's row locked by the caller), in place of the sentence `id`. "gone": there is no such sentence any more;
+ * `left`: how much there is room for, when it is too much.
  */
-export async function saveSelf(t: Tx, agent: Pick<AgentRow, "id" | "personaVersion">, id: string | null, text: string): Promise<"done" | "gone" | { left: number }> {
+export async function saveSelf(t: Tx, agent: Pick<AgentRow, "id" | "personaVersion">, id: string, text: string): Promise<"done" | "gone" | { left: number }> {
   const { now } = await readSelf(t, agent.id);
   const line = now.find((l) => l.id === id);
-  if (id !== null && line === undefined) return "gone";
-  if (line?.text === text) return "done";
+  if (line === undefined) return "gone";
+  if (line.text === text) return "done";
   const left = SELF_MAX - weightOf(now.filter((l) => l !== line));
   if (weight(text) > left) return { left: Math.max(0, left) };
-  if (line !== undefined) await dropSelf(t, agent.id, line.id);
   await t.query(
-    `insert into agent_self_lines (agent_id, text, persona_version, written_at)
-     values ($1, $2, $3, coalesce((select o.written_at from agent_self_lines o where o.id = $4), clock_timestamp()))`,
-    [agent.id, text, agent.personaVersion, id],
+    "insert into agent_self_lines (agent_id, text, persona_version, written_at) select agent_id, $2, $3, written_at from agent_self_lines where id = $1",
+    [id, text, agent.personaVersion],
   );
+  await dropSelf(t, agent.id, id);
   return "done";
 }
 
@@ -132,25 +131,25 @@ export async function dueSelf(q: Queryable, config: LearnConfig, now: Date): Pro
 
 /**
  * Takes a try before anything is spent: the next one is tomorrow, whatever comes of this one (`settleSelf` alone makes it a week). `since`:
- * from when on what the Agent said is not yet read. Null when it is not due, or another process took it.
+ * from when on what the Agent said counts. Null when it is not due, or another process took it.
  */
 export async function claimSelf(db: Db, config: LearnConfig, agentId: string, now: Date): Promise<{ since: Date } | null> {
   const { rows } = await db.query<{ since: Date }>(
     `update agents a set self_next_at = $1::timestamptz + interval '1 day' from principals p where p.id = a.principal_id and a.principal_id = $3 and ${DUE}
-      returning greatest(coalesce(a.self_read_at, '-infinity'), $1::timestamptz - ${WINDOW_DAYS} * interval '1 day') as since`,
+      returning greatest(a.self_from, $1::timestamptz - ${WINDOW_DAYS} * interval '1 day') as since`,
     [now, onlyFor(config), agentId],
   );
   return rows[0] ?? null;
 }
 
-/** What the Agent said up to `now` was read, and whatever came of it written: the next try is next week's. */
+/** What the Agent said was read, and whatever came of it written: the next try is next week's. */
 export async function settleSelf(q: Queryable, agentId: string, now: Date): Promise<void> {
-  await q.query(`update agents set self_read_at = $2, self_next_at = $2::timestamptz + ${EVERY_DAYS} * interval '1 day' where principal_id = $1`, [agentId, now]);
+  await q.query(`update agents set self_next_at = $2::timestamptz + ${EVERY_DAYS} * interval '1 day' where principal_id = $1`, [agentId, now]);
 }
 
 /** Memory was turned on without looking back, in that transaction (pipeline.ts `memorySwitched`): what was said while it was off is never read. */
 export async function selfFromNow(t: Tx, agentId: string): Promise<void> {
-  await t.query("update agents set self_read_at = now() where principal_id = $1", [agentId]);
+  await t.query("update agents set self_from = now() where principal_id = $1", [agentId]);
 }
 
 /** What was asked about beside the persona of version `personaVersion`, the Agent's row locked: `kept` stand with it, `ended` are gone. */

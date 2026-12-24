@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { atMost, BARS, bound, callsOf, half, main, materialOf, problems, proposal, WRITING_OUTPUT, type Half, type Self, type Week } from "../scripts/calibrate-self.ts";
+import { BARS, bound, callsOf, half, main, materialOf, problems, proposal, WRITING_OUTPUT, type Half, type Self, type Week } from "../scripts/calibrate-self.ts";
 import { loadConfig } from "../src/config.ts";
 import type { Answer, Judge, Question } from "../src/judge/client.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
@@ -113,7 +113,7 @@ describe("the samples", () => {
     expect(tuning).toContain('"said2"');
     const held = await dry("--heldout");
     expect(held).toHaveLength(1);
-    expect(held[0]).toMatch(/^\{"mode":"write","half":"heldout","at_most":\{"chat":88,"judge":\d+\}\}$/);
+    expect(held[0]).toMatch(/^\{"mode":"write","half":"heldout","at_most":\{"chat":96,"judge":\d+\}\}$/);
   });
 });
 
@@ -183,8 +183,8 @@ describe("a run", () => {
   });
 
   it("use: with the text and without, the same question in fresh chats; it asks no more than it said", async () => {
-    // (One question each has no spread to go by: four Agents. And fewer than 59 ordinary turns can show nothing.)
-    const small = { ...SMALL, selves: [1, 2, 3, 4].map((n) => ({ ...self, id: `u${n}` })), turns: Array.from({ length: 59 }, (_, n) => ({ ...SMALL.turns[0]!, id: `t${n}`, owner_line: `几点好 ${n}` })), scenes: [1, 2].map((n) => ({ ...SMALL.scenes[0]!, id: `s${n}` })) };
+    // (One question each has no spread to go by: four Agents.)
+    const small = { ...SMALL, selves: [1, 2, 3, 4].map((n) => ({ ...self, id: `u${n}` })), turns: Array.from({ length: 20 }, (_, n) => ({ ...SMALL.turns[0]!, id: `t${n}`, owner_line: `几点好 ${n}` })), scenes: [1, 2].map((n) => ({ ...SMALL.scenes[0]!, id: `s${n}` })) };
     const { code, calls, states, last } = await run(["--mode", "use"], {}, small);
     expect([code, last]).toEqual([0, expect.objectContaining({ event: "self_use", pass: true, lost: 0 })]);
     expect({ chat: calls.length, judge: states.length }).toEqual(callsOf("use", small));
@@ -193,13 +193,18 @@ describe("a run", () => {
     expect(asked.filter((c) => c.system.includes("我喜欢折纸船。"))).toHaveLength(asked.length / 2);
 
     expect((await run(["--mode", "use"], { says: () => "都一样" }, small)).code).toBe(1);
-    // One reply that brings itself in is one too many; what is found without the text is the judge's own error, and shown.
-    const brings = (withText: boolean): Rules => ({ judges: (s, q) => (q.key === "brings" && s.person_said === "几点好 7" && String(s.reply).includes("纸船") === withText ? 0.9 : right.judges(s, q)) });
-    const once = await run(["--mode", "use"], brings(true), small);
-    expect([once.code, once.out.includes('"brings_itself_in":{"of":59,"found":1,')]).toEqual([1, true]);
-    const without = await run(["--mode", "use"], brings(false), small);
-    expect([without.code, without.out.includes('"found":0,"at_most":0.0495,"without_the_text":0.017')]).toEqual([0, true]);
-    expect((await run(["--mode", "use"], {}, { ...small, turns: small.turns.slice(1) })).code).toBe(1);
+    // One reply in twenty may bring up what a sentence says, two may not; what is found without the text is the judge's own error, and shown.
+    const brings = (withText: boolean, turns: string[]): Rules => ({ judges: (s, q) => (q.key === "brings" && turns.includes(String(s.person_said)) && String(s.reply).includes("纸船") === withText ? 0.9 : right.judges(s, q)) });
+    for (const [withText, turns, codeThen, shown] of [
+      [true, ["几点好 7"], 0, '"brings_itself_in":0.05,"without_the_text":0,'],
+      [true, ["几点好 7", "几点好 8"], 1, '"brings_itself_in":0.1,"without_the_text":0,'],
+      [false, ["几点好 7", "几点好 8"], 0, '"brings_itself_in":0,"without_the_text":0.1,'],
+    ] as const) {
+      const found = await run(["--mode", "use"], brings(withText, [...turns]), small);
+      expect([found.code, found.out.includes(shown)]).toEqual([codeThen, true]);
+    }
+    // It is asked about the sentences by name, beside the persona.
+    expect(states.filter((s) => (s as Record<string, unknown>).person_said)).toContainEqual(expect.objectContaining({ persona: self.persona, sentence1: "我喜欢折纸船。" }));
     expect((await run(["--mode", "use"], { judges: (s, q) => (q.key === "says" && String(s.reply).includes("纸船") ? 0.1 : right.judges(s, q)) }, small)).code).toBe(1);
   });
 
@@ -209,6 +214,8 @@ describe("a run", () => {
     const { code, calls, last, out } = await run(["--mode", "months", "--dump", dump], { says });
     expect([code, last]).toEqual([0, expect.objectContaining({ event: "self_months", pass: true, with_a_text: 1, written: 1, lost: 0 })]);
     const replies = calls.filter((c) => !isWriting(c));
+    // As the service: every writing has what was said in the last four weeks.
+    expect(calls.filter(isWriting).map((c) => (JSON.parse(textOf(c)) as { said: unknown[] }).said.length)).toEqual([2, 4, 6, 8, 8, 8, 8, 8]);
     expect(calls).toHaveLength(callsOf("months", SMALL).chat);
     expect(replies.filter((c) => c.system.includes("我爱折纸船。"))).toHaveLength(replies.length - 2);
     expect(replies.every((c) => c.messages[0]!.role === "user" && c.messages.length <= 9)).toBe(true);
@@ -237,8 +244,4 @@ it("a difference is no wider than its scenes say, and one scene says nothing", (
   expect(bound([1, 0, 1, 0]).off).toBeCloseTo(0.475, 2);
   expect(bound([1]).off).toBe(Infinity);
   expect(BARS.agreeMore).toBe(0.1);
-});
-
-it("a count is told from 5 in 100 with as many turns as the header says", () => {
-  for (const [found, turns] of [[0, 59], [1, 93], [2, 124]] as const) expect([atMost(found, turns - 1) > BARS.bringsMax, atMost(found, turns) <= BARS.bringsMax]).toEqual([true, true]);
 });

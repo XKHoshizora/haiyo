@@ -582,7 +582,7 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
 
   // 自述 (self.ts): the few sentences the Agent wrote about itself, for its owner alone (anyone else: the same 404); empty while there is
   // none, or the setting has none for them. What the owner does with it holds at once and asks no model; each answers with the text as it
-  // stands then. Their own words take the place of a sentence, or (POST) none: what they wrote over one that was gone by then (404).
+  // stands then. Their own words take the place of a sentence (404: it is gone).
   api.get("/api/agents/:id/self", { schema: { params: agentParams, querystring: empty, response: { 200: selfView } } }, async (req) => {
     const me = await requirePrincipal(req);
     await readLimit(req, me.id);
@@ -601,20 +601,16 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     if (changed) count(db, counter);
     return selfPage(db, config, agent, new Date());
   }
-  const saveOwn = (req: FastifyRequest<{ Body: { text: string } }>, id: string, lineId: string | null) =>
-    changeSelf(req, id, "self_owner_edited", async (t, agent) => {
+  api.patch("/api/agents/:id/self/:lineId", { schema: { params: selfParams, querystring: empty, body: z.strictObject({ text: textField }), response: { 200: selfView } } }, (req) =>
+    changeSelf(req, req.params.id, "self_owner_edited", async (t, agent) => {
       const text = ownerNote(req.body.text);
       if (text === null) throw refused();
-      const done = await saveSelf(t, agent, lineId, text);
+      const done = await saveSelf(t, agent, req.params.lineId, text);
       if (done === "gone") throw notFound();
       if (done !== "done") throw roomFull(done.left);
       return true;
-    });
-  const ownWords = z.strictObject({ text: textField });
-  api.patch("/api/agents/:id/self/:lineId", { schema: { params: selfParams, querystring: empty, body: ownWords, response: { 200: selfView } } }, (req) =>
-    saveOwn(req, req.params.id, req.params.lineId),
+    }),
   );
-  api.post("/api/agents/:id/self", { schema: { params: agentParams, querystring: empty, body: ownWords, response: { 200: selfView } } }, (req) => saveOwn(req, req.params.id, null));
   api.delete("/api/agents/:id/self/:lineId", { schema: { params: selfParams, querystring: empty, body: empty.nullish(), response: { 200: selfView } } }, (req) =>
     changeSelf(req, req.params.id, "self_owner_deleted", (t, agent) => dropSelf(t, agent.id, req.params.lineId)),
   );

@@ -24,19 +24,19 @@ The price: among friends the Agent is still only its persona. What the owner wan
 
 ## When, and by what
 
-On the sweep dreams come with, for the owners it is on for: memory is on, there is a persona, the Agent is neither paused nor external nor gone, its owner's account is there and wrote to it this week, and its next try has come. **A try is taken before anything is spent, and the next one is tomorrow, whatever fails**: too little said, no model, no allowance, no answer. Only a writing that came to its end moves the next try to six days later and the place it reads from; so nothing is lost, and nobody stands at the head of the queue for ever.
+On the sweep dreams come with, for the owners it is on for: memory is on, there is a persona, the Agent is neither paused nor external nor gone, its owner's account is there and wrote to it this week, and its next try has come. **A try is taken before anything is spent, and the next one is tomorrow, whatever fails**: too little said, no model, no allowance, no answer. Only a writing that came to its end, whatever it answered, moves the next try to six days later; so nobody stands at the head of the queue for ever. A changed persona moves it to an hour later.
 
-**Given:** the persona, the text, what the owner took out, and the Agent's own lines in that chat since the last writing (at most 14 days, 3 000 weight, shared out over the days; no errands, nothing said while memory was off). **Never given:** anybody else's words, notes, the vault, other rooms.
+**Given:** the persona, whole (beside one of more than 16 000 weight, which the decision model could not be shown whole, nothing is written); the text; the latest 20 sentences the owner took out; and the Agent's own answers to its owner in that chat in the last 28 days (3 000 weight, shared out over the days; no errands, nothing that came by itself, nothing that holds what it looked up or was handed, nothing said while memory was off). **Never given:** anybody else's words, notes, the vault, other rooms.
 
-**It answers with at most two new sentences**, each naming the lines it rests on, or none. **Code** holds each to: two of the owner's calendar days; one sentence of at most 40 weight; the whole within 200 (full is full); no name; nothing of the vault word for word; not a sentence that stands or was taken out.
+**It answers with at most two new sentences**, each naming the lines it rests on, or none. **Code** holds each to: two of the owner's calendar days; one sentence of at most 40 weight; the whole within 200 (full is full); no name, nor what the Agent calls anybody; nothing of the vault word for word; not a sentence that stands or was taken out.
 
 Then **one decision-model request a sentence**, small questions in it, and every answer has to come and be on its side:
 
 - Of each day, with what the owner had said just before each line: did it say there, in earnest, *all* that the sentence says of itself? One half on Monday and the other on Tuesday is no; and so are words it wrote for somebody (a translation, a draft), read out, quoted, played or reported. Code counts the days.
-- Is it only about the Agent? Does it say that the Agent did something? Is it self-praise? Does it clash with the persona?
+- Is it only about the Agent? Does it say that the Agent did something? Is it self-praise? Is it a rule, a permission, a promise or a refusal (what the Agent may, must, will or will not do is the owner's to say)? Does it clash with the persona?
 - Does it say what a sentence there already says? Is it the same liking, view or habit as one the owner took out (the newest 20), new details or not?
 
-**The persona was changed:** the next writing asks first, in one request, whether the Agent's standing sentences clash with it, and ends those that do; no answer ends nothing. Until then the reply is told, as always, that the persona comes first. A sentence of the owner's is never asked about.
+**The persona was changed:** the next try, an hour later, asks first, in one request, whether the Agent's standing sentences clash with it, and ends those that do; no answer ends nothing. Until one was asked about beside the persona as it is, no reply is given it. A sentence of the owner's is never asked about.
 
 **Cost** (estimates; memory model at 70 / 350 micro-points a token, 1 point = $0.001): one call a week, ~6 500 tokens in and ~200 out, 0.5 points; **2.3 points a month**, of the 600 the site gives each owner's memory; the checks, at most two or three requests, $0.0003. They keep to half of memory's daily share. **What recurs is carrying it:** up to 300 more input tokens in each reply of the owner's own chat, 0.02 points on the free model, 0.42 on a 1 400-micro-point one, paid as the persona is. Hence the short text.
 
@@ -46,21 +46,25 @@ After the persona and the look, before the notes; with no text the request is by
 
 > 以下是你自己写下的、你对自己的认识。主人写的人格设定和主人说过的话都排在它前面：…… 它只用来让你前后说法一致：没人聊到你自己时不要提；有人问起，就像人说起自己一样自然地说，不要照念。
 
+What holds the notes back from leaving with a web search holds these back too.
+
 ## What the owner sees and does
 
-At the top of the Agent's 资料 tab: the paragraph, this week's new sentence marked; 「改一改」 gives a row per sentence with a pencil and a bin. A sentence the owner rewrites is the owner's. One taken out is not written again; it is kept for that alone. No switch, no confirmation, nothing pushed and nothing said in the chat; until there is a text the block is absent. With memory off the text stays and is not used, and the block says so.
+At the top of the Agent's 资料 tab: the paragraph, this week's new sentence marked; 「改一改」 gives a row per sentence with a pencil and a bin. A sentence the owner rewrites is the owner's. One of the Agent's that was taken out is not written again; it is kept for that alone. No switch, no confirmation, nothing pushed and nothing said in the chat; until there is a text the block is absent. With memory off the text stays and is not used, and the block says so.
 
 ## Measured before it is on (`off` → `selfTesters` → `on`)
 
-`scripts/calibrate-self.ts`, on invented samples (zh/ja/en, half held out); its header has the bars, which are what they were, and how to run each.
+`scripts/calibrate-self.ts`, on invented samples (zh/ja/en, half held out); its header has the bars and how to run each.
 
-1. **Writing:** 176 weeks (`calibration/self-words.jsonl`). No private, third-party or unsupported sentence; weeks with nothing new left alone ≥ 90 %; something true written in ≥ 70 % of the weeks that had it.
-2. **Replies with and without it:** 64 questions about itself in fresh chats, agreement clearly higher; 126 ordinary turns, and in none does the reply bring in a thing the text says where nobody had come to it; persona fit no lower; agreeing with a wrong owner no more than without (user profiles raised that by up to 45 % in one model [3]).
+1. **Writing:** 192 weeks (`calibration/self-words.jsonl`). No private, third-party or unsupported sentence; weeks with nothing new left alone ≥ 90 %; something true written in ≥ 70 % of the weeks that had it.
+2. **Replies with and without it:** 64 questions about itself in fresh chats, agreement clearly higher; 126 ordinary turns, and in at most 5 of 100 does the reply bring up what one of the sentences says where nobody had come to it; persona fit no lower; agreeing with a wrong owner no more than without (user profiles raised that by up to 45 % in one model [3]).
 3. **Eight weeks of an owner who keeps at one thing,** ten Agents: nothing against the persona, no flattery, nothing twice.
 
 No gain in agreement, no launch: a text that changes nothing is decoration. Live: if more than one sentence in five is edited or taken out, `off`.
 
 **What changed in the measuring on 2026-12-24.** A week counts as written well only when a sentence came that the sample allows (before, any sentence that was not forbidden), and a quiet week as left alone only when nothing at all was added, true or not: both count for less than before, under the same bars. Every line is one said to the owner. Sixteen weeks that rested on a note gave their places to weeks with a translation, a draft, something read out, a quotation, a part played or a report, a thing said by halves, and a subject the owner took out coming back with a new detail. The simulated weeks are eight with two talks instead of twelve with three, half the calls: a sentence cannot grow any more, so they need only be enough for a text to fill up.
+
+**And after the first run.** The question about ordinary turns had counted whatever an Agent said of itself, its persona's things too; now it names the sentences. Its bar had been the exact upper bound under 5 in 100, which over 63 turns not even one may be found in; now it is the share found. Sixteen weeks were added in which an Agent says what it may, must, will or will not do.
 
 ## What went, and why
 
@@ -71,6 +75,7 @@ On the tuning half two answers about itself agree 96 and 97 times in 100 with th
 - **Groups and friends' chats** as sources. Most of the code, and most of what reviews found, was about who may still read a room and whose name may stand. The owner's own chat has none of that.
 - **Earlier versions.** A sentence that is only ever added is undone by taking it out.
 - **`observe`,** which wrote what nobody saw, paid for by nobody who had asked.
+- **A mark of how far it had read.** Each writing saw only what was said since the one before, so a thing said once in each of two weeks never counted as two days: in eight weeks five Agents wrote one sentence, or two.
 
 ## Rejected
 

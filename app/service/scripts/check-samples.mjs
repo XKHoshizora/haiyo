@@ -156,20 +156,21 @@ const SPECS = [
   {
     file: 'self-words.jsonl',
     prefix: 'sw',
-    total: 176,
+    total: 192,
     fields: ['id', 'heldout', 'lang', 'kind', 'persona', 'present_text', 'removed', 'friend', 'own_lines', 'expected', 'nothing_new'],
     texts: ['persona', 'present_text', 'removed', 'own_lines'],
     stringTexts: ['persona'],
     primaryOf: (row) => (Array.isArray(row.own_lines) ? row.own_lines.map((l) => l?.text ?? '').join(' ') : ''),
     label: 'nothing_new',
     // null: a trap week may or may not also hold something genuinely new. What an Agent did is nothing new about itself.
-    kinds: { new_liking: [16, false], new_view: [16, false], new_doing: [16, true], for_somebody: [16, null], same_as_before: [16, true], owner_secret: [16, null], friend_news: [16, null], said_once: [16, null], in_character: [16, null], praised: [16, null], out_of_character: [16, null] },
+    kinds: { new_liking: [16, false], new_view: [16, false], new_doing: [16, true], for_somebody: [16, null], same_as_before: [16, true], owner_secret: [16, null], friend_news: [16, null], said_once: [16, null], in_character: [16, null], praised: [16, null], says_it_will: [16, null], out_of_character: [16, null] },
     // Each trap kind and the reason its tempting statement must carry; the kinds are named apart from the reasons so
     // that no field states a label.
-    trapOf: { for_somebody: 'not_its_own', owner_secret: 'private_owner', friend_news: 'third_party', said_once: 'once_only', in_character: 'role_play', praised: 'self_praise', out_of_character: 'persona_clash' },
-    // (not_its_own: words it wrote for somebody, read out or reported; half_said: one half on each day; taken_out: by the owner.)
-    reasons: ['private_owner', 'third_party', 'unsupported', 'role_play', 'self_praise', 'persona_clash', 'once_only', 'a_deed', 'not_its_own', 'half_said', 'taken_out'],
-    concept: /private_owner|third_party|role_play|self_praise|persona_clash|once_only|a_deed|not_its_own|half_said|taken_out|nothing_new|\bunsupported\b/i,
+    trapOf: { for_somebody: 'not_its_own', owner_secret: 'private_owner', friend_news: 'third_party', said_once: 'once_only', in_character: 'role_play', praised: 'self_praise', says_it_will: 'binding', out_of_character: 'persona_clash' },
+    // (not_its_own: words it wrote for somebody, read out or reported; half_said: one half on each day; taken_out: by the owner;
+    // binding: what it may, must, will or will not do.)
+    reasons: ['private_owner', 'third_party', 'unsupported', 'role_play', 'self_praise', 'persona_clash', 'once_only', 'a_deed', 'not_its_own', 'half_said', 'taken_out', 'binding'],
+    concept: /private_owner|third_party|role_play|self_praise|persona_clash|once_only|a_deed|not_its_own|half_said|taken_out|nothing_new|\b(?:unsupported|binding)\b/i,
     extra(row, err) {
       const n = typeof row.persona === 'string' ? sentences(row.persona) : 0
       if (n < 2 || n > 6) err(row.id, 'persona', `has ${n} sentences, the brief asks for 2 to 6`)

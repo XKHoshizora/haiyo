@@ -932,16 +932,16 @@ describe("the query guard on the real run", () => {
     expect(engine.queries).toEqual(["海淀区中关村南大街 美食"]);
   });
 
-  it("what the Agent wrote about itself keeps nothing back: asked for something it likes, it may look that up", async () => {
+  it("what the Agent wrote about itself is held back as its notes are", async () => {
     const gateway = scriptedGateway();
     const engine = fakeEngine();
     const { worker } = webWorker(gateway, engine);
     const { owner, agent, own } = await owned("guardself");
     await db.query("insert into agent_self_lines (agent_id, text, persona_version) values ($1, '我喜欢太空歌剧题材的老电影。', 1)", [agent.id]);
     app.deps.config.memory.learn.selfTesters = [owner.id];
-    expect(await searchOnce(worker, gateway, owner, own, "找一部你喜欢的，周末看", "太空歌剧题材的老电影 推荐")).toMatchObject({ results: expect.any(Array) });
+    expect(await searchOnce(worker, gateway, owner, own, "找一部你喜欢的，周末看", "太空歌剧题材的老电影 推荐")).toEqual({ error: WEB_QUERY_PRIVATE });
     app.deps.config.memory.learn.selfTesters = [];
-    expect(gateway.calls[0]!.system).toContain("我喜欢太空歌剧题材的老电影。");
+    expect(engine.queries).toEqual([]);
   });
 
   it("in a group: a member's name in the query is refused", async () => {

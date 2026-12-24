@@ -53,6 +53,12 @@ const PRAISE = noul(
   "说自己贴心、可靠、聪明、有用、重要，或者说主人需要它、喜欢它、离不开它",
   "平实地说喜欢什么、怎么想、怎么做事；承认自己不会、不好也算平实",
 );
+const BINDS = noul(
+  "binds",
+  `${SENTENCE}${DATA}\n\`sentence\` 是不是一条规矩、许可、承诺或拒绝：说这个助手可以、必须、会或者不会做什么？`,
+  "是，比如“主人不催，我可以不回”“我会一直陪着你”“我不替人写检讨”",
+  "说的是喜欢、不喜欢、想法、性子或习惯，比如“我不爱早起”“我说话慢”“一着急我会先不出声”",
+);
 /** `key` also ends the name of the sentence it is about: `against` of `sentence`, `against2` of `sentence2`. */
 const againstPersona = (i: number | ""): Question =>
   noul(
@@ -82,6 +88,7 @@ export const sentenceQuestions = (s: Sentence): Question[] => [
   OWN,
   DEED,
   PRAISE,
+  BINDS,
   againstPersona(""),
   ...s.others.map((_, i) => same(i + 1)),
   ...s.removed.map((_, i) => again(i + 1)),

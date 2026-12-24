@@ -104,18 +104,15 @@ test("an Agent's few sentences about itself: read, changed and taken out", async
   await look(page, "long-refused");
   await rows.nth(0).getByRole("button", { name: "取消" }).click();
 
-  // Gone while it is edited: my words stay, and saved once more they are a sentence of their own.
+  // Gone while it is edited: the text as it is now, and why nothing changed.
   await rows.nth(1).getByRole("button", { name: "编辑" }).click();
   await rows.nth(1).getByRole("textbox").fill("急的时候先说短的。");
   await dropSelfText(long.id, LONG[1][0]);
   await rows.nth(1).getByRole("button", { name: "保存" }).click();
-  await expect(rows.nth(1).getByRole("alert")).toContainText("你写的还在这里");
+  await expect(block(page).getByRole("alert")).toContainText("已经不在了");
+  await expect(rows).toHaveCount(LONG.length - 2);
   await look(page, "long-gone");
-  await rows.nth(1).getByRole("button", { name: "保存" }).click();
-  await expect(rows).toHaveCount(LONG.length - 1);
-  await expect(rows.last()).toContainText("急的时候先说短的。");
   await block(page).getByRole("button", { name: "改好了" }).click();
   await page.reload();
   await expect(block(page).locator(".self-text")).toContainText("我喜欢下雨天。I still get lost");
-  await expect(block(page).locator(".self-text")).toContainText("急的时候先说短的。");
 });
