@@ -87,7 +87,7 @@ export function ChatList({ shown = true }) {
   const q = query.trim().toLowerCase();
   // The words of the chat that is open beside the list are in its box: its row keeps the last message.
   const oneColumn = useOneColumn();
-  // (Not where nothing can be written: there is no box to see it in or to clear it. It is kept, and here again once there is one.)
+  // (Not where nothing can be written: what stands there, to read and to take along, goes nowhere from there. It is here again once it can.)
   const drafts = useMemo(() => Object.fromEntries(Object.entries(draftLines(state)).filter(([id]) => state.convs[id] && !writingHeld(state, state.convs[id]))), [state]);
   const draftOn = (c) => (!oneColumn && state.nav.convId === c.id ? undefined : drafts[c.id]);
 

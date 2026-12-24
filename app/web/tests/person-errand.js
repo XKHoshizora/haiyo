@@ -4,6 +4,7 @@ import { A1, AG1, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrinci
 import { NOW, click, openApp } from "./harness.jsx";
 
 export const H = 3600_000;
+export const DB = "00000000-0000-4000-8000-000000006003"; // my own chat with BO, my friend
 export const AGB = "00000000-0000-4000-8000-0000000000b6"; // BO's Agent 小帮手 (X, when I am P)
 export const S = "00000000-0000-4000-8000-000000006001"; // P (me) with BO's AGB
 export const SA = "00000000-0000-4000-8000-000000006002"; // ANN (P) with my AG1, as I (A) watch it
@@ -70,9 +71,9 @@ export function baseApi(over = {}) {
   };
 }
 
-/** The app with S in my list, as P; S opened. `env.convs` is what a later fetch of S answers. */
-export async function openPersonChat(conv, messages = [opening()], { api = {} } = {}) {
-  const env = { convs: [conv] };
+/** The app with S in my list, as P; S opened. `env.convs` is what a later fetch of S answers; `others`: my other conversations. */
+export async function openPersonChat(conv, messages = [opening()], { api = {}, others = [] } = {}) {
+  const env = { convs: [conv, ...others] };
   const app = await openApp({
     sync: () => ({ ...syncOf([agentConv(A1, AG1), ...env.convs], messages, PEOPLE), social: { enabled: true } }),
     api: baseApi(api),

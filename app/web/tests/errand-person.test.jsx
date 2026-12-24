@@ -184,7 +184,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
   // (12, etp-P6 review: the notice goes with the refused reply's words — not with whatever the composer's chip holds.)
   const notices = () => [...document.querySelectorAll(".composer .composer-hint")].map((p) => p.textContent).filter((t) => t === "这个问题已经结束");
 
-  it("12 a reply that failed and is sent again with 重试 after its question closed: its words come back WITH 「这个问题已经结束」", async () => {
+  it("12 a reply that failed and is sent again with 重试 after its question closed: its words come back under those begun for the question open now, and are its answer", async () => {
     let n = 0;
     const sendMessage = vi.fn(async () => {
       n += 1;
@@ -207,8 +207,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect(sendMessage.mock.calls[1][1].errandReplyOf).toBe(E1);
     expect(box().value).toBe("另外\n周六可以");
-    expect(notices()).toEqual(["这个问题已经结束"]);
-    // (The new question's chip stays the new question's.)
+    expect(notices()).toEqual([]);
     expect(chip()?.textContent).toContain("回复阿波的问题");
   });
 

@@ -5,7 +5,7 @@ import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
-import { agentContactsOf, blockedHere, errandBanner, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
+import { agentContactsOf, blockedHere, directConvWith, errandBanner, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { remarkOf } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
@@ -140,6 +140,12 @@ export function publishBlock(state, conv) {
   if (conv.type === "social") return socialBlock(state, conv);
   if (agentDeleted(state, conv)) return { kind: "agentDeleted", reason: "agent_deleted", text: AGENT_DELETED_TEXT, pending: [], canRestore: false };
   return conv.hold ?? null;
+}
+
+/** My own chat with the person `id`, where I can write to them now; else null (no friend of mine any more, one I blocked, nobody). */
+export function openChatWith(state, id) {
+  const chat = id ? directConvWith(state, id) : null;
+  return chat && publishBlock(state, chat) === null ? chat : null;
 }
 
 /** Who an id means in text the wire gives (a message, a quote, a whisper hit: ids as the service sends them, mine included): the entity, as the page knows it. */

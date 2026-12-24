@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { namedIn } from "../../../shared/plain-name.mjs";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
-import { entity, isAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
+import { entity, isAgent, nameOf, openChatWith, ownerOf, senderName } from "../state/selectors.js";
 import { externalOf } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
 import { useStageFiles } from "./useSendFiles.js";
-import { QUESTION_ENDED, REPLY_TEXT_ONLY, replyChip, replyChipRemove } from "../data/errandCopy.js";
-import { quoteWords, replyTarget } from "./messageActions.js";
+import { QUESTION_ENDED, REPLY_TEXT_ONLY, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
+import { copyAction, quoteWords, replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
 import { formatSize } from "../data/viewmodel.js";
@@ -44,6 +44,13 @@ const staleText = (texts) => `${texts.join("、")} 已不在这个群，已改�
 const addressedText = (texts) => `${texts.join("、")} 在网址里，已改成普通文字。`;
 /** …when more tags than a message may hold came back (改一下, an undo; fix round 2, M-7). */
 const OVER_TEXT = `一条消息最多 @ ${MENTION_LIMIT} 个，多出的已改成普通文字。`;
+
+/**
+ * Under what I wrote where nothing can be sent any more: that it did not go. `ended`: it was the answer to a question that is over; `goesOn`: the
+ * words can go on to another chat, which takes no files along.
+ */
+const unsentText = ({ ended, words, files, goesOn }) =>
+  `${ended ? `${QUESTION_ENDED}，` : ""}${[words && "这段话", files && "文件"].filter(Boolean).join("和")}没有发出去。${words && files && goesOn ? "文件要到那边重新选。" : ""}`;
 
 /**
  * A draft as the data layer keeps it (a text, or `{text, mentions}` while it holds tags: model.js `setDraft`), as the
@@ -89,7 +96,7 @@ const draftOf = (kept) => ({
  * 发送 only with the chip. Null everywhere else: nothing of it is drawn.
  */
 export function Composer({ conv, block, stageFiles: stageThrough = null, said = null, note = null, question = null, answerOnly = false }) {
-  const { state, actions } = useStore();
+  const { state, dispatch, actions } = useStore();
   const staged = state.staged?.[conv.id] ?? null;
   const chips = staged?.items ?? [];
   const quoteSeq = staged?.quoteSeq ?? null;
@@ -113,11 +120,6 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const shown = useRef(conv.id);
   shown.current = conv.id;
   const [staleNote, setStaleNote] = useState("");
-  /**
-   * Words of a reply refused because its question had ended came back into the box (the refill's `ended`): 「这个问题已经结束」 is said
-   * with them — until they are sent, or the box is emptied (etp-P6 review 12: tracked with the refused reply, not with the chip).
-   */
-  const [endedWords, setEndedWords] = useState(false);
   /** The card the next message answers is open (the chip is on, the send carries it), or it has ended. */
   const chipOn = question !== null && question.replyTo !== null && question.status === "open";
   const replyEnded = question !== null && question.replyTo !== null && question.status === "closed";
@@ -213,7 +215,6 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     picking.current = null;
     setTold("");
     setStaleNote("");
-    setEndedWords(false);
     // (The quote and the chips stay with their conversation, as its words do: design 2026-12-01 §5.)
     setMention(null); setEmojiOpen(false); selection.current={start:0,end:0};
     // (A composition the browser never ended does not carry over to another chat: tidy round, m-9.)
@@ -250,12 +251,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       removals: [],
     });
     caretAfter.current = shift + refill.text.length;
-    if (refill.ended) setEndedWords(true);
     focusField(inputRef.current);
   }, [refill?.n]);
-  useEffect(() => {
-    if (text === "") setEndedWords(false);
-  }, [text === ""]);
   // The question the next message answers (an errand to a person), after what the box holds now (the effects above ran first: a refill's
   // words are in it). A card that has ended goes once the box is empty (nothing was meant for it any more); a card that opens is put on
   // by itself over an empty box — never over words begun for another card or for ordinary chat, never twice (its × is kept).
@@ -439,7 +436,6 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     composition.current = false;
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
     setStaleNote("");
-    setEndedWords(false);
     selection.current={start:0,end:0};
     setMention(null);setEmojiOpen(false);
   };
@@ -498,16 +494,26 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // (Its × is gone: the box takes the focus, never the page.)
     focusField(inputRef.current);
   };
-  // Sending is impossible (a deleted Agent, a group left, a block, ...: `block`): the reason is said once, by the notice above the messages, and nothing
-  // here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran).
-  if (disabled) return null;
+  // Sending is impossible (a deleted Agent, a group left, a block, a question over, ...: `block`): the reason is said once, by the notice above the
+  // messages, and nothing here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran). But what I wrote
+  // before I knew stands where I wrote it, to read and to take along: an answer to a person's question goes on to our own chat (under what already
+  // stands in its box, and not sent), anything else, or where that chat is shut too, to the clipboard.
+  const words = text.trim() !== "";
+  if (disabled && !words && chips.length === 0) return null;
+  const asker = disabled && question !== null && question.replyTo !== null ? openChatWith(state, conv.errand.ownerId) : null;
+  const copy = copyAction(dispatch, text);
+  const handOn = () => {
+    actions.handWords(asker.id, text);
+    setDraft({ text: "", tags: [], removals: [] }); saveDraft();
+    dispatch({ type: "nav/openConv", convId: asker.id });
+  };
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
-    {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
     {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span><IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn></div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
-    <div className="composer-tools">
+    {!disabled && <div className="composer-tools">
       <div className="menu-anchor" ref={emojiAnchor}>
-        <IconBtn ref={emojiButton} label="表情" data-takes-focus="" disabled={disabled} aria-expanded={emojiOpen} aria-controls="emoji-picker" onClick={()=>{setEmojiOpen(!emojiOpen);setMention(null);}}><Smile size={22}/></IconBtn>
+        <IconBtn ref={emojiButton} label="表情" data-takes-focus="" aria-expanded={emojiOpen} aria-controls="emoji-picker" onClick={()=>{setEmojiOpen(!emojiOpen);setMention(null);}}><Smile size={22}/></IconBtn>
         {emojiOpen && <div className="emoji-picker" id="emoji-picker" role="dialog" aria-label="选择表情" ref={emojiPicker}>
           <div className="emoji-heading"><strong>表情</strong><IconBtn label="关闭表情" onClick={closeEmoji}><X size={16}/></IconBtn></div>
           <div className="emoji-tabs" role="tablist" aria-label="表情分类">{Object.keys(EMOJI).map(c=><button key={c} type="button" role="tab" aria-selected={category===c} onClick={()=>setCategory(c)}>{c}</button>)}</div>
@@ -516,22 +522,22 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       </div>
       {/* (Only an answer to an open card may be sent here: it is text, so no file is offered.) */}
       {!answerOnly && conv.social?.kind !== "group" && <>
-      <IconBtn label="发送图片或视频" data-takes-focus="" disabled={disabled} onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
-      <IconBtn label="发送文件" data-takes-focus="" disabled={disabled} onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
+      <IconBtn label="发送图片或视频" data-takes-focus="" onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
+      <IconBtn label="发送文件" data-takes-focus="" onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
       <input ref={imagePicker} type="file" accept="image/*,video/*" multiple hidden tabIndex={-1} aria-label="选择图片或视频" onChange={picked}/>
       <input ref={filePicker} type="file" multiple hidden tabIndex={-1} aria-label="选择文件" onChange={picked}/>
       </>}
-      {people.length>0 && <IconBtn label="@ 会话成员" disabled={disabled} aria-expanded={Boolean(mention)} onClick={openMentions}><AtSign size={22}/></IconBtn>}
-    </div>
-    <div className="composer-row">
+      {people.length>0 && <IconBtn label="@ 会话成员" aria-expanded={Boolean(mention)} onClick={openMentions}><AtSign size={22}/></IconBtn>}
+    </div>}
+    {(!disabled || words) && <div className="composer-row">
       <div className="composer-input" ref={inputBox}>
-        <div className="composer-resize" role="separator" aria-label="拖拽输入框上边框调整高度" aria-orientation="horizontal" aria-valuemin={56} aria-valuemax={maxHeight()} aria-valuenow={height} tabIndex={0} title="拖拽输入框上边框调整高度；双击恢复"
+        {!disabled && <div className="composer-resize" role="separator" aria-label="拖拽输入框上边框调整高度" aria-orientation="horizontal" aria-valuemin={56} aria-valuemax={maxHeight()} aria-valuenow={height} tabIndex={0} title="拖拽输入框上边框调整高度；双击恢复"
           onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();setMention(null);setEmojiOpen(false);e.currentTarget.setPointerCapture(e.pointerId);drag.current={y:e.clientY,height:inputRef.current?.getBoundingClientRect().height || height};}}
           onPointerMove={e=>{if(drag.current)setHeight(clampHeight(drag.current.height+drag.current.y-e.clientY));}}
           onPointerUp={e=>{drag.current=null;if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}
           onPointerCancel={()=>{drag.current=null;}}
           onDoubleClick={()=>setHeight(64)}
-          onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />
+          onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />}
         {mention && !disabled && <div className="mention-picker" ref={mentionPicker} id="mention-picker" role="listbox" aria-label="选择要提及的成员">
           <div className="mention-heading">提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
@@ -550,7 +556,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           {/* On a phone the chosen height is the minimum. Size to the contents up to the existing CSS limit. For web views
               without field-sizing, one row per explicit line also counts the empty line after Return, before the next key. */}
           <textarea ref={inputRef} rows={onScreen ? text.split("\n").length : 1} enterKeyHint={onScreen ? "enter" : undefined}
-            value={text} style={onScreen ? {minHeight:height,fieldSizing:"content"} : {height}} disabled={disabled} placeholder={disabled?"当前无法发送新消息":conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label="消息内容" aria-autocomplete="list" aria-controls={mention?"mention-picker":undefined} aria-expanded={Boolean(mention)} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
+            value={text} style={onScreen ? {minHeight:height,fieldSizing:"content"} : {height}} readOnly={disabled} placeholder={conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label={disabled?"没有发出去的话":"消息内容"} aria-autocomplete="list" aria-controls={mention?"mention-picker":undefined} aria-expanded={Boolean(mention)} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
             onChange={e=>{const kept=changed(e.target.value,e.nativeEvent?.inputType);const caret=kept===e.target.value?e.target.selectionStart:caretAfter.current;const end=kept===e.target.value?e.target.selectionEnd:caret;detect(kept,caret,end,current.current.tags);}}
             onSelect={e=>{selection.current={start:e.target.selectionStart,end:e.target.selectionEnd};}}
             onMouseUp={e=>settleCaret(e.currentTarget)}
@@ -567,17 +573,22 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       {/* With design 3 unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press
           on it blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`.
           In the other modes (ui/kbdFlags.js) `disabled`, as before design 3. */}
-      {design3
-        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>
-        : <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>}
-    </div>
-    {chipsHold && <p className="composer-hint">{chipsHold}</p>}
-    {replyHold && <p className="composer-hint">{replyHold}</p>}
-    {((replyEnded && (text !== "" || refill)) || (endedWords && text !== "") || refill?.ended) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
-    {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
-    {staleNote && <p className="composer-hint">{staleNote}</p>}
-    {(disabled || sendNote || !onScreen) && <p className="composer-hint">{disabled?block.text:sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}
-    {note && <p className="composer-hint" role="status">{note}</p>}
+      {!disabled && (design3
+        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>
+        : <Btn variant="primary" className="send" disabled={!canSend} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>)}
+    </div>}
+    {disabled ? <div className="errand-foot">
+      <p className="errand-foot-state" role="status">{unsentText({ ended: replyEnded, words, files: chips.length > 0, goesOn: asker !== null })}</p>
+      {words && <Btn onClick={asker ? handOn : copy.run}>{asker ? cardTo({ y: nameOf(state, conv.errand.ownerId) }) : copy.label}</Btn>}
+    </div> : <>
+      {chipsHold && <p className="composer-hint">{chipsHold}</p>}
+      {replyHold && <p className="composer-hint">{replyHold}</p>}
+      {replyEnded && (text !== "" || refill) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
+      {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
+      {staleNote && <p className="composer-hint">{staleNote}</p>}
+      {(sendNote || !onScreen) && <p className="composer-hint">{sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}
+      {note && <p className="composer-hint" role="status">{note}</p>}
+    </>}
   </footer>;
 }
 
