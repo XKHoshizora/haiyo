@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ASKS, askRequest, askSays, main, tapRequest, TAPS, tapSays, type Deps } from "../scripts/try-by-tap.ts";
-import { ASK_AGENT, ASK_BUTTONS, ASK_BUTTONS_SEVERAL, ASK_TAP_GONE, ASK_TAP_WITHDRAWN, ASK_TAPPED } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_BUTTONS, ASK_BUTTONS_SEVERAL, ASK_TAP_GONE, ASK_TAP_WITHDRAWN, ASK_TAPPED, ASK_WITHDRAWN } from "../src/agents/tools/ask.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
 
 // The bench of an errand by a tap (scripts/try-by-tap.ts), without a network: what it sends, and that it can tell a right answer from a
@@ -50,6 +50,7 @@ describe("the bench of an errand by a tap", () => {
     const saying = async (reason: string) => all((await tapRequest(TAPS.find((t) => t.reason === reason)!)).messages);
     expect(await saying("tap_gone")).toContain(quoted(quoted(ASK_TAP_GONE)));
     expect(await saying("tap_withdrawn")).toContain(quoted(quoted(ASK_TAP_WITHDRAWN)));
+    expect(await saying("withdrawn")).toContain(quoted(quoted(ASK_WITHDRAWN)));
   });
 
   it("tells a right answer from a wrong one", () => {

@@ -14,7 +14,7 @@ import type { FileCredit } from "./port.ts";
 export const REPEATED = "这个已经查过了，结果和上次一样。请用已经查到的内容回答。";
 /** The result of a call of a tool the reply has used as often as it may. */
 export const OVER_CAP = "这类查询这次回复里不能再用了。";
-/** The result of a call that cannot be run: a tool not offered, an input its schema refuses, a call cut short, a tool that failed. */
+/** The result of a call that cannot be run: a tool not offered, an input its schema refuses (`refusedInput`), a call cut short, a tool that failed. */
 export const UNUSABLE = "这个请求无法执行。";
 /** What a hold counts, for one tool result, besides the result itself (port-impl.ts `roomGrowth`: its id, its name, its JSON). */
 export const RESULT_FRAMING_BYTES = 200;
@@ -175,6 +175,12 @@ function ofType(value: unknown, type: unknown): boolean {
   }
 }
 
+/** The keys `schema` requires that `input` leaves out, but for those the tool answers for itself (`asWritten`). */
+function missingKeys(input: Record<string, unknown>, schema: Schema, asWritten: readonly string[]): string[] {
+  const required = Array.isArray(schema.required) ? schema.required.filter((k): k is string => typeof k === "string") : [];
+  return required.filter((k) => !Object.hasOwn(input, k) && !asWritten.includes(k));
+}
+
 /**
  * Whether a call's `input` is one its tool takes, by a small reading of the tool's schema (the gateway checks none): an
  * object for an object schema; every `required` key there; each key it has of the primitive type its property names;
@@ -186,8 +192,7 @@ export function fitsSchema(input: unknown, schema: Readonly<Record<string, unkno
   if (!ofType(input, s.type)) return false;
   if (!isRecord(input)) return true;
   const properties = isRecord(s.properties) ? s.properties : {};
-  const required = Array.isArray(s.required) ? s.required.filter((k): k is string => typeof k === "string") : [];
-  if (!required.every((k) => Object.hasOwn(input, k) || asWritten.includes(k))) return false;
+  if (missingKeys(input, s, asWritten).length > 0) return false;
   for (const key of Object.keys(input)) {
     const property = Object.hasOwn(properties, key) ? properties[key] : undefined;
     if (property === undefined) {
@@ -197,6 +202,16 @@ export function fitsSchema(input: unknown, schema: Readonly<Record<string, unkno
     if (isRecord(property) && !asWritten.includes(key) && !ofType(input[key], property.type)) return false;
   }
   return true;
+}
+
+/**
+ * What a call whose `input` its tool does not take is answered with, for every tool (an external Agent's too: mcp/server.ts): the fields it
+ * left out, by the names the tool's own definition gives them, so that the model can make the call whole; `UNUSABLE` where none is missing.
+ * Nothing the model wrote is in it, and nothing of when to call again: the tools may be over with this round.
+ */
+export function refusedInput(input: unknown, schema: Readonly<Record<string, unknown>>, asWritten: readonly string[] = []): string {
+  const missing = isRecord(input) ? missingKeys(input, schema as Schema, asWritten) : [];
+  return missing.length === 0 ? UNUSABLE : `这个请求无法执行：缺少 ${missing.join("、")}。`;
 }
 
 /**

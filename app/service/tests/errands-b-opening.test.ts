@@ -9,6 +9,7 @@ import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { endErrand, owedSql, queueTurn } from "../src/errands/store.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
+import { heldToAnswer } from "../src/models/resolve.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { type SeededErrand, seedErrand, setOwed } from "./helpers/errands.ts";
@@ -277,6 +278,30 @@ describe("the room a model that may think has for its opening", () => {
     // Two micro-points a token of output; the inputs are alike to a few bytes.
     expect(held[1]! - held[0]!).toBeGreaterThan(2 * app.deps.config.reasoningAllowanceTokens.low - 200);
   });
+
+  it("a model that nothing stops from thinking has the room of the level it is called at, as a reply at that level has", async () => {
+    // (The catalogue's own: neither can be asked not to think, and the least each takes is its first.)
+    for (const [name, model, reasoning] of [["Kg", "gpt-5.5-pro", ["medium", "high"]], ["Kh", "fugu", ["high", "xhigh"]], ["Ki", "gpt-6.2-sol", ["low", "medium"]]] as const) {
+      const c = configWith();
+      const r = rig(undefined, { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, model, contextTokens: 1_000_000, reasoning: [...reasoning] } : m)) });
+      const e = await drafting(await signUp(app, name));
+      await instruct(e, "告诉对方周六见。");
+      const call = await runOpening(r);
+      expect([call.reasoning, call.maxOutputTokens]).toEqual([reasoning[0], 800 + c.reasoningAllowanceTokens[reasoning[0]]]);
+    }
+  });
+});
+
+it("less and less room to think is tried down to what the lowest level would come to, whatever the level (`heldToAnswer`)", () => {
+  const { reasoningAllowanceTokens } = configWith();
+  const extras = (contextTokens: number, reasoning: "low" | "high") => heldToAnswer({ reasoningAllowanceTokens }, { contextTokens, reasoning, call: { maxOutputTokens: 4096 } }, 800).map((m) => m.call.maxOutputTokens - 800);
+  const { low, high } = reasoningAllowanceTokens;
+  expect(extras(1_000_000, "low")).toEqual([low, low / 2, low / 4, 0]);
+  const tried = extras(1_000_000, "high");
+  expect(tried[0]).toBe(high);
+  expect(tried.at(-1)).toBe(0);
+  expect(tried.at(-2)).toBeGreaterThanOrEqual(low / 4);
+  expect(tried.at(-2)).toBeLessThan(low / 2);
 });
 
 describe("a small window and a long persona", () => {

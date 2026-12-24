@@ -23,7 +23,7 @@ import {
   startsLikeText,
   UTF8_MAX_BYTES_PER_CHAR,
 } from "../agents/runtime/context.ts";
-import { OVER_CAP, UNUSABLE } from "../agents/runtime/loop.ts";
+import { OVER_CAP, refusedInput, UNUSABLE } from "../agents/runtime/loop.ts";
 import { TOOL_MATERIAL, withoutMark } from "../agents/runtime/prompt.ts";
 import { ASK_AGENT, askAgentsOnlySpec, runAskAgent } from "../agents/tools/ask.ts";
 import { BAD_FROM, CANNOT_READ, FILE_MISSING, FILE_NOT_SEEN, FROM_PAST_END, NO_SUCH_FILE, READ_ON } from "../agents/tools/file.ts";
@@ -322,7 +322,7 @@ class RunTools {
   private async readAttachment(raw: string, run: FencedRun, args: Record<string, unknown>): Promise<Answer | Stale> {
     const ref = args.ref;
     const from = args.from ?? 0;
-    if (typeof ref !== "string" || !isCount(from)) return this.answered(raw, refused(UNUSABLE));
+    if (typeof ref !== "string" || !isCount(from)) return this.answered(raw, refused(refusedInput(args, READ_ATTACHMENT_TOOL.inputSchema)));
     if (from < 0) return this.answered(raw, refused(BAD_FROM));
     // The number in any form the in-site file tool reads (`fileNumber`: `f1`, `〔f1〕`, ` F1 `), as the plan's refs are kept.
     const key = fileNumber(ref);

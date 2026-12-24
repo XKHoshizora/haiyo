@@ -304,9 +304,11 @@ async function renderNoticeDetail(
       );
       return { text: `${n(e.actorId)} 开始了新话题，之前的对话不再发给 ${agent.rows[0]?.display_name ?? "某人"}` };
     }
-    // Only a title: what changed travels in the event, to the owner's client alone (messages/read.ts).
+    // Only a title: what changed, and what was asked for and was not done, travels in the event, to the owner's client alone
+    // (messages/read.ts). A notice with no lines tells of nothing written.
     case "memory_changed":
-      return { text: "记忆已更新" };
+      if (e.lines.length > 0) return { text: "记忆已更新" };
+      return { text: `记忆没有更新${e.notKept?.length ? `，有 ${e.notKept.length} 件事没做成` : ""}` };
     // Only a title too: the words and the notes they rest on are fetched when it is read, for the owner alone (memory/digest.ts).
     case "learned_week":
       return { text: "最近记下的" };

@@ -83,6 +83,8 @@ describe("said, when it was not kept", () => {
     const notices = await told(v);
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ status: "applied", pending: false, full: false, lines: [], count: 0, notKept: [{ kind: "owner", why: "secret", text: null }] });
+    // (The service's own words, for a client that does not draw the event: never that something was kept when nothing was.)
+    expect([await chips(w.owner, own(w.agent)), await chips(v.owner, own(v.agent))].map((c) => c.map((m) => m.text))).toEqual([["记忆已更新"], ["记忆没有更新，有 1 件事没做成"]]);
     expect(JSON.stringify(notices)).not.toMatch(/193847|1 9 3/);
   });
 

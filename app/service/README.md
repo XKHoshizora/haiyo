@@ -1604,7 +1604,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
-| 409 | `agent_paused` | Retrying the reply of a paused Agent |
+| 409 | `agent_paused` | Retrying the reply of a paused Agent, or tapping one of its choices |
 | 409 | `account_changed` | Any route with *Session: required*, when the request names another account (`X-Account`) than its session's |
 | 409 | `busy_run` | Retrying while a reply of that Agent is already queued or running |
 | 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
@@ -5857,10 +5857,11 @@ and false alarms, and ids for missing scores. It prints no message text.
 For a choice only the person the Agent answered may send `{option, clientTxn}` from their session.
 The option is the zero-based index in the question message's `card.options`. The normal send limit and retry key apply.
 201 returns `{message, duplicate:false}`. An identical retry returns 200 with `duplicate:true`.
-A late, unavailable or already answered choice returns 409 `closed`. A different request under one key returns 409 `client_txn_reused`.
-People may always type instead. Choices close on the next answer to that person, with a new topic (`closeChoices`) or after 24
-hours. Those that say whom an errand is for (`card.who`) are over as soon as the person asked has sent a text or a file after
-them that still stands: a tap answers 409 `closed`, and the page shows them so when the line is sent.
+A late, unavailable or already answered choice returns 409 `closed`. One of a paused Agent returns 409 `agent_paused` and stays
+open: it can be tapped once the Agent is back. A different request under one key returns 409 `client_txn_reused`.
+People may always type instead. Choices close on the next answer to that person, with a new topic (`closeChoices`; those of a
+reply that was under way as it began are posted closed) or after 24 hours. Those that say whom an errand is for (`card.who`) are
+over as soon as the person asked has sent a text or a file after them that still stands: a tap answers 409 `closed`, and the page shows them so when the line is sent.
 
 A choice is the model's own (`offer_choices`) or the service's: where `ask_agent` found several an errand may be for, the
 service hangs those under the Agent's question (`card.who`, "Errands"), and the tap sends the errand. `who` holds, for
@@ -6487,7 +6488,9 @@ service asks for it (`askPointed`, `AskTool`'s `tap`): the words are the instruc
 the day's numbers and a busy pair are checked as for a typed name, under the same locks; the judge is not asked again. The Agent reads
 the answer in a note beside the tap (`tapNote`) and is offered no `ask_agent`. One tap is one errand, however often its reply is made; one
 who cannot be found any more (`tap_gone`) or a line taken back (`tap_withdrawn`) sends nothing and is said, and after the first the question
-stays open for a name typed next. No buttons where earlier lines join the ask that meant one of them only (`AskRecord.apart`). A choice
+stays open for a name typed next. One who is still there and cannot be asked now is told as that, never as gone, and so is a tap after
+asking was switched off. An errand its owner withdrew before it went out is told as withdrawn when its reply is made again (`withdrawn`),
+after a tap as after a typed name. No buttons where earlier lines join the ask that meant one of them only (`AskRecord.apart`). A choice
 the model offers beside them is answered as made already.
 
 Whoever writes from the owner's words (the opening, a step, a supplement) is told the date they were said on where that is an earlier day
@@ -6532,7 +6535,8 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
 - `stepSearches` (1; 0–10), `threadSearchesPerSide` (10; 0–20): web searches in one step, and in a whole thread for one side.
 - `reportOutputTokens` (600; 1–100 000), `endReportOutputTokens` (300; 1–100 000): output tokens of a report and of an end report.
   (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
-  output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
+  output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does; one that
+  nothing stops from thinking (`alwaysThinks`) is called at its lowest level and gets the allowance of that one. It is held for too.
   Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
 - `lateReports` (2; 0–20): late reports a side, at most.
 - `interimReports`: retired (2026-12-24): it said how many interim reports a side, and limited nothing. A setting that still names the
@@ -7468,7 +7472,7 @@ client can render its own:
 | `unblocked` | `actorId`, `principalId` | lifting a block, in the pair's direct chat if any; sent to `actorId` alone |
 | `withheld` | none, and `text` is empty | never stored: what the other of the two is sent in the place of a `blocked` or `unblocked` notice, so that no `seq` is missing. Clients show nothing for it |
 | `topic_reset` | `actorId` (the owner) | `POST /api/conversations/:id/topic`, in an Agent's conversation: what comes before it is no longer shown to the Agent's model |
-| `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`); `notKept`, only when there is some and only on an applied change (one that changed nothing has no `lines`, and nothing to undo): what the owner asked for and was not done, `[{"kind": "owner" \| "self", "why": "rule" \| "secret" \| "long" \| "full" \| "unsure" \| "failed" \| "untouched", "text": string \| null}]` — not written down because a model may not write it (its owner may, on the page), because it holds a password, a key or a card's number (`text` null: never repeated), is longer than an entry, or found no room; `unsure`, a note not forgotten; `failed`, a text that could not be written this time (`text` null when nobody can say more of it); `untouched`, a note that was to be changed, forgotten or locked and stands as it was (`text` null for a note that holds a secret) |
+| `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”, or, when nothing was written (no `lines`), “记忆没有更新” with “，有 {n} 件事没做成” where `notKept` names some; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`); `notKept`, only when there is some and only on an applied change (one that changed nothing has no `lines`, and nothing to undo): what the owner asked for and was not done, `[{"kind": "owner" \| "self", "why": "rule" \| "secret" \| "long" \| "full" \| "unsure" \| "failed" \| "untouched", "text": string \| null}]` — not written down because a model may not write it (its owner may, on the page), because it holds a password, a key or a card's number (`text` null: never repeated), is longer than an entry, or found no room; `unsure`, a note not forgotten; `failed`, a text that could not be written this time (`text` null when nobody can say more of it); `untouched`, a note that was to be changed, forgotten or locked and stands as it was (`text` null for a note that holds a secret) |
 | `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |
 | `agent_chain_paused` | `actorId` (the Agent whose message it was), `limit` (`AGENT_CHAIN_LIMIT`) | in a group, the first Agent's message that would call another Agent after the last `limit` messages that are not notices were all Agents'; once until a person writes: “Agent 已连续对话 {limit} 条，已暂停互相接话，有人发言后继续。” |
 | `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 和别的 Agent 聊天花到了上限，有人说话后继续。” |
@@ -8838,8 +8842,9 @@ Each call of a round that called tools is answered in order, by its place in the
 
 - **garbled** — a tool not offered, an input null, or one its tool's schema refuses (an object with every required key,
   each named key of its type, no other key when the schema says none; `fitsSchema`), or any call of a round cut at its
-  output limit (its input may be cut) — is not run, and is answered `{"error": "这个请求无法执行。"}`; the reply's
-  second garbled call marks its model as unable to use the tools (`toolsUnusable`, `garbled`) and ends the tool phase;
+  output limit (its input may be cut) — is not run, and is answered `{"error": "这个请求无法执行。"}`, or, where it left out
+  fields its tool needs, which ones (`这个请求无法执行：缺少 query。`, `refusedInput`; so is an external Agent's `read_attachment`);
+  the reply's second garbled call marks its model as unable to use the tools (`toolsUnusable`, `garbled`) and ends the tool phase;
 - **a repeat** — the same tool with the same input (compared with every object's keys in order, every string and key in
   one Unicode form, NFC) as a call that ran — is
   answered `{"note": "这个已经查过了，结果和上次一样。请用已经查到的内容回答。"}`; the same call a third time ends the

@@ -145,6 +145,9 @@ export const ASK_TAP_GONE =
 export const ASK_TAP_WITHDRAWN =
   "主人已经把原来让你去问的那句话撤回了，所以什么都没有发。用你自己的话告诉主人这一点；主人还想问，就把要问的话再说一次。";
 
+/** The errand of these words was made and then withdrawn by the owner, before it went out: the reply that tells of it is made again. */
+export const ASK_WITHDRAWN = "主人已经把这次去问的事撤回了，所以什么都没有发。用你自己的话告诉主人这一点；主人还想问，就再说一次。";
+
 /** What stands before the answer to a tap (`tapNote`): what was tapped is told in the tap's own line. */
 export const ASK_TAPPED =
   "主人点的那个按钮，就是在回答你刚才问的「要找哪一个」。系统已经照这一点处理过了，要问的还是主人原来说的那件事；你不用再调用什么，也不用再问主人。结果：";
@@ -240,6 +243,7 @@ function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, l
   if (buttons) return answer.reason === "several" ? ASK_BUTTONS_SEVERAL : ASK_BUTTONS;
   if (answer.reason === "tap_gone") return ASK_TAP_GONE;
   if (answer.reason === "tap_withdrawn") return ASK_TAP_WITHDRAWN;
+  if (answer.reason === "withdrawn") return ASK_WITHDRAWN;
   // (P1 fix round 1, A: a list is answered as the number it holds — several only while two or more are left to name.)
   if (answer.state === "ambiguous" && answer.reason === "several" && choices >= 2) return ASK_SEVERAL;
   // (One life, §4: a person's `extended` / `held` comes with what is true of the supplement now — the note is chosen by the pair.)
