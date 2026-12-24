@@ -304,7 +304,30 @@ describe("which model and thinking level a reply used: its Agent's owner's only"
     }
   });
 
-  it("a site model taken out of the configuration since is named by its id; a run without its level recorded, or without its usage record, gives no via", async () => {
+  it("a withdrawn site model no version ever named shows what the model catalogue calls it, on its reply and in usage", async () => {
+    const id = "deepseek/deepseek-v4-pro";
+    const config = app.deps.config as { siteModels: typeof app.deps.config.siteModels };
+    const kept = config.siteModels;
+    config.siteModels = [...kept, { ...kept.find((m) => m.id === SOL.id)!, id, label: "深度求索" }];
+    try {
+      const owner = await signUp(app, "dora");
+      const agent = await mustCreateAgent(app, owner, { handle: "gone_bot", name: "阿深", model: { source: "site", id }, reasoning: "low", persona: "你好。" });
+      await say(owner, agent.conversationId, "你好");
+      await answer("你好。", { usage: { inputTokens: 10, outputTokens: 10 } });
+      const label = async () => (await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/messages`)).json.messages.at(-1).via.model.label;
+      expect(await label()).toBe("深度求索");
+      config.siteModels = kept;
+      expect(await label()).toBe("DeepSeek V4 Pro");
+      expect((await api(app, owner, "GET", "/api/usage")).json.recent[0]).toMatchObject({ model: id, label: "DeepSeek V4 Pro" });
+      // The name a version gave it comes first.
+      await db.query("insert into site_versions (body, audit_id) values ($1::jsonb, 1)", [{ models: [{ id, label: "深度求索" }], jobs: {} }]);
+      expect(await label()).toBe("深度求索");
+    } finally {
+      config.siteModels = kept;
+    }
+  });
+
+  it("a site model taken out of the configuration since, that nothing else names, is named by its id; a run without its level recorded, or without its usage record, gives no via", async () => {
     const w = await viaWorld();
     const config = app.deps.config as { siteModels: typeof app.deps.config.siteModels };
     const kept = config.siteModels;

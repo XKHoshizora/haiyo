@@ -51,8 +51,7 @@ const errands: ErrandsDeps = {
   },
 };
 
-function rig(gateway: ScriptedGateway = scriptedGateway()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
-  const config = configWith();
+function rig(gateway: ScriptedGateway = scriptedGateway(), config: Config = configWith()): { port: DbAgentPort; worker: AgentWorker; gateway: ScriptedGateway } {
   const { db: pool, blobs, conversations, reads } = app.deps;
   const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log, errands });
   const worker = createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
@@ -250,6 +249,49 @@ describe("the opening's request", () => {
     expect(call.reasoning).toBe("none");
     const all = sent(call);
     expect([all.includes("LISTED_TWO"), all.includes("告诉对方我请喝茶。"), all.includes("EARLIER_TWO")]).toEqual([true, true, false]);
+  });
+});
+
+describe("the room a model that may think has for its opening", () => {
+  /** The site model `fast`, as one that thinks although it was asked not to can: it lists a level. */
+  const thinking = (): Config => ({ ...configWith(), siteModels: configWith().siteModels.map((m) => (m.id === "fast" ? { ...m, reasoning: ["low"] } : m)) });
+
+  it("the lowest level's allowance is on top of openingOutputTokens, sent and held for; another model has the answer's limit alone", async () => {
+    const held: number[] = [];
+    for (const [name, config, limit] of [["Ka", configWith(), 800], ["Kb", thinking(), 800 + app.deps.config.reasoningAllowanceTokens.low]] as const) {
+      const r = rig(undefined, config);
+      const e = await drafting(await signUp(app, name));
+      const run = await instruct(e, "告诉对方周六见。");
+      const now = async () => (await db.query<{ status: string; held: string }>("select status, hold_micro::text as held from agent_runs where id = $1", [run])).rows[0]!;
+      const answer = r.gateway.hang();
+      const running = r.worker.runOnce();
+      const call = await answer.reached;
+      expect([call.reasoning, call.maxOutputTokens]).toEqual(["none", limit]);
+      held.push(Number((await now()).held));
+      answer.release("你好，周六见。");
+      await running;
+      expect(await now()).toEqual({ status: "done", held: "0" });
+    }
+    // Two micro-points a token of output; the inputs are alike to a few bytes.
+    expect(held[1]! - held[0]!).toBeGreaterThan(2 * app.deps.config.reasoningAllowanceTokens.low - 200);
+  });
+});
+
+describe("a small window and a long persona", () => {
+  it("the room to think is cut before the opening is given up: none of it, when the words leave none", async () => {
+    const c = configWith();
+    const small = { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, contextTokens: 4096, reasoning: ["low" as const] } : m)) };
+    const limits: number[] = [];
+    for (const [name, persona] of [["Kc", 200], ["Kd", 1000], ["Ke", 1500], ["Kf", 1900]] as const) {
+      const r = rig(undefined, small);
+      const e = await drafting(await signUp(app, name));
+      await db.query("update agents set persona = $2 where principal_id = $1", [e.x, "稳".repeat(persona)]);
+      await instruct(e, "告诉对方周六见。");
+      r.gateway.reply("你好，周六见。");
+      await r.worker.runOnce();
+      limits.push(r.gateway.calls[0]?.maxOutputTokens ?? 0);
+    }
+    expect(limits).toEqual([2448, 1624, 1212, 800]);
   });
 });
 

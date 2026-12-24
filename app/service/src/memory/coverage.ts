@@ -51,12 +51,35 @@ function filled(asked: readonly string[], others: readonly string[]): string[] {
   return [...texts, ...fillers.slice(0, Math.max(0, NOTES_AT_LEAST - texts.length))];
 }
 
+/** Whose permissions are being asked about, and by the last in line. */
+const line = new Map<string, Promise<unknown>>();
+/** How many owners have somebody in line: none once everything asked for has ended, however it ended. */
+export const coversInLine = (): number => line.size;
+
+/**
+ * `coverNow`, one at a time for each owner, whoever asks: a job of now and the late pass find the same rows, and would both ask about a note
+ * while neither has its answer. The one that waits reads what is unasked after the other has written.
+ */
+async function cover(deps: CoverDeps, ownerId: string, ...how: [closing: AbortSignal, ceiling: number, until: number]): ReturnType<typeof coverNow> {
+  const before = line.get(ownerId);
+  const mine = (async () => {
+    await before?.catch(() => {});
+    return coverNow(deps, ownerId, ...how);
+  })();
+  line.set(ownerId, mine);
+  try {
+    return await mine;
+  } finally {
+    if (line.get(ownerId) === mine) line.delete(ownerId);
+  }
+}
+
 /**
  * Asks about everything that is unasked of one owner, a permission at a time, the newest first: `NOTES_PER_CALL` notes a request, within
  * `ceiling` of the day's judgements. Null when all of it was asked; else why the first request that got no answer got none, and nothing
  * more is asked. A note whose three questions were not all answered is left unasked too.
  */
-async function cover(deps: CoverDeps, ownerId: string, closing: AbortSignal, ceiling: number, until: number): Promise<{ why: NoAnswer | "time"; asked: boolean } | null> {
+async function coverNow(deps: CoverDeps, ownerId: string, closing: AbortSignal, ceiling: number, until: number): Promise<{ why: NoAnswer | "time"; asked: boolean } | null> {
   const { db, judge, config, log } = deps;
   const byPermit = new Map<string, Unasked[]>();
   for (const u of await unaskedOf(db, ownerId)) byPermit.set(u.permitId, [...(byPermit.get(u.permitId) ?? []), u]);

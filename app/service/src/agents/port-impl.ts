@@ -1374,9 +1374,8 @@ export class DbAgentPort implements AgentPort {
    * with the tool then without — down to weight 1 of it; only then `context_too_small`. An extension (R7 fix round 1, finding 6) is never
    * made smaller: its whole thread fits, or it ends `context_too_small` at once.
    */
-  private async stepSnapshot(p: StepPending): Promise<{ end: RunEnd } | FirstPlan> {
+  private async stepSnapshot(p: StepPending, resolved: ResolvedRun): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, db } = this.deps;
-    const { resolved } = p;
     const planned = planRatio(p.learned, resolved);
     const now = new Date();
     return onSnapshot(db, async (s) => {

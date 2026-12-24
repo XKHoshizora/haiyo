@@ -7,6 +7,8 @@ import type { ToolSpec } from "../../models/gateway.ts";
 
 export const MAY_TELL = "may_tell";
 
+const person = { type: "string", description: "那位好友：照主人写的名字，或 @账号" };
+
 /** The one tool (agents/tell/tool.ts). Its description carries what it is for; no system text names it. */
 export const mayTellSpec: ToolSpec = {
   name: MAY_TELL,
@@ -17,8 +19,29 @@ export const mayTellSpec: ToolSpec = {
     type: "object",
     properties: {
       do: { type: "string", enum: ["allow", "stop"] },
-      person: { type: "string", description: "那位好友：照主人写的名字，或 @账号" },
+      person,
       matter: { type: "string", description: "是什么事。allow 必填：照抄主人原话里的几个字，只抄这一件。stop 时，主人只收回其中一件才填" },
+    },
+    required: ["do", "person"],
+    additionalProperties: false,
+  },
+};
+
+/**
+ * The same tool on a site without a decision model: giving asks one (did the owner say so?), taking back asks nobody. So what was allowed
+ * before can still be taken back in the chat, and the Agent is told that nothing new can be noted.
+ */
+export const takeBackSpec: ToolSpec = {
+  name: MAY_TELL,
+  description:
+    "主人说自己的某件事不要再告诉某位好友时，用它收回以前答应过的。嘴上答应不算，用了才算数。只看主人亲口打的字。" +
+    "一次一个人、一件事，有几个人或几件事就分几次。结果是事实，照它说。这里只能收回：主人说以后可以告诉谁什么，现在记不了，照实说。",
+  parameters: {
+    type: "object",
+    properties: {
+      do: { type: "string", enum: ["stop"] },
+      person,
+      matter: { type: "string", description: "是什么事。主人只收回其中一件才填" },
     },
     required: ["do", "person"],
     additionalProperties: false,

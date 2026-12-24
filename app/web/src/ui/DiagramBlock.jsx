@@ -206,16 +206,16 @@ const mentionsWithin = (mentions, from, to) =>
 
 /**
  * A person's text: its closed display fences drawn (ui/diagramSource.js `diagramParts`), the rest as ever — plain text with
- * its mentions as tags. A mention inside a fence is part of the source (plain text there, as in an Agent's code).
+ * its mentions as tags and its web addresses as links. A mention inside a fence is part of the source (plain text there, as in an Agent's code).
  */
 export function TextWithDiagrams({ text, mentions }) {
   const parts = useMemo(() => diagramParts(text), [text]);
-  if (!parts) return <MentionText text={text} mentions={mentions} />;
+  if (!parts) return <MentionText text={text} mentions={mentions} links />;
   return parts.map((part) =>
     part.kind ? (
       <DiagramBlock key={part.start} kind={part.kind} source={part.source} />
     ) : (
-      <MentionText key={part.start} text={part.text} mentions={mentionsWithin(mentions, part.start, part.start + part.text.length)} />
+      <MentionText key={part.start} text={part.text} mentions={mentionsWithin(mentions, part.start, part.start + part.text.length)} links />
     ),
   );
 }

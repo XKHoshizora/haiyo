@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
-import { JudgeError } from "../src/judge/client.ts";
+import { setTimeout as wait } from "node:timers/promises";
+import { JudgeError, type Judge } from "../src/judge/client.ts";
+import { coverJob, coversInLine, coverWaiting, runCover } from "../src/memory/coverage.ts";
 import { COVERED_FILLERS, NOTES_AT_LEAST } from "../src/memory/permit-questions.ts";
 import { givePermit, listPermits, toldOf } from "../src/memory/permits.ts";
 import { settled } from "../src/memory/stats.ts";
@@ -74,10 +76,14 @@ const note = async (w: World, text: string, vault = true): Promise<string> =>
   (await db.query<{ id: string }>("insert into owner_notes (owner_id, text, vault, created_at) values ($1, $2, $3, clock_timestamp()) returning id", [w.owner.id, text, vault])).rows[0]!.id;
 /** The owner allows it and what follows of it is done. */
 async function allow(w: World, words = "以后小林问我的行程，直接告诉她就好", given: Array<[called: string, matter: string, to: Actor]> = [["小林", "我的行程", w.lin]]): Promise<void> {
-  const saidAt = (await db.query<{ at: Date }>("select clock_timestamp() as at")).rows[0]!.at;
-  for (const [called, matter, to] of given) expect(await db.tx((t) => givePermit(t, w.owner.id, to.id, { called, matter, words }, saidAt))).toBe(true);
+  await permit(w, words, given);
   memory().wrote(w.owner.id);
   await memory().idle();
+}
+/** The permission alone: nothing has been asked about it yet. */
+async function permit(w: World, words = "行程可以告诉小林", given: Array<[called: string, matter: string, to: Actor]> = [["小林", "我的行程", w.lin]]): Promise<void> {
+  const saidAt = (await db.query<{ at: Date }>("select clock_timestamp() as at")).rows[0]!.at;
+  for (const [called, matter, to] of given) expect(await db.tx((t) => givePermit(t, w.owner.id, to.id, { called, matter, words }, saidAt))).toBe(true);
 }
 const told = async (w: World): Promise<string[]> => [...(await toldOf(db, w.owner.id)).keys()];
 /** The requests about coverage since `from`, each with its state and the notes it asked about, by text. */
@@ -280,6 +286,56 @@ describe("without an answer nothing is told, and nothing is given up on", () => 
     memory().wrote(spender.owner.id);
     await memory().idle();
     expect(await told(spender)).toHaveLength(1);
+  });
+
+  it("the question of now and the late pass at the same moment ask about a note once, whichever is first", async () => {
+    const slow: Judge = { ask: async (...of) => (await wait(150), judge.ask(...of)) };
+    const deps = { db, judge: slow, config: app.deps.config, log: app.log, now: () => Date.now() };
+    const closing = new AbortController().signal;
+    for (const lateFirst of [false, true]) {
+      const w = await world();
+      const id = await note(w, "周三去深圳出差");
+      await permit(w);
+      const from = judge.calls.length;
+      const both = [() => runCover(deps, coverJob(w.owner.id), { closing }), () => coverWaiting(deps, closing, new Set())];
+      await Promise.all((lateFirst ? both.reverse() : both).map((ask) => ask()));
+      expect(asked(from).map((x) => x.about)).toEqual([["周三去深圳出差"]]);
+      expect(await told(w)).toEqual([id]);
+    }
+  });
+
+  it("one that breaks holds up neither the next of its owner nor another owner, and leaves nobody in line", async () => {
+    const [w, other] = [await world(), await world()];
+    const [id, others] = [await note(w, "周三去深圳出差"), await note(other, "周五去珠海出差")];
+    for (const x of [w, other]) await permit(x);
+    const closing = new AbortController().signal;
+    const deps = { db, judge: judge as Judge, config: app.deps.config, log: app.log, now: () => Date.now() };
+    const gate = () => {
+      let open!: () => void;
+      return { opened: new Promise<void>((resolve) => (open = resolve)), open: () => open() };
+    };
+    const [asking, answered, queued] = [gate(), gate(), gate()];
+    // Its answer comes when it is let come, and cannot be written then.
+    let broken = false;
+    const breaking = {
+      ...deps,
+      judge: { ask: async (...of) => (asking.open(), await answered.opened, (broken = true), judge.ask(...of)) } as Judge,
+      db: { query: db.query.bind(db), tx: async (...of: Parameters<typeof db.tx>) => { if (broken) throw new Error("the write broke"); return db.tx(...of); } } as unknown as typeof db,
+    };
+    const first = runCover(breaking, coverJob(w.owner.id), { closing });
+    const broke = expect(first).rejects.toThrow("the write broke");
+    await asking.opened;
+    // The next in line has read whom it is for, which is the last thing before it waits.
+    const reading = { query: async (...of: Parameters<typeof db.query>) => { const got = await db.query(...of); queued.open(); return got; }, tx: db.tx.bind(db) } as unknown as typeof db;
+    const second = runCover({ ...deps, db: reading }, coverJob(w.owner.id), { closing });
+    await queued.opened;
+    await wait(0);
+    await runCover(deps, coverJob(other.owner.id), { closing });
+    expect([await told(other), await told(w), coversInLine()]).toEqual([[others], [], 1]);
+    answered.open();
+    await broke;
+    await second;
+    expect([await told(w), coversInLine()]).toEqual([[id], 0]);
   });
 
   it("nobody is asked for an owner none of whose Agents reads their notes", async () => {
