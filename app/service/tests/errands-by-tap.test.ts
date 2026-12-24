@@ -360,7 +360,7 @@ describe("the day it was said", () => {
     return { system: gateway.calls.at(-1)!.system, date: siteDate(at, app.deps.config.siteTimezone) };
   }
 
-  it("words of yesterday are written to a friend with the date they were said on; words of today with nothing added", async () => {
+  it("words of yesterday are written to a friend with the date they were said on", async () => {
     const early = await written(HIKE, () => ming.id, "yesterday");
     expect(early.system).toContain(`主人的话是在${early.date}说的`);
   });
