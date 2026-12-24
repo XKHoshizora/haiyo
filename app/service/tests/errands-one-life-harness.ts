@@ -152,6 +152,9 @@ export function oneLife(o: { turnsPerSide?: number; tag?: string; errands?: Reco
     await db.tx((t) => addDelivery(t, { errandId: id, ownerId: w.a.id, agentId: w.x.id, kind: "card" }));
     await deliver({ db, log: app.log }, id);
     expect(await postOpening(postDeps(), id)).toBe("posted");
+    // The post's work after its commit goes on by itself, and its first step looks for a halt mark (service.ts `afterCommit`): over before
+    // the card is given, or it finds the mark a test plants by hand and closes the card first.
+    await app.deps.errands.idle();
     const s = (await db.query<{ c: string }>("select conversation_id as c from errands where id = $1", [id])).rows[0]!.c;
     return { id, s };
   }
