@@ -12,8 +12,9 @@
 // A page in front waits a fifth as long as a hidden one, and one where somebody waits for an answer has no turn to wait for.
 //
 // Agents (README "Agents and runs", "Replies"). Nothing about Agents delays or breaks the connection: its critical
-// path (above) and the moment it goes live are batch 1's. Every connection drops what was streamed before it (deltas
-// are not sent again) as the socket opens. Once live it loads, in the background and each on its own: my Agents (then
+// path (above) and the moment it goes live are batch 1's. What was streamed of a reply before a connection stays in sight
+// until the service, which tells every page that comes what is written so far, has replaced it.
+// Once live it loads, in the background and each on its own: my Agents (then
 // single Agents after `agent` pushes, and the proposal cards still open — on a reconnect all of them, since `agent`
 // pushes are not replayed either), one snapshot of recent runs (GET /api/runs/latest), and on the first connection that
 // manages it the site's models. The snapshot is tried once more on failure, then stale replies are shown as unknown.
@@ -270,8 +271,8 @@ export function start(
     // Sync and social are refetched every time (their pushes are not replayed).
     need.sync = true;
     need.social = true;
-    // Nor are `agent`, `run` and `delta`: once live, the Agents, every run and (on a reconnect) the open cards are
-    // fetched again, and nothing streamed before this connection is shown any more.
+    // Nor are `agent` and `run`: once live, the Agents, every run and (on a reconnect) the open cards are fetched again.
+    // (Of a reply being written now the service tells all that is written so far; until then what stands there stays.)
     clearRunRetries();
     agentNeed = freshAgentNeeds();
     agentNeed.agents = true;
@@ -875,7 +876,8 @@ export function start(
       case "run": {
         if (typeof event.conversationId !== "string") return;
         // A conversation not held when buffering began has no floor: anything of the Agent held counts (no bubble).
-        const since = buffered ? buffered.get(event.conversationId) ?? 0 : undefined;
+        // (A reply being written in an Agent's own conversation says itself which seq it comes after.)
+        const since = Number.isSafeInteger(event.after) ? event.after : buffered ? buffered.get(event.conversationId) ?? 0 : undefined;
         // A group's: one Agent's reply, the owner's run or anyone else's state (only that is read of it).
         if (holdsGroupRuns(model.conversations[event.conversationId]?.type)) {
           setModel(applyGroupRun(model, event.conversationId, event.agentId, event, { since }));

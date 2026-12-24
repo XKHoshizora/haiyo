@@ -7508,8 +7508,9 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "removed", "conversationId": "…", "seq": 7 }   // an operator removed this message (message.hide): drop its words from
                                         // the copy you hold and from every quote of it; show 已被管理员移除. To current members.
                                         // With "files": ["…"] (ids) the message stays: drop those files of it alone.
-{ "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
-                                        // started or ended (Replies)
+{ "type": "run", "conversationId": "…", "run": Run, "after"?: 41 }   // your Agent's own conversation: a reply of it was queued,
+                                        // started or ended (Replies). While it runs "after": the reply's message, when it is
+                                        // posted, has a seq above this one
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
                                         // your Agent `agentId` (Replies, In a group)
 { "type": "run", "conversationId": "…", "agentId": "…", "state": "replying" | "unavailable" | null }
@@ -7549,9 +7550,17 @@ Anybody else, a former member included, gets nothing. When its owner dismisses a
 `"state": null` (the owner is not told). The same state may come again unchanged (an Agent over its owner's replies a
 minute keeps one `rate_limited` run in a group, announced again at each mention): apply it as a state. That read is
 tried once more when it fails; failing again, that one delivery is dropped for everyone (and logged), so a line may
-stay as it was until the next `run` of that Agent there or a reload. None of this is stored or replayed: after a
-reconnect, `GET /api/conversations/:id/run` (an Agent's own conversation) says whether a reply is still under way (its
-text so far is not sent again; the posted message follows), and `GET /api/conversations/:id/runs` what a group shows.
+stay as it was until the next `run` of that Agent there or a reload. None of this is stored: after a
+reconnect, `GET /api/conversations/:id/run` (an Agent's own conversation) says whether a reply is still under way,
+and `GET /api/conversations/:id/runs` what a group shows.
+
+A socket that connects while a reply is being written in an Agent's own conversation of its person's — after a break, a reload, or as a
+second tab — is sent, that socket alone and in order with every later piece: the `run` as it stands (what its tool does, `after`), a
+`delta` with `reset`, and one `delta` with all the text and thinking written since they last began (after a `reset`, or after an
+acknowledgement was posted), each at most one character more than the 20 000 a page keeps (`shared/stream.mjs` `STREAM_CHARS`). So it
+goes on from there as if it had been open all along; until then keep in sight what you held. The hub holds this in memory only, as it
+was delivered (`src/sync/hub.ts` `writing`): a service that restarts has none of it. Nothing is sent for a reply that is posted, ended or
+interrupted, one in a group, or one that serves an errand.
 
 While a reply runs tools (Agents and runs, Tools in a reply) its `run` comes again whenever what it is doing changes, with
 `activity`: as a tool starts, the kind of its work — `"search"` (the chat history), `"file"`, `"time"`, `"web"` (the web search), `"ask"` (an errand),
@@ -7696,7 +7705,7 @@ starts at the join notice, nothing from before it or from your earlier stay is s
 **Reconnect.** 1. Get a ticket and open the socket; buffer pushes. 2. `GET /api/sync`: the newest messages, metadata, members,
 read markers and principals, and the conversations you are in now (drop the others); with `held`, name in it those whose messages you
 hold (of any other you hold no more than its row: begin it anew from what comes) — `conversation`, `social`, `read`, `run` and
-`delta` events sent while you were offline are not replayed. 3. Its 30 messages reach what you hold of a conversation unless more than
+`delta` events sent while you were offline are not replayed (but a reply being written now is told as it stands: Pushes). 3. Its 30 messages reach what you hold of a conversation unless more than
 that was said meanwhile. After a short break that is none, and the sync is applied. Otherwise, only for those where the first of the 30
 comes after your position: `POST /api/sync/catchup` with that position; append, advance, drop the `gone` ones; repeat while `more`; then
 `GET /api/sync` once more, and apply that one: the first is older than what you caught up, and its markers, numbers and conversations

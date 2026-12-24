@@ -326,9 +326,8 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
 
 /**
  * The reply being written, at the end of the list: its text so far, revealed a little at every frame (ui/reveal.js;
- * the text received is kept as it comes, model.js), its thinking, and 停止生成. Before the first piece of its text — and
- * for a reply that was already under way when this page connected, whose text is not sent again — it says 正在回复…, or
- * for an Agent that thinks (its reasoning level is not none) 正在思考… and the whole seconds since this page first saw
+ * the text received is kept as it comes, model.js), its thinking, and 停止生成. Before the first piece of its text it says
+ * 正在回复…, or for an Agent that thinks (its reasoning level is not none) 正在思考… and the whole seconds since this page first saw
  * the reply (queued or thinking). While such a reply's thinking streams, that line heads its thinking instead (the same
  * count, from the same start); once its text starts the header reads 思考了 N 秒 — from that start to its first piece of
  * text; 思考过程 when this page did not see when its text started. The thinking is folded all along, while it thinks

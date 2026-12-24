@@ -93,6 +93,13 @@ function agentsTransport(handlers = {}) {
   });
 }
 
+/** What the service tells a page that comes while R1 is written: the run (its reply comes after seq 3), a reset, and all of it so far. */
+const written = (text) => [
+  { type: "run", conversationId: A1, run: runOf(R1, "running"), after: 3 },
+  { type: "delta", conversationId: A1, runId: R1, reset: true },
+  { type: "delta", conversationId: A1, runId: R1, text, reasoning: "" },
+];
+
 const batches = (t) => t.agentLog.filter((x) => x === "runs").length;
 const runCalls = (t) => t.agentLog.filter((x) => Array.isArray(x) && x[0] === "run").map((x) => x[1]);
 
@@ -116,7 +123,7 @@ describe("every connection", () => {
     expect(t.agentLog.some((x) => Array.isArray(x) && x[0] === "message")).toBe(false);
   });
 
-  it("a reconnect clears every stream and asks for the run of each Agent conversation once more; the site models are not asked again", async () => {
+  it("a reconnect leaves what was streamed in sight and asks for the run of each Agent conversation once more; the site models are not asked again", async () => {
     const t = agentsTransport({ run: () => ({ run: null }) });
     const { box, timers } = run(t);
     await settle();
@@ -130,8 +137,7 @@ describe("every connection", () => {
     t.socket.drop(1006);
     timers.advance(60_000);
     await settle();
-    // Cleared as soon as the new socket opens: no text from before the break is shown again.
-    expect(box.model.streams).toEqual({});
+    expect(toView(box.model, { now: 0 }).convs[A1].stream).toMatchObject({ runId: R1, text: "你好" });
     held.resolve(agentsSync());
     await settle();
     expect(batches(t)).toBe(2);
@@ -139,10 +145,12 @@ describe("every connection", () => {
     expect(box.model.runs[A2]).toMatchObject({ id: R2, status: "failed" });
     expect(t.agentLog.filter((x) => x === "agents")).toHaveLength(2);
     expect(t.agentLog.filter((x) => x === "models")).toHaveLength(1);
-    // The run is still going, but what it said before the break is not sent again: no bubble starts mid-sentence.
+    // The run is still going. A piece that comes before the service told what is written so far is no part of it.
     t.socket.emit({ type: "delta", conversationId: A1, runId: R1, text: "呀" });
-    expect(box.model.streams).toEqual({});
-    expect(toView(box.model, { now: 0 }).convs[A1]).toMatchObject({ run: { id: R1, status: "running" }, stream: null });
+    expect(toView(box.model, { now: 0 }).convs[A1]).toMatchObject({ run: { id: R1, status: "running" }, stream: { text: "你好" } });
+    for (const e of written("你好，在的")) t.socket.emit(e);
+    t.socket.emit({ type: "delta", conversationId: A1, runId: R1, text: "呀" });
+    expect(box.model.streams).toEqual({ [R1]: { text: "你好，在的呀", reasoning: "" } });
     // The next reply, announced on this connection, streams from its first piece.
     t.socket.emit({ type: "run", conversationId: A1, run: runOf(R1, "done") });
     t.socket.emit({ type: "run", conversationId: A1, run: runOf(R2, "running") });
@@ -183,6 +191,27 @@ describe("every connection", () => {
     await settle();
     expect(statuses.at(-1)).toBe("live");
     expect(box.model.siteModels).toEqual([]);
+  });
+});
+
+describe("a page loaded, or a second one opened, while a reply is written", () => {
+  it("shows what is written so far and goes on, with earlier messages of the Agent held and the answer about runs in any place", async () => {
+    for (const answerFirst of [true, false]) {
+      const held = deferred();
+      const answer = deferred();
+      const t = agentsTransport({ sync: () => held.promise, run: (id) => (id === A1 ? answer.promise : { run: null }) });
+      const { box } = run(t);
+      await settle();
+      // Told as the socket opens, so it waits for the snapshot, which holds the Agent's cards (seq 2 and 3).
+      for (const e of written("从前有座山，")) t.socket.emit(e);
+      if (answerFirst) answer.resolve({ run: runOf(R1, "running") });
+      held.resolve(agentsSync());
+      await settle();
+      answer.resolve({ run: runOf(R1, "running") });
+      await settle();
+      t.socket.emit({ type: "delta", conversationId: A1, runId: R1, text: "山里有座庙。" });
+      expect(toView(box.model, { now: 0 }).convs[A1]).toMatchObject({ run: { id: R1, status: "running" }, stream: { text: "从前有座山，山里有座庙。" } });
+    }
   });
 });
 

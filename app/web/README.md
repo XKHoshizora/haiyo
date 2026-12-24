@@ -116,7 +116,8 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   page alone (`writtenLinks`, `mailOf` there): it begins a letter to exactly the address that is read, with no subject or words, and no other
   text can stand for it; in a reply whose links are held it is text. A reply being written keeps and
   shows its first 20 000 characters
-  (`src/data/model.js` `STREAM_CHARS`). The chat list's preview of an Agent's message has its Markdown markers taken
+  (`STREAM_CHARS`, `app/shared/stream.mjs`); a page that comes back or is loaded while it is written has them again from the
+  service, and keeps its own in sight until then. The chat list's preview of an Agent's message has its Markdown markers taken
   out by `src/ui/markdownPreview.js` (no library).
 
 - Brand marks (`src/assets/model-brands/*.svg`, lobe-icons, MIT: their source and licence are beside them): the app's one

@@ -107,12 +107,15 @@ const BEFORE: Record<string, Counted> = {
   // 2026-12-13: each reply makes one statement more, after its settlement — the run's content-free summary
   // (agents/diagnostics.ts: one update of its own row, no row lock asked for, nothing awaits it). Locks unchanged.
   // 2026-12-24: one statement less wherever a signed-in request is made: its session and login are read together (auth/auth.ts).
-  own: { statements: 90, locks: 24 },
-  ownTool: { statements: 109, locks: 28 },
+  // 2026-12-25: a reply being written is remembered for a page that comes meanwhile (sync/hub.ts `writing`), so with NOBODY connected, as here,
+  // the hub now reads what it read as soon as anybody was: whose a running run is (each time it is told), and in the Agent's own
+  // conversation the messages it fans out. No lock.
+  own: { statements: 92, locks: 24 },
+  ownTool: { statements: 113, locks: 28 },
   // (Fix round 3, measured on 070c83b's copy twice, 2026-11-29.)
-  ownAsk: { statements: 90, locks: 24 },
-  group: { statements: 121, locks: 28 },
-  social: { statements: 116, locks: 29 },
+  ownAsk: { statements: 92, locks: 24 },
+  group: { statements: 122, locks: 28 },
+  social: { statements: 117, locks: 29 },
   // Both counts include the errand lookup with FOR UPDATE SKIP LOCKED before the active runs are locked.
   pause: { statements: 9, locks: 5 },
   interjection: { statements: 19, locks: 5 },
@@ -141,15 +144,17 @@ const BEFORE_SHAPES: Record<string, string> = {
   // and one TEXT changed in each of these but `pause` and `socialOff`, which make no request. Locks unchanged.
   // 2026-12-24 (a search of locked words, messages/search.ts): `ownTool`'s search reads one batch of messages where it asked for those that
   // match: one statement for one, so the counts are unchanged; no lock. (Found something, it would read that in one statement more.)
-  own: "f51bb7579a7e328e",
-  ownTool: "fe73883a44111cd8",
-  ownAsk: "f51bb7579a7e328e",
-  group: "0ff4f16a398effbe",
+  // 2026-12-25 (a reply being written is remembered, the counts above): the two reads of the hub are new in each of these five; without
+  // them each set is the one before (f51bb7579a7e328e, fe73883a44111cd8, 0ff4f16a398effbe, 0a6b4d8d5466652e).
+  own: "8945b683ea835711",
+  ownTool: "89add18bc0540b88",
+  ownAsk: "8945b683ea835711",
+  group: "2885cf66a3fd5907",
   // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
   // reads of the notes changed (memory/passage.ts `socialNotes`): the owner's room also says which of its notes the person there may be
   // told (`coveredIdsSql`, a subselect of the same statement, no lock), and both return the one stamp the reply records, not three. With
   // the two old texts put back, the set is the one before (07915c72cd2964ff).
-  social: "0a6b4d8d5466652e",
+  social: "7a5139e1f70d09d3",
   pause: "cc2fe76c00b69a49",
   interjection: "77948c951509df7e",
   socialOff: "64031ddbc4b8d7c7",
