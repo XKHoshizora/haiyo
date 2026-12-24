@@ -33,14 +33,14 @@ const agentOf = async (owner: Actor, name: string): Promise<Member> => {
   return { id: made.id as string, name, handle: made.handle as string, owner };
 };
 /** `who` says it, picking each of `calls` by an @; its seq. */
-async function say(who: Actor, id: string, text: string, calls: Member[] = []): Promise<number> {
+async function say(who: Actor, id: string, text: string, calls: Member[] = [], quoted?: number): Promise<number> {
   let words = "";
   const mentions = calls.map((m) => {
     const start = words.length;
     words += `@${m.name} `;
     return { id: m.id, start, length: m.name.length + 1 };
   });
-  const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: words + text, clientTxn: `turn${++n}`, ...(calls.length ? { mentions } : {}) });
+  const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { text: words + text, clientTxn: `turn${++n}`, ...(calls.length ? { mentions } : {}), ...(quoted === undefined ? {} : { replyToSeq: quoted }) });
   expect(sent.status).toBe(201);
   await app.friends.idle();
   return sent.json.message.seq as number;
@@ -155,6 +155,22 @@ describe("in a group of Agents", () => {
     expect(given.at(-1)).toBe(line(shownAs(spoken[0]!), shownAs(spoken[1]!)));
   });
 
+  it("a line too long for the group's share is cut and still answered, what closes the turn after it", async () => {
+    const { a, members, id } = await room(["青禾", "南星", "海盐"]);
+    const config = app.deps.config as { agentGroupContextTokens: number }, was = config.agentGroupContextTokens;
+    heard(members.slice(0, 2));
+    await say(a, id, `${"长".repeat(5000)}，怎么看？`, members.slice(0, 2));
+    config.agentGroupContextTokens = 2000;
+    try {
+      const first = await next(id, members, "先看天气。");
+      const { given } = await next(id, members);
+      expect(given[0]).toMatch(/^…长+，怎么看？$/);
+      expect(given.at(-1)).toBe(line(first.who.name));
+    } finally {
+      config.agentGroupContextTokens = was;
+    }
+  });
+
   it("the same words written by a person are that person's: they add no line and take none away", async () => {
     const { a, members, id } = await room(["青禾", "南星", "海盐"]);
     heard(members.slice(0, 2));
@@ -218,6 +234,21 @@ describe("in a group of people", () => {
     await say(owen, id, "我去吃饭了。");
     await say(mia, id, "要拆机吗？", [y]);
     expect((await replies("要拆。")).join("\n")).not.toContain("轮到你说了");
+  });
+
+  it("an old answer that a call quotes, from before what is summed up, was not said just now", async () => {
+    const { mia, owen, id, members: [x, y] } = await room();
+    await say(mia, id, "风扇一直响，怎么办？", [x]);
+    await replies("先清灰。");
+    const { rows } = await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1 and sender_id = $2", [id, x.id]);
+    const upto = await say(owen, id, "我去吃饭了。");
+    await db.query("insert into conversation_summaries (conversation_id, agent_id, from_seq, upto_seq, items) values ($1, $2, $3, $3, $4::jsonb)", [
+      id, y.id, upto, JSON.stringify({ 人物与称呼: [], 说过的事: [{ said_by: null, text: "聊过风扇" }], 定下的事: [], 还没解决的: [] }),
+    ]);
+    await say(mia, id, "这样行吗？", [y], Number(rows[0]!.seq));
+    const given = (await replies("行。")).join("\n");
+    expect(given).toContain("先清灰。");
+    expect(given).not.toContain("轮到你说了");
   });
 
   it("not for two calls answered in one reply, nor for a reply nobody asked for", async () => {

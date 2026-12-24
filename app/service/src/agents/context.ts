@@ -1635,7 +1635,8 @@ export async function loadContext(
   // still here with a description to show. Weigh that whole call before fitting history and again with its number.
   for (const l of mostRecent(ordered, (l) => l.drawing)) l.drawn = true;
   for (const l of ordered) if (l.real || l.asked || l.drawn) l.entry = l.build(null, l);
-  const spoken = ordered.map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
+  // (An old message a call quotes, brought back from before the page, was not said just now.)
+  const spoken = ordered.filter((l) => ordinary.has(l)).map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
   const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last];
   let entries = asShown();

@@ -1188,7 +1188,8 @@ export class DbAgentPort implements AgentPort {
     // words at all. Keep the newest suffix that fits after them, once and in order. If even those
     // alone are too long they get the usual treatment of the newest messages, including the minimum.
     const answered = new Set(answer ? seqsOf(cause) : []);
-    const pins = places.flatMap((seq, i) => (answered.has(seq) ? [i] : []));
+    // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers.
+    const pins = entries.flatMap((e, i) => (e.closes || answered.has(places[i]!) ? [i] : []));
     const history = (budget: number) => {
       let room = pins.reduce((left, i) => left - minimalTokens(entries[i]!, planned), budget);
       for (let i = entries.length - 1; i > (pins[0] ?? i); i--) {
