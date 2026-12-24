@@ -10,6 +10,8 @@ import { Highlight, excerpt } from "../src/pages/SearchHits.jsx";
 import { searchHitView } from "../src/data/viewmodel.js";
 import { READ_DELAY_MS } from "../src/pages/ChatView.jsx";
 import { useMessageSearch } from "../src/pages/useMessageSearch.js";
+import { startShell, stopShell } from "../src/shell/bridge.js";
+import { HELLO, installShell } from "./shell-fake.js";
 
 beforeAll(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
@@ -548,6 +550,26 @@ describe("search inside a conversation", () => {
     list.forget();
     await click(button("关闭会话搜索"));
     expect(list.scrollTop).toBe(500);
+  });
+
+  it.each([["the chat", false], ["its 群资料", true]])("a tapped notification of the chat searched in, %s on screen, shows its messages, not the old results", async (_what, profile) => {
+    const shell = installShell({ hello: { ...HELLO, push: "denied" } });
+    await startShell();
+    try {
+      await inChat({ searchConversation: vi.fn(async () => page([hit(5, "旧的计划")])) });
+      typeInChat("计划");
+      await elapse(300);
+      expect(document.querySelector(".chat mark").textContent).toBe("计划");
+      if (profile) await click(button("群资料"));
+      act(() => shell.emit("open", { path: `/chat/${G1}` }));
+      await flush();
+      expect(document.querySelector(".chat mark")).toBeNull();
+      expect(screen.queryByLabelText("在本会话中搜索")).toBeNull();
+      expect(hasMessage("m200")).toBe(true);
+    } finally {
+      stopShell();
+      delete window.webkit;
+    }
   });
 
   describe("older messages that come while the results cover the list", () => {

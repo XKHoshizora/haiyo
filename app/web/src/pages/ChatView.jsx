@@ -548,11 +548,11 @@ export function ChatView({ conv, covered = false, shown = true }) {
     setSearching(false);
     setQuery("");
   }, [conv.id]);
-  // Opened for what the list's search found here: with those words already looked for (nav.find, asked for once).
+  // Opened for what the list's search found here: with those words already looked for (nav.find, asked for once); without words, for its messages.
   const find = state.nav.find;
   useEffect(() => {
     if (find?.convId !== conv.id) return;
-    setSearching(true);
+    setSearching(find.q !== "");
     setQuery(find.q);
     dispatch({ type: "nav", patch: { find: null } });
   }, [find, conv.id, dispatch]);

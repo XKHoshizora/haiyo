@@ -85,7 +85,9 @@ export function useShellOpen() {
       closeLayers();
       // (A picture closes with its conversation; only the same one has to be told.)
       if (sameAddress(hereNow(), { path, overlay: null })) closeViewerEntry();
-      dispatch({ type: "nav", patch: navOfAddress({ path }) });
+      const patch = navOfAddress({ path });
+      // (Nor may that chat's own search go on: its results lie over its messages.)
+      dispatch({ type: "nav", patch: patch.convId ? { ...patch, find: { convId: patch.convId, q: "" } } : patch });
     };
     open();
     return watchOpen(open);
