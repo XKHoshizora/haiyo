@@ -2,14 +2,14 @@ import { describe, expect, test } from "vitest";
 import { postAsAgent, routeBeforePost, type ErrandRefused, type PostedReply, type RoutedPost, type StepPost } from "../src/agents/conversation.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
-import type { Tx } from "../src/db.ts";
 import { basisHash, type QueueClamp } from "../src/errands/basis.ts";
 import { guardState } from "../src/errands/guard.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { errandsNotBuilt, type ErrandsDeps, type RouteChecks } from "../src/errands/seams.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-import { addDelivery, oweds, queueTurn, readErrand } from "../src/errands/store.ts";
+import { addAsksYou } from "../src/errands/deliver.ts";
+import { oweds, queueTurn, readErrand } from "../src/errands/store.ts";
 import type { RouteOutcome } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
@@ -73,15 +73,10 @@ async function answering(tag: string, o: { turn?: number; set?: Record<string, n
 const REPLY = { text: "周六可以，几点合适？", reasoning: "", stopped: false, truncated: false };
 type Posted = PostedReply | null | ErrandRefused | { refused: "access_ended" };
 
-/** The port's hand for B's `asks_you` (S2's `addAsksYou` once it lands): B's line at the message's S seq. */
-const asksYou = async (t: Tx, errandId: string, seq: number) => {
-  const e = (await readErrand(t, errandId))!;
-  await addDelivery(t, { errandId, ownerId: e.targetOwnerId, agentId: e.targetId, kind: "line", code: "asks_you", n: seq });
-};
 const routed = (outcome: RouteOutcome, o: { consults?: boolean; consulted?: boolean } = {}): RoutedPost => ({
   route: { outcome, consults: o.consults === true },
   ...(o.consulted ? { consulted: true } : {}),
-  asksYou,
+  asksYou: addAsksYou,
 });
 
 /** Y's answer posted as the port posts it, the route handed in. */

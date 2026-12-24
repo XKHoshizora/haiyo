@@ -125,7 +125,7 @@ export interface ThreadTurns {
 /**
  * What a turn's post is handed of its routing (R3): the route asked BEFORE the post's transaction (conversation.ts `routeBeforePost`,
  * through the `RouteChecks` seam), whether its run called `consult_owner` and was told `noted` (`consulted`: the port knows), and the hand
- * that tells B Y is asking (`asksYou`: B's `asks_you` line linked to the message's S seq — S2's `addAsksYou`, which the port passes).
+ * that tells B Y is asking (`asksYou`: B's `asks_you` line linked to the message's S seq — deliver.ts `addAsksYou`, which the port passes).
  */
 export interface RoutedPost {
   route: Route;

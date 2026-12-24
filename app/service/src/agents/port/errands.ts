@@ -8,7 +8,6 @@ import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import { originOnly } from "../origin.ts";
 import type { AgentRow } from "../store.ts";
 import { queueClamp } from "../../errands/basis.ts";
-import { addAsksYou } from "../../errands/deliver.ts";
 import { recoverExtension } from "../../errands/extension.ts";
 import { fuseMet, settleAtPost, oweUnread, reportEnded, runEnded } from "../../errands/engine.ts";
 import { crossSwitchOff } from "../../errands/limits.ts";
@@ -22,14 +21,6 @@ import type { PortContext } from "./methods.ts";
 
 /** Whether `err` is a seam's "not built" (seams.ts `errandsNotBuilt`). */
 export const isNotBuilt = (err: unknown): boolean => err instanceof Error && err.message === "errands: not built";
-
-/**
- * Milestone 2 (R4, carried K1; D4): B's `asks_you` line for Y's post that consults B, in the post's transaction — linked to that message's
- * S seq (`n`). The store checks the run that wrote it (another errand can share S) and raises B's card in the same transaction.
- */
-export async function asksYouLine(t: Tx, errandId: string, seq: number): Promise<void> {
-  await addAsksYou(t, errandId, seq);
-}
 
 /**
  * Errands (plan B2b), in the transaction that wrote run `run`'s end (its row no longer active; `recordIn`, `recoverRun`), under its
