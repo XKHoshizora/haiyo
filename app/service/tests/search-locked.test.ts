@@ -237,6 +237,8 @@ describe("what an Agent may find", () => {
       expect(await seqs({ after: "2026-11-09" })).toEqual([eleventh, tenth]);
       expect(await seqs({ after: "2026-11-09", before: "2026-11-11" })).toEqual([tenth]);
       expect(await seqs({ before: "2026-11-11", timeZone: "UTC" })).toEqual([eleventh, tenth, ninth]);
+      // The 11th begins in India at 18:30 UTC on the 10th; Node calls that zone by its old name, which not every Postgres knows.
+      expect(await seqs({ before: "2026-11-11", timeZone: new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata" }).resolvedOptions().timeZone })).toEqual([eleventh, tenth, ninth]);
     });
   });
 
