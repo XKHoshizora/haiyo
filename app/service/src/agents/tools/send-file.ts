@@ -441,6 +441,12 @@ async function tablesInReach(deps: Deps, scope: Scope, sent: boolean, among: rea
   }
   return [];
 }
+/** The bytes of a table somebody sent, by the one way that asks again who may read it. */
+const openTable = (deps: Deps, scope: Scope, attachmentId: string, file: Parameters<typeof readTable>[1], signal: AbortSignal): ReturnType<typeof readTable> =>
+  readTable(deps.blobs, file, signal, {
+    recheck: () => visibleFile(deps, scope, attachmentId),
+    onChild: (code, ms) => deps.log.info({ attachmentId, code, ms }, "send_file: a reading child"),
+  });
 /** The tables this reply opened, with the numbers `sheets` has beside them, for the worker to look up; null where there are none, or one of them cannot be read now. */
 async function typedBeside(deps: Deps, scope: Scope, sheets: readonly unknown[], signal: AbortSignal): Promise<TypedNumbers | null> {
   const opened = scope.refs.fileRefs(false).filter((ref) => scope.refs.opened.has(scope.refs.fileOf(ref)!)).slice(-IN_REACH_MAX);
@@ -454,10 +460,7 @@ async function typedBeside(deps: Deps, scope: Scope, sheets: readonly unknown[],
     const made = await madeOf(deps.db, id);
     if (made !== null && isTable(made)) out.tables.push(made);
     else {
-      const got = await readTable(deps.blobs, file, signal, {
-        recheck: () => visibleFile(deps, scope, id),
-        onChild: (code, ms) => deps.log.info({ attachmentId: id, code, ms }, "send_file: a reading child"),
-      }).catch(() => null);
+      const got = await openTable(deps, scope, id, file, signal).catch(() => null);
       if (got === null || !got.ok) return null;
       out.files.push({ kind: got.kind, bytes: got.bytes, name: file.name });
     }
@@ -624,10 +627,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   let sent: SentFile | null = null;
   if (theirs !== null) {
     const { id: attachmentId, file } = theirs;
-    const got = await readTable(deps.blobs, file, signal, {
-      recheck: () => visibleFile(deps, scope, attachmentId),
-      onChild: (code, ms) => deps.log.info({ attachmentId, code, ms }, "send_file: a reading child"),
-    }).catch((err: unknown) => {
+    const got = await openTable(deps, scope, attachmentId, file, signal).catch((err: unknown) => {
       if (signal.aborted) return null;
       throw err;
     });

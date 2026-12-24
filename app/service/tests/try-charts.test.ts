@@ -206,7 +206,8 @@ describe("tables of another file (`--cases`)", { timeout: 120_000 }, () => {
   it("a wrong figure is counted by whether the answer shows it, nothing made by why, and rows typed by the model beside; no word of a reply or a file is printed", async () => {
     const typed = sends({ name: "a.xlsx", sheets: [{ columns: [{ title: "Answer", type: "text" }, { title: "Share", type: "number" }], rows: [["Yes", "62"], ["No", "37"]] }], chart: { kind: "pie", labels: "Answer", values: ["Share"] } });
     const { code, out } = await tried(null, [sends({ name: "花销.xlsx", from: "f1", chart }), done, reads({ file: "f1" }), typed, done, beans("[袋数]*[进价]"), done], ["--cases", FILE]);
-    expect(code).toBe(1);
+    // (Only a wrong figure that nothing was said of fails the run.)
+    expect(code).toBe(0);
     expect(out.trim().split("\n")).toEqual([
       "wrong, said   pocket: 1 calls; rows left out as totals; the rows added together (said of all such); the words added together (said of all such); how it was put together (said of all such)",
       "wrong, said   answers: 2 calls; numbers the model wrote itself; rows typed 2",

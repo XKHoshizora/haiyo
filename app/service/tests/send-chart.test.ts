@@ -12,8 +12,7 @@ import {
   NO_SUCH_FROM,
   SEND_FILE,
   numbersAreIn,
-  TABLE_NOT_MADE,
-} from "../src/agents/tools/send-file.ts";
+  TABLE_NOT_MADE, READ_SAID } from "../src/agents/tools/send-file.ts";
 import { CHART_ONLY_TABLES, CHART_SHAPE } from "../src/attachments/making/chart.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -132,7 +131,7 @@ describe("a chart of the table a reply makes", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     const first = resultsOf(gateway.calls[1]!)[0]!;
     expect(first).toMatchObject({ chart: { drawn: null, why: "没有对上「金额」这一列，图没有画。有的列：日期、项目、支出。" }, note: CHART_NOT_DRAWN });
-    expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: CHART_ATTACHED });
+    expect(resultsOf(gateway.calls[2]!)[0]).toMatchObject({ file: first.file, name: "开销.xlsx", chart: SAID, changes: fileReplaced("f1"), note: `${CHART_ATTACHED}${READ_SAID}` });
     const files = await filesOf(w.agent.id, w.conv);
     expect(files.map((f) => [f.name, f.linked, f.preview.chart, f.made.chart])).toEqual([["开销.xlsx", true, DRAWN, SAID]]);
     expect((await lastWire(w.owner, w.conv)).attachment?.preview?.chart ?? (await lastWire(w.owner, w.conv)).files[0].preview.chart).toEqual(DRAWN);
@@ -196,7 +195,8 @@ describe("an earlier table, drawn without being written again", () => {
     await app.agentWorker.runOnce();
     expect(resultsOf(gateway.calls.at(-2)!)[0]!.note).toBe(MADE_CHART_NOTE);
     const [told] = resultsOf(gateway.calls.at(-1)!);
-    expect(told).toMatchObject({ name: "开销 2.xlsx", chart: { ...SAID, drawn: "line" }, note: CHART_ATTACHED });
+    // (By the month: that rows of one month are together is told, in `read`.)
+    expect(told).toMatchObject({ name: "开销 2.xlsx", chart: { ...SAID, drawn: "line" }, read: expect.arrayContaining(["同一个月的行合在一起了。"]), note: `${CHART_ATTACHED}${READ_SAID}` });
     expect(told).not.toHaveProperty("changes");
     const files = await filesOf(w.agent.id, w.conv);
     expect(files.map((f) => [f.name, f.linked, f.preview.chart.kind, f.preview.chart.at])).toEqual([["开销.xlsx", true, "bar", undefined], ["开销 2.xlsx", true, "line", ["2026-09-01", "2026-10-01", "2026-11-01"]]]);

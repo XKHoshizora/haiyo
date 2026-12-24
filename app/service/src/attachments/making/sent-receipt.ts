@@ -254,7 +254,7 @@ export function figured({ titles, cells, daysOf, rows, made, at }: Chosen, colum
   const held = chart?.pie === true || running.length > 0 || columns.some((c) => c.total !== undefined);
   if (rows.length < 2 || !(together(chart) || held)) return read;
   const ifDone = (fact: Fact): Fact => (most, did) => (did?.combined ? line(fact, most, did) : "");
-  read.push(ifDone("名字相同的行合在一起了。"));
+  read.push(ifDone(`${chart?.month ? "同一个月" : "名字相同"}的行合在一起了。`));
   // A row without its day is on no such picture, and is not said to be.
   const [on, off] = [true, false].map((is) => [...rows.keys()].filter((i) => (!chart?.dated || !!chart.called?.[i]) === is)) as [number[], number[]];
   if (off.length > 0) read.push(`${rowsSaid(off.map((i) => at(rows[i]!)), NAMED_MAX)}没有日期，图里没有算${columns.some((c) => c.total !== undefined) ? "，新表最下面的合计里算了" : ""}。`);

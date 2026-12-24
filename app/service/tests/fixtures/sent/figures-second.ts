@@ -65,7 +65,7 @@ add("B1 a blank", text([["工段", "冷却秒数"], ["冲压", 11], ["弯曲", n
 add("B4 a row of nothing", sheet([["件数"], [11], ["N/A"], [19]]), total("件数"), { totals: { 件数: 30 }, rows: 2 }, { says: /数据 2 行[^]*算在一起的有 2 行/, never: /有 3 行|数据 3 行/ });
 // 8. what the chart did
 add("A19 bars that stand apart", text([["Group", "Good", "Bad"], ["A", 17, 3], ["B", 8, 1], ["A", 9, 2]]), { sheets: calc("Net", "[Good]-[Bad]"), chart: bar("Group", ["Net"]) }, { col: { Net: [14, 7, 7] } }, { says: /名字相同的行没有合在一起/, never: /名字相同的行合在一起了/ });
-add("A23 months with one row each", text([["Day", "Bags"], ["2026-01-05", 4], ["2026-02-05", 6], ["2026-03-05", 1]]), { chart: bar("Day", ["Bags"], { by: "month" }) }, { chart: { Jan: [4], Feb: [6], Mar: [1] } }, { never: /名字相同的行合在一起了/ });
+add("A23 months with one row each", text([["Day", "Bags"], ["2026-01-05", 4], ["2026-02-05", 6], ["2026-03-05", 1]]), { chart: bar("Day", ["Bags"], { by: "month" }) }, { chart: { Jan: [4], Feb: [6], Mar: [1] } }, { never: /(?:名字相同|同一个月)的行合在一起了/ });
 // 9. the first cell that was taken
 add("A8 the first one is of another unit", text([["Bowl", "Net (kg)"], ["Char", "1.234 lb"], ["Brim", "2.125 kg"], ["Perch", "1.625 kg"]], ";"), total("Net (kg)"), {}, { says: /「2\.125 kg」算作 2125。/ });
 // 10. what tells two rows apart

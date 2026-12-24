@@ -124,8 +124,9 @@ describe("adding up", () => {
   const rows = [["吃饭", "10.10", "20"], ["交通", "3", "50"], ["吃饭", "0.20", "25"], [" 吃 饭", "7", "1"]];
   it("rows with one name are added, or averaged, the way the column's own total says", () => {
     const out = drawn([sheet([KIND, SPENT, { title: "满意", type: "percent", total: "avg" }], rows)], { kind: "bar", labels: "类别", values: ["支出", "满意"] });
-    expect(out.labels).toEqual(["吃饭", "交通", " 吃 饭"]);
-    expect(out.series.map((s) => s.values)).toEqual([["10.30", "3.00", "7.00"], ["22.5%", "50.0%", "1.0%"]]);
+    // (A name is one with another whatever the white space in it: `nameKey`.)
+    expect(out.labels).toEqual(["吃饭", "交通"]);
+    expect(out.series.map((s) => s.values)).toEqual([["17.30", "3.00"], ["15.33%", "50.00%"]]);
     expect(out.note).toBe("按「类别」：支出（元）合计，满意平均，共 4 行");
   });
 
