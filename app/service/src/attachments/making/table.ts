@@ -1,6 +1,6 @@
 import { isRecord } from "../../record.ts";
 import type { Chart, ChartSaid } from "./chart.ts";
-import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fifteen, fixed, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, roundHalfEven, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
+import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fifteen, fixed, HUNDRED, mul, neg, parseDecimal, rat, roundHalfAway, shortestDecimal, significantDigits, sub, toNumber, ZERO, type Rat } from "./decimal.ts";
 
 /**
  * A table an Agent makes (design 2026-12-16, docs/design/2026-12-16-office-files.md §1, §5; the second review's rules): what the model
@@ -12,7 +12,7 @@ import { add, decimalText, DIGITS_MAX, div, exactScale, excelDigits, fifteen, fi
  *    of percent (15 is 15 %). A date is `YYYY-MM-DD`.
  *  - Every calculation is exact (decimal.ts: rationals of big integers, no binary floating point). A result is an exact decimal of at
  *    most 15 significant digits, or the table is refused — never rounded; only a division can leave a result without an exact decimal,
- *    and it is rounded to the column's decimals (its formula then carries ROUND, so Excel shows the same).
+ *    and it is rounded to the column's decimals as Excel's ROUND does it (its formula then carries ROUND, so Excel shows the same).
  *  - Totals only by declaration (`total`: `sum` for numbers and money, `avg` for any number); we write the totals row. A row the model
  *    labelled as a total is refused. A sum alone is never evidence of a total.
  *  - A formula only from our code (`calc`, `total`); text is stored as written, so text never becomes a formula in any program.
@@ -40,7 +40,7 @@ export interface Column {
   unit?: string;
   /** How many decimals a number column shows, and a division in it is rounded to. */
   decimals?: number;
-  /** `[column title]`, numbers, `+ - * / ( )`: calculated for every row by us. */
+  /** `[column title]`, numbers, `+ - * / ( )`, and `累计([column title])`: calculated for every row by us. */
   calc?: string;
   total?: TotalKind;
 }
@@ -65,6 +65,8 @@ export interface Table {
   chart?: ChartSaid;
   /** Its rows come out of a file somebody sent (sent.ts): `checkTable` reads them as `theirs` whenever it is written again. */
   sent?: true;
+  /** Its cells (sheet, row, column) that are empty because what theirs says could not be read: written again they are still that, and no nothing. */
+  missing?: Array<[number, number, number]>;
 }
 
 /** The most problems one answer lists; the rest are counted (「还有 N 处」). */
@@ -213,6 +215,8 @@ export type Expr =
   | { k: "ref"; col: number }
   | { k: "neg"; e: Expr }
   | { k: "group"; e: Expr }
+  /** What `e`, sums and differences of columns, comes to from the first row to this one. */
+  | { k: "run"; e: Expr }
   | { k: "op"; op: "+" | "-" | "*" | "/"; a: Expr; b: Expr };
 
 class CalcSyntax extends Error {}
@@ -224,7 +228,12 @@ class UnknownTitle extends Error {
   }
 }
 
-/** Parses a calc against `titles` (each column's `key`): plain numbers, `[title]`, `+ - * / ( )` (`×` `÷` and full-width signs too). */
+/** A running total in a calc, as people of three languages write it. */
+const RUNNING = /^(?:累[计計]|cumulative|cumsum|running)(?=\s*[(（])/i;
+/** Whether a column is one: neither its total nor an average of it says anything. */
+export const isRunning = ({ calc }: Column): boolean => calc !== undefined && /(?:累[计計]|cumulative|cumsum|running)\s*[(（]/i.test(calc.replace(/[[［][^\]］]*[\]］]/g, ""));
+
+/** Parses a calc against `titles` (each column's `key`): plain numbers, `[title]`, `+ - * / ( )` (`×` `÷` and full-width signs too), `累计([title])`. */
 export function parseCalc(source: string, titles: readonly string[], clean: (text: string) => string = (text) => text): Expr {
   // (A sign is read where it stands, never by rewriting the source: a title may hold `×` and still be itself.)
   const s = source;
@@ -261,6 +270,14 @@ export function parseCalc(source: string, titles: readonly string[], clean: (tex
       if (col < 0) throw new UnknownTitle(title.trim());
       return { k: "ref", col };
     }
+    const running = RUNNING.exec(s.slice(at));
+    if (running !== null) {
+      at += running[0].length;
+      const e = factor();
+      // (A sum of products is no product of sums: that column comes first, and is then added up.)
+      if (!adds(e)) throw new CalcSyntax("a running total of something else than columns");
+      return { k: "run", e: e.k === "group" && e.e.k === "ref" ? e.e : e };
+    }
     // A number in a calc as in a cell: plain ASCII digits only.
     const m = /^(\d+(?:\.\d+)?)/.exec(s.slice(at));
     if (!m) throw new CalcSyntax("not a number");
@@ -288,8 +305,13 @@ export function parseCalc(source: string, titles: readonly string[], clean: (tex
   return e;
 }
 
+/** Whether `e` is columns added and taken away, nothing else. */
+const adds = (e: Expr): boolean => e.k === "ref" || ((e.k === "neg" || e.k === "group") && adds(e.e)) || (e.k === "op" && (e.op === "+" || e.op === "-") && adds(e.a) && adds(e.b));
+
 export const refsOf = (e: Expr): number[] =>
-  e.k === "ref" ? [e.col] : e.k === "num" ? [] : e.k === "neg" || e.k === "group" ? refsOf(e.e) : [...refsOf(e.a), ...refsOf(e.b)];
+  e.k === "ref" ? [e.col] : e.k === "num" ? [] : e.k === "op" ? [...refsOf(e.a), ...refsOf(e.b)] : refsOf(e.e);
+/** Whether `of` holds for `e` or for anything in it. */
+const within = (e: Expr, of: (e: Expr) => boolean): boolean => of(e) || (e.k === "op" ? within(e.a, of) || within(e.b, of) : e.k !== "ref" && e.k !== "num" && within(e.e, of));
 
 /** Excel's letters of a column (0 → A, 26 → AA). */
 export function columnLetters(col: number): string {
@@ -303,20 +325,33 @@ export function columnLetters(col: number): string {
   return out;
 }
 
-/** The formula of `e` in Excel row `row` (1-based). */
-export function formulaOf(e: Expr, row: number): string {
+/** The formula of `e` in Excel row `row` (1-based); the rows begin in the second. */
+export function formulaOf(e: Expr, row: number, cell = (col: number): string => `${columnLetters(col)}${row}`): string {
   switch (e.k) {
     case "num":
       return e.text;
     case "ref":
-      return `${columnLetters(e.col)}${row}`;
+      return cell(e.col);
     case "neg":
-      return `-${formulaOf(e.e, row)}`;
+      return `-${formulaOf(e.e, row, cell)}`;
     case "group":
-      return `(${formulaOf(e.e, row)})`;
+      return `(${formulaOf(e.e, row, cell)})`;
+    case "run":
+      return formulaOf(e.e, row, (col) => `SUM(${columnLetters(col)}$2:${columnLetters(col)}${row})`);
     case "op":
-      return `${formulaOf(e.a, row)}${e.op}${formulaOf(e.b, row)}`;
+      return `${formulaOf(e.a, row, cell)}${e.op}${formulaOf(e.b, row, cell)}`;
   }
+}
+
+/** The sums of columns from the first row on, of one table whose rows are asked for in order: `at(row, column)`, a cell that is empty adding nothing. */
+function runningSums<T>(cell: (row: number, col: number) => T | null | undefined, plus: (a: T, b: T) => T, zero: T): (row: number, col: number) => T {
+  const sums = new Map<number, { row: number; sum: T }>();
+  return (row, col) => {
+    const so = sums.get(col) ?? { row: -1, sum: zero };
+    for (; so.row < row; so.row++) so.sum = plus(so.sum, cell(so.row + 1, col) ?? zero);
+    sums.set(col, so);
+    return so.sum;
+  };
 }
 
 class DivisionByZero extends Error {}
@@ -324,23 +359,25 @@ class DivisionByZero extends Error {}
 class Missing extends Error {}
 /**
  * `e` for one row, exactly, by the values of `value(col)` (null when a cell it uses is empty: then it is empty too). `nothing`: called where an
- * empty cell adds nothing to another that is there, as in every spreadsheet; without it, no such thing is done.
+ * empty cell adds nothing to another that is there, as in every spreadsheet; without it, no such thing is done. `sum(col)`: a column's running total.
  */
-function evaluate(e: Expr, value: (col: number) => Rat | null, nothing: (() => void) | null): Rat | null {
+function evaluate(e: Expr, value: (col: number) => Rat | null, sum: (col: number) => Rat, nothing: (() => void) | null): Rat | null {
   switch (e.k) {
     case "num":
       return parseDecimal(e.text)!;
     case "ref":
       return value(e.col);
     case "neg": {
-      const v = evaluate(e.e, value, nothing);
+      const v = evaluate(e.e, value, sum, nothing);
       return v === null ? null : neg(v);
     }
     case "group":
-      return evaluate(e.e, value, nothing);
+      return evaluate(e.e, value, sum, nothing);
+    case "run":
+      return evaluate(e.e, sum, sum, null);
     case "op": {
-      const a = evaluate(e.a, value, nothing);
-      const b = evaluate(e.b, value, nothing);
+      const a = evaluate(e.a, value, sum, nothing);
+      const b = evaluate(e.b, value, sum, nothing);
       if (nothing !== null && (e.op === "+" || e.op === "-") && (a === null) !== (b === null)) {
         nothing();
         return a ?? (e.op === "-" ? neg(b!) : b);
@@ -473,7 +510,7 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
   for (const [s, raw] of input.entries()) {
     const by = typeof authors === "string" ? authors : authors[s]!;
     if (!isRecord(raw) || !Array.isArray(raw.columns) || !Array.isArray(raw.rows)) {
-      problem("shape", `第 ${s + 1} 张表要有 columns 和 rows 两个列表。`);
+      problem(isRecord(raw) && (raw.rows ?? null) === null ? "empty" : "shape", `第 ${s + 1} 张表要有 columns 和 rows 两个列表。`);
       continue;
     }
     const written = typeof raw.name === "string" ? cellText(clean(raw.name)).trim() : "";
@@ -537,12 +574,15 @@ export function checkTable(input: unknown, clean: (text: string) => string = (te
       }
       try {
         const e = parseCalc(col.calc, keys, clean);
-        const wrong = refsOf(e).find((r) => !NUMERIC.has(columns[r]!.type));
+        const summed = within(e, (x) => x.k === "run");
+        // (What stands in a running total is in it already.)
+        if (summed) delete col.total;
+        const wrong = refsOf(e).find((r) => !NUMERIC.has(columns[r]!.type) || (summed && columns[r]!.type === "date"));
         if (wrong !== undefined) problem("formula", `${sheetLabel}「${col.title}」的 calc 用到的 [${columns[wrong]!.title}] 不是数字列，算不了。`);
         else sheetExprs[c] = e;
       } catch (err) {
         if (err instanceof UnknownTitle) problem("formula", `${sheetLabel}「${col.title}」的 calc 里的 [${err.title}] 没有这一列。有的列：${columns.map((x) => x.title).join("、")}。`);
-        else problem("formula", `${sheetLabel}「${col.title}」的 calc 写不通：只能用 [列名]、数字（如 1.5）、+ - * / 和括号。`);
+        else problem("formula", `${sheetLabel}「${col.title}」的 calc 写不通：只能用 [列名]、数字（如 1.5）、+ - * / 和括号；从第一行累加到这一行写 累计([列名])。`);
       }
     }
     const order = calcOrder(sheetExprs);
@@ -655,9 +695,9 @@ function readCell(col: Column, v: unknown, clean: (text: string) => string, by: 
 const decimalsOf = (col: Column): number => col.decimals ?? DECIMALS_DEFAULT;
 /** How many decimals a calc's numbers have: the most of the columns and numbers it uses (`places`: a column's), in their own terms. */
 const operandDecimals = (e: Expr, places: (col: number) => number): number =>
-  e.k === "num" ? (e.text.split(".")[1] ?? "").length : e.k === "ref" ? places(e.col) : e.k === "neg" || e.k === "group" ? operandDecimals(e.e, places) : Math.max(operandDecimals(e.a, places), operandDecimals(e.b, places));
+  e.k === "num" ? (e.text.split(".")[1] ?? "").length : e.k === "ref" ? places(e.col) : e.k === "op" ? Math.max(operandDecimals(e.a, places), operandDecimals(e.b, places)) : operandDecimals(e.e, places);
 /** Whether a calc divides anywhere: its result is then rounded to its column's decimals, and its formula carries ROUND. */
-const divides = (e: Expr): boolean => (e.k === "op" ? e.op === "/" || divides(e.a) || divides(e.b) : e.k === "neg" || e.k === "group" ? divides(e.e) : false);
+const divides = (e: Expr): boolean => within(e, (x) => x.k === "op" && x.op === "/");
 
 // --- what Excel computes ---------------------------------------------------------------------------------------------------------
 
@@ -665,21 +705,23 @@ const divides = (e: Expr): boolean => (e.k === "op" ? e.op === "/" || divides(e.
 const excelRound = (x: number, n: number): number => Number(decimalText(roundHalfAway(excelDigits(x), n)));
 
 /** `e` for one row as Excel computes it, on doubles, from the doubles its cells hold (`value`). */
-function excelEvaluate(e: Expr, value: (col: number) => number | null): number | null {
+function excelEvaluate(e: Expr, value: (col: number) => number | null, sum: (col: number) => number): number | null {
   switch (e.k) {
     case "num":
       return Number(e.text);
     case "ref":
       return value(e.col);
     case "neg": {
-      const v = excelEvaluate(e.e, value);
+      const v = excelEvaluate(e.e, value, sum);
       return v === null ? null : -v;
     }
     case "group":
-      return excelEvaluate(e.e, value);
+      return excelEvaluate(e.e, value, sum);
+    case "run":
+      return excelEvaluate(e.e, sum, sum);
     case "op": {
-      const a = excelEvaluate(e.a, value);
-      const b = excelEvaluate(e.b, value);
+      const a = excelEvaluate(e.a, value, sum);
+      const b = excelEvaluate(e.b, value, sum);
       if (a === null || b === null) return null;
       return e.op === "+" ? a + b : e.op === "-" ? a - b : e.op === "*" ? a * b : a / b;
     }
@@ -739,7 +781,7 @@ export function excelShown(format: Format, x: number): string {
 
 /**
  * Calculates every calc cell and every declared total, exactly, in an order where what a column uses comes first. A calc that divides
- * is rounded half to even to its column's decimals, its formula carrying ROUND; a result of more than 15 significant digits, a date
+ * is rounded to its column's decimals as Excel's ROUND does it, its formula carrying ROUND; a result of more than 15 significant digits, a date
  * outside the days Excel counts truly, or a division by zero is refused — nothing is rounded otherwise. Then Excel's own arithmetic is
  * run over the same formulas (`excelEvaluate`, on doubles): where Excel would SHOW a value other than ours, the cell is refused rather
  * than cached with a value Excel would replace. Of a table that is `theirs` no row can be sent back for it: its result keeps the 15
@@ -789,6 +831,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       }
       const empty: number[] = [];
       const partly: number[] = [];
+      const sums = runningSums((r, k) => held[r]![k], add, ZERO);
       for (const r of sheet.rows.keys()) {
         const what = `${where}「${col.title}」第 ${r + 1} 行`;
         const cannot = (text: string): void => {
@@ -802,7 +845,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
             if (theirs && held[r]![k] == null && (exact[s]![r]![k] === undefined || empty.includes(r + 1))) throw new Missing();
             return held[r]![k] ?? null;
           };
-          v = evaluate(e, value, theirs ? () => void (partly.at(-1) === r + 1 || partly.push(r + 1)) : null);
+          v = evaluate(e, value, (k) => sums(r, k), theirs ? () => void (partly.at(-1) === r + 1 || partly.push(r + 1)) : null);
         } catch {
           cannot(`${what}要除以 0，算不出来。`);
           continue;
@@ -813,8 +856,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
         let own = col.type === "percent" ? mul(v, HUNDRED) : v;
         if (rounds) {
           const exactly = own;
-          // (Where nothing is refused, what lies halfway goes as Excel's ROUND has it: up.)
-          own = (theirs ? roundHalfAway : roundHalfEven)(own, decimalsOf(col));
+          own = roundHalfAway(own, decimalsOf(col));
           formula = `ROUND(${formula},${decimalsOf(col) + (col.type === "percent" ? 2 : 0)})`;
           // (Nothing nonzero comes out as zero.)
           if (own.p === 0n && exactly.p !== 0n && !theirs) {
@@ -853,7 +895,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
       const ns = held.map((row) => row[c]).filter((n): n is Rat => n !== null && n !== undefined);
       if (ns.length === 0) {
         if (theirs) delete col.total;
-        else problem(`${where}「${col.title}」列没有数，算不了 total。`);
+        else problems.push({ check: "empty", text: `${where}「${col.title}」列没有数，算不了 total。` });
         sheetTotals.push(undefined);
         continue;
       }
@@ -871,7 +913,7 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
           continue;
         }
         const exactly = div(own, rat(BigInt(ns.length)));
-        own = roundHalfEven(exactly, to);
+        own = roundHalfAway(exactly, to);
         formula = `ROUND(AVERAGE(${range}),${to + (col.type === "percent" ? 2 : 0)})`;
         if (own.p === 0n && exactly.p !== 0n && !theirs) {
           problem(`${where}「${col.title}」的 total 算出来不是 0，按 ${to} 位小数取整成了 0，看不出来。把 decimals 写大。`);
@@ -894,7 +936,9 @@ function calculate(sheets: Sheet[], exprs: Array<Array<Expr | undefined>>, exact
     if (problems.length === before && !theirs) excelAgrees(sheet, sheetExprs, file.at(-1)!, sheetTotals, where, problem);
   }
   if (problems.length > 0) return { ok: false, problems };
-  return { ok: true, checked: { table: { kind: "xlsx", sheets, ...(whose.includes(true) ? { sent: true as const } : {}) }, file, totals, left } };
+  // (Told by what the cell came as: `undefined` is what could not be read.)
+  const missing = exact.flatMap((rows, s) => (whose[s] ? rows.flatMap((row, r) => row.flatMap((v, c): Array<[number, number, number]> => (v === undefined && exprs[s]![c] === undefined ? [[s, r, c]] : []))) : []));
+  return { ok: true, checked: { table: { kind: "xlsx", sheets, ...(whose.includes(true) ? { sent: true as const } : {}), ...(missing.length > 0 ? { missing } : {}) }, file, totals, left } };
 }
 
 /**
@@ -929,10 +973,11 @@ function excelAgrees(sheet: Sheet, exprs: ReadonlyArray<Expr | undefined>, file:
   };
   for (const c of calcOrder(exprs).order) {
     const col = sheet.columns[c]!;
+    const sums = runningSums((r, k) => excel[r]![k], (a, b) => a + b, 0);
     for (const [r, row] of file.entries()) {
       const cell = row[c];
       if (cell === null || cell === undefined || cell.f === undefined) continue;
-      let x = excelEvaluate(exprs[c]!, (k) => excel[r]![k] ?? null);
+      let x = excelEvaluate(exprs[c]!, (k) => excel[r]![k] ?? null, (k) => sums(r, k));
       if (x === null || !Number.isFinite(x)) {
         problem(`${where}「${col.title}」第 ${r + 1} 行 Excel 算不出来。`);
         continue;

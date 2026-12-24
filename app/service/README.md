@@ -9284,7 +9284,7 @@ awkward Markdown; Stop and the deadline at each step) — a fixed seed and 200 c
 for more; design `docs/design/2026-12-16-office-files.md`). With `SITE_MODEL_OFFICE=on`, a reply on either a site or a personal model
 is offered `send_file` with two more keys (`sendFileOfficeSpec`). A `.xlsx` is written
 as `sheets` (typed columns — `text`, `number`, `money`, `percent`, `date`, `link`, `source` —, a number column's `unit` and `decimals`,
-and rows; `calc` with `[column titles]`, plain numbers and `+ - * / ( )`; `total` `sum` on numbers and money, `avg` on a percentage),
+and rows; `calc` with `[column titles]`, plain numbers and `+ - * / ( )`, or a running total, `累计([金额])` (`cumulative`, `running`; `=SUM(C$2:C5)` in the file); `total` `sum` on numbers and money, `avg` on any number),
 never as content, and `from` names the earlier table it replaces. The model's input goes, as it came, to a worker thread of its own
 (`run.ts` `makeFile`: a 256 MiB heap, killed at 15 s or when the reply stops, one at a time per process and four waiting, a fifth
 answered busy), with the run's mark and the place's vault notes: EVERYTHING is done there (`worker.ts`) — the mark taken out, the input
@@ -9300,7 +9300,7 @@ currency sign, `%`, space or full-width digit is refused. The unit belongs to th
 Dates use `YYYY-MM-DD` from 1900-03-01 onward. Links use HTTP or HTTPS. A cell holds at most 32 767 characters.
 Only a delimited run mark or its speaker label is removed
 (`mark.ts`), so matching digits in amounts and IDs survive. Calculations use exact rationals (`decimal.ts`). Excel can keep up to 15
-significant digits. Division and averages round half to even with `ROUND` at the column's specified precision or, by default, the
+significant digits. Division and averages round as Excel's `ROUND` does, which their formula carries, at the column's specified precision or, by default, the
 precision of the operands with a minimum of two places. A default requiring more than 15 places is refused. An input, calculated
 value or total that would show as zero despite being nonzero is refused. The `excelAgrees` check repeats the calculation using doubles, 15 significant digits
 and Excel's rounding rule for ties. If the displayed results differ, the tool refuses the cell and reports both values.
@@ -9335,16 +9335,16 @@ write instead. `from` and `chart` without `sheets` draws an earlier table's stor
 same reply (`SendScope.mine`) puts the new one in its place, under its number (`RunRefs.refile`), so that a second try leaves one card;
 only a drawing asked of a table that has one already is a second card, and one of a sent table asked for again under the same name with other rows or columns takes the first one's place. **A table somebody sent** (design `docs/design/2026-12-24-own-chart.md`;
 `tests/send-own-table.test.ts`, `tests/sent-table.test.ts`): `from` may name an `.xlsx`, a `.csv` or a `.tsv` a person sent, decided by `visibleFile` as for `read_file`,
-again if the call waited for the reader and once more before the new file is stored. An entry of `sheets` without `rows` takes its rows from the file `from` names
+again if the call waited for the reader and once more when the making has ended, before anything of it is told or stored (a call that fails tells nothing of a file withdrawn meanwhile). `read_file` on such a file ends with the way on (`SENT_TABLE_NOTE`, to a reply that may make a table), and a call that draws, adds up or works out cells with no number in any of them, while one lies in the chat, is answered with its number (`numbersAreIn`). With a `chart` any name becomes `.xlsx`. An entry of `sheets` without `rows` takes its rows from the file `from` names
 (one made here, too) and only adds or changes columns. The reading child gives the cells with the numbers the file holds (`readXlsx`, `raw`: never shown to
-a model), the making worker finds the table by the words the model named, the header being the row that has them all (`making/sent.ts`; what a cell says is `sent-cells.ts`), and hands it to the same
+a model), the making worker finds the table by the words the model named, the header being the row that has them all (`making/sent.ts`; what a cell says is `sent-cells.ts`), understands every column from all its cells before it fills a merge, leaves a row out or adds anything up, and hands it to the same
 checks, arithmetic and writer: the model types no value of it. Which rows count is the model's to say, with `only` (a column and the words wanted there) and `without` (words). The code
 leaves out by itself only a row whose name is a total's word or whose formula adds up those above it, headings, notes and what stands below the last total; a number that merely equals a sum is told and kept.
 Words that stand on several sheets, none of them named, draw nothing. What was used, what was not, and which words were added together is
 `read`, behind `TOOL_MATERIAL`, as every answer about such a file is, the later record of the reply included (`made.sent`). Above `SENT_CELLS_MAX` cells only what the
 picture is made of goes into the new file. Theirs is never changed. Only a reply offered `chart` is
 told to put real numbers into one (`DIAGRAM_LINE_CHART`, `offersChart`). `node scripts/try-charts.mjs` asks a real model fourteen invented
-requests, five of which must not become a chart, with `--own` ten about a table the person sent (`--heldout`: nine others nobody tuned by), and with `--cases <file.mjs>` those of another file (`scripts/own-cases.mjs`: right; wrong and said; wrong and unsaid; none), whose calls
+requests, five of which must not become a chart, with `--own` ten about a table the person sent (`--heldout`: nine others nobody tuned by), and with `--cases <file.mjs>` those of another file (`scripts/own-cases.mjs`: right; wrong and said; wrong and unsaid; none; `scripts/own-cases-heldout.mjs` holds twenty-four nobody tuned by), whose calls
 and answers `--dump <folder>` writes down (`BENCH_BASE_URL`, `BENCH_KEY`, `BENCH_MODEL`; `--dry-run` without a network). A change is a new structure with
 `from`: a new file beside the earlier one (the same name gets the next number), and the answer says what changed, counted by us per
 sheet (`changesSince`: every row added, removed and changed, by name), so that a row dropped without being asked is the model's to see. While the

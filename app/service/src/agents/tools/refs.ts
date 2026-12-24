@@ -148,6 +148,11 @@ export class RunRefs {
     return pages === undefined ? null : pages.join("\n");
   }
 
+  /** The numbers of the files the run was given: of those it read in this reply, or of all. */
+  fileRefs(read: boolean): string[] {
+    return [...this.byFileRef].flatMap(([ref, id]) => (!read || this.read.has(id) ? [ref] : []));
+  }
+
   /** The attachment `ref` names, as the file tool may be passed it (`fileNumber`: `f1`, `〔f1〕`, `f01`, `〔ｆ１〕`), or null: one this run never gave. */
   fileOf(ref: string): string | null {
     return this.byFileRef.get(fileNumber(ref)) ?? null;

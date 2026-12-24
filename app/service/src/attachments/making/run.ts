@@ -24,7 +24,7 @@ export type MakeOutcome =
   | ({ ok: true; bytes: Buffer } & Omit<MadeFile, "bytes">)
   | { ok: false; why: "problems"; problems: Problem[] }
   | { ok: false; why: "vault"; where: GuardWhere }
-  | { ok: false; why: "busy" | "unreadable" | "failed" | "timeout" }
+  | { ok: false; why: "busy" | "unreadable" | "failed" | "timeout" | "memory" }
   | { ok: false; why: "too_big"; size: number };
 
 /** The worker's entry beside this module: `worker.js` in the build, `worker.ts` when the service runs from its sources. */
@@ -106,7 +106,7 @@ export async function makeFile(job: MakeJob, signal: AbortSignal, ask: (q: MakeQ
         end(() => resolve(outcomeOf(answer)));
       });
       // (Its own words — a stack, a message — go nowhere: they could quote what the file holds.)
-      worker.on("error", () => end(() => resolve({ ok: false, why: "failed" })));
+      worker.on("error", (err: NodeJS.ErrnoException) => end(() => resolve({ ok: false, why: err.code === "ERR_WORKER_OUT_OF_MEMORY" ? "memory" : "failed" })));
       worker.on("exit", () => end(() => resolve({ ok: false, why: "failed" })));
     });
   } finally {

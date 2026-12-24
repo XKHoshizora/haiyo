@@ -63,6 +63,10 @@ export const VISIBLE_ONLY = "只读了看得见的文字，批注、删掉的修
 export const MADE_NOTE = "这是这个表格的结构，calc 列和 totals 的数是系统算的。要在它的基础上改，就把整个结构改好，用 send_file 发一个新的 .xlsx，from 写这个文件的编号；只加一列或改一列的算法，sheets 里就只写那一列、不写 rows。";
 /** The same for a workbook with a chart (`chart` in its structure): a drawing changed is not a table written again. */
 export const MADE_CHART_NOTE = `${MADE_NOTE}只换图的画法，就不用写表：send_file 只写 name、from 和 chart。`;
+/** The first page of a table somebody sent, to a reply that may make one: the way on, for its numbers are not to be added up or copied by a model. */
+export const SENT_TABLE_NOTE = "要加总、画图或加一列，就用 send_file：from 写这个文件的编号，不写 rows；数由系统算，不要自己加。";
+/** Whether a file of this name is a table, by its kind. */
+export const isTableName = (name: string): boolean => /\.(?:xlsx|csv|tsv)$/i.test(name.trim());
 /** The first page of a Word file or a PDF an Agent made here: the Markdown it was made from. */
 export const MADE_DOCUMENT_NOTE = "这是这个文档的内容（Markdown）。要在它的基础上改，就把整篇改好，用 send_file 发一个新的 .docx 或 .pdf，from 写这个文件的编号；图片照样写成 ![说明](编号)。";
 /** The types of a file an Agent may have made here (send-file.ts). */
@@ -91,7 +95,7 @@ export const FAILED_AS: Readonly<Record<PageFailure, string>> = {
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
-    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {
@@ -111,7 +115,7 @@ export const fileSpec: ToolSpec = {
 export const albumFileSpec: ToolSpec = {
   ...fileSpec,
   description:
-    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 或 files 的 ref，照抄；只写 f1、f2 也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
 };
 
 interface FileInput {
@@ -187,7 +191,7 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
     onChild: (code, ms) => deps.log.info({ attachmentId, code, ms }, "read_file: a reading child"),
   });
   if (!page.ok) return { output: { error: FAILED_AS[page.code] } };
-  return paged(deps, scope, { attachmentId, found, from }, Array.from(page.text), !page.end, page.kind === "text" ? "" : VISIBLE_ONLY);
+  return paged(deps, scope, { attachmentId, found, from }, Array.from(page.text), !page.end, `${page.kind === "text" ? "" : VISIBLE_ONLY}${scope.tables && isTableName(found.name) ? SENT_TABLE_NOTE : ""}`);
 }
 
 /**

@@ -2,8 +2,8 @@
  * Exact decimal arithmetic for the tables an Agent makes (design 2026-12-16 §1, the second review's rule 2): every number a table holds
  * is a decimal written in plain digits, every calculation is done exactly on rationals of big integers — no binary floating point
  * anywhere between what the model wrote and what the file holds —, and a result is either an exact decimal of at most 15 significant
- * digits or refused. Only a division can make a result that has no exact decimal; it is rounded to the column's decimals (half to even;
- * such a result is never exactly halfway, so Excel's ROUND, which the formula then carries, gives the same).
+ * digits or refused. Only a division can make a result that has no exact decimal; it is rounded to the column's decimals as Excel's
+ * ROUND does it, which its formula then carries.
  *
  * How Excel shows a number (its 15 digits, its rounding) is here too, for the tables made here and for the workbooks people send
  * (attachments/reading/number-format.ts). Runs in the making worker (worker.ts) and the reading child: erasable TypeScript only, no import.

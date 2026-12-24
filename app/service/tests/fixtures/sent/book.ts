@@ -58,8 +58,9 @@ export interface Sample {
   /** What the new file holds. */
   rows?: number;
   columns?: string[];
-  /** The totals under it. */
+  /** The totals under it, and what its columns are counted in. */
   totals?: Record<string, number>;
+  units?: Record<string, string | undefined>;
   /** Whole rows of the new file's first sheet, by their place. */
   cells?: Record<number, unknown[]>;
   /** What the model has to be told, and what it must not be. */

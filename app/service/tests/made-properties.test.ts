@@ -53,14 +53,6 @@ const plus = (a: Q, b: Q) => q(a[0] * b[1] + b[0] * a[1], a[1] * b[1]);
 const minus = (a: Q, b: Q) => q(a[0] * b[1] - b[0] * a[1], a[1] * b[1]);
 const times = (a: Q, b: Q) => q(a[0] * b[0], a[1] * b[1]);
 const over = (a: Q, b: Q) => q(a[0] * b[1], a[1] * b[0]);
-/** Half to even at `d` places. */
-const evenAt = (a: Q, d: number): Q => {
-  const s = a[0] * 10n ** BigInt(d);
-  let n = s / a[1];
-  const r2 = abs(s % a[1]) * 2n;
-  if (r2 > a[1] || (r2 === a[1] && abs(n) % 2n === 1n)) n += a[0] < 0n ? -1n : 1n;
-  return q(n, 10n ** BigInt(d));
-};
 /** Half away from zero at `d` places (Excel's ROUND, and how its formats show a number). */
 const awayAt = (a: Q, d: number): Q => {
   const s = a[0] * 10n ** BigInt(d);
@@ -129,7 +121,7 @@ function tableSpec(r: Random): Spec {
   const kinds: [Kind, Kind] = [r.pick(["number", "money", "percent"] as const), r.pick(["number", "money", "percent"] as const)];
   const calc = { kind: r.pick(["number", "money", "percent"] as const), op: r.pick(["+", "-", "*", "/"] as const), ...(r.next() < 0.4 ? { decimals: r.int(0, 6) } : {}) };
   const rows = Array.from({ length: r.int(1, 5) }, () => [decimal(r), decimal(r)] as [ReturnType<typeof decimal>, ReturnType<typeof decimal>]);
-  // (Now and then an exact tie at two decimals — one eighth, which half to even and Excel's ROUND take apart.)
+  // (Now and then an exact tie at two decimals: one eighth.)
   if (r.next() < 0.06) {
     rows[0] = [{ source: "1", quoted: false }, { source: "8", quoted: false }];
     return { kinds: ["number", "number"], calc: { kind: "number", op: "/" }, totals: false, written: r.next() < 0.6, rows };
@@ -188,7 +180,7 @@ function expected(s: Spec): { refuse: string | null; values: Q[]; total: Q | nul
     const v = s.calc.op === "+" ? plus(x, y) : s.calc.op === "-" ? minus(x, y) : s.calc.op === "*" ? times(x, y) : over(x, y);
     let own = s.calc.kind === "percent" ? times(v, [100n, 1n]) : v;
     if (divides) {
-      const rounded = evenAt(own, d!);
+      const rounded = awayAt(own, d!);
       if (rounded[0] === 0n && own[0] !== 0n) return { refuse: "hidden", ...none };
       own = rounded;
     }
@@ -210,7 +202,7 @@ function expected(s: Spec): { refuse: string | null; values: Q[]; total: Q | nul
       const to = d ?? Math.max(2, ...values.map(scaleOf));
       if (to > 15) return { refuse: "scale", ...none };
       const exactly = over(sum, [BigInt(values.length), 1n]);
-      total = evenAt(exactly, to);
+      total = awayAt(exactly, to);
       if (total[0] === 0n && exactly[0] !== 0n) return { refuse: "hidden", ...none };
       excelTotal = Number(text(awayAt(excelQ(excelTotal / values.length), to + 2)));
     } else total = sum;
@@ -378,7 +370,7 @@ describe(`numbers (seed ${SEED}, ${CASES} cases)`, () => {
     // (Many cases are made, and each reason to refuse is met: the property is not passing by refusing everything, or by never meeting
     // what it is to catch.)
     expect(made, JSON.stringify(why)).toBeGreaterThan(CASES / 4);
-    if (CASES >= 200) for (const reason of ["json", "digits", "excel", "hidden"]) expect(why[reason] ?? 0, JSON.stringify(why)).toBeGreaterThan(0);
+    if (CASES >= 200) for (const reason of ["json", "digits", "hidden"]) expect(why[reason] ?? 0, JSON.stringify(why)).toBeGreaterThan(0);
   }, TIME);
 
   it("a JSON number read from its own text is taken as written; one more precise than a double is refused, never stored as the double", () => {

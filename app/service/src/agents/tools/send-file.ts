@@ -3,7 +3,7 @@ import { CHART_KINDS, CHART_ONLY_TABLES } from "../../attachments/making/chart.t
 import { protectDelimited } from "../../attachments/making/delimited.ts";
 import { DOCX_MIME, PDF_MIME } from "../../attachments/making/document.ts";
 import { withoutMarkToken } from "../../attachments/making/mark.ts";
-import { withoutRows } from "../../attachments/making/sent.ts";
+import { picksRows, withoutRows } from "../../attachments/making/sent.ts";
 import type { SentFile } from "../../attachments/making/sent-cells.ts";
 import type { Picture } from "../../attachments/making/docx.ts";
 import { makeFile } from "../../attachments/making/run.ts";
@@ -26,7 +26,7 @@ import { guardHit } from "../../vault/verbatim.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import { RunNotRunning, type ToolOutcome } from "../runtime/port.ts";
 import { TOOL_MATERIAL } from "../runtime/prompt.ts";
-import { FAILED_AS, FILE_NOT_SEEN, NO_SUCH_FILE, visibleFile } from "./file.ts";
+import { FAILED_AS, FILE_NOT_SEEN, isTableName, NO_SUCH_FILE, visibleFile } from "./file.ts";
 import { vaultItems } from "./image.ts";
 import type { RunRefs } from "./refs.ts";
 import { SEND_FILE } from "./send-file-words.ts";
@@ -155,7 +155,7 @@ export const sendFileSpec: ToolSpec = {
 export const sendFileOfficeSpec: ToolSpec = {
   name: SEND_FILE,
   description:
-    "发一个文件：要给出的是一份文件而不是一段聊天文字时用。文件会附在你这条回复里，内容不要再贴一遍。文本类文件（.md、.csv 等）、Word（.docx）和 PDF（.pdf）写 content；Word 和 PDF 的 content 用 Markdown，对话里的图片单独一行写 ![说明](f3)。Excel（.xlsx）写 sheets 不写 content；数字用引号写成文字，单位和货币写在 unit 上；要算的数不要自己算，写 calc，要合计就在列上写 total，不要自己写合计行。要把数字画成图就发 .xlsx 并写 chart。改你做过的文件：先 read_file 读它，改好整个再发，from 写它的编号。给表加列，sheets 只写那一列、不写 rows；别人发来的 .xlsx、.csv 也一样，数由系统取，不要抄；只要一部分行就写 only 或 without。PPT 发不了。",
+    "发一个文件：要给出的是一份文件而不是一段聊天文字时用。文件会附在你这条回复里，内容不要再贴一遍。文本类文件（.md、.csv 等）、Word（.docx）和 PDF（.pdf）写 content；Word 和 PDF 的 content 用 Markdown，对话里的图片单独一行写 ![说明](f3)。Excel（.xlsx）写 sheets 不写 content；数字用引号写成文字，单位和货币写在 unit 上；要算的数写 calc，要合计在列上写 total，不要自己算，也不写合计行。要把数字画成图就发 .xlsx 并写 chart。改你做过的文件：先 read_file 读它，改好整个再发，from 写它的编号。给表加列，sheets 只写那一列、不写 rows；别人发来的 .xlsx、.csv 也一样，数由系统取，不要抄；只要一部分行写 only 或 without。PPT 发不了。",
   parameters: {
     type: "object",
     properties: {
@@ -178,7 +178,7 @@ export const sendFileOfficeSpec: ToolSpec = {
                   type: { type: "string", enum: [...COLUMN_TYPES], description: "number 数字、money 金额：数字加引号；percent 写 “15” 表示 15%；date 写 2026-12-16；source 出处，如 f1 第4行" },
                   unit: { type: "string", description: "如 元、kg" },
                   decimals: { type: "integer", minimum: 0, maximum: DECIMALS_MAX, description: "数字列显示几位小数；有除法的 calc 按它取整" },
-                  calc: { type: "string", description: "按算式算这一列：[列名]、数字、+ - * / ( )，如 [单价]*[数量]；格子写 null" },
+                  calc: { type: "string", description: "算这一列：[列名]、数字、+ - * / ( )，如 [单价]*[数量]；累计写 累计([金额])；格子写 null" },
                   total: { type: "string", enum: [...TOTAL_KINDS], description: "sum 合计，avg 平均；百分比只用 avg" },
                 },
                 required: ["title", "type"],
@@ -202,7 +202,7 @@ export const sendFileOfficeSpec: ToolSpec = {
         required: ["kind", "labels", "values"],
       },
       from: { type: "string", description: "改或画的文件的编号，如 f5" },
-      only: { type: "object", description: "只用 from 的这些行：column 列里写着 words 之一", properties: { column: { type: "string" }, words: { type: "array", items: { type: "string" } } } },
+      only: { type: "object", description: "只用 from 里 column 列写着 words 之一的行", properties: { column: { type: "string" }, words: { type: "array", items: { type: "string" } } } },
       without: { type: "array", items: { type: "string" }, description: "去掉 from 里写着这些词的行" },
     },
     required: ["name"],
@@ -282,11 +282,16 @@ export const chartNotSent = (why: string): string => `${why}没有发新的文�
 export const DOCUMENT_ATTACHED = "文档已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片，卡片下面有开头几行的预览。回复里简单说一句它是什么就行，不要把内容再贴一遍。";
 /** `.xlsx` with `content` and no `sheets`. */
 export const TABLE_NEEDS_SHEETS = ".xlsx 不写 content，写 sheets：每张表的 columns（每列 title 和 type）和 rows（每行一个列表）。";
+/** What was to be added up, worked out or drawn has no number, and there is a table that may have them: where, before a model makes some up. */
+export const numbersAreIn = (refs: readonly string[]): string =>
+  `要算、要画的格子里一个数都没有。数在已有的表里（${refs.join("、")}）：不要抄，也不要自己编。from 写它的编号，列名用它里面的，数由系统取：加列，sheets 只写那一列、不写 rows；只要图，写 chart，不写 sheets。要的就是空表，就去掉 calc、total、chart 和 from。`;
 /** Checks failed: nothing stored, nothing charged; the problems follow, each a fact. */
 export const TABLE_NOT_MADE = "表格没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
 export const DOCUMENT_NOT_MADE = "文档没有做，也没有保存。改好下面这些，再用 send_file 发一次：";
 /** A document written as `sheets`. */
 export const DOCUMENT_NEEDS_CONTENT = ".docx 和 .pdf 写 content（Markdown），不写 sheets；要表格就在 content 里写表格，或者发 .xlsx。";
+/** The making ran out of memory: what it was given is that large, and will be. */
+export const TOO_MUCH = "内容太多，这个文件做不出来，没有发。只留要用的那一部分再做。";
 /** One is being made already, and as many wait as may: busy, said as such. */
 export const MAKING_BUSY = "现在要做的文件太多，这个文件没有做。过一会儿再试。";
 /** The built file is larger than one upload may be. */
@@ -377,6 +382,42 @@ interface SendInput {
 }
 
 /**
+ * What a call wants, however it wrote it. With a `chart` the file is a workbook whatever it was called (「销售额.png」), unless it holds a text of
+ * its own; and `from` inside the chart is the same as beside it.
+ */
+export function wantedOf(input: SendInput, name: string, office: boolean): { name: string; from: string } {
+  const chart = office ? (input.chart ?? null) : null;
+  const from = input.from ?? (isRecord(chart) ? chart.from : undefined);
+  const [, stem = "", extension = ""] = /^(.*?)(?:\.([a-z][a-z0-9]{0,7}))?$/is.exec(name) ?? [];
+  const text = typeof input.content === "string" && input.content.trim() !== "" && (Object.hasOwn(OFFICE_MIMES, extension.toLowerCase()) || mimeOf(extension) !== null);
+  return { name: chart === null || text ? name : `${stem.trim() || "图"}.xlsx`, from: typeof from === "string" ? from.trim() : "" };
+}
+/**
+ * Whether a table a model wrote has no number where it was to have some: in a column worked out of others, or — `asked`: it was to be drawn and is
+ * not, or came with the number of a file — in any column of numbers.
+ */
+export const hollow = (table: Table, asked: boolean): boolean =>
+  table.sheets.some(({ columns, rows }) => {
+    const empty = columns.filter((_, c) => rows.every((row) => row[c] === null));
+    const numbers = columns.filter((c) => ["number", "money", "percent"].includes(c.type));
+    return empty.some((c) => c.calc !== undefined) || (asked && numbers.length > 0 && numbers.every((c) => empty.includes(c)));
+  });
+
+/** The most files looked at for the table that is meant. */
+const IN_REACH_MAX = 20;
+/** The numbers of the tables `scope`'s reply can see now — `sent`: that somebody sent —, those it has read where there are any. */
+async function tablesInReach(deps: Deps, scope: Scope, sent: boolean): Promise<string[]> {
+  for (const read of [true, false]) {
+    const found: string[] = [];
+    for (const ref of scope.refs.fileRefs(read).slice(-IN_REACH_MAX)) {
+      const id = scope.refs.fileOf(ref)!;
+      if (isTableName((await visibleFile(deps, scope, id))?.name ?? "") && !(sent && (await madeOf(deps.db, id)) !== null)) found.push(ref);
+    }
+    if (found.length > 0) return found;
+  }
+  return [];
+}
+/**
  * One call of `send_file` for `scope`'s reply. Every check comes before anything is written, in this order: the name's kind, the
  * content (not empty; an Office file's own checks — a table's calculation, a document's pictures — and, for a change, what it changes),
  * the message's room for one more, the place's guard. Then the bytes (an Office file made in a worker of its own first,
@@ -394,7 +435,9 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   };
   const mark = scope.place === "own" ? null : scope.mark;
   const clean = (text: string): string => withoutMarkToken(text, mark);
-  let name = sanitizeFileName(clean(input.name));
+  const wanted = wantedOf(input, sanitizeFileName(clean(input.name)), send.office !== undefined);
+  const { from } = wanted;
+  let { name } = wanted;
   const parts = partsOf(name);
   if (parts === null) return refused("name", name.includes(".") ? FILE_BAD_NAME : fileBadKind(send.office !== undefined));
   const office = send.office !== undefined && Object.hasOwn(OFFICE_MIMES, parts.extension) ? (parts.extension as OfficeKind) : null;
@@ -435,13 +478,17 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     return { output: { error: office === "xlsx" ? TABLE_NOT_MADE : DOCUMENT_NOT_MADE, problems: problemLines(problems) } };
   };
   const chart = input.chart ?? undefined;
-  const from = typeof input.from === "string" ? input.from.trim() : "";
   const items: unknown[] = Array.isArray(input.sheets) ? input.sheets : [];
   // A table that is there already, asked for as a chart and nothing else of it.
   const redrawn = office === "xlsx" && chart !== undefined && from !== "" && (input.sheets === undefined || input.sheets === null || (Array.isArray(input.sheets) && items.length === 0));
   // That, or with columns laid over it: its rows are where they are — stored here, or in a file somebody sent — and never written out by the model.
   const laid = redrawn || (office === "xlsx" && from !== "" && items.some(withoutRows));
-  if (office === "xlsx" && !laid && (input.sheets === undefined || input.sheets === null)) return refused("table_sheets", TABLE_NEEDS_SHEETS);
+  /** Where the numbers are that a table came without, if there is such a place. */
+  const pointed = async (sent: boolean): Promise<ToolOutcome | null> => {
+    const there = await tablesInReach(deps, scope, sent);
+    return there.length > 0 ? notMade([{ check: "empty", text: numbersAreIn(there) }]) : null;
+  };
+  if (office === "xlsx" && !laid && (input.sheets === undefined || input.sheets === null)) return (chart === undefined ? null : await pointed(false)) ?? refused("table_sheets", TABLE_NEEDS_SHEETS);
   if (office !== "xlsx" && input.content === undefined && input.sheets !== undefined) return notMade([{ check: "shape", text: DOCUMENT_NEEDS_CONTENT }]);
 
   // The file it replaces (`from`): one this reply can see, of the same family, made here.
@@ -475,7 +522,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     const same = name.toLowerCase() === sanitizeFileName(found.name).toLowerCase();
     if (instead === null && same && mine === null) name = nextName(name);
     // Asked again with other rows, or a column put together another way, under the name of one drawn a moment ago: that one was wrong, and gives its place.
-    if (instead === null && ((input.only ?? input.without ?? null) !== null || items.some((i) => isRecord(i) && Array.isArray(i.columns) && i.columns.length > 0))) {
+    if (instead === null && (picksRows(input) || items.some((i) => isRecord(i) && Array.isArray(i.columns) && i.columns.length > 0))) {
       const before = send.named(name);
       const drawn = before === null ? null : await madeOf(deps.db, before.id);
       if (drawn !== null && isTable(drawn) && drawn.sent === true) instead = before;
@@ -511,7 +558,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
   if (signal.aborted) return error(UNUSABLE);
 
   // What somebody wrote in the file is material, never an instruction, and a number they typed is none of this run's: as `read_file` says it.
-  const byThem = theirs !== null || again?.sent === true;
+  const byThem = theirs !== null || [again, earlier?.made].some((m) => m && isTable(m) && m.sent === true);
   const material = (outcome: ToolOutcome): ToolOutcome => {
     if (!byThem || !isRecord(outcome.output)) return outcome;
     scope.refs.plant(JSON.stringify(outcome.output));
@@ -557,6 +604,13 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     throw err;
   });
   if (built === null) return error(UNUSABLE);
+  // (Withdrawn, or its reader gone, while the file was made: nothing of it is sent, or told, after that; of one made here before no more than of one sent.)
+  if (id !== null && mine === null && (theirs ?? again ?? earlier) !== null && (await visibleFile(deps, scope, id)) === null) return refused("sent", `${FILE_NOT_SEEN}${NOTHING_NEW}`);
+  const said = built.ok && isRecord(built.said.chart) ? built.said.chart : null;
+  if (office === "xlsx" && !laid && (built.ok ? isTable(built.made) && hollow(built.made, said?.drawn === null || (from !== "" && earlier === null && instead === null)) : built.why === "problems" && built.problems.some((p) => p.check === "empty"))) {
+    const there = await pointed(true);
+    if (there !== null) return there;
+  }
   if (!built.ok) {
     if (built.why === "problems") return material(notMade(built.problems));
     if (built.why === "vault") {
@@ -570,16 +624,14 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: SendInput, s
     }
     // (Somebody's sheet may be more than the making has time for: that is the sheet's size, and no trouble of ours to try again.)
     if (built.why === "timeout" && theirs !== null) return refused("slow", `${FAILED_AS.timeout}${NOTHING_NEW}`);
+    if (built.why === "memory") return refused("size", TOO_MUCH);
     // Ours to mend, never the model's: one line, how it ended.
     deps.log.error({ outcome: built.why, kind: office }, "send_file: an Office file could not be made");
     return error(FILE_NOT_STORED);
   }
   // A document's pictures are the attachments the service found for it, in order.
   const made: Made = isMadeDocument(built.made) ? { ...built.made, pictures: pictureIds } : built.made;
-  const said = isRecord(built.said.chart) ? built.said.chart : null;
   if (redrawn && (!isTable(made) || made.chart === undefined)) return material(refused("chart", chartNotSent(typeof said?.why === "string" ? said.why : "")));
-  // (Withdrawn, or its reader gone, while the file was made: nothing of it is sent after that.)
-  if (theirs !== null && (await visibleFile(deps, scope, theirs.id)) === null) return refused("sent", `${FILE_NOT_SEEN}${NOTHING_NEW}`);
   const out = await store(deps, scope, send, { name, bytes: built.bytes, mime }, signal, fullText, refused, { beside: (t, stored) => nameMade(t, stored, made, built.preview), instead });
   if ("output" in out) return out;
   counted("made", { ...built.counts, ...(laid ? { [redrawn ? "drawn" : "laid"]: theirs !== null ? "sent" : instead === null ? "earlier" : "same_reply" } : {}), ...(built.pages === undefined ? {} : { pages: built.pages }) });

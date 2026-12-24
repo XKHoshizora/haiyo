@@ -1,6 +1,6 @@
 import { isRecord } from "../../record.ts";
-import { add, decimalText, div, exactScale, fifteen, fixed, HUNDRED, mul, rat, roundHalfEven, shortestDecimal, toNumber, ZERO, type Rat } from "./decimal.ts";
-import { DECIMALS_DEFAULT, formatsOf, key, languageOf, PREVIEW_CELL_MAX, shortenCell, shownExact, shownValue, titleShown, wordsOf, type Column, type Format, type Sheet, type Table } from "./table.ts";
+import { add, decimalText, div, exactScale, fifteen, fixed, HUNDRED, mul, rat, roundHalfAway, roundHalfEven, shortestDecimal, toNumber, ZERO, type Rat } from "./decimal.ts";
+import { DECIMALS_DEFAULT, formatsOf, isRunning, key, languageOf, PREVIEW_CELL_MAX, shortenCell, shownExact, shownValue, titleShown, wordsOf, type Column, type Format, type Sheet, type Table } from "./table.ts";
 
 /**
  * A chart of a table an Agent makes (design 2026-12-23, docs/design/2026-12-23-charts.md). The model says a kind and names columns;
@@ -192,7 +192,9 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     else groups.set(id, { ...name, rows: [r] });
   }
   const repeated = [...groups.values()].some((g) => g.rows.length > 1);
-  const alone = drawn.filter((c) => sheet.columns[c]!.total === undefined);
+  // (Of a running total, the last row of a name or a month says how far it had come.)
+  const running = new Set(drawn.filter((c) => isRunning(sheet.columns[c]!)));
+  const alone = drawn.filter((c) => sheet.columns[c]!.total === undefined && !running.has(c));
   let list: Name[] = [...groups.values()];
   if (repeated && alone.length > 0) {
     if (byMonth) {
@@ -211,6 +213,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     name.values = drawn.map((c) => {
       const own = name.rows.flatMap((r) => numberAt(r, c) ?? []);
       if (own.length === 0) return null;
+      if (running.has(c)) return own.at(-1)!;
       return sheet.columns[c]!.total === "avg" ? div(sumOf(own), rat(BigInt(own.length))) : sumOf(own);
     });
   }
@@ -284,7 +287,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
     const total = summed(i) && undated === 0 && everyone.length > 1 ? whole : null;
     // (An average is printed rounded as the table's own total is: table.ts `calculate`.)
     const places = col.decimals ?? Math.max(DECIMALS_DEFAULT, formats[c]!.decimals);
-    const printed = ({ rows, values }: Name): Rat | null => (values[i] !== null && col.total === "avg" && rows.length > 1 ? roundHalfEven(values[i]!, places) : values[i]!);
+    const printed = ({ rows, values }: Name): Rat | null => (values[i] !== null && col.total === "avg" && rows.length > 1 ? roundHalfAway(values[i]!, places) : values[i]!);
     const format = shownAs(formats[c]!, col, [...everyone.map(printed), total]);
     const text = (v: Rat | null): string => (v === null ? "" : shownExact(format, v));
     const shareOf = (v: Rat | null): string | undefined => (as !== "pie" || col.type === "percent" ? undefined : v === null ? "" : percentOf(v, whole!));
@@ -294,7 +297,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       const others = adds ? sumOf(rest.map((n) => n.values[i]!)) : null;
       rows.push({ label: labels.at(-1)!, value: others !== null ? text(others) : everywhere ? ELSEWHERE : IN_THEIRS, exact: others, share: shareOf(others) });
     }
-    const plain = (v: Rat | null): string | null => (v === null ? null : decimalText(fifteen(exactScale(v) === null ? roundHalfEven(v, places) : v)));
+    const plain = (v: Rat | null): string | null => (v === null ? null : decimalText(fifteen(exactScale(v) === null ? roundHalfAway(v, places) : v)));
     numbersOf.push(everywhere ? everyone.map((n) => plain(printed(n))) : [...list.map((n) => plain(printed(n))), ...(rest.length > 0 ? [plain(adds ? sumOf(rest.map((n) => n.values[i]!)) : null)] : [])]);
     const title = titleOf(c);
     const unit = col.type === "percent" ? "%" : col.unit;
@@ -310,7 +313,7 @@ export function chartOf(asked: unknown, table: Table, clean: (text: string) => s
       ...(total === null ? {} : { total: text(total) }),
     };
   });
-  const put = drawn.map((c) => (sheet.columns[c]!.total === "sum" ? "合计" : "平均"));
+  const put = drawn.map((c) => (running.has(c) ? "取最后一行" : sheet.columns[c]!.total === "sum" ? "合计" : "平均"));
   const how = new Set(put).size === 1 ? put[0]! : `：${drawn.map((c, i) => `${titleOf(c)}${put[i]}`).join("，")}`;
   const note = !combined && !(byMonth && alone.length === 0) ? undefined : `按${byMonth ? "月" : `「${titleOf(names)}」`}${how}，共 ${sheet.rows.length - undated} 行`;
   const chart: Chart = {

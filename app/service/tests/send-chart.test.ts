@@ -11,7 +11,7 @@ import {
   fileReplaced,
   NOTHING_NEW,
   SEND_FILE,
-  TABLE_NEEDS_SHEETS,
+  numbersAreIn,
   TABLE_NOT_MADE,
 } from "../src/agents/tools/send-file.ts";
 import { CHART_ONLY_TABLES, CHART_SHAPE } from "../src/attachments/making/chart.ts";
@@ -225,7 +225,8 @@ describe("an earlier table, drawn without being written again", () => {
       { error: `${NO_SUCH_FILE}${NOTHING_NEW}` },
       { about: TOOL_MATERIAL, error: TABLE_NOT_MADE, problems: ["文件里没有对上「日期」「支出」这几列。文件里有的列：a、b。用文件里的列名再发一次；要加新的列，写 calc。"] },
       { error: chartNotSent("「项目」不是数字列，图没有画。数字列有：支出。") },
-      { error: TABLE_NEEDS_SHEETS },
+      // (Which one it is, the model is asked: the rows of neither are to be written out.)
+      { error: TABLE_NOT_MADE, problems: [numbersAreIn(["f1", "f2"])] },
     ]);
     expect(await own()).toEqual([["开销.xlsx", true]]);
   });

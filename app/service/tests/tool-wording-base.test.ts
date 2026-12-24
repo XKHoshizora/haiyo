@@ -56,13 +56,13 @@ const BASE_CLOCK = {
 };
 /**
  * from de3c6525:app/service/src/agents/tools/file.ts `fileSpec` — but for its description, which design 2026-12-09 changed on purpose
- * (de3c6525: 「读对话里一个文本文件的内容…图片和 PDF 读不了…」; read_file now reads Word, Excel and PPT too and says so) — in the same 288
+ * (de3c6525: 「读对话里一个文本文件的内容…图片和 PDF 读不了…」; read_file now reads Word, Excel and PPT too and says so; and CSV by its name, design 2026-12-24) — in the same 288
  * bytes, so no reservation or golden moves. Albums still change only the bytes they replace.
  */
 const BASE_FILE = {
   name: "read_file",
   description:
-    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {

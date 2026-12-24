@@ -115,6 +115,8 @@ export interface RunScope extends RunTicket {
    * run's hands (port-impl.ts `tool`). Absent for every other run: a call of the tool is then unusable.
    */
   readonly send?: SendScope;
+  /** A reply that may make a table with that tool: `read_file` of one says so (file.ts `SENT_TABLE_NOTE`). */
+  readonly tables?: true;
 }
 
 export interface ToolDeps {

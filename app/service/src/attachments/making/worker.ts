@@ -8,7 +8,7 @@ import { checkDocument, documentChanges, documentPreview, glyphsMissing, linkTex
 import type { Picture } from "./docx.ts";
 import { documentVisible, guardFile, workbookVisible, type GuardWhere, type Seen, type Visible } from "./guard.ts";
 import { withoutMarkToken } from "./mark.ts";
-import { madeOver, ONLY_OF_FROM, SENT_CELLS_MAX, sentTables, withoutRows } from "./sent.ts";
+import { madeOver, ONLY_OF_FROM, picksRows, SENT_CELLS_MAX, sentTables, withoutRows } from "./sent.ts";
 import type { SentFile } from "./sent-cells.ts";
 import { calculatedSaid, changesSince, checkTable, citedFiles, previewOf, readWritten, sizeSaid, sourceMisses, totalsSaid, withFileNames, type Author, type Preview, type Problem, type Table } from "./table.ts";
 import { expectedText, workbookOf, writeXlsx } from "./xlsx.ts";
@@ -111,9 +111,11 @@ function askedOf(job: TableJob, clean: (text: string) => string): Asked | { why:
     if ("why" in got) return got;
     return { ...got, chart: got.chart?.asked ?? job.chart, ...(got.chart === null ? {} : { of: got.chart.of }) };
   }
-  if (job.again === undefined) return (job.only ?? job.without ?? null) === null ? { sheets, by: "model", chart: job.chart } : { why: ONLY_OF_FROM };
+  if (job.again === undefined) return picksRows(job) ? { why: ONLY_OF_FROM } : { sheets, by: "model", chart: job.chart };
   // (A stored table is read back the same way, each number from its own digits: checked, calculated and guarded like a new one.)
   const stored = (readWritten(JSON.stringify(job.again.sheets)) ?? []) as Parameters<typeof madeOver>[0];
+  // (What theirs could not be read there is that still, and no nothing.)
+  for (const [s, r, c] of job.again.missing ?? []) if (Array.isArray(stored[s]?.rows[r])) (stored[s].rows[r] as unknown[])[c] = undefined;
   const laid = madeOver(stored, { ...job, sheets }, job.again.sent ? "theirs" : "ours", clean);
   return "why" in laid ? laid : { ...laid, chart: job.chart };
 }
