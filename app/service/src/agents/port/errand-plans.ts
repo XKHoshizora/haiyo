@@ -23,7 +23,7 @@ import {
 } from "../../errands/loaders.ts";
 import { finalLineTokens } from "../runtime/loop.ts";
 import { BUSY, type RunEnd, type RunTicket } from "../runtime/port.ts";
-import { endReportSystemText, noTools, openingSystemText, OWN_WORDS_RULES, REPORT_TURN, reportSystemText, type SystemText } from "../runtime/prompt.ts";
+import { endReportSystemText, noTools, openingSystemText, OWN_WORDS_RULES, reportSystemText, reportTurn, type SystemText } from "../runtime/prompt.ts";
 import type { AgentRow } from "../store.ts";
 import { isPerson } from "../../errands/store.ts";
 import { withoutLinksAndCalls } from "../../errands/text.ts";
@@ -204,7 +204,7 @@ export const errandPlansMethods = {
    * `begin`'s first step for an Agent's report (plan B9; v2 §3.5), under `lockRun` with its errand admitted (its kind in a state that
    * runs it): the request is `loadReport`'s and nothing else — the system text `reportSystemText` (the persona, whom it talked with, the
    * notes the owner's card listed at the run's revision, the thread through `withoutLinksAndCalls` as material, no tool) and one fixed
-   * turn (`REPORT_TURN`). Lane `own` (caller A), not for others; no reasoning; its output at most `ERRANDS.reportOutputTokens` (`heldToAnswer`). The same
+   * turn (`reportTurn`). Lane `own` (caller A), not for others; no reasoning; its output at most `ERRANDS.reportOutputTokens` (`heldToAnswer`). The same
    * for `final`, `late` and `interim`.
    */
   async reportPlan<M extends Plannable>(
@@ -365,7 +365,7 @@ export const errandPlansMethods = {
 
   /**
    * A report's request (plan B9; R1): the system text `reportSystemText` over `input` (the disclosed set at the run's revision and the page's
-   * thread) and its turns — the fixed `REPORT_TURN`, and for a later page of a report by obligation the running summary `before` as X's own
+   * thread) and its turns — the fixed `reportTurn`, and for a later page of a report by obligation the running summary `before` as X's own
    * answer to it first — with the budget its model's context leaves.
    */
   reportLoaded(
@@ -407,7 +407,7 @@ export const errandPlansMethods = {
     );
     // Milestone 2 (R1, D12): a later page carries the running summary as X's own answer to the same fixed turn on the pages before (no
     // sentence of anyone's; the summary is X's output, at most `reportOutputTokens`), then the turn again for this page.
-    const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachments: [] };
+    const turn: ContextEntry = { role: "user", text: reportTurn(input.ownerSpeaks), attachments: [] };
     const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachments: [] }, turn];
     const loaded: LoadedContext = {
       system,
@@ -482,7 +482,7 @@ export const errandPlansMethods = {
     }
   },
 
-  /** Y's report request (R5, D12): `endReportSystemText` (persona, who asked, reversed-label thread; no notes/instructions/opening) and `REPORT_TURN`. */
+  /** Y's report request (R5, D12): `endReportSystemText` (persona, who asked, reversed-label thread; no notes/instructions/opening) and `reportTurn`. */
   endReportLoaded(
     agent: AgentRow,
     ownerName: string,
@@ -496,7 +496,7 @@ export const errandPlansMethods = {
     timeZone: string,
   ): LoadedContext {
     const system = endReportSystemText(agent, { displayName: ownerName }, { kind, ownerSpeaks: input.ownerSpeaks, from: input.from, thread: input.thread }, now, timeZone);
-    const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachments: [] };
+    const turn: ContextEntry = { role: "user", text: reportTurn(input.ownerSpeaks), attachments: [] };
     const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachments: [] }, turn];
     return {
       system,

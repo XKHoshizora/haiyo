@@ -2,7 +2,7 @@ import { deliverPending } from "../src/errands/deliver.ts";
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
-import { REPORT_TURN } from "../src/agents/runtime/prompt.ts";
+import { REPORT_TURN, reportTurn } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
@@ -112,6 +112,22 @@ describe("B9: X's report run", () => {
     expect(JSON.stringify(call.messages)).toContain(REPORT_TURN);
     expect(call.messages.length).toBe(1);
     expect(await runRow(e.run)).toEqual({ status: "done", error: null });
+  });
+
+  it("the last words a model hears are in the language its owner speaks to it", async () => {
+    for (const [who, said, turn] of [["Rl", "Ask them about Saturday, please.", reportTurn("en")], ["Rn", "土曜日のことを聞いてください。", reportTurn("ja")], ["Ro", "去问问周六行不行", REPORT_TURN]] as const) {
+      const r = rig();
+      const a = await signUp(app, who);
+      const e = await settled(a, await signUp(app, `${who}b`));
+      await db.tx(async (t) => {
+        await lockConversation(t, e.own);
+        await insertMessage(t, e.own, a.id, "text", { text: said }, "own-lang");
+      });
+      r.gateway.reply("ok");
+      expect(await r.worker.runOnce()).toBe(true);
+      expect(JSON.stringify(r.gateway.calls[0]!.messages.at(-1))).toContain(turn);
+    }
+    expect(new Set(["en", "ja", "zh", null].map((l) => reportTurn(l as "en" | "ja" | "zh" | null))).size).toBe(3);
   });
 
   it("a model that may think has the lowest level's allowance on top of the report's 600", async () => {
