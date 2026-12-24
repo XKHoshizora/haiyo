@@ -1,6 +1,7 @@
 import { noActivity } from "./helpers/no-activity.ts";
 import { expect, it, vi } from "vitest";
 import { recoverRuns } from "../src/agents/port-impl.ts";
+import { REPLY_LANGUAGE_FOR } from "../src/agents/runtime/prompt.ts";
 import { leaveAgentGroups, lockGroupsForDeletion } from "../src/social/agent-groups.ts";
 import { disableAgentIn } from "../src/social/reports.ts";
 import { friendAdmissible, friendRoomFor, friendChatsByFriend, friendUseToday, OWN_KEY_NOMINAL_MICRO } from "../src/metering/others.ts";
@@ -198,6 +199,15 @@ it("an Agent joining again gets the new stay's history and public tools when ans
   expect(await app.friends.tick()).toBe(0);
 });
 
+it("a name in kana in a Chinese line, an Agent's or a person's here, makes the answer no Japanese one", async () => {
+  const { a, b, x, id } = await group();
+  await db.query("update principals set display_name = case when id = $1 then 'ミオ' else 'ミナ' end where id in ($1, $2)", [x.id, b.id]);
+  judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 0 }));
+  await say(a, id, "请问ミオ和ミナ周日能来吗？");
+  judge.answer(() => ({ closing: 0, "adds_*": 0, addressed_0: 0 }));
+  await run("能来。");
+  expect(gateway.calls.at(-1)!.system).toContain(REPLY_LANGUAGE_FOR.zh);
+});
 it("a pair spending the last of a share excludes its owner from group candidates, and a spent head gives way to the next", async () => {
   const { a, b, x, y, chat, id, pair } = await group();
   judge.answer(() => ({ closing: 0, "adds_*": 0, hush: 0, addressed_0: 1, addressed_1: 1 }));

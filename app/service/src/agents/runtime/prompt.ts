@@ -7,7 +7,7 @@ import type { Place } from "../../social/place.ts";
 import { siteDateTime } from "../tools/clock.ts";
 import { INSIDE_MAX, pendingStart, tokenRef } from "../tools/tokens.ts";
 import { besideNote } from "./beside.ts";
-import { spokenIn, type ReplyLanguage } from "./language.ts";
+import { detectLanguage, type ReplyLanguage } from "./language.ts";
 
 /**
  * The system text of a reply (spec 6.5 "发给模型的内容"). In the Agent's own conversation (`systemPrompt`): the site's
@@ -83,7 +83,7 @@ const asAskedIn = (language: ReplyLanguage | null | undefined): string => writte
 /** The line for a text to the other side of `thread`; `names`: those in it, which say nothing of its language. */
 function toThemIn(thread: ReadonlyArray<{ from: string; text: string }>, opening: string | null, names: readonly string[]): string {
   const said = [opening ?? "", ...thread.filter((m) => m.from === "them" || m.from === "their_owner").map((m) => m.text)];
-  const language = said.reduceRight<ReplyLanguage | null>((known, text) => known ?? spokenIn(text, names), null);
+  const language = said.reduceRight<ReplyLanguage | null>((known, text) => known ?? detectLanguage(text, names), null);
   return writtenIn(language, "对方说话的语言", "对方跟你说的就是这种语言");
 }
 

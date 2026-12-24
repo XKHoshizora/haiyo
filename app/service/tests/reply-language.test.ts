@@ -184,6 +184,28 @@ describe("detectLanguage — by script", () => {
     expect(detectLanguage("我想了解 Kubernetes deployment strategies")).toBeNull();
   });
 
+  it("a name in the line says nothing of the line's language, whatever it is written in", () => {
+    const said = (text: string, ...names: Array<string | null>) => detectLanguage(text, names);
+    expect(said("请问ミナ周日能来吗？", "ミナ")).toBe("zh");
+    expect(said("问ミナ", "ミナ")).toBeNull();
+    expect(said("ミナに日曜のことを聞いて", "ミナ")).toBe("ja");
+    expect(said("Is ミナ coming on Sunday?", "ミナ")).toBe("en");
+    expect(said("Christopher 来吗", "Christopher", null, " ")).toBe("zh");
+    // Nor does a name alone.
+    for (const name of ["ミナ", "Luna", "小助手"]) expect(said(`${name}！`, name)).toBeNull();
+    // Of two names the longer one goes first: 「ミナ」 taken out of 「ミナミ」 would leave a kana behind.
+    expect(said("请问ミナミ周日能来吗？", "ミナ", "ミナミ")).toBe("zh");
+    // However its letters are put together: here が is か and a mark.
+    expect(said("请问が周日能来吗？".normalize("NFD"), "が")).toBe("zh");
+  });
+
+  it("the few words beside a name count with it, as they always did", () => {
+    expect(detectLanguage("Hi Luna", ["Luna"])).toBe("en");
+    expect(detectLanguage("问李雷", ["李雷"])).toBe("zh");
+    // A name inside an address is no name: the address goes first, whole.
+    expect(detectLanguage("https://example.com/Luna/what-is-new", ["Luna"])).toBeNull();
+  });
+
   it("is a function of the text alone (no state between calls)", () => {
     expect([detectLanguage("今日の天気"), detectLanguage("weather today"), detectLanguage("今日の天気")]).toEqual(["ja", "en", "ja"]);
   });

@@ -1,5 +1,5 @@
 import { personZone } from "../accounts/zone.ts";
-import { spokenIn, type ReplyLanguage } from "../agents/runtime/language.ts";
+import { detectLanguage, type ReplyLanguage } from "../agents/runtime/language.ts";
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
 import { attachmentsSql, notDesk } from "../messages/model.ts";
@@ -376,7 +376,7 @@ async function ownerSpeaks(q: Queryable, errandId: string, side: Side): Promise<
     [errandId],
   );
   for (const r of rows) {
-    const language = spokenIn(r.text ?? "", r.names);
+    const language = detectLanguage(r.text ?? "", r.names);
     if (language !== null) return language;
   }
   return null;

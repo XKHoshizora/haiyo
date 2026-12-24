@@ -7,7 +7,7 @@ import { KeyUnreadableError } from "../../providers/crypto.ts";
 import type { LoadedContext } from "../context.ts";
 import type { WithStanding } from "../external/authority.ts";
 import { contextBudget, holdsNewest, minimalTokens, type ContextEntry } from "../runtime/context.ts";
-import { spokenIn } from "../runtime/language.ts";
+import { detectLanguage } from "../runtime/language.ts";
 import {
   coveredSince,
   loadEndReport,
@@ -86,7 +86,7 @@ export const errandPlansMethods = {
     // Fix round 2, ruling 3: the instruction is the request's one turn, whole (never cut, never merged with an earlier message of A's);
     // the earlier conversation is data in the system text (`openingSystemText`'s `history`).
     const instruction: ContextEntry = { role: "user", text: input.instruction, attachments: [] };
-    const askedIn = spokenIn(input.instruction, [names.y, names.b, agent.name]);
+    const askedIn = detectLanguage(input.instruction, [names.y, names.b, agent.name]);
     const systemWith = (tools: string | null, history: OpeningLoad["history"]) =>
       openingSystemText(
         agent,
