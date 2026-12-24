@@ -140,6 +140,8 @@ const COPY_FAILED = "没能复制。请选中上面这一行，手动复制。";
 export const CONNECT_COPY = Object.freeze({
   entry: "连接我自己的 Agent",
   local: "在我电脑上运行的",
+  /** Over their list: for whom this is (each of them is a program its owner has on a computer), and where the rest is done. */
+  localHow: "给电脑上已经装了这些 Agent 的人用，要在那台电脑上设置。",
   /** §4.1: the owner's question beside the machine's name, the same six digits on both screens. */
   check: (check, machine, os) => `电脑上显示的是 ${check} 吗？把「${machine} · ${osLabel(os)}」连接到你的账号？`,
   run: "在要连接的那台电脑上下载 haiyo-connect（只有一个文件，不用安装），再打开终端（Windows 上是 PowerShell），运行下面这一行。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：",
@@ -847,6 +849,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
           </>
         )}
         {step === "product" && assistant === null && assistants.length > 0 && <h3>{CONNECT_COPY.local}</h3>}
+        {step === "product" && assistant === null && <p className="muted">{CONNECT_COPY.localHow}</p>}
         {step === "product" && assistant === null && (
           <ul className="member-rows" aria-label={CONNECT_COPY.local}>
             {offered.map((p) => (
