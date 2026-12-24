@@ -207,17 +207,17 @@ export function textsOf(blocks: readonly Block[]): string[] {
 
 export type DocumentOutcome = { ok: true; doc: Doc } | { ok: false; problems: Problem[] };
 
-/**
- * What the model wrote as a document's `content`, read and checked: its text cleaned as a cell's is (`clean` first: the run's mark
- * taken out), its blocks, its title (from the file's `stem` when it has no heading) and language. A document with no text and no picture
- * is not made. Its pictures are the caller's to find (send-file.ts): each is said by its own fact there.
- */
 /** The most columns a document's table has: more do not fit across a page. */
 export const TABLE_COLUMNS_MAX = 12;
 
-export function checkDocument(content: unknown, stem: string, clean: (s: string) => string = (s) => s): DocumentOutcome {
+/**
+ * What the model wrote as a document's `content`, read and checked (the run's mark is out of it already): its text cleaned as a cell's is,
+ * its blocks, its title (from the file's `stem` when it has no heading) and language. A document with no text and no picture
+ * is not made. Its pictures are the caller's to find (send-file.ts): each is said by its own fact there.
+ */
+export function checkDocument(content: unknown, stem: string): DocumentOutcome {
   if (typeof content !== "string") return { ok: false, problems: [{ check: "shape", text: ".docx 和 .pdf 的内容写在 content 里，用 Markdown。" }] };
-  const blocks = parseMarkdown(cellText(clean(content)));
+  const blocks = parseMarkdown(cellText(content));
   const texts = textsOf(blocks);
   if (!blocks.some((b) => b.k === "picture") && texts.every((t) => t.trim() === "")) return { ok: false, problems: [{ check: "empty", text: "文档是空的，没有发：content 里没有内容。" }] };
   // A table as wide as a page can show: at most `TABLE_COLUMNS_MAX` columns.
