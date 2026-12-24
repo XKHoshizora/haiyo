@@ -8,7 +8,7 @@ import { InputTooLong, MAX_SENDS, mayThink, ModelError, RecordingRefused, type M
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { SEND_FILE } from "../tools/send-file-words.ts";
-import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LEAST_RESULT, LEAST_RESULTS_SHARE, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
+import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LEAST_RESULT, LEAST_RESULTS_SHARE, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, refusedInput, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
 import {
   BUSY,
   failedEnd,
@@ -960,7 +960,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * Each call of a round that called tools is answered, in order, by its place in the round (never by its id), with its own id and
    * name as it came:
    * - garbled — a tool not offered, an input null or one the tool's schema refuses (`fitsSchema`), or any call of a round
-   *   cut at its limit (its input may be cut) — is not run: `UNUSABLE`; the reply's second marks the tools unusable;
+   *   cut at its limit (its input may be cut) — is not run: `UNUSABLE`, or which fields it left out (`refusedInput`); the reply's second marks the tools unusable;
    * - a repeat (`LoopGuard`) is answered `REPEATED`, a call over its tool's count `OVER_CAP`, neither run;
    * - anything else runs through the port (`runTool`), its output cut (`cutResult`) to `resultMaxWeight` and, past `LEAST_RESULT`, to
    *   what the model's context has left for the rounds (`room`: what the plan's limit, `ToolRun.limit`, leaves beside the planned
@@ -1408,7 +1408,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         let changes: boolean | null = false;
         if (finished.truncated || spec === undefined || !fitsSchema(toolCall.input, spec.parameters, spec.asWritten)) {
           tally.garbled++;
-          output = { error: UNUSABLE };
+          output = { error: finished.truncated || spec === undefined ? UNUSABLE : refusedInput(toolCall.input, spec.parameters, spec.asWritten) };
         } else {
           const counted = guard.admit(toolCall);
           // A tool that answers its own repeats is handed them (`ToolRun.repeatsToTool`); its count still holds.

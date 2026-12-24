@@ -139,8 +139,8 @@ describe("the tool as a reply that may make tables is offered it", () => {
       gateway.callTools([make(QUOTES), make({ name: "a.pdf", content: "a" }), make({ name: "b.docx", content: "b" })]).reply("做不了。");
       await app.agentWorker.runOnce();
       expect(gateway.calls[0]!.tools!.find((t) => t.name === SEND_FILE)).toEqual(sendFileSpec);
-      // The old schema rejects sheets before dispatch. The two content calls reach the old extension check.
-      expect(resultsOf(gateway.calls[1]!)).toEqual([{ error: UNUSABLE }, { error: fileBadKind() }, { error: fileBadKind() }]);
+      // The old schema rejects sheets, without content, before dispatch. The two content calls reach the old extension check.
+      expect(resultsOf(gateway.calls[1]!)).toEqual([{ error: "这个请求无法执行：缺少 content。" }, { error: fileBadKind() }, { error: fileBadKind() }]);
       expect(await filesOf(agent.id, conv)).toEqual([]);
     } finally {
       config.siteModelOffice = "on";

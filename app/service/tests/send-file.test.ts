@@ -355,7 +355,7 @@ describe("what is refused, and what is cleaned", () => {
     await say(w.owner, w.conv, "发我文件");
     gateway.callTools([{ name: SEND_FILE, input: { name: "a.md" } }]).reply("没发成。");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: "这个请求无法执行。" }]);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: "这个请求无法执行：缺少 content。" }]);
     expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
   });
 });

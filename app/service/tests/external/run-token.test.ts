@@ -537,6 +537,14 @@ describe("fix round 1 (task review of M1)", () => {
     expect(logged).not.toContain("PRIVATE");
   });
 
+  it("read_attachment without the file's number is told that it is missing, as an in-site tool is; one of the wrong kind is not", async () => {
+    const s = await server({});
+    const f = await fixture({});
+    expect((await tool(s, f.token, READ_ATTACHMENT, { from: 3 })).out).toEqual({ error: "这个请求无法执行：缺少 ref。" });
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: 6 })).out).toEqual({ error: UNUSABLE });
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f6", from: "3" })).out).toEqual({ error: UNUSABLE });
+  });
+
   it("B6: read_more called with no arguments at all is the ordinary call, not UNUSABLE", async () => {
     const s = await server({ readMore: echo });
     const f = await fixture();

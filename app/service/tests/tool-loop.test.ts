@@ -536,7 +536,8 @@ describe("a reply that offers tools", () => {
     await runOn(fake, gateway);
     expect(fake.tools).toEqual([]);
     expect(outputsOf(gateway.calls[2]!, 0)).toEqual([{ error: UNUSABLE }]);
-    expect(outputsOf(gateway.calls[2]!, 1)).toEqual([{ error: UNUSABLE }]);
+    // (The one that left out what its tool needs is told which.)
+    expect(outputsOf(gateway.calls[2]!, 1)).toEqual([{ error: "这个请求无法执行：缺少 query。" }]);
     // Answered with the call's own id and name, the unknown one's too.
     expect(resultsOf(gateway.calls[2]!, 0)[0]!.name).toBe("web_search");
     expect(fake.unusable).toEqual(["garbled"]);
@@ -565,6 +566,29 @@ describe("a reply that offers tools", () => {
     // Found unable in the very round one call ran: it is not also called able.
     expect(fake.worked).toBe(0);
     expect(isFinal(gateway.calls[1]!)).toBe(true);
+  });
+
+  it("a call without fields its tool needs is told which ones, by the tool's own names; what is wrong otherwise is not named, nor what the tool answers for itself", async () => {
+    const BOOK: ToolSpec = {
+      name: "book",
+      description: "Book a table.",
+      parameters: { type: "object", properties: { place: { type: "string" }, day: { type: "string" }, note: { type: "string" }, do: { type: "string" } }, required: ["place", "day", "do"], additionalProperties: false },
+      asWritten: ["do"],
+    };
+    const gateway = scriptedGateway()
+      .callTools([
+        { name: "book", input: { note: "靠窗" } },
+        { name: "book", input: { place: "川菜馆", 日期: "周六" } },
+        { name: "book", input: { place: "川菜馆", day: 6 } },
+        { name: "book", input: "川菜馆" },
+        { name: "book", input: { place: "川菜馆", day: "周六" } },
+      ])
+      .reply("好。");
+    const fake = fakePort({ tools: [BOOK] });
+    await runOn(fake, gateway);
+    expect(outputsOf(gateway.calls[1]!, 0).slice(0, 4)).toEqual([{ error: "这个请求无法执行：缺少 place、day。" }, { error: "这个请求无法执行：缺少 day。" }, { error: UNUSABLE }, { error: UNUSABLE }]);
+    // As garbled as ever: counted, none of them run.
+    expect([fake.tools.length, fake.unusable]).toEqual([1, ["garbled"]]);
   });
 
   it("every call of a round cut at its limit is garbled and none is run (its input may be cut)", async () => {
@@ -1325,7 +1349,7 @@ describe("what a reply's tools are doing, and what it looked up", () => {
         truncated: false,
         toolCalls: [
           { name: "web_search", round: 1, outcome: "refused", said: UNUSABLE },
-          { name: "search", round: 2, outcome: "refused", said: UNUSABLE },
+          { name: "search", round: 2, outcome: "refused", said: "这个请求无法执行：缺少 query。" },
         ],
       },
     ]);

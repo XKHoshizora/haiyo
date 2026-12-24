@@ -8841,8 +8841,9 @@ Each call of a round that called tools is answered in order, by its place in the
 
 - **garbled** — a tool not offered, an input null, or one its tool's schema refuses (an object with every required key,
   each named key of its type, no other key when the schema says none; `fitsSchema`), or any call of a round cut at its
-  output limit (its input may be cut) — is not run, and is answered `{"error": "这个请求无法执行。"}`; the reply's
-  second garbled call marks its model as unable to use the tools (`toolsUnusable`, `garbled`) and ends the tool phase;
+  output limit (its input may be cut) — is not run, and is answered `{"error": "这个请求无法执行。"}`, or, where it left out
+  fields its tool needs, which ones (`这个请求无法执行：缺少 query。`, `refusedInput`; so is an external Agent's `read_attachment`);
+  the reply's second garbled call marks its model as unable to use the tools (`toolsUnusable`, `garbled`) and ends the tool phase;
 - **a repeat** — the same tool with the same input (compared with every object's keys in order, every string and key in
   one Unicode form, NFC) as a call that ran — is
   answered `{"note": "这个已经查过了，结果和上次一样。请用已经查到的内容回答。"}`; the same call a third time ends the
