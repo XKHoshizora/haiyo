@@ -271,10 +271,11 @@ describe("A's own conversation reads every field it uses", () => {
     expect(li(3).textContent).toContain("已发给小米");
   });
 
-  it("`too_long`: the line of an instruction too long to be given whole", async () => {
+  it("`too_long`: an instruction too long to be given whole, said on its card", async () => {
     const line = notice(A1, 4, "x", { event: "errand_line", actorId: AG1, errandId: E2, code: "too_long", n: 0, card: { code: "too_long" } });
     await openOwn([...BASE, card(3, "errand", E2, { ...ERRAND_OPEN, state: "ended", reason: "unavailable" }), line]);
-    expect(li(4).textContent).toBe("要转达的话太长，小助手没法完整带过去，这次已结束。");
+    expect(li(3).querySelector(".errand-foot-state").textContent).toBe("要转达的话太长，小助手没法完整带过去，这次已结束。");
+    expect(li(4)).toBeNull();
   });
 
   it("a quote of a report: marked 转述, its words plain (no mention chip)", async () => {

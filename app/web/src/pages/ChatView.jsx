@@ -1051,7 +1051,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         </div>
       )}
       {/* (While P's question card is open in a conversation closed to ordinary messages, nothing says a rule: the chip is simply the way.) */}
-      {block && (
+      {block && !block.saidThere && (
         <Notice
           tone="pause"
           action={

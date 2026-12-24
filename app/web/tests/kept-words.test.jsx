@@ -57,7 +57,7 @@ describe("an answer still being written when its question ends", () => {
     expect(app.api.sendMessage).not.toHaveBeenCalled();
     // (They are there now, and no longer here.)
     await row("小帮手");
-    expect(composer()).toBeNull();
+    expect(kept()).toBeNull();
   });
 
   it.each([
@@ -113,9 +113,25 @@ describe("an answer still being written when its question ends", () => {
     expect(kept().value).toBe("周六可以");
   });
 
-  it("nothing written: nothing stands there, as before", async () => {
+  it("nothing written: that it is over is said once, on the question; where the box was stands what to do next", async () => {
     const app = await openAsP();
     await becomes(app, over());
+    // (Beside the line a screen reader hears as it ends.)
+    expect(screen.getAllByText(/已经结束/, { ignore: ".sr-only" })).toHaveLength(1);
+    expect(document.querySelector(".errand-question .errand-foot-state").textContent).toBe("这个问题已经结束");
+    expect(within(composer()).getByText("想接着聊，可以直接找阿波。")).toBeTruthy();
+    expect(buttons()).toEqual(["发消息"]);
+    await click(within(composer()).getByRole("button", { name: "发消息" }));
+    expect(document.querySelector(".chat-title").textContent).toContain("阿波");
+    cleanup();
+    history.replaceState(null, "", "/");
+    // (Where that person and I have no chat either: why there is no box.)
+    await openAsP(over(), { others: [] });
+    expect(composer().textContent).toBe("小帮手现在没有要问你的。");
+    cleanup();
+    // (Shut for another reason: that reason alone, as before.)
+    await openAsP(over({ canSend: { ok: false, reason: "agent_unavailable" } }));
+    expect(screen.getByText("这个 Agent 现在不可用。")).toBeTruthy();
     expect(composer()).toBeNull();
   });
 

@@ -237,6 +237,12 @@ export const REPLY_THIS = "回复这个问题";
 export const personWhose = (n) => (n.yHandle ? `@${n.yHandle} · ${PERSON_WHOSE}` : PERSON_WHOSE);
 /** A closed card (`close` set, or its time passed: one life §6) and a reply refused `errand_closed` (R2-1). */
 export const QUESTION_ENDED = "这个问题已经结束";
+/**
+ * Where P's box was, once the question that was all P and X had is over (the card says that it is): what to do next where P and A have a chat
+ * open to both (发消息 beside it opens it), else why there is nothing to write in.
+ */
+export const askedNext = (n) => `想接着聊，可以直接找${n.a}。`;
+export const NOTHING_ASKED = (n) => `${n.x}现在没有要问你的。`;
 /** The composer's chip while the card is open (R2-1), and its × (by name, for a screen reader). */
 export const replyChip = (n) => `回复${n.a}的问题`;
 export const replyChipRemove = (n) => `取消回复${n.a}的问题`;

@@ -538,10 +538,15 @@ describe("A's preview card for a friend", () => {
     // (One life §1, §4: a supplement not yet posted when the card closed — a plain sentence, never the code.)
     ["supplement_unsent", "小助手还没发出的补充没有发给小安。"],
   ]) {
-    it(`the line ${code}: 「${text}」`, async () => {
-      await openAX([ASK, cardMsg(2, personCard({ state: "ended", holdUntil: null, conversationId: SA, reason: "unavailable", close: code === "supplement_unsent" ? "unreachable" : code })), lineMsg(3, code)]);
-      expect(li(3).textContent).toBe(text);
-      expect(li(3).textContent).not.toContain(code);
+    it(`the line ${code}: 「${text}」${code === "supplement_unsent" ? "" : ", on the card alone while nothing else was said since"}`, async () => {
+      const closed = cardMsg(2, personCard({ state: "ended", holdUntil: null, conversationId: SA, reason: "unavailable", close: code === "supplement_unsent" ? "unreachable" : code }));
+      await openAX([ASK, closed, wire(A1, 3, ME_ID, "晚上吃什么"), lineMsg(4, code)]);
+      expect(li(4).textContent).toBe(text);
+      cleanup();
+      await openAX([ASK, closed, lineMsg(3, code)]);
+      if (code === "supplement_unsent") return expect(li(3).textContent).toBe(text);
+      expect(li(2).querySelector(".errand-foot-state").textContent).toBe(text);
+      expect(li(3)).toBeNull();
     });
   }
 });

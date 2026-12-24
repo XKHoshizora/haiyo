@@ -255,7 +255,8 @@ export function waitingForMe(state, now = Date.now()) {
 /** Watched groups stay here. A pair I supervise is only on the Agent's page, under 参与的会话. */
 export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && (!isObserved(c) || c.social?.kind === "group"));
 
-/** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. */
+const WATCHED_OVER = "这段对话已结束，不能再发送消息。";
+/** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. `saidThere`: the page says so already. */
 function socialBlock(state, conv) {
   if (conv.canSend?.ok !== false) return null;
   const reason = conv.canSend.reason;
@@ -281,7 +282,9 @@ function socialBlock(state, conv) {
     : reason === "agent_unavailable" ? "这个 Agent 现在不可用。"
     : mine && mine === socialEnds(state, conv).agentId ? `你拉黑了${nameOf(state, mine)}。解除拉黑后才能再聊。`
     : mine ? `你拉黑了${nameOf(state, mine)}，也就不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`
-    : watching ? "这段对话已结束，不能再发送消息。"
+    : watching ? WATCHED_OVER
     : `你现在不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`;
-  return { kind: "social", reason, text, pending: [], canRestore: false, again: ended ? socialEnds(state, conv).agentId : null };
+  // That a question or an errand is over is said once, where it is looked for: to P on the card itself, to an owner who watches in the banner.
+  const saidThere = cardOnly || (text === WATCHED_OVER && errandBanner(state, conv)?.end === false);
+  return { kind: "social", reason, text, saidThere, pending: [], canRestore: false, again: ended ? socialEnds(state, conv).agentId : null };
 }

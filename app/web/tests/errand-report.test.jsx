@@ -125,17 +125,18 @@ const TO_A = LINE_CODES.filter((code) => !TO_B_ONLY.has(code) && code !== "withd
 
 describe("the errand's lines", () => {
   it("every LineCode A receives but `withdrawn` draws its sentence, with the names now; 已办完 with 查看对话", async () => {
-    const messages = [...BASE, ...TO_A.map((code, i) => line(4 + i, code, E1, `（旧名字）${code}`))];
+    // (Something was said since the card: right under it, an ending is on the card alone, errand-card.test.jsx.)
+    const messages = [...BASE, wire(A1, 4, ME_ID, "晚上吃什么"), ...TO_A.map((code, i) => line(5 + i, code, E1, `（旧名字）${code}`))];
     await openChat(messages);
     TO_A.forEach((code, i) => {
-      const text = li(4 + i).textContent;
+      const text = li(5 + i).textContent;
       expect([code, text.startsWith(lineText(code, NAMES))]).toEqual([code, true]);
     });
-    const done = li(4 + TO_A.indexOf("done"));
+    const done = li(5 + TO_A.indexOf("done"));
     expect(within(done).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
     expect(done.textContent).toBe("已办完 · 查看对话");
-    expect(li(4 + TO_A.indexOf("private")).textContent).toBe("没有发出：内容里有保险箱里的事。想让小米知道的话，再跟小助手说一次，写明哪些可以说。");
-    expect(li(4 + TO_A.indexOf("needs_approval")).textContent).toBe("没有发出：已向阿波申请，同意后再让小助手说一次。");
+    expect(li(5 + TO_A.indexOf("private")).textContent).toBe("没有发出：内容里有保险箱里的事。想让小米知道的话，再跟小助手说一次，写明哪些可以说。");
+    expect(li(5 + TO_A.indexOf("needs_approval")).textContent).toBe("没有发出：已向阿波申请，同意后再让小助手说一次。");
   });
 
   it("an unknown code draws nothing", async () => {
@@ -149,10 +150,11 @@ describe("the errand's lines", () => {
     expect(li(3).textContent).toBe("已办完");
   });
 
-  it("a line pushed while the conversation is open is drawn at once", async () => {
-    const { transport } = await openChat(BASE);
-    await push(transport, { type: "message", message: line(4, "ended_other") });
-    expect(li(4).textContent).toBe("对方结束了这次对话。");
+  it("a line pushed while the conversation is open is drawn at once, on the card and, after other talk, where I am", async () => {
+    const { transport } = await openChat([...BASE, wire(A1, 4, ME_ID, "晚上吃什么")]);
+    await push(transport, { type: "message", message: line(5, "ended_other") });
+    expect(li(5).textContent).toBe("对方结束了这次对话。");
+    expect(li(3).querySelector(".errand-foot-state").textContent).toBe("对方结束了这次对话。");
   });
 });
 

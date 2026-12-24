@@ -7,7 +7,7 @@ import { externalOf } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
 import { useStageFiles } from "./useSendFiles.js";
-import { ANSWER_TEXT_ONLY, QUESTION_ENDED, REPLY_TEXT_ONLY, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
+import { ANSWER_TEXT_ONLY, NOTHING_ASKED, QUESTION_ENDED, REPLY_TEXT_ONLY, askedNext, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
 import { copyAction, quoteWords, replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
@@ -496,17 +496,25 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     focusField(inputRef.current);
   };
   // Sending is impossible (a deleted Agent, a group left, a block, a question over, ...: `block`): the reason is said once, by the notice above the
-  // messages, and nothing here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran). But what I wrote
+  // messages (or by the question's card: `saidThere`), and nothing here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran). But what I wrote
   // before I knew stands where I wrote it, to read and to take along: an answer to a person's question goes on to our own chat (under what already
   // stands in its box, and not sent), anything else, or where that chat is shut too, to the clipboard.
   const words = text.trim() !== "";
-  if (disabled && !words && chips.length === 0) return null;
-  const asker = disabled && question !== null && question.replyTo !== null ? openChatWith(state, conv.errand.ownerId) : null;
+  const asker = disabled && question !== null && (question.replyTo !== null || block.saidThere) ? openChatWith(state, conv.errand.ownerId) : null;
+  const openAsker = () => dispatch({ type: "nav/openConv", convId: asker.id });
+  if (disabled && !words && chips.length === 0) {
+    // (The question was all there was between us: what to do next stands where the box was.)
+    if (question === null || !block.saidThere) return null;
+    return <footer className="composer"><div className="errand-foot">
+      <p className="errand-foot-state">{asker ? askedNext({ a: nameOf(state, conv.errand.ownerId) }) : NOTHING_ASKED(question.names)}</p>
+      {asker && <Btn onClick={openAsker}>发消息</Btn>}
+    </div></footer>;
+  }
   const copy = copyAction(dispatch, text);
   const handOn = () => {
     actions.handWords(asker.id, text);
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
-    dispatch({ type: "nav/openConv", convId: asker.id });
+    openAsker();
   };
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}

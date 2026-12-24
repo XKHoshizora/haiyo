@@ -450,6 +450,7 @@ for (const [size, contextOptions] of [
     await shot(pat.page, size, "6-p-words-kept");
 
     // A asks again: P's box is there with the words, for the question open now; nothing is said of the one that is over.
+    await toList(ann.page);
     const again = await askAndPreview(ann, { ask: `问问${P_NAME}周日能不能来`, opening: `${P_NAME}你好，${A_NAME}想问你周日能不能来？` });
     await sendNow(again.card);
     await expect(composer(chat)).toHaveValue(words, { timeout: 30_000 });
@@ -470,7 +471,24 @@ for (const [size, contextOptions] of [
     await expect(composer(own)).toHaveValue(words);
     await shot(pat.page, size, "8-p-own-chat");
     expect((await historyOf(pat, direct)).some((m) => m.text === words)).toBe(false);
+
+    // That it is over is said once: to A on the card (not again in a line under it), to P on the question with what to do next where the box
+    // was, and to A who looks at P's conversation in the banner under it.
+    await expect(again.card.locator(".errand-foot-state")).toHaveText("已结束。");
+    await expect(messageList(again.chat).getByText("已结束。", { exact: true })).toHaveCount(2); // (The two cards.)
     await shot(ann.page, size, "9-a-ended");
+    await toList(pat.page);
+    const over = await openChat(pat.page, X_NAME);
+    await expect(messageList(over).locator(".errand-question").last()).toContainText(QUESTION_ENDED);
+    await expect(over.locator(".composer")).toContainText(`想接着聊，可以直接找${A_NAME}。`);
+    await insideViewport(pat.page, over.getByRole("button", { name: "发消息" }), "发消息");
+    await expect(over.locator(".notice-pause")).toHaveCount(0);
+    await shot(pat.page, size, "10-p-over");
+    await again.card.getByRole("link", { name: "查看对话" }).click();
+    const watched = chatPane(ann.page, `${X_NAME}和${P_NAME}`);
+    await expect(watched.getByTestId("errand-banner")).toContainText("已结束。");
+    await expect(watched.locator(".notice-pause")).toHaveCount(0);
+    await shot(ann.page, size, "11-a-watches");
   });
 }
 

@@ -251,7 +251,8 @@ describe("(review 2) a conversation closed to ordinary messages, with P's card o
     await openAsP(sOf({ canSend: { ok: false, reason: "not_friends" }, errand: personErrand({ state: "ended" }) }));
     expect(screen.queryByRole("textbox", { name: "消息内容" })).toBeNull();
     expect(screen.queryByText("你现在不能和小帮手聊天了。")).toBeNull();
-    expect(screen.getByText("这个问题已经结束。")).toBeTruthy();
+    expect(screen.getAllByText(/这个问题已经结束/)).toHaveLength(1);
+    expect(document.querySelector(".errand-question .errand-foot-state").textContent).toBe("这个问题已经结束");
   });
 });
 

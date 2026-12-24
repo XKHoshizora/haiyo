@@ -163,10 +163,26 @@ describe("A's card, each state", () => {
     ["private", "没有发出：内容里有保险箱里的事。想让小米知道的话，再跟小助手说一次，写明哪些可以说。"],
     ["too_long", "要转达的话太长，小助手没法完整带过去，这次已结束。"],
     ["expired", "等了 3 天没有新的回复，这次已结束。"],
-  ])("ended (%s): the footer's left side says the line's own sentence, in the quiet colour", async (code, text) => {
+  ])("ended (%s): the footer's left side says the line's own sentence, in the quiet colour, and it is said there alone", async (code, text) => {
     await openChat([...BASE, errand(3), notice(A1, 4, text, { event: "errand_line", actorId: AG1, errandId: E1, code, n: 0, card: { code } })]);
     expect(li(3).querySelector(".errand-foot .errand-ending").textContent).toBe(text);
     expect(li(3).textContent).not.toMatch(/秒后发出/);
+    expect(li(4)).toBeNull();
+  });
+
+  it("an ending that comes after other talk is news: said where the reader is too; after nothing but X's own report of it, or by my own 结束, on the card alone", async () => {
+    const line = (seq, code, text) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E1, code, n: 0, card: { code } });
+    const gone = ["unavailable_other", "小米现在回复不了，这次已结束。"];
+    await openChat([...BASE, errand(3), wire(A1, 4, ME_ID, "晚上吃什么"), line(5, ...gone)]);
+    expect(li(3).querySelector(".errand-ending").textContent).toBe(gone[1]);
+    expect(li(5).textContent).toBe(gone[1]);
+    cleanup();
+    await openChat([...BASE, errand(3), wire(A1, 4, AG1, "小米没有回。", { report: true, errand: { id: E1, conversationId: S1 } }), line(5, ...gone)]);
+    expect(li(5)).toBeNull();
+    cleanup();
+    await openChat([...BASE, errand(3), wire(A1, 4, ME_ID, "晚上吃什么"), line(5, "ended_self", "已结束。")]);
+    expect(li(3).querySelector(".errand-ending").textContent).toBe("已结束。");
+    expect(li(5)).toBeNull();
   });
 
   it("taken back: said once, on the card where 撤回 was pressed; without the card here its line says it", async () => {

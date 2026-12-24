@@ -159,6 +159,18 @@ describe("R2: A's side of S while A's card is open there", () => {
     expect(box()).toBeTruthy();
   });
 
+  it.each([
+    [{ state: "ended", close: "ended_self" }, "已结束。"],
+    [{ state: "ended", close: "ended_other" }, "小安结束了这次提问。"],
+    [{ state: "ended", close: "answered" }, "已办完。"],
+  ])("the card closed: said once, in the banner, neither again over the chat nor on the question (%o)", async (errand, text) => {
+    await openAsA(watchedS(errand));
+    expect(banner().textContent.replace(/\s/g, "")).toContain(text);
+    expect(document.querySelector(".notice-pause")).toBeNull();
+    expect(document.body.textContent).not.toContain("这段对话已结束，不能再发送消息。");
+    expect(questionCard().querySelector(".errand-foot")).toBeNull();
+  });
+
   it("the card closed (a legacy settled card, ended, expired before the sweep): no composer, and nothing invites A to write", async () => {
     // (One life §6: after a close A's composer follows the ordinary write rule — this fixture's says no.)
     const past = new Date(NOW - H).toISOString();
