@@ -408,7 +408,7 @@ describe("the cards pushed again after every claim", () => {
     expect(pushedAgain.length).toBeGreaterThan(0);
     const pushed = await aCard(s);
     expect(pushed).toMatchObject({ turns: { initiator: 0, target: 1 }, nextSide: "initiator" });
-    // The client's rule (web/src/data/model.js `staleErrandCopy`: an incoming copy is stale iff its version is below the one held): the
+    // The client's rule (web/src/data/model.js `staleCopy`: an incoming copy is stale iff its version is below the one held): the
     // delayed copy, arriving after the push, is stale — it can never put back turns 0/0 and nextSide target.
     const stale = (held: { version: unknown }, incoming: { version: unknown }) => (incoming.version as number) < (held.version as number);
     expect(delayed.version).toBeLessThan(pushed.version as number);

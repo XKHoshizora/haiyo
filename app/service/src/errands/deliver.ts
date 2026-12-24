@@ -619,7 +619,7 @@ export const cardPushKey = (errandId: string): string => `${CARD_PUSH}${errandId
  * (`pushMarked`): a change committed after that read leaves a newer generation, which survives and is pushed by the next `deliver` or the
  * sweep. And (S4 K2, S2 #3) it raises the card version, exactly once (store.ts `bumpVersion`, strictly): a refresh is never scheduled at
  * the version a copy read before the change already carries, so a delayed copy of equal version can never put older turns back (web
- * `staleErrandCopy`: `incoming < held`). The caller holds the errand's row (every writer of the errand takes it first).
+ * `staleCopy`). The caller holds the errand's row (every writer of the errand takes it first).
  */
 export async function bumpCard(t: Tx, errandId: string): Promise<void> {
   // The raise (store.ts `bumpVersion`'s) at most once a transaction (S4 fix round 1, #7): the errands raised are kept in a transaction-local

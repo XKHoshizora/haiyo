@@ -130,7 +130,7 @@ export interface OwnerPairingMade {
 export interface OwnerPairingView {
   state: "open" | "claimed" | "confirmed" | "void" | "expired";
   claim: { machine: string; os: (typeof CONNECTOR_OS)[number]; products: Product[]; check: string } | null;
-  /** Once confirmed: the connection made (what `ExternalAgentCreate` names). */
+  /** Once confirmed: the connection made (what `externalAgentCreate` names). */
   connectionId: string | null;
 }
 /**
