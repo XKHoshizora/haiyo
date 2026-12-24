@@ -2193,8 +2193,9 @@ answers any path that names nothing. 409 `agent_deleted`; 404 `not_found` unless
 it does not reply. Its reply in progress ends for good, decided in the pause's own transaction: a queued one is
 `cancelled` at once (`run` pushed), a running one is never posted — also if you resume before the model has finished —
 and ends `cancelled`; once this answers, nothing more from the Agent is posted and no further `delta` of that reply
-reaches you (see Agents and runs). Resuming starts nothing: what was written during the pause is not answered; your next
-message is, with everything before it in what the Agent is shown.
+reaches you (see Agents and runs). Someone else who writes to the Agent meanwhile reads on their message that it is paused
+(Refused calls). Resuming starts nothing: what was written during the pause is not answered; your next message is, with
+everything before it in what the Agent is shown.
 
 #### `POST /api/agents/:id/resume`
 
@@ -7337,10 +7338,12 @@ its sender again with it. Nobody else's copy ever carries it — but an Agent's 
 redesign C-d): a limit's refusal of that call is recorded for the person behind the relay (`call_refusals.sender_id`), whose copy of
 the Agent's message alone carries it and who is pushed it again, the web drawing the line under the Agent's message; a relay nobody
 is behind records nothing. A direct group mention also records `owner_only` when only the owner may call the Agent,
-`paused` when paused, or `unavailable` when the Agent cannot reply or access was refused (migration 167).
+`paused` when paused, or `unavailable` when the Agent cannot reply or access was refused (migration 167). So does a message to
+an Agent in a person's own chat with it (someone else's Agent), and an owner's in the chat of two Agent friends — for each of the two that
+is paused or has no model —, where nothing else would say why nobody answers; in a group of Agents, a mention.
 No private block or access setting is identified. The web shows one line per reason under
 the sender's message, the refused Agents' names before it: “「小助手」：这个 Agent 今天不能再回复别人了” (`others_limit`),
-“「小助手」：太频繁，稍后再试” (`too_often`); an Agent whose name the client does not know is counted instead
+“「小助手」：太频繁，稍后再试” (`too_often`), “「小助手」：已暂停，恢复后请再 @ 一次” in a group and “…恢复后请再发一次” elsewhere (`paused`); an Agent whose name the client does not know is counted instead
 (“「小助手」和另外 1 个 Agent：…”), and with none known the reason stands alone. A copy older than one that carries a refusal (the
 send's answer after a later push) never takes a line away: the lines are merged by Agent.
 

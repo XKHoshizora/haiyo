@@ -862,6 +862,14 @@ describe("the friend chat", () => {
     expect(within(screen.getByTestId("friend-chat-bar")).getByRole("button", { name: "让小助手先停下" })).toBeTruthy();
   });
 
+  it("I write while 团子 is paused: the line under my message says so, and asks for no @ as a group's does", async () => {
+    const { transport } = await openChat();
+    const refused = [{ agentId: TUAN, reason: "paused" }];
+    await push(transport, { type: "message", message: wire(CHAT, 2, ME_OWNER, "你们聊聊", { refused }) });
+    expect(document.querySelector(".main-col").textContent).toContain("「团子」：已暂停，恢复后请再发一次");
+    expect(document.querySelector(".main-col").textContent).not.toContain("再 @ 一次");
+  });
+
   it("no longer friends: the chat says so and how to go on; nothing to stop, nothing to send", async () => {
     await openChat({ chat: { ...friendChat({ state: "ended" }), canSend: { ok: false, reason: "no_access" } } });
     expect(screen.queryByTestId("friend-chat-bar")).toBeNull();
