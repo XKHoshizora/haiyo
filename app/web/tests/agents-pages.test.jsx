@@ -2531,7 +2531,7 @@ describe("the Agent's page", () => {
     expect(resumeAgent).not.toHaveBeenCalled();
     expect(document.querySelector(".main-col .profile-head h2").textContent).toContain("已暂停全部会话");
     expect(rowOf("小助手").querySelector(".tag").textContent).toBe("已暂停");
-    expect(mainText()).toContain("已暂停全部会话：不会有新回复。");
+    expect(mainText()).toContain("已暂停全部会话，这期间的消息不会补回复。");
     await click(inMain().getByRole("button", { name: "恢复全部会话" }));
     expect(resumeAgent).toHaveBeenCalledWith(AG1);
     expect(pauseAgent).toHaveBeenCalledTimes(1);

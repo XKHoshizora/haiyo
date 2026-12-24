@@ -200,6 +200,9 @@ export function lastPreview(state, conv) {
  */
 export const quiet = (state, conv) => conv.type === "agent" && (conv.hold?.kind === "agentDeleted" || conv.agent?.deleted === true);
 
+/** Whether the Agent of my own chat with it is paused: its record says so once it is read, until then the conversation's entry. */
+export const agentPaused = (state, conv) => conv.type === "agent" && Boolean((state.agents[conv.agentId] ?? conv.agent)?.paused);
+
 /** One rule for a row's number, the unread filter and the tab. An owner can watch either kind of group.
  * Pair observers still have their inside count, but no row here and no contribution to the icon. */
 export const listUnread = (state, conv) => conv && conv.myRole !== "observer" && !quiet(state, conv) ? conv.unread || 0 : 0;

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { namedIn } from "../../../shared/plain-name.mjs";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
-import { quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
+import { agentPaused, quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
 import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
@@ -135,7 +135,7 @@ export function ChatList({ shown = true }) {
               <span className="row-body">
                 <span className="row-top">
                   <span className="row-name">{convTitle(state, c)}</span>
-                  {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && <Tag>Agent</Tag>}
+                  {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && (agentPaused(state, c) ? <Tag tone="muted">已暂停</Tag> : <Tag>Agent</Tag>)}
                   {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
                   {c.pinned && <span className="sr-only">已置顶</span>}
                   {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}

@@ -26,8 +26,20 @@ import { agentLevel, hasBalance, openModelChoice, siteModelOf } from "./ModelPic
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
-/** The pause notice of a paused Agent (as on its detail page). */
-export const AGENT_PAUSED_TEXT = "已暂停全部会话：不会有新回复。与「停止生成」不同，这不是只中断一次回复。恢复后，暂停期间收到的消息不会补上回复。";
+/** What a paused Agent's owner is told, in its chat and on its page: whom the pause covers, and that what came meanwhile stays unanswered. */
+export const AGENT_PAUSED_TEXT = "已暂停全部会话，这期间的消息不会补回复。";
+
+/** Over the composer of my paused Agent's chat: that it is paused, and the way back, by what its page's button uses. */
+export function PausedNotice({ agentId }) {
+  const { actions } = useStore();
+  const { busy, run } = useAction();
+  const resume = () => run("pause", () => settled(actions.resumeAgent(agentId)), refusalText);
+  return (
+    <Notice tone="pause" action={<Btn small variant="primary" disabled={busy !== null} onClick={resume}>{busy ? "处理中…" : "恢复"}</Btn>}>
+      {AGENT_PAUSED_TEXT}
+    </Notice>
+  );
+}
 /** Under the composer when an image goes to an Agent whose model cannot see images. */
 export const IMAGE_HINT = "当前模型看不到图片，只会知道文件名";
 
