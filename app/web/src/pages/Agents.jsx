@@ -932,7 +932,7 @@ function AgentDetail({ agent }) {
                       [groupMentionsQuestion(agent.name), groupMentionsLabel(agent)],
                       ["和别的 Agent 聊天最多花", `${formatPoints(agent.chainBudget ?? CHAIN_BUDGET_DEFAULT)} 点`],
                       ...(external ? [] : othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning) : null)),
-                      ...(external ? [] : proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning) : null)),
+                      ...(external ? [] : proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning ?? agent.reasoning) : null)),
                       ...appellationRows(agent),
                     ]}
                   />

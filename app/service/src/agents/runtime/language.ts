@@ -122,3 +122,11 @@ export function detectLanguage(text: string): ReplyLanguage | null {
   if (hasEnglishWords(own) && !OTHER_LETTER_RE.test(own)) return "en";
   return null;
 }
+
+/**
+ * The language of `text` with `names` left out of it: a person or an Agent called 「ミオ」 in a Chinese line says nothing of the line's
+ * language, and one kana would (`detectLanguage`'s known limit).
+ */
+export function spokenIn(text: string, names: readonly string[]): ReplyLanguage | null {
+  return detectLanguage(names.reduce((left, name) => (name.trim() === "" ? left : left.replaceAll(name.trim(), " ")), text));
+}

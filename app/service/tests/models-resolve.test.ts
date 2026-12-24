@@ -477,7 +477,7 @@ describe("resolveModel through a provider's interfaces", () => {
     const made = await make(owner, ["openai_chat"], [{ name }]);
     const model = { source: "provider", providerId: made.id, model: name };
     const created = await mustCreateAgent(app, owner, { model });
-    expect([created.reasoning, created.othersReasoning, created.proactiveReasoning]).toEqual(["none", "none", "none"]);
+    expect([created.reasoning, created.othersReasoning, created.proactiveReasoning]).toEqual(["none", "none", null]);
     const resolved = await of(owner, made.id, name, "none");
     expect(resolved?.reasoningAllowed).toEqual(["none", "low", "medium", "high", "xhigh", "max"]);
     expect(resolved?.reasoning).toBe("none");

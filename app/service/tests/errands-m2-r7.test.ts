@@ -250,6 +250,28 @@ describe("R7 (D7): the extension's input — revision R's set, its own instructi
     expect(system).toContain(report);
   });
 
+  test("which report: the one the owner's words quote, else the last above them; never one that came after them", async () => {
+    const r = await extensionReady("which", { report: "他问你周六几点到。" });
+    const answering = async () => (await loadExtension(db, { errandId: r.errand.id, revision: 2, conversationId: r.s, upTo: 1_000_000, maxWeight: 6000 })).answering;
+    const deliver = async (n: number, text: string, seq?: number) => {
+      const rep = (await db.query<{ id: string }>("insert into errand_reports (errand_id, side, n, kind, text) values ($1, 'initiator', $2, 'interim', $3) returning id", [r.errand.id, n, text])).rows[0]!.id;
+      const at = seq ?? (await say(r.own, r.x, text, `rep-which-${n}`));
+      await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, n, report_id, message_id) select $1, $2, $3, 'report', $7, $4, m.id from messages m where m.conversation_id = $5 and m.seq = $6", [r.errand.id, r.a.id, r.x, rep, r.own, at, n]);
+      return at;
+    };
+    await deliver(2, "他又问要不要带伞。");
+    expect(await answering()).toBe("他问你周六几点到。");
+    // An older one, quoted by the owner's words, before the one just above them.
+    const { rows } = await db.query<{ seq: string }>("select min(seq)::text as seq from messages where conversation_id = $1 and sender_id = $2", [r.own, r.a.id]);
+    const old = Number(rows[0]!.seq);
+    await db.query("update messages set sender_id = $3, body = jsonb_build_object('text', '他问你想吃什么。', 'report', true) where conversation_id = $1 and seq = $2", [r.own, old, r.x]);
+    await deliver(3, "他问你想吃什么。", old);
+    expect(await answering()).toBe("他问你周六几点到。");
+    await db.query(`update messages set body = body || '{"replyToSeq": ${old}}'::jsonb where conversation_id = $1 and seq = (select x.call_seqs[1] from errand_extensions x where x.errand_id = $2 and x.revision = 2)`, [r.own, r.errand.id]);
+    expect(await answering()).toBe("他问你想吃什么。");
+    await dropQueued(r.errand.id);
+  });
+
   test("a 说 on the vault card (no words of A's): the request says so, and still holds nothing staged", async () => {
     const r = await extensionReady("said", { words: false });
     const w = rig();

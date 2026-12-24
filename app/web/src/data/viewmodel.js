@@ -1739,7 +1739,7 @@ function agentView(a, version, loaded) {
     reasoning: a.reasoning ?? "none",
     /** The owner's settings for replies to others and for proactive replies (the effective level is what runs). */
     othersReasoning: a.othersReasoning ?? "none",
-    proactiveReasoning: a.proactiveReasoning ?? "none",
+    proactiveReasoning: a.proactiveReasoning ?? null,
     paused: Boolean(a.paused),
     deleted: Boolean(a.deleted),
     /** Its look (形象) as only its owner is told it, or null (no picture, no takedown's hold): `ownLookView`. */
