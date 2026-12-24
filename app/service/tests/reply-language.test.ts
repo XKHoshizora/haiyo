@@ -193,10 +193,14 @@ describe("detectLanguage — by script", () => {
     expect(said("Christopher 来吗", "Christopher", null, " ")).toBe("zh");
     // Nor does a name alone.
     for (const name of ["ミナ", "Luna", "小助手"]) expect(said(`${name}！`, name)).toBeNull();
+    // A name of one character is a word as often, and stays.
+    expect([said("好好好，ChatGPT", "好"), said("问问かなえ周日有没有空", "かなえ")]).toEqual(["zh", "zh"]);
     // Of two names the longer one goes first: 「ミナ」 taken out of 「ミナミ」 would leave a kana behind.
     expect(said("请问ミナミ周日能来吗？", "ミナ", "ミナミ")).toBe("zh");
     // However its letters are put together: here が is か and a mark.
-    expect(said("请问が周日能来吗？".normalize("NFD"), "が")).toBe("zh");
+    expect(said("请问がく周日能来吗？".normalize("NFD"), "がく")).toBe("zh");
+    // Nor is a name the one word that makes a line English.
+    expect([said("Will, 3pm", "Will"), said("Will, at noon", "Will")]).toEqual([null, "en"]);
   });
 
   it("the few words beside a name count with it, as they always did", () => {

@@ -264,7 +264,7 @@ deployment most often sets; every variable there is, with its default and its ra
   answers nothing more, the reply takes one of its owner's `AGENT_MAX_CONCURRENT_RUNS` slots and, if it was admitted,
   its hold still counts against the owner's points. Keep the overlap short.
 - **A database that allows 60 connections or more** (`show max_connections`; Postgres allows 100 unless told otherwise). One container
-  holds at most 22 (`app/service/README.md`, `DB_ACQUIRE_TIMEOUT_MS`; two of them are the back office's), and during a deploy two stand side by side.
+  holds at most 23 (`app/service/README.md`, `DB_ACQUIRE_TIMEOUT_MS`; two of them are the back office's, one only listens), and during a deploy two stand side by side.
 - **TLS terminates at the proxy** in front; the service speaks plain HTTP on `PORT` and must be reachable
   only through that proxy (otherwise a client could forge `CLIENT_IP_HEADER`). The proxy must pass WebSocket
   upgrades on `/api/ws`.
@@ -294,7 +294,8 @@ attachment store is copied by nobody but you. The service cannot see any of them
   small account's rights, which the new server may not know yet: the next deploy's `migrate` makes the account and gives them). A dump
   from before migration 180 is restored in sections (`app/service/README.md`, Migration 180).
 - Attachments: copy every object to the new bucket under the same key (or copy `BLOB_DIR`). One of them, `erasures-list`, names the accounts
-  that were deleted: always the newest copy, whatever the age of the backup. When it starts, the service deletes again those the backup brought back.
+  that were deleted: always the newest copy, whatever the age of the backup. When it starts, the service signs those the backup brought back
+  out at once, and its next sweep deletes them again (`MEMORY.changesSweepMs`, which must not be 0).
 - Start the service against the restored pair with the **same `AUTH_SECRET`** and **the same `PROVIDER_KEY_SECRET`**
   (without it the providers' saved keys cannot be opened), **the same `TEXT_KEYS`** (without it the service does not start) and the new
   `APP_ORIGIN`.
