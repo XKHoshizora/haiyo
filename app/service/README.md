@@ -4337,11 +4337,12 @@ How it detects (`detect`, `src/providers/probe.ts`; at most 20 s in all, `DETECT
 | `anthropic` | `POST /messages` `{"model", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}` | 200, JSON with `type: "message"` |
 | `gemini` | `POST /models/{model}:generateContent` `{"contents": [{"parts": [{"text": "hi"}]}], "generationConfig": {"maxOutputTokens": 1}}` | 200, JSON with a `candidates` array |
 
-An account without money (`failureOf`) is `unpaid`, any other 401 or 403 `key_refused`; `unpaid` also where the model list was refused for that and left no
-model to ask; an address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
+An account without money (`failureOf`) is `unpaid`, any other 401 or 403 `key_refused`; both also where the model list was refused so and left no
+model to ask. A list that refuses the key is not the last word on it (a vendor may take a key only as its own interface sends it): with no saved
+model to ask, the other interfaces' own lists are asked too, each in its form, and any that answers gives the models. An address the key may not go to, or the guard refuses, is `blocked` (nothing sent); any
 other HTTP answer is `not_detected` with `upstreamStatus`. A failed probe without a response is `failed`; nothing else of an answer is
 kept. Only `present` passes detection for the candidate; the others are shown so that the owner can tick by hand. Cost: up to
-three model-list requests and four generation requests of a few input tokens and at most 1, 16, 1 and 1 output tokens,
+four model-list requests and four generation requests of a few input tokens and at most 1, 16, 1 and 1 output tokens,
 on the owner's key, billed by their provider. No points are charged.
 
 #### `POST /api/providers/:id/detect`

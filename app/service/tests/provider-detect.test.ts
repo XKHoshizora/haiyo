@@ -258,6 +258,34 @@ describe("detect: what counts as present", () => {
     expect((await probeWith().detect(at())).map((d) => d.result)).toEqual(["unpaid", "unpaid", "unpaid", "unpaid"]);
   });
 
+  it("a wrong key is refused already at the model list, which leaves nothing to ask: each interface whose list refused it is key_refused, at once", async () => {
+    const wrong = (res: http.ServerResponse) => send(res, 401, { error: { message: "invalid key" } });
+    stub.answer(byRoute({ "GET /v1/models": wrong }));
+    // (Chat, Responses and Messages have their list there; Gemini's address has none, and says nothing of the key.)
+    expect(await probeWith().detect(at())).toEqual([
+      { protocol: "openai_chat", result: "key_refused" },
+      { protocol: "openai_responses", result: "key_refused" },
+      { protocol: "anthropic", result: "key_refused" },
+      { protocol: "gemini", result: "not_detected" },
+    ]);
+    // Each list once, in its own form; nothing was generated.
+    expect(seen().sort()).toEqual(["GET /v1/models", "GET /v1/models", "GET /v1beta/models"]);
+  });
+
+  it("a key only one interface takes is not a wrong one: refused as OpenAI sends it, its models are read as Anthropic sends it, and that interface is present", async () => {
+    stub.answer((req, res) => {
+      if (req.headers["x-api-key"] !== KEY) return send(res, 401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
+      if (req.path === "/v1/models") return send(res, 200, { data: [{ type: "model", id: "claude-haiku-4-6", display_name: "Claude Haiku 4.6" }], has_more: false });
+      return req.path === "/v1/messages" ? send(res, 200, SHAPES.messages) : send(res, 404, NOT_SUPPORT);
+    });
+    expect((await probeWith().detect(at())).map((d) => [d.protocol, d.result])).toEqual([
+      ["openai_chat", "key_refused"],
+      ["openai_responses", "key_refused"],
+      ["anthropic", "present"],
+      ["gemini", "key_refused"],
+    ]);
+  });
+
   it("a redirect is not followed: failed, and the other origin receives nothing", async () => {
     stub.answer((req, res) => (req.path === "/v1/models" ? send(res, 200, THREE) : send(res, 307, "", { location: `${origin(other)}${req.path}` })));
     other.answer(allServed());
@@ -498,8 +526,7 @@ describe("detect: the review's findings (fix round 1)", () => {
     stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 401, { error: { message: "bad key" } }) }));
     const handed: Array<[string, number | undefined, string]> = [];
     const onListingFailure = (f: ProviderCallError, address: string) => void handed.push([f.code, f.upstreamStatus, address]);
-    const detected = await probeWith().detect(at(), { onListingFailure });
-    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    await probeWith().detect(at(), { onListingFailure });
     expect(handed).toEqual([["provider_rejected", 401, `${origin(stub)}/v1`]]);
 
     handed.length = 0;
@@ -603,7 +630,7 @@ describe("detect: parked findings of the T3 re-review (night of 12-08)", () => {
         throw new Error("a caller's own mistake");
       },
     });
-    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    expect(detected.map((d) => d.result)).toEqual(["key_refused", "key_refused", "key_refused", "not_detected"]);
   });
 
   it("the key's origins are always said: the typed ones before saving (\"typed\"), the saved ones after", async () => {

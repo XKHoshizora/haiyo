@@ -641,6 +641,9 @@ export function createProviderProbe(
     let listed: ListedEntry[] = [];
     let blockedListing = false;
     let unpaidListing = false;
+    /** The lists that refused the key, each by where it was asked and how the key was presented: an interface left with no model says so. */
+    const refusedLists = new Set<string>();
+    const listOf = (protocol: Protocol, address: string): string => JSON.stringify([address, keyHeaders({ protocol, apiKey: t.apiKey })]);
     try {
       // Waiting for a free slot as the probes do: a moment's want of one is not "no list".
       listed = await entries({ protocol: first, baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: first === "openai_chat" || first === "openai_responses", signal }, true);
@@ -649,6 +652,7 @@ export function createProviderProbe(
       // when that leaves us with no candidate for a POST. Never attribute a sibling's failure to this address.
       const failure = toProviderCallError(err);
       unpaidListing = failure.code === "provider_unpaid";
+      if (failure.code === "provider_rejected") refusedLists.add(listOf(first, listedAt));
       blockedListing = failure.code === "address_not_allowed" && t.overrides?.[first] !== undefined && (failedAt.get(failure) ?? listedAt) === listedAt;
       try {
         options.onListingFailure?.(failure, failedAt.get(failure) ?? listedAt);
@@ -656,12 +660,26 @@ export function createProviderProbe(
         // the caller's own failure: the detection's answer stands
       }
     }
+    // One list refused the key, which does not make it a wrong one: a vendor may take it only as its own interface sends it (Anthropic's and
+    // Google's headers). The other interfaces' own lists are asked, each in its form, and any that answers gives the candidates.
+    if (refusedLists.size > 0 && saved.length === 0) {
+      const others = addresses.filter(([protocol, address]) => !refusedLists.has(listOf(protocol, address)));
+      const lists = others.map(async ([protocol, address]): Promise<ListedEntry[]> => {
+        try {
+          return await entries({ protocol, baseUrl: address, apiKey: t.apiKey, keyOrigins }, { signal }, true);
+        } catch (err) {
+          if (toProviderCallError(err).code === "provider_rejected") refusedLists.add(listOf(protocol, address));
+          return [];
+        }
+      });
+      listed = (await Promise.all(lists)).flat();
+    }
     return Promise.all(
       addresses.map(([protocol, address]): Promise<Detected> | Detected => {
         if (protocol === first && blockedListing) return { protocol, result: "blocked" };
-        // Without either a candidate or an attempted request, the interface is unverified — unless the list itself was refused for money.
+        // Without either a candidate or an attempted request, the interface is unverified — unless its list was refused, for money or for the key.
         const model = probeModel(listed, protocol, saved);
-        if (model === undefined) return { protocol, result: unpaidListing ? "unpaid" : "not_detected" };
+        if (model === undefined) return { protocol, result: unpaidListing ? "unpaid" : refusedLists.has(listOf(protocol, address)) ? "key_refused" : "not_detected" };
         // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.
         return probe(protocol, address, model, t, keyOrigins, signal);
       }),
