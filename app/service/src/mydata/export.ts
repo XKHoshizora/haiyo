@@ -6,7 +6,7 @@ import { catchUp } from "../sync/read.ts";
 import type { WhisperPlace } from "../whispers/store.ts";
 import { nextWhispers } from "../whispers/wire.ts";
 import { readChats, readFacts, type Chat } from "./facts.ts";
-import { lineOf, whisperLine, whoIs, type Line, type Names } from "./lines.ts";
+import { errandFor, hitsOf, lineOf, whisperLine, whoIs, type Line, type Names } from "./lines.ts";
 import { ABOUT_PAGE, aboutPage, agentPage, agentPageOf, chatGone, chatHead, chatPage, clockOf, dayLine, FIRST_PAGE, firstPage, FOOT, lineHtml, NOTHING_SAID, plain } from "./pages.ts";
 
 /**
@@ -44,6 +44,12 @@ async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): As
   const config = { ...deps.config, fullVoters: true };
   const people = new Map<string, SyncPrincipal>();
   const named: Names = (id) => (id && people.has(id) ? whoIs(people.get(id)!) : names(id));
+  const meet = async (ids: string[]): Promise<void> => {
+    if (ids.length === 0) return;
+    for (const p of await readPrincipals(deps.db, new Set(ids), { id: me.id, config })) people.set(p.id, p);
+  };
+  const asked = new Map<string, string>();
+  const at = { ...chat.place, asked };
   let after = 0;
   let behind: WhisperPlace | null = null;
   for (;;) {
@@ -53,14 +59,18 @@ async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): As
       yield "gone";
       return;
     }
-    for (const p of await readPrincipals(deps.db, new Set(page.messages.flatMap(namedIn)), { id: me.id, config })) people.set(p.id, p);
+    await meet(page.messages.flatMap(namedIn));
+    for (const m of page.messages) {
+      const errand = errandFor(m, named);
+      if (errand) asked.set(...errand);
+    }
     const last = page.readTo?.get(chat.id) ?? after;
     const more = page.more && last > after;
     let lines: Line[] = [];
     let k = 0;
     const upTo = (seq: number): void => {
       for (; k < page.messages.length && page.messages[k]!.seq <= seq; k++) {
-        const line = lineOf(page.messages[k]!, me.id, named, chat.place);
+        const line = lineOf(page.messages[k]!, me.id, named, at);
         if (line !== null) lines.push(line);
       }
     };
@@ -68,6 +78,7 @@ async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): As
     for (;;) {
       await stillSignedIn(deps, me);
       const found: Awaited<ReturnType<typeof nextWhispers>> = await nextWhispers(deps.db, me.id, chat.id, { behind, before: more ? last : null, limit: WHISPERS_AT_ONCE }, config.whispers);
+      await meet(found.whispers.flatMap((w) => hitsOf(w).flatMap((h) => h.mentions.map((x) => x.id))));
       for (const w of found.whispers) {
         upTo(w.afterSeq);
         lines.push(whisperLine(w, named));

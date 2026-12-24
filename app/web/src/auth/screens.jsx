@@ -267,7 +267,8 @@ export function SignIn({ api, onSignedIn, expired, deletion, verified = false, e
 }
 
 export function Register({ api, signedIn }) {
-  const [sentTo, setSentTo] = useState(null);
+  /** What the registration was taken with, once it was: `{to, code}`. */
+  const [sent, setSent] = useState(null);
   const site = useSite(api);
   const mailDelivered = site.mailDelivered;
   // The service decides whether the two boxes are asked (`LEGAL.required`). The page shows them once it knows: the site said
@@ -285,14 +286,15 @@ export function Register({ api, signedIn }) {
     initial: { inviteCode: invitation, email: "", password: "", displayName: "", handle: "", ...ACCEPTANCE_INITIAL },
     rules: { inviteCode: rules.inviteCode, email: rules.email, password: rules.newPassword, displayName: rules.displayName, handle: rules.handle, ...(asksTerms ? ACCEPTANCE_RULES : {}) },
     submit: async (v) => {
+      const [code, to] = [v.inviteCode.trim(), v.email.trim()];
       try {
-        await api.register({ inviteCode: v.inviteCode.trim(), email: v.email.trim(), password: v.password, displayName: v.displayName.trim(), handle: v.handle, ...(asksTerms ? acceptance() : {}) });
+        await api.register({ inviteCode: code, email: to, password: v.password, displayName: v.displayName.trim(), handle: v.handle, ...(asksTerms ? acceptance() : {}) });
       } catch (err) {
         if (err?.code === "terms_required") setRefusedWithout(true);
         if (err?.code === "invalid_invite") setRefusedCode(invitation);
         throw err;
       }
-      setSentTo(v.email.trim());
+      setSent({ to, code });
     },
   });
   const setField = form.set;
@@ -301,10 +303,10 @@ export function Register({ api, signedIn }) {
   }, [invitation]);
   // (Once the page says so, not before: the form must not ask for a code in between.)
   useEffect(() => {
-    if (sentTo) hideInvitation();
-  }, [sentTo]);
+    if (sent) hideInvitation(sent.code);
+  }, [sent]);
 
-  if (sentTo) {
+  if (sent) {
     // Registration answers alike for new and existing accounts, including when no mail was queued.
     const footer = (
       <>
@@ -317,7 +319,7 @@ export function Register({ api, signedIn }) {
         {mailDelivered === false ? (
           <Notice>{NO_MAIL.verify}</Notice>
         ) : (
-          <Notice>新账号请到 {sentTo} 查收验证邮件，点击链接完成验证。没收到？先看看垃圾邮件；还是没有，就登录一次申请新链接。</Notice>
+          <Notice>新账号请到 {sent.to} 查收验证邮件，点击链接完成验证。没收到？先看看垃圾邮件；还是没有，就登录一次申请新链接。</Notice>
         )}
         <p className="muted">已经注册过？直接登录就行。</p>
       </AuthCard>

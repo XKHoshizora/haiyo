@@ -9,9 +9,9 @@ const MAX_QUERY = 100;
 
 /**
  * `asking`: the next request — of the query's beginning, or from `nextBefore` on — is wanted, and is under way while the search is shown.
- * `wanted`: how many hits there may be before it waits for the person.
+ * `enough(hits)`: whether it waits for the person with these.
  */
-const IDLE = { status: "idle", q: "", hits: [], nextBefore: null, lookedTo: null, wanted: SEARCH_PAGE, asking: false, error: null };
+const IDLE = { status: "idle", q: "", hits: [], nextBefore: null, lookedTo: null, enough: (hits) => hits.length >= SEARCH_PAGE, asking: false, error: null };
 
 const keyOf = (m) => `${m.conversationId}:${m.seq}`;
 
@@ -21,7 +21,7 @@ function answered(c, res) {
   const seen = new Set(c.hits.map(keyOf));
   const hits = [...c.hits, ...res.hits.filter((m) => !seen.has(keyOf(m)))];
   const nextBefore = res.nextBefore ?? null;
-  return { ...c, status: "ready", hits, nextBefore, lookedTo: res.lookedTo ?? null, asking: nextBefore !== null && hits.length < c.wanted, error: null };
+  return { ...c, status: "ready", hits, nextBefore, lookedTo: res.lookedTo ?? null, asking: nextBefore !== null && !c.enough(hits), error: null };
 }
 
 const onVisibility = (changed) => {
@@ -34,16 +34,17 @@ const pageHidden = () => document.visibilityState === "hidden";
  * The state of one message search box, kept apart from the conversations (hits may lie far from what is loaded).
  * `search(q, before, signal)` resolves `{ok, hits, nextBefore, lookedTo}` or `{ok: false, error}` (`actions.searchConversation` / `searchAll`).
  * A query is trimmed; an empty one is idle. A new query waits SEARCH_DEBOUNCE_MS and ends whatever an older one still has in flight.
- * `scope` names what is searched: a change starts over.
+ * `scope` names what is searched: a change starts over. `rowOf`: the row of the list a hit stands in, where several share one.
  *
  * The service looks for a moment and says how far back it has come; the search goes on from there by itself until it has found
- * SEARCH_PAGE more or has come to the beginning. Only while the person is there: not while `shown` is false (another page covers it on a
+ * SEARCH_PAGE more — asked to go on, also a row that was not there: a press that changes nothing on the screen would be none — or has come
+ * to the beginning. Only while the person is there: not while `shown` is false (another page covers it on a
  * phone) or the tab is hidden, nor once it is closed — the request under way is ended. Back again, it goes on from where it was.
  * @returns {{status: "idle"|"loading"|"ready"|"error", q: string, hits: object[], more: boolean, looking: boolean, lookedTo: string|null,
  *   error: object|null, goOn: () => void}} `looking`: it goes on by itself; `lookedTo`: how far back it has looked, when it has not come to
  *   the beginning; `goOn`: the next ones, or the request that failed once more
  */
-export function useMessageSearch(query, search, { scope = "", recalls, shown = true } = {}) {
+export function useMessageSearch(query, search, { scope = "", rowOf = keyOf, recalls, shown = true } = {}) {
   const q = query.trim();
   const [state, setState] = useState(IDLE);
   const hidden = useSyncExternalStore(onVisibility, pageHidden);
@@ -72,14 +73,15 @@ export function useMessageSearch(query, search, { scope = "", recalls, shown = t
   }, [running, state.q, state.nextBefore]);
 
   const goOn = useCallback(() => {
+    const rows = (hits) => new Set(hits.map(rowOf)).size;
     setState((c) =>
       c.status === "error"
         ? { ...IDLE, status: "loading", q: c.q, asking: true }
         : c.status === "ready" && c.nextBefore !== null && !c.asking
-          ? { ...c, wanted: c.hits.length + SEARCH_PAGE, asking: true, error: null }
+          ? { ...c, enough: (hits) => hits.length >= c.hits.length + SEARCH_PAGE && rows(hits) > rows(c.hits), asking: true, error: null }
           : c,
     );
-  }, []);
+  }, [rowOf]);
 
   return {
     status: state.status,

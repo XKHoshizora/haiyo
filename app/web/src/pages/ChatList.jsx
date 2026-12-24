@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
 import { quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
-import { isSocialConv, pictureConv } from "../state/social.js";
+import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { useOneColumn } from "../ui/pointer.js";
@@ -58,13 +58,16 @@ function matches(state, conv, q, draft = "") {
   return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", draft, TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
 }
 
+/** The hits of one chat stand in one row (`hitsByChat`). */
+const chatOf = (m) => m.conversationId;
+
 /** `shown`: on screen, not behind the page that was opened from it (a phone shows one at a time). */
 export function ChatList({ shown = true }) {
   const { state, dispatch, actions } = useStore();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   // Below the local matches: the messages that contain the text (searched at the service, in every conversation I am in).
-  const search = useMessageSearch(query, (term, before, signal) => actions.searchAll({ q: term, before, signal }), { scope: "all", recalls: state.recalls, shown });
+  const search = useMessageSearch(query, (term, before, signal) => actions.searchAll({ q: term, before, signal }), { scope: "all", rowOf: chatOf, recalls: state.recalls, shown });
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const [menu, setMenu] = useState(false);
@@ -88,7 +91,7 @@ export function ChatList({ shown = true }) {
   // Groups stay in this list even when I only watch. The social kind distinguishes a group of Agents
   // from a pair chat, which never belongs under 群聊 however many of their owners can read it.
   const rows = listedConvs(state)
-    .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? c.type === "group" || c.social?.kind === "group" : true))
+    .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? isGroupConv(c) : true))
     .filter((c) => matches(state, c, q, drafts[c.id]));
 
   return (

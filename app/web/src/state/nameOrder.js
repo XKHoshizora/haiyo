@@ -60,7 +60,7 @@ export function byShownName(state, ids) {
 }
 
 /**
- * A group's members as 群资料 and 会话资料 list them (the owner's ruling, 2026-12-16): me first, then the creator, then the other people by
+ * A group's members as 群资料 lists them (the owner's ruling, 2026-12-16): me first, then the creator, then the other people by
  * name; each Agent right after its owner (by name, when an owner has several), and an Agent whose owner is not a member at the end, by name.
  * `owners`: id → owner of Agents this page knows only from the conversation (an Agent group's, `conv.social.agents`), beside the held ones.
  */
@@ -82,7 +82,7 @@ export function groupMemberOrder(state, ids, creatorId, owners = null) {
 }
 
 /**
- * The one order of a group's members, whichever page lists them (群资料, 会话资料, an Agent group's members): `ids` (its members by default)
+ * The one order of a group's members, however the group began: `ids` (its members by default)
  * in `groupMemberOrder`, with the creator and the owners of an Agent group's Agents as the conversation says them (my own id read as me).
  */
 export function groupMembers(state, conv, ids = conv.members) {

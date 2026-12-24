@@ -110,12 +110,12 @@ function readInvite() {
  */
 export const useInvitation = () => useSyncExternalStore(subscribe, readInvite, readInvite);
 /**
- * The registration was taken: its code leaves the address bar, where the next one at this browser could read it. The entry of this tab
- * keeps it, unseen, for a reload: its use is taken only once the address is verified, and one mistyped never is.
+ * The registration was taken with the code `invitation` (the link's, or one typed in its place): the link's leaves the address bar, where
+ * the next one at this browser could read it. The entry of this tab keeps the one that was taken, unseen, for a reload: its use is taken
+ * only once the address is verified, and one mistyped never is.
  */
-export function hideInvitation() {
-  const invitation = readInvite();
-  if (!invitation) return;
+export function hideInvitation(invitation) {
+  if (!readInvite()) return;
   const { pathname, search } = globalThis.location;
   globalThis.history.replaceState({ ...globalThis.history.state, invitation }, "", pathname + search);
   notify();

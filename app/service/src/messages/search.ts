@@ -59,8 +59,8 @@ const anyOf = (matches: (text: string | null) => boolean) => (w: Words): boolean
 const kinds = (cards: boolean): string => (cards ? "m.kind in ('text', 'file', 'tap')" : "m.kind in ('text', 'file')");
 
 /**
- * A question with buttons and a tap on one are searchable only here. A tap after a new member joined cannot reveal an earlier question,
- * even when the tap itself is visible. `also`: a further condition. (Only the bodies of these two have the key `card`.)
+ * What a question with buttons and a tap on one say, read from the question. A tap after a new member joined cannot reveal an earlier
+ * question, even when the tap itself is visible. `also`: a further condition. (Only the bodies of these two have the key `card`.)
  */
 const cardJoin = (also = "") => `
        left join lateral (
@@ -150,8 +150,11 @@ export interface SearchPage<Before> extends Reached<Before> {
   principals: Record<string, SyncPrincipal>;
 }
 
-/** What a person may find: text and file messages, and in a chat with its buttons shown what those say. */
-const personRange = (readerId: string, cards: boolean): Range => ({ values: [readerId], first: "", joined: "", within: "", may: kinds(cards), cards: cards ? cardJoin() : "" });
+/** What a person may find, in one chat and in all alike: text and file messages, and where buttons are shown what those say. */
+function personRange(readerId: string, config: ReadConfig): Range {
+  const cards = config.chatChoices === "on";
+  return { values: [readerId], first: "", joined: "", within: "", may: kinds(cards), cards: cards ? cardJoin() : "" };
+}
 
 const reached = <Before>(next: Place | null, before: (place: Place) => Before): Reached<Before> => ({
   nextBefore: next && before(next),
@@ -171,7 +174,7 @@ export async function searchConversation(
   { q: term, before, limit }: SearchOptions & { before?: number },
   config: ReadConfig,
 ): Promise<SearchPage<number> | null> {
-  const r = personRange(readerId, config.chatChoices === "on");
+  const r = personRange(readerId, config);
   const hit = anyOf(holds(term));
   const from = before === undefined ? null : { createdAt: "infinity", conversationId, seq: before };
   const { hits, next } = await look(deps, r, hit, { chats: [conversationId], from, bySeq: true, limit, brief: from === null });
@@ -204,19 +207,19 @@ export async function searchAll(
   { q: term, before, limit }: SearchOptions & { before?: Place },
   config: ReadConfig,
 ): Promise<SearchPage<string>> {
-  const r = personRange(readerId, false);
+  const r = personRange(readerId, config);
   const hit = anyOf(holds(term));
   const chats = await deps.db.query<{ id: string }>("select conversation_id as id from memberships where principal_id = $1 and left_seq is null", [readerId]);
   const { hits, next } = await look(deps, r, hit, { chats: chats.rows.map((c) => c.id), from: before ?? null, limit, brief: before === undefined });
   return inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
     const { rows } = await t.query<MessageRow & Words>(
       `select ${MESSAGE_COLUMNS}, ${FOUND_WORDS(r)}
-         from unnest($2::uuid[], $3::bigint[]) as hit (id, seq) join messages m on m.conversation_id = hit.id and m.seq = hit.seq ${VISIBLE_JOIN}
+         from unnest($2::uuid[], $3::bigint[]) as hit (id, seq) join messages m on m.conversation_id = hit.id and m.seq = hit.seq ${VISIBLE_JOIN}${r.cards}
         where ${r.may}
         order by m.created_at desc, m.conversation_id desc, m.seq desc`,
       [readerId, hits.map((h) => h.conversationId), hits.map((h) => h.seq)],
     );
-    const messages = await toWireFor(t, readerId, rows.filter(hit).map(toStored), { ...config, chatChoices: "off" });
+    const messages = await toWireFor(t, readerId, rows.filter(hit).map(toStored), config);
     return { messages, ...reached(next, encodeSearchCursor), principals: await principalsOf(t, messages, { id: readerId, config }) };
   });
 }

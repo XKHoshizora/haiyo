@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../data/store.jsx";
 import { forgetDrafts } from "../data/drafts.js";
 import { entity, isMyAgent } from "./selectors.js";
+import { isGroupConv } from "./social.js";
 import { SOFT_KEYS, addressOf, hereNow, keyOf, navOfAddress, parentOf, readEntry, sameAddress, sectionOfPath } from "./location.js";
 
 const CHANGED = "af-history";
@@ -231,7 +232,7 @@ const remember = (address) => {
 export function alive(state, page) {
   if (page.section === "chat" && page.view === "visit") return Boolean(state.social?.groups && state.agents[page.agentId]);
   if (page.convId && !state.convs[page.convId]) return false;
-  if (page.convId && page.view === "profile" && state.convs[page.convId].type !== "group") return false;
+  if (page.convId && page.view === "profile" && !isGroupConv(state.convs[page.convId])) return false;
   if (page.contactId && !entity(state, page.contactId)) return false;
   if (page.agentId && page.agentView !== "create" && !isMyAgent(state, page.agentId)) return false;
   if (page.providerId && page.providerId !== "new" && !state.providers?.[page.providerId]) return false;

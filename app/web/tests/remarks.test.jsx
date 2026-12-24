@@ -175,7 +175,7 @@ describe("the card", () => {
     const conv = group(G1, { lastSeq: 0, readSeq: 0, members: [...group(G1).members, { id: mine.id, role: "speaker", isCreator: false }] });
     await openApp({ sync: () => syncOf([conv], [], [...PRINCIPALS, mine]) });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    await click(button("会话资料"));
+    await click(button("群资料"));
     expect(document.querySelector(".side-col").textContent).not.toMatch(/备注名/);
   });
 });
@@ -235,7 +235,7 @@ describe("wherever a name is drawn", () => {
     const tag = document.querySelector('li[data-msg="m1"] .mention');
     expect(tag.querySelector('[aria-hidden="true"]').textContent).toBe("@阿安");
     expect(tag.querySelector(".sr-only").textContent).toBe("提到 阿安");
-    await click(button("会话资料"));
+    await click(button("群资料"));
     expect(within(document.querySelector(".side-col")).getAllByText("阿安").length).toBeGreaterThan(0);
   });
 
@@ -369,8 +369,8 @@ describe("a card answered now shows the names it says now", () => {
     const conv = group(G1, { members: [...group(G1).members, { id: AGG, role: "speaker", isCreator: false }] });
     await openApp({ sync: () => ({ ...syncOf([conv], [], principals), social: { enabled: true } }), api: { agentCard }, handlers: { agentContacts: () => ({ mine: [], waiting: [] }) } });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    await click(button("会话资料"));
-    const row = [...document.querySelectorAll(".side-col .side-list li")].find((li) => li.querySelector(`[data-agent], .identity-line`)?.textContent.includes(principals.find((p) => p.id === AGG).remark ?? "厨师"));
+    await click(button("群资料"));
+    const row = [...document.querySelectorAll(".side-col .member-rows li")].find((li) => li.querySelector(`[data-agent], .identity-line`)?.textContent.includes(principals.find((p) => p.id === AGG).remark ?? "厨师"));
     await click(row.querySelector("button"));
     expect(agentCard).toHaveBeenCalledWith(AGG);
     return within([...document.querySelectorAll('[role="dialog"]')].at(-1));

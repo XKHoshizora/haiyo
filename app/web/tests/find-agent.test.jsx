@@ -8,7 +8,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, group, syncOf, wire } from "./fixtures.js";
-import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, installBrowser, openApp, push, toastText } from "./harness.jsx";
+import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, inSide, installBrowser, openApp, push, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -549,11 +549,9 @@ const groupWith = (extra = []) =>
   });
 const openMembers = async () => {
   await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-  fireEvent.click(button("会话资料"));
-  await flush();
-  await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
+  await click(button("群资料"));
 };
-const memberRow = (name) => inMain().getByText(name, { selector: ".member-rows strong" }).closest("li");
+const memberRow = (name) => inSide().getByText(name, { selector: ".member-rows strong" }).closest("li");
 const GROUP_PRINCIPALS = [...PRINCIPALS, MY_AGENT, GROUP_AGENT];
 
 describe("an Agent in a group (D1, D10)", () => {
@@ -624,13 +622,11 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(dialogs()).toHaveLength(0);
   });
 
-  it("the switch turned off while a person's profile is open from the details panel: it stays, without their Agents", async () => {
+  it("the switch turned off while a person's profile is open from the member list: it stays, without their Agents", async () => {
     const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [profile(AGG, "bo.cook", "厨师", BO, "阿波")] } })) });
     const app = await open({ api, convs: [groupWith()], principals: GROUP_PRINCIPALS });
-    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    fireEvent.click(button("会话资料"));
-    await flush();
-    await click(within(document.querySelector(".side-col")).getByRole("button", { name: /阿波/ }));
+    await openMembers();
+    await click(inSide().getByRole("button", { name: /阿波/ }));
     expect(top().getByRole("list", { name: "阿波的 Agent" })).toBeTruthy();
     app.env.sync = () => syncOf([groupWith()], [], GROUP_PRINCIPALS);
     await act(async () => app.layer.actions.syncNow());
@@ -764,17 +760,6 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(dialogs()).toHaveLength(1);
   });
 
-  it("the details panel's members are buttons too, apart from the model switch", async () => {
-    const api = routes({ agentCard: vi.fn(async () => profile(AGG, "bo.cook", "厨师", BO, "阿波")) });
-    await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
-    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    fireEvent.click(button("会话资料"));
-    await flush();
-    const side = within(document.querySelector(".side-col"));
-    await click(side.getByRole("button", { name: /厨师/ }));
-    expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
-  });
-
   /** 阿波's profile while the switch is off: 备注名, 拉黑 and 举报, nothing of anyone's Agents. */
   const personWithoutAgents = () => {
     expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
@@ -782,18 +767,10 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(headings()).toEqual([]);
   };
 
-  it("switch off: a person of the group still opens, from the member list and the details panel; an Agent does not, and no route of the switch is called", async () => {
+  it("switch off: a person of the group still opens from the member list; an Agent does not, and no route of the switch is called", async () => {
     const api = routes();
     await open({ on: false, api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
-    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    fireEvent.click(button("会话资料"));
-    await flush();
-    const side = within(document.querySelector(".side-col"));
-    expect(side.queryByRole("button", { name: /厨师/ })).toBeNull();
-    await click(side.getByRole("button", { name: /阿波/ }));
-    personWithoutAgents();
-    await click(top().getByRole("button", { name: "关闭" }));
-    await click(side.getByRole("button", { name: "打开群资料" }));
+    await openMembers();
     expect(within(memberRow("厨师")).getAllByRole("button").map((b) => b.textContent)).toEqual(["移除"]);
     await click(within(memberRow("阿波")).getAllByRole("button")[0]);
     personWithoutAgents();

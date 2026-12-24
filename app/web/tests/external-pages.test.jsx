@@ -8,7 +8,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { A1, AG1, AG2, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
-import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { click, elapse, flush, inSide, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
 import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND, connectCopyOf } from "../src/pages/ConnectAgent.jsx";
@@ -307,13 +307,14 @@ describe("a group with someone else's external Agent", () => {
     ]);
   });
 
-  it("its member row and 谁能看 carry its mark", async () => {
+  it("its member row carries its mark, and 谁能看 counts it among the members", async () => {
     await openApp1({ extra: [group(G1, { members, lastSeq: 1, readSeq: 1 })], principals: [annbot] });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-    await click(screen.getByRole("button", { name: "会话资料" }));
+    await click(screen.getByRole("button", { name: "群资料" }));
+    // (A member is named once, in the list; who can read the chat says 群成员 and does not name them all a second time.)
     const side = document.querySelector(".side");
-    expect(within(side).getByText("外接 · Hermes Agent", { selector: ".tag" })).toBeTruthy();
-    expect(side.textContent).toContain("、安的助手（Agent · 外接 · Hermes Agent）");
+    expect(within(side).getAllByText("外接 · Hermes Agent", { selector: ".tag" })).toHaveLength(1);
+    expect(within(side).getByText("谁能看到这里的消息").nextElementSibling.textContent).toBe("群成员");
   });
 });
 
@@ -347,15 +348,11 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
 
   it("the group's roster (群资料 · 群成员): the external Agent's row carries its mark, once", async () => {
     await openGroup();
-    await click(screen.getByRole("button", { name: "会话资料" }));
-    await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
-    const row = inMain().getByText("安的助手", { selector: ".member-rows strong" }).closest("li");
+    await click(screen.getByRole("button", { name: "群资料" }));
+    const row = inSide().getByText("安的助手", { selector: ".member-rows strong" }).closest("li");
     expect(within(row).getAllByText(MARK, { selector: ".tag" })).toHaveLength(1);
-    const person = inMain().getByText("小安", { selector: ".member-rows strong" }).closest("li");
+    const person = inSide().getByText("小安", { selector: ".member-rows strong" }).closest("li");
     expect(person.textContent).not.toContain("外接");
-    // (The side panel's member row too, once — it no longer adds a mark of its own.)
-    const side = document.querySelector(".side-col") ?? document.querySelector(".side");
-    if (side) for (const li of side.querySelectorAll(".side-list li")) expect(within(li).queryAllByText(MARK, { selector: ".tag" }).length).toBeLessThanOrEqual(1);
   });
 
   describe("…and, where its processor is supplied, the company line beside the mark, by the same helper (fix round 1, finding 6)", () => {
@@ -374,9 +371,8 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
       expect(option.textContent).toContain(MARK);
       expect(option.textContent).toContain(LINE);
       fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "" } });
-      await click(screen.getByRole("button", { name: "会话资料" }));
-      await click(within(document.querySelector(".side-col")).getByRole("button", { name: "打开群资料" }));
-      expect(inMain().getByText("安的助手", { selector: ".member-rows strong" }).closest("li").textContent).toContain(LINE);
+      await click(screen.getByRole("button", { name: "群资料" }));
+      expect(inSide().getByText("安的助手", { selector: ".member-rows strong" }).closest("li").textContent).toContain(LINE);
     });
     it("(none without a processor supplied)", async () => {
       await openWith(annbot, [wire(G1, 1, OAG, "我来了")]);
