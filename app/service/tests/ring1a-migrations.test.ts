@@ -65,7 +65,7 @@ const levelColumns = async () =>
 /** Each Agent's [own level, level for others, proactive level], by its name part. */
 const levels = async () =>
   Object.fromEntries(
-    (await db.query<{ tag: string; r: string; o: string; p: string }>("select p.handle::text as tag, a.reasoning as r, a.others_reasoning as o, a.proactive_reasoning as p from agents a join principals p on p.id = a.principal_id order by 1")).rows.map((x) => [x.tag, [x.r, x.o, x.p]]),
+    (await db.query<{ tag: string; r: string; o: string; p: string | null }>("select p.handle::text as tag, a.reasoning as r, a.others_reasoning as o, a.proactive_reasoning as p from agents a join principals p on p.id = a.principal_id order by 1")).rows.map((x) => [x.tag, [x.r, x.o, x.p]]),
   );
 /** Whether `agent_runs.owner_call_seqs` is there (076, fix round 4; unread and unwritten since 078). */
 const ownerCallsColumn = async () => (await db.query("select 1 from information_schema.columns where table_name = 'agent_runs' and column_name = 'owner_call_seqs'")).rowCount === 1;
@@ -185,11 +185,12 @@ describe("074 and 075 through the runner, on rows in production's shape", () => 
     // 078 drains: the queued ones end cancelled; the one under way is left to recovery, marked (its end: tests/deferred-calls-migration).
     expect([await statusOf(legacy.ownQueued), await statusOf(legacy.unasked), await statusOf(legacy.othersRunning), await statusOf(legacy.ownFailedNoCalls)]).toEqual(["cancelled", "cancelled", "running", "failed"]);
     await db.query("delete from agent_runs where id = any($1::uuid[])", [Object.values(legacy)]);
-    // 076 (fix round 3, point 6): an EXISTING Agent's two new levels are its own level (what such replies run at today); none stays none.
-    expect(await levels()).toEqual({ olddefault: ["none", "none", "none"], nolimit: ["none", "none", "none"], chosen: ["high", "high", "high"], seventy: ["none", "none", "none"], small: ["low", "low", "low"], big: ["max", "max", "max"] });
-    // A NEW Agent has none for both, whatever its own level (the column defaults).
+    // 076 (fix round 3, point 6): an EXISTING Agent's two new levels are its own level (what such replies run at today); none stays none, and since 184 a
+    // proactive none is null: as the Agent's other replies.
+    expect(await levels()).toEqual({ olddefault: ["none", "none", null], nolimit: ["none", "none", null], chosen: ["high", "high", "high"], seventy: ["none", "none", null], small: ["low", "low", "low"], big: ["max", "max", "max"] });
+    // A NEW Agent has none for others, whatever its own level, and no proactive level of its own (the column defaults).
     await db.query("update agents set others_reasoning = default, proactive_reasoning = default where principal_id = $1", [ids.seventy]);
-    expect((await levels()).seventy).toEqual(["none", "none", "none"]);
+    expect((await levels()).seventy).toEqual(["none", "none", null]);
     await expect(db.query("update agents set others_reasoning = 'loud'")).rejects.toThrow(/check/);
     // 074's data conversion is tested at that migration in others-migration.test.ts. The full chain ends without either budget.
     expect(await defaults()).toEqual({});

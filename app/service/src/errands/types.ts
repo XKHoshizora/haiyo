@@ -56,7 +56,8 @@ export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "pr
 export type Fuse = "turns" | "hours";
 
 /**
- * The row, camel-cased column for column (ids as strings, timestamps as Date, bigints as number). `initiatorOwed` / `targetOwed` are no
+ * The row, camel-cased column for column (ids as strings, timestamps as Date, bigints as number); without `initiator_reports` and
+ * `target_reports`, which nothing counts in any more (README, Errands, `interimReports`). `initiatorOwed` / `targetOwed` are no
  * columns since migration 084: each is the side's highest-ranked `errand_owed` row (store.ts `OWED_RANK`), null when it owes nothing — at
  * milestone 1 a side never owes two things at once, so it is that side's one obligation, as the marker was.
  */
@@ -64,8 +65,8 @@ export interface ErrandRow { id: string; ownerId: string; initiatorId: string; t
   ownConversationId: string; conversationId: string | null; strong: boolean; state: ErrandState; endReason: EndReason | null;
   endCause: EndCause | null; endSide: Side | null; endedBy: string | null; openingText: string | null; openingAttempt: 1 | 2;
   holdUntil: Date | null; revision: number; notesRevision: number; notesStartedAt: Date | null; threadSeq: number; nextSide: Side | null;
-  initiatorTurns: number; targetTurns: number; initiatorSearches: number; targetSearches: number; initiatorReports: number;
-  targetReports: number; initiatorLate: number; targetLate: number; extensions: number; waits: number; initiatorOwed: Owed | null;
+  initiatorTurns: number; targetTurns: number; initiatorSearches: number; targetSearches: number;
+  initiatorLate: number; targetLate: number; extensions: number; waits: number; initiatorOwed: Owed | null;
   targetOwed: Owed | null; requeued: boolean; idleSince: Date | null; createdAt: Date; openedAt: Date | null; endedAt: Date | null;
   listeningUntil: Date | null;
   /** The card version (084; was the `errand-version:` mark): rises with every change a card shows. */

@@ -539,13 +539,15 @@ describe("addReport and addDelivery", () => {
     const deliveries = async () =>
       (await db.query("select owner_id, agent_id, kind, code, n::int as n, report_id is not null as has_report from errand_deliveries where errand_id = $1 order by created_at, kind = 'line', id", [e.id])).rows;
     expect(await tx((t) => addReport(t, { errandId: e.id, side: "initiator", kind: "interim", text: "进展一" }))).toEqual({ n: 1 });
-    expect((await readErrand(db, e.id))!.initiatorReports).toBe(1);
+    expect((await readErrand(db, e.id))!.initiatorFuse).toBe(1);
     expect(await deliveries()).toEqual([{ owner_id: a.id, agent_id: x, kind: "report", code: "initiator", n: 1, has_report: true }]);
     expect(await tx((t) => addReport(t, { errandId: e.id, side: "initiator", kind: "late", text: "后来" }))).toEqual({ n: 2 });
     expect((await readErrand(db, e.id))!.initiatorLate).toBe(1);
     expect(await tx((t) => addReport(t, { errandId: e.id, side: "initiator", kind: "final", text: "结论" }))).toEqual({ n: 3 });
     const after = (await readErrand(db, e.id))!;
-    expect([after.initiatorReports, after.initiatorLate]).toEqual([1, 1]);
+    expect([after.initiatorFuse, after.initiatorLate]).toEqual([1, 1]);
+    // The count of interim reports is kept no more; its column stays for the release before.
+    expect((await db.query("select initiator_reports as n from errands where id = $1", [e.id])).rows).toEqual([{ n: 0 }]);
     expect((await deliveries()).slice(2)).toEqual([
       { owner_id: a.id, agent_id: x, kind: "report", code: "initiator", n: 3, has_report: true },
       { owner_id: a.id, agent_id: x, kind: "line", code: "done", n: 0, has_report: false },

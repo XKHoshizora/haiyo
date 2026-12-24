@@ -168,9 +168,8 @@ it("the live result is coalesced, named and visible only to those present at the
   expect(after.events.some(f => f.message?.seq === seq)).toBe(false);
   const search = "/search?q=" + encodeURIComponent("周六");
   for (const [who, count] of [[late, 0], [owner, 1]] as const) {
-    expect((await api(app, who, "GET", "/api/conversations/" + room + search)).json.messages).toHaveLength(count);
+    for (const prefix of ["/api", "/api/conversations/" + room]) expect((await api(app, who, "GET", prefix + search)).json.messages).toHaveLength(count);
   }
-  expect((await api(app, owner, "GET", "/api" + search)).json.messages).toHaveLength(0);
   const line = messageLine(changed.message, { fromAgent: true, known: () => null });
   expect(line.text.includes("[投票]")).toBe(true);
   const quote = await say(owner, room, "看看", seq);

@@ -21,6 +21,19 @@ describe("what stands under a message that was not sent", () => {
     expect(plain(".msg-foot")["flex-wrap"]).toBe("wrap");
     expect(plain(".msg.mine .msg-foot")["justify-content"]).toBe("flex-end");
   });
+
+  it("where one line cannot hold its buttons (360 px at 200 %), they stand one under the other, in a page no wider than the window", () => {
+    expect(plain("body")["min-width"]).toBeUndefined();
+    expect(plain(".msg-offers")["flex-wrap"]).toBe("wrap");
+    expect(plain(".msg.mine .msg-offers")["justify-content"]).toBe("flex-end");
+  });
+});
+
+describe("the first steps of a new account", () => {
+  it("a label that has no room on one line goes on to the next inside its button, which grows with it", () => {
+    const button = plain(".start-here .start-actions .btn");
+    expect([button["white-space"], button.height, px(button["min-height"])]).toEqual(["normal", "auto", 44]);
+  });
 });
 
 describe("the Agent form's model is a field among fields", () => {

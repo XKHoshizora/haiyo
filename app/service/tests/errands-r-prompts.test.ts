@@ -11,6 +11,7 @@ import {
   reportSystemText,
   stepSystemText,
 } from "../src/agents/runtime/prompt.ts";
+import { spokenIn } from "../src/agents/runtime/language.ts";
 import * as askTool from "../src/agents/tools/ask.ts";
 import { askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
@@ -193,9 +194,49 @@ describe("an errand passes on the question and brings back the result", () => {
     for (const text of [report, texts().report, end]) {
       expect(text).toContain("只在事情还没定时");
       expect(text).toContain("用对方的名字");
-      expect(text).toContain("全角标点");
       expect(text).not.toContain("到了哪一步");
     }
+  });
+});
+
+describe("an errand is written in its reader's language, not in that of the rules", () => {
+  const report = (ownerSpeaks: "zh" | "ja" | "en" | null) => reportSystemText(agent, owner, { kind: "final", ownerSpeaks, to: friend, opening: null, instructions: [], notes: [], thread }, now, TZ).text;
+  const end = (ownerSpeaks: "zh" | "ja" | "en" | null) => prompt.endReportSystemText(agent, owner, { kind: "final", ownerSpeaks, from: { ...friend, owner: "小林" }, thread }, now, TZ).text;
+  const step = (them: string, opening = "开场") => stepSystemText(agent, owner, { to: friend, opening, instructions: [], notes: [], thread: [{ from: "you", text: "你好" }, { from: "them", text: them }, { from: "them", text: "OK" }] }, now, TZ).text;
+
+  test("a report in the owner's, whatever the talk was in", () => {
+    for (const text of [report, end]) {
+      expect(text("en")).toContain("这一条全程用英语写");
+      expect(text("ja")).toContain("这一条全程用日语写");
+      expect(text("zh")).toContain("这一条全程用中文写");
+      expect(text(null)).toContain("用主人平时和你说话的语言写");
+      expect(text("zh")).toContain("全角标点");
+      expect(text("en")).not.toContain("全角标点");
+    }
+  });
+
+  test("a name in kana in a Chinese line makes it no Japanese line", () => {
+    expect(spokenIn("请问ミナ周日能来吗？", ["ミナ"])).toBe("zh");
+    expect(spokenIn("ミナに日曜のことを聞いて", ["ミナ"])).toBe("ja");
+    const to = { name: "ミナ", handle: "mina" };
+    const text = stepSystemText(agent, owner, { to, opening: null, instructions: [], notes: [], thread: [{ from: "them", text: "我是ミナ，周日可以" }] }, now, TZ).text;
+    expect(text).toContain("这一条全程用中文写");
+  });
+
+  test("the first message to the other side in the language the owner asked in", () => {
+    for (const person of [{}, { person: true as const }]) {
+      expect(openingSystemText(agent, owner, { to: friend, notes: [], askedIn: "en", ...person }, now, TZ).text).toContain("这一条全程用英语写");
+      expect(openingSystemText(agent, owner, { to: friend, notes: [], askedIn: null, ...person }, now, TZ).text).toContain("用主人这次说话的语言写");
+    }
+  });
+
+  test("to the other side in theirs: the last line that says one, else the opening's, else in words", () => {
+    expect(step("Friday works for us")).toContain("这一条全程用英语写");
+    expect(step("金曜なら大丈夫です", "Is Friday fine?")).toContain("这一条全程用日语写");
+    expect(step("3", "Is Friday fine?")).toContain("这一条全程用英语写");
+    expect(step("3", "")).toContain("用对方说话的语言写");
+    const added = extensionSystemText(agent, owner, { to: friend, opening: null, instructions: [], notes: [], thread: [{ from: "them", text: "金曜なら大丈夫です" }], instruction: "好" }, now, TZ).text;
+    expect(added).toContain("这一条全程用日语写");
   });
 });
 
@@ -214,6 +255,6 @@ describe("the Agent errand's prompts keep their pinned hashes (errands-p4-person
       extension: sha(extensionSystemText(a, o, { to, opening: "开场", instructions: [], notes: [], thread: th, instruction: "周日也行" }, now, TZ).text),
       report: sha(reportSystemText(a, o, { kind: "final", to, opening: "开场", instructions: [], notes: [], thread: th }, now, TZ).text),
     };
-    expect(got).toEqual({ opening: "29f6c51b3059d30d", openingTools: "77aeea138c2c2e96", step: "d94bd5fd47efa159", extension: "20c3efb08cc800e7", report: "b84885951f4f6d49" });
+    expect(got).toEqual({ opening: "300d8327fadbbe05", openingTools: "fb41198ab322780d", step: "82cf08e7f383a2ac", extension: "789f5c88a95fa111", report: "51e091b971b98c2d" });
   });
 });

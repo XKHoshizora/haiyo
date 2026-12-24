@@ -254,13 +254,13 @@ describe("an Agent errand's prompts with person errands enabled", () => {
   });
 });
 
-/** The Agent system texts above, without CARE (care-prompt.test.ts reads it). The step and extension still match the pre-P4 baseline. */
+/** The Agent system texts above, without CARE (care-prompt.test.ts reads it). */
 const AGENT_PROMPT_HASHES = {
-  opening: "29f6c51b3059d30d",
-  openingTools: "77aeea138c2c2e96",
-  step: "d94bd5fd47efa159",
-  extension: "20c3efb08cc800e7",
-  report: "b84885951f4f6d49",
+  opening: "300d8327fadbbe05",
+  openingTools: "fb41198ab322780d",
+  step: "82cf08e7f383a2ac",
+  extension: "789f5c88a95fa111",
+  report: "51e091b971b98c2d",
 };
 
 describe("the walk: ask, hold, opening, P replies, X answers, P replies, X settles, A's final", () => {

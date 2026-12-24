@@ -48,6 +48,9 @@ const looking = () => screen.queryByText(/^正在往前找/)?.textContent ?? nul
 
 const listBox = () => screen.getByLabelText("搜索联系人、群聊、聊天记录");
 const typeInList = (value) => fireEvent.change(listBox(), { target: { value } });
+/** The chats the list's search found something in: [name, how many lines as said, the line shown]. */
+const found = () =>
+  [...document.querySelectorAll(".list-col mark")].map((m) => m.closest(".row")).map((row) => [row.querySelector(".row-name").textContent, row.querySelector(".tag")?.textContent ?? null, row.querySelector(".row-preview").textContent]);
 const openGroup = () => click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
 const openChatSearch = () => click(button("搜索本会话"));
 const chatBox = () => screen.getByLabelText("在本会话中搜索");
@@ -209,9 +212,39 @@ describe("global search in the conversation list", () => {
     await elapse(300);
     await click(button("继续向更早的记录搜索"));
     expect(searchAll).toHaveBeenLastCalledWith(asked({ q: "页", before: "cursor-1" }));
-    const previews = [...document.querySelectorAll(".list-col .row-preview")].map((x) => x.textContent);
-    expect(previews.filter((t) => t.includes("页"))).toEqual(["小安：第一页", "小安：第二页"]);
     expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
+    expect(found()).toEqual([["周末小组", "21 条", "小安：第一页"]]);
+  });
+
+  it("stands by chat: its name, how many lines once all has been looked at, and the newest of them; a tap opens that chat's own results", async () => {
+    const rest = deferred();
+    const hers = wire(D1, 3, ANN, "聚餐去吗", { createdAt: at(40) });
+    const searchAll = vi.fn(({ before }) => (before ? rest.promise : Promise.resolve(page([hit(50, "聚餐改到周日"), hers, hit(20, "聚餐在哪")], "c1", new Date(NOW).toISOString()))));
+    const searchConversation = vi.fn(async () => page([hit(50, "聚餐改到周日"), hit(20, "聚餐在哪"), hit(10, "说说聚餐")]));
+    await openApp({ sync: baseSync(), api: { searchAll, searchConversation } });
+    typeInList("聚餐");
+    await elapse(300);
+    // Nobody knows yet how many there are, so no number is said.
+    expect(found()).toEqual([["周末小组", null, "小安：聚餐改到周日"], ["小安", null, "小安：聚餐去吗"]]);
+    await act(async () => rest.resolve(page([hit(10, "说说聚餐")])));
+    expect(found()).toEqual([["周末小组", "3 条", "小安：聚餐改到周日"], ["小安", null, "小安：聚餐去吗"]]);
+
+    await click(document.querySelector(".list-col .row-preview mark").closest("button"));
+    expect(screen.getByLabelText("周末小组", { selector: "section" })).toBeTruthy();
+    expect(chatBox().value).toBe("聚餐");
+    // (There is something to read: the focus, and with it a phone's keyboard, stays out of the box.)
+    expect(document.activeElement).not.toBe(chatBox());
+    await elapse(300);
+    expect(searchConversation).toHaveBeenCalledWith(G1, asked({ q: "聚餐" }));
+    expect([...document.querySelectorAll(".search-hits .row-preview")].map((x) => x.textContent)).toEqual(["聚餐改到周日", "聚餐在哪", "说说聚餐"]);
+    // Closed, it stays closed; another chat, and this one again from the list, begin without it.
+    await click(button("关闭会话搜索"));
+    expect(screen.queryByLabelText("在本会话中搜索")).toBeNull();
+    typeInList("");
+    await flush();
+    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+    await openGroup();
+    expect(screen.queryByLabelText("在本会话中搜索")).toBeNull();
   });
 
   it("shows loading, empty, rate-limited and busy as quiet notes with a retry", async () => {
@@ -270,7 +303,7 @@ describe("global search in the conversation list", () => {
     const text = (d) => `${d.getFullYear() === 2026 ? "" : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日`;
     const words = () => [...document.querySelectorAll(".list-col mark")].map((m) => m.closest(".row-preview").textContent);
 
-    it("from where the service stopped, says how far back it has looked, shows each hit as it comes below the ones there are, and is quiet at the beginning", async () => {
+    it("from where the service stopped, says how far back it has looked, shows what it finds in another chat below what there is, and is quiet at the beginning", async () => {
       const answers = [deferred(), deferred(), deferred(), deferred()];
       const searchAll = vi.fn(() => answers[searchAll.mock.calls.length - 1].promise);
       await openApp({ sync: baseSync(), api: { searchAll } });
@@ -282,13 +315,13 @@ describe("global search in the conversation list", () => {
       await act(async () => answers[1].resolve(page([hit(50, "第一页")], "c2", day(40).toISOString())));
       expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(40))}`, ["小安：第一页"]]);
       const row = document.querySelector(".list-col mark").closest("li");
-      await act(async () => answers[2].resolve(page([hit(40, "第二页")], "c3", day(400).toISOString())));
-      expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(400))}`, ["小安：第一页", "小安：第二页"]]);
+      await act(async () => answers[2].resolve(page([hit(40, "第二页"), wire(D1, 2, ANN, "另一页")], "c3", day(400).toISOString())));
+      expect([looking(), words()]).toEqual([`正在往前找，已找到 ${text(day(400))}`, ["小安：第一页", "小安：另一页"]]);
       expect(row.isConnected && document.querySelector(".list-col mark").closest("li") === row).toBe(true);
       // Nothing to press while it goes on: what comes in would move it.
       expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
       await act(async () => answers[3].resolve(page([])));
-      expect([looking(), words()]).toEqual([null, ["小安：第一页", "小安：第二页"]]);
+      expect([looking(), words()]).toEqual([null, ["小安：第一页", "小安：另一页"]]);
       expect(searchAll.mock.calls.map(([o]) => o.before)).toEqual([null, "c1", "c2", "c3"]);
       expect(screen.queryByText("没有找到相关聊天记录")).toBeNull();
     });
@@ -303,14 +336,23 @@ describe("global search in the conversation list", () => {
       expect([looking(), screen.queryByText("没有找到相关聊天记录") !== null]).toEqual([null, true]);
     });
 
-    it("until it has found twenty more; then the button asks for the next twenty", async () => {
-      const searchAll = vi.fn(async ({ before }) => page(full(`第${before ?? 0}页`, 190 - 30 * (before ?? 0)).slice(0, 12), (before ?? 0) + 1, day(1).toISOString()));
+    it("until it has found twenty; then the button goes on, saying so, until there is another chat to show, or to the beginning", async () => {
+      const later = deferred();
+      const answers = [...[190, 178, 160, 140].map((seq, i) => page(full(`第${i}页`, seq).slice(0, i < 2 ? 12 : 20), `c${i + 1}`, day(i + 1).toISOString())), later.promise];
+      const searchAll = vi.fn(async () => (searchAll.mock.calls.length <= answers.length ? answers[searchAll.mock.calls.length - 1] : page([hit(3, "最早的一页")])));
       await openApp({ sync: baseSync(), api: { searchAll } });
       typeInList("页");
       await elapse(300);
       expect([searchAll.mock.calls.length, looking()]).toEqual([2, null]);
+      // Forty more in the chat that stands there already are nothing new on the screen: it goes on.
       await click(button("继续向更早的记录搜索"));
-      expect(searchAll).toHaveBeenCalledTimes(4);
+      expect([searchAll.mock.calls.length, looking()]).toEqual([5, `正在往前找，已找到 ${text(day(4))}`]);
+      expect(screen.queryByRole("button", { name: "继续向更早的记录搜索" })).toBeNull();
+      await act(async () => later.resolve(page([hit(90, "第四页"), wire(D1, 2, ANN, "另一页")], "c5", day(5).toISOString())));
+      expect([searchAll.mock.calls.length, looking(), words()]).toEqual([5, null, ["小安：第0页", "小安：另一页"]]);
+      // No further chat: the next press comes to the beginning, and the numbers stand there.
+      await click(button("继续向更早的记录搜索"));
+      expect([searchAll.mock.calls.length, looking(), found()[0][1]]).toEqual([6, null, "66 条"]);
     });
 
     it("no longer than it is on screen: another query, a closed box or a hidden tab ends the request under way, and the tab back in front goes on from there", async () => {
@@ -363,25 +405,6 @@ describe("global search in the conversation list", () => {
     expect(document.querySelector(".list-col .row-preview").textContent).toBe("你：报告.pdf · 说明");
   });
 
-  it("a reply is found by the name of a file its Agent made: the names stand before its words, the matched one first and marked; a reply that is only its file is not an empty line", async () => {
-    const file = (n, name) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name, size: 2048, inline: false, mime: "application/octet-stream" });
-    const reply = (seq, text, files, extra = {}) => wire(G1, seq, BO, text, { files, ...extra });
-    const searchAll = vi.fn(async () =>
-      page([
-        reply(53, "@bo 两个都好了", [file(1, "周报.docx"), file(2, "预算.xlsx")], { mentions: [{ id: BO, start: 0, length: 3 }] }),
-        reply(52, "表格在这里，你看看", [file(3, "预算.xlsx")]),
-        reply(51, "", [file(4, "预算 2.xlsx")]),
-      ]),
-    );
-    await openApp({ sync: baseSync(), api: { searchAll } });
-    typeInList("预算");
-    await elapse(300);
-    const rows = [...document.querySelectorAll(".list-col .row-preview")].filter((el) => el.querySelector("mark"));
-    // (A mention among the words is still drawn as @name: the names are put in front of the words as drawn.)
-    expect(rows.map((el) => el.textContent)).toEqual(["阿波：预算.xlsx 等 2 个附件 · @阿波 两个都好了", "阿波：预算.xlsx · 表格在这里，你看看", "阿波：预算 2.xlsx"]);
-    expect(rows.map((el) => el.querySelector("mark").textContent)).toEqual(["预算", "预算", "预算"]);
-  });
-
   it("a hit opens its conversation and jumps to the message", async () => {
     const searchAll = vi.fn(async () => page([hit(50, "老消息里的聚餐")]));
     const listMessages = history();
@@ -394,6 +417,22 @@ describe("global search in the conversation list", () => {
     expect(hasMessage("m50")).toBe(true);
     expect(bar()).toBeTruthy();
     expect(document.querySelector(".msg.flash").textContent).toContain("m50");
+  });
+
+  it("a hit in the chat that is open with its own results takes their place", async () => {
+    const searchAll = vi.fn(async () => page([hit(190, "最近的聚餐")]));
+    const searchConversation = vi.fn(async () => page([hit(180, "说说电影"), hit(175, "电影票")]));
+    await openApp({ sync: baseSync(), api: { searchAll, searchConversation } });
+    await openGroup();
+    await openChatSearch();
+    typeInChat("电影");
+    await elapse(300);
+    expect(document.querySelectorAll(".search-hits .row")).toHaveLength(2);
+    typeInList("聚餐");
+    await elapse(300);
+    await click(document.querySelector(".list-col .row-preview mark").closest("button"));
+    expect([screen.queryByLabelText("在本会话中搜索") === null, document.querySelector(".search-hits") === null, listEl().style.display]).toEqual([true, true, ""]);
+    expect(document.querySelector(".msg.flash").textContent).toContain("m190");
   });
 
   it("a jump that finishes after I moved on to another chat scrolls nothing, there or when I come back", async () => {
@@ -424,6 +463,26 @@ describe("search inside a conversation", () => {
     await openChatSearch();
     return app;
   }
+
+  it("a reply is found by the name of a file its Agent made: the names stand before its words, the matched one first and marked; a reply that is only its file is not an empty line", async () => {
+    const file = (n, name) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name, size: 2048, inline: false, mime: "application/octet-stream" });
+    const reply = (seq, text, files, extra = {}) => wire(G1, seq, BO, text, { files, ...extra });
+    await inChat({
+      searchConversation: vi.fn(async () =>
+        page([
+          reply(53, "@bo 两个都好了", [file(1, "周报.docx"), file(2, "预算.xlsx")], { mentions: [{ id: BO, start: 0, length: 3 }] }),
+          reply(52, "表格在这里，你看看", [file(3, "预算.xlsx")]),
+          reply(51, "", [file(4, "预算 2.xlsx")]),
+        ]),
+      ),
+    });
+    typeInChat("预算");
+    await elapse(300);
+    const rows = [...document.querySelectorAll(".search-hits .row-preview")];
+    // (A mention among the words is still drawn as @name: the names are put in front of the words as drawn.)
+    expect(rows.map((el) => el.textContent)).toEqual(["预算.xlsx 等 2 个附件 · @阿波 两个都好了", "预算.xlsx · 表格在这里，你看看", "预算 2.xlsx"]);
+    expect(rows.map((el) => el.querySelector("mark").textContent)).toEqual(["预算", "预算", "预算"]);
+  });
 
   it("asks the service after 300 ms with the conversation, the text and no cursor", async () => {
     const searchConversation = vi.fn(async () => page([]));

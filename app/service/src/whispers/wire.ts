@@ -10,6 +10,7 @@ import {
   tellStates,
   WHISPER_ACTIONS,
   WHISPER_KINDS,
+  whispersBehind,
   WIRE_STATUSES,
   type TellState,
   type Whisper,
@@ -181,9 +182,17 @@ export async function wireWhispers(q: Queryable, whispers: readonly Whisper[], {
   });
 }
 
+/** The next of `ownerId`'s whispers of a conversation, oldest first (`whispersBehind`), as `whisperPage` reads its own: the file of her own data (src/mydata/). */
+export function nextWhispers(db: Db, ownerId: string, conversationId: string, at: Parameters<typeof whispersBehind>[3], options: WireOptions) {
+  return onSnapshot(db, async (t) => {
+    const found = await whispersBehind(t, ownerId, conversationId, at);
+    return { whispers: await wireWhispers(t, found.whispers, options), last: found.last };
+  });
+}
+
 /**
  * A page of `ownerId`'s whispers of a conversation as she receives them now (`listWhispers`), and all they are derived from, read on one
- * snapshot; null when it has none for her: the list route, and the file of her own data (src/mydata/).
+ * snapshot; null when it has none for her: the list route.
  */
 export function whisperPage(db: Db, ownerId: string, conversationId: string, at: Parameters<typeof listWhispers>[3], options: WireOptions) {
   return onSnapshot(db, async (t) => {

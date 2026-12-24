@@ -217,7 +217,7 @@ const REMOVED_REPLAY_MAX = 500;
 /**
  * SQL (jsonb): the latest removals in `c` that the seat `me` may be told of, each `[seq, recalled, when, files]` (`messages_removed_at`).
  * `files`: null, or the ids of the files taken out of a message that stays — a report closed by a removal while its message is still there
- * (messages/removed.ts `takeOutFiles`; `agent_reports_hidden_at`), left out on a schema from before 184 (during a rollback).
+ * (messages/removed.ts `takeOutFiles`; `agent_reports_hidden_at`), left out on a schema from before 185 (during a rollback).
  */
 const removalsSql = (files: boolean): string => `(select jsonb_agg(jsonb_build_array(x.seq, x.recalled, x.at, x.files)) from (
               (select m.seq, m.body -> 'recalled' = 'true'::jsonb as recalled, extract(epoch from m.removed_at) as at, null::jsonb as files

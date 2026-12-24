@@ -7,6 +7,7 @@ import { KeyUnreadableError } from "../../providers/crypto.ts";
 import type { LoadedContext } from "../context.ts";
 import type { WithStanding } from "../external/authority.ts";
 import { contextBudget, holdsNewest, minimalTokens, type ContextEntry } from "../runtime/context.ts";
+import { spokenIn } from "../runtime/language.ts";
 import {
   coveredSince,
   loadEndReport,
@@ -85,6 +86,7 @@ export const errandPlansMethods = {
     // Fix round 2, ruling 3: the instruction is the request's one turn, whole (never cut, never merged with an earlier message of A's);
     // the earlier conversation is data in the system text (`openingSystemText`'s `history`).
     const instruction: ContextEntry = { role: "user", text: input.instruction, attachments: [] };
+    const askedIn = spokenIn(input.instruction, [names.y, names.b, agent.name]);
     const systemWith = (tools: string | null, history: OpeningLoad["history"]) =>
       openingSystemText(
         agent,
@@ -92,8 +94,8 @@ export const errandPlansMethods = {
         // (F1: the recipient's owner named as such — another owner's; of one's own two Agents there is no third person — and the report the
         // instruction answers, when it answers one.)
         person
-          ? { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), answering: input.answering, person: true, said }
-          : { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering, said },
+          ? { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), answering: input.answering, askedIn, person: true, said }
+          : { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering, said, askedIn },
         now,
         // (Task TZ: a person errand's opening is written to that person, in their day; an Agent errand's in its asker's — `hearerOf`.)
         zone,
@@ -387,6 +389,7 @@ export const errandPlansMethods = {
       {
         kind: state.errand_report ?? "final",
         ...(waiting ? { waiting: true } : {}),
+        ownerSpeaks: input.ownerSpeaks,
         to: { name: names.y, handle: names.yHandle },
         // Fix round 3, ruling 5: the whole disclosed set at the run's revision — the approved opening as its own item (never dependent on
         // what of the thread fits), the owner's later instructions for this thread (an errand's first instruction is revision 0's, the one
@@ -492,7 +495,7 @@ export const errandPlansMethods = {
     now: Date,
     timeZone: string,
   ): LoadedContext {
-    const system = endReportSystemText(agent, { displayName: ownerName }, { kind, from: input.from, thread: input.thread }, now, timeZone);
+    const system = endReportSystemText(agent, { displayName: ownerName }, { kind, ownerSpeaks: input.ownerSpeaks, from: input.from, thread: input.thread }, now, timeZone);
     const turn: ContextEntry = { role: "user", text: REPORT_TURN, attachments: [] };
     const entries: ContextEntry[] = before === null ? [turn] : [turn, { role: "assistant", text: before.summary, attachments: [] }, turn];
     return {

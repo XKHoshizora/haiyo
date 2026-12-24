@@ -946,7 +946,8 @@ until the new container is healthy and the old one has exited. The three ways it
 
 **What 076 does to existing Agents, and what it costs.** The code deployed before ring 1a makes a co-member's call and a
 proactive reply at the Agent's OWN thinking level. 076 keeps that: every existing Agent's `othersReasoning` and
-`proactiveReasoning` are set to its own level (a new Agent starts at the lowest offered level for both). Such replies count at that level in the
+`proactiveReasoning` are set to its own level (a new Agent starts at the lowest offered level for others). Since 184 `proactiveReasoning` is null
+unless its owner set one: an unprompted reply is thought over like the Agent's other replies, and 184 turned every `none` there into null. Such replies count at that level in the
 owner's one number for others' use (300 points a day by default), and at a high level on a paid model one reply costs a lot:
 nothing is reserved against the number, so the reply admitted last may carry the day past it by up to what one reply costs.
 The owner's page shows under each of the two levels what one such reply can cost at most there (`GET /api/models`
@@ -1964,7 +1965,7 @@ only; never another Agent). `chainBudget` is the most you pay, in points (a deci
 to `"100000"`, default `"50"`), for its replies in a group that other Agents' messages called for between two messages
 from people (Agents in a group). An Agent has no number of its own for what other people cause through it: your one
 number holds for all your Agents together (300 points a day unless you set another; `GET /api/me/others-use`, Agents and runs, The
-owner's number for others' use). `othersReasoning` and `proactiveReasoning` (the owner's view only; each one of `reasoning`'s levels; the lowest offered level for a new Agent, and for an Agent that existed before migration 076 its own level, which is what such replies ran at before; Owner decision 2026-11-26) are the thinking levels of a reply somebody other than the owner called for (a co-member's @ in a group, a visitor's message) and of a reply nobody asked for. A save accepts `none` for compatibility with older clients, and the levels the picker offers on the Agent's model (`sendableLevels`: on Gemini a model that lists `max` offers `xhigh`, and `max` itself is no choice; on Chat Completions, whose `reasoning_effort` takes `max`, a model that lists `max` offers it, and one that reasons and lists no levels offers every level but `max`), for the Agent's own level and these two alike, on create and on edit (400 `invalid_request` otherwise; with the model changed in the same save, the new model's) — and a level stored before that is sent back unchanged for an unchanged model stays as it is. A reply runs at the setting's effective level on the Agent's model (the level itself when the model lists it, else the nearest listed one below, the lowest when none is below: `callLevel`; and where the model's protocol has no such level, the one it is sent, `sentLevel`: Gemini sends `xhigh` for `max`, and then `xhigh` is what the hold is sized for and what the owner's line under the reply says), and the owner's page shows what one such reply can cost at each level (`GET /api/models` `othersCeiling`). `operatorDisabled` (the owner's view only) is true while the site's operator has turned the Agent off (`agent:disable`): it then answers nobody but its owner, in groups too, until it is turned on again. `proactive` says
+owner's number for others' use). `othersReasoning` and `proactiveReasoning` (the owner's view only; each one of `reasoning`'s levels, the second null while it follows `reasoning`; the lowest offered level for others for a new Agent, and for an Agent that existed before migration 076 its own level, which is what such replies ran at before; Owner decision 2026-11-26) are the thinking levels of a reply somebody other than the owner called for (a co-member's @ in a group, a visitor's message) and of a reply nobody asked for. A save accepts `none` for compatibility with older clients, and the levels the picker offers on the Agent's model (`sendableLevels`: on Gemini a model that lists `max` offers `xhigh`, and `max` itself is no choice; on Chat Completions, whose `reasoning_effort` takes `max`, a model that lists `max` offers it, and one that reasons and lists no levels offers every level but `max`), for the Agent's own level and these two alike, on create and on edit (400 `invalid_request` otherwise; with the model changed in the same save, the new model's) — and a level stored before that is sent back unchanged for an unchanged model stays as it is. A reply runs at the setting's effective level on the Agent's model (the level itself when the model lists it, else the nearest listed one below, the lowest when none is below: `callLevel`; and where the model's protocol has no such level, the one it is sent, `sentLevel`: Gemini sends `xhigh` for `max`, and then `xhigh` is what the hold is sized for and what the owner's line under the reply says), and the owner's page shows what one such reply can cost at each level (`GET /api/models` `othersCeiling`). `operatorDisabled` (the owner's view only) is true while the site's operator has turned the Agent off (`agent:disable`): it then answers nobody but its owner, in groups too, until it is turned on again. `proactive` says
 whether it may reply in a group to a message that called no Agent, when the judgement model picks it (Proactive replies;
 default false); `proactiveLevel` how readily (`less`, `normal` — the default —, `more`: the threshold it starts from);
 `memory` (default true) says whether it keeps notes (An Agent's memory); `memoryAsk` (default false) whether a change of
@@ -1998,7 +1999,7 @@ push or log carries them, and they reach nobody but the model of that one Agent.
 handle is `<your handle>.<namePart>`, Handles), `name` (1–20 characters,
 the display-name rule), and optionally `intro` (≤ 40), `field` (≤ 20), `persona` (≤ 20 000 characters), `replyMode`
 (default `always`), `groupMentions` (`members` or `owner`, default `members`), `chainBudget` (a string of points from 1
-to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; default `"50"`), `othersReasoning` and `proactiveReasoning` (a level each, default the lowest offered level), `proactive` (default `false`), `proactiveLevel` (`less`, `normal` or
+to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; default `"50"`), `othersReasoning` (a level, default the lowest offered) and `proactiveReasoning` (a level, or null, the default: as its other replies), `proactive` (default `false`), `proactiveLevel` (`less`, `normal` or
 `more`, default `normal`), `memory` (default `true`), `memoryAsk`
 (default `false`), `sharedNotes` (default `true`), `whisperElsewhere` (default `true`), `webSearch` (default `true`; booleans, never `null`), `ownerAppellation`
 (an appellation, below; default `null`), `reasoning` (default the lowest offered level), `model` (default `null`) and `lookPoints` (below). → 201 Agent.
@@ -2409,7 +2410,7 @@ settle as any reply. What a greeting said is shown to later calls of the first t
 ```
 <af-intro>一句话简介</af-intro>        (optional, one line; a longer one ends at its last pause within 40 characters)
 <af-field>擅长领域</af-field>          (optional, the same within 20 characters)
-<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
+<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, you have a 称呼, or it is the Agent's own name)
 <af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
 一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
 </af-about>
@@ -2460,7 +2461,8 @@ proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters,
 (400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
 given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
 proposal's) becomes `ownerAppellation`, none leaving it as it is — but a 称呼 you set in the profile after the card was made
-is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept);
+is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept), and one
+you did not touch that is the Agent's own name by now is no 称呼 of yours;
 `personaVersion` rises by one (also when the persona text is the same); the proposal is `confirmed`, and keeps what you
 confirmed — your edits of the persona, intro, field, 称呼 and 关于你, an item you removed gone — so the card and what the
 model sees of it later show them. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
@@ -3699,8 +3701,8 @@ with no call left (its calls all taken away by a block). A call the number refus
 waited is held to the number again when it is taken, and as its reply is admitted.
 
 Replies for others are made as the owner's own are: at the model's own output limit, with the thinking allowance of their level on
-top — the owner's setting per Agent (`othersReasoning`; a reply nobody asked for: `proactiveReasoning`; `none` for a new Agent, Owner
-decision 2026-11-26), run at the setting's effective level on the model — and held on the wallet as the owner's own are (a reserve for
+top — the owner's setting per Agent (`othersReasoning`, `none` for a new Agent; a reply nobody asked for: `proactiveReasoning`, unset: the Agent's own;
+Owner decision 2026-11-26), run at the setting's effective level on the model — and held on the wallet as the owner's own are (a reserve for
 the last call only where the reply is charged to free points and balance together, `AB`); nothing of them is cut or discarded for
 what it costs. Their tools are the owner's own reply's too — round by round, each tool within its count, held to `TOOLS.maxPoints`
 and the chain budget as every reply is — and held to N between their rounds besides (above; owner's ruling 2026-12-12: the one tool
@@ -5875,7 +5877,7 @@ A departing member's answers remain. An erased member appears under the tombston
 leaves the poll running. The hub heartbeat records expired polls even without readers. No closing turn is scheduled.
 Migration 162 adds these polls and answers. Roll back the service binary before undoing 162, then undo 161 if needed. Operator removal deletes the answers and retry keys
 with the question even when the switch is off.
-Only a search inside this conversation matches the question, options and tapped label.
+A person's search matches the question, its options and a tapped label, in this conversation and over all of them alike.
 
 #### `POST /api/conversations/:id/albums`
 
@@ -6513,7 +6515,10 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   (These four output limits are the answer's. No thinking is asked for, but a model that may think can do it all the same, inside the
   output limit: such a one gets the thinking allowance of `low`, `REASONING_ALLOWANCE_TOKENS`, on top, as a reply at that level does. It is held for too.
   Where an errand's words do not fit beside it, half of it is tried, then a quarter, then none: `models/resolve.ts` `heldToAnswer`.)
-- `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
+- `lateReports` (2; 0–20): late reports a side, at most.
+- `interimReports`: retired (2026-12-24): it said how many interim reports a side, and limited nothing. A setting that still names the
+  key starts, and the key is ignored. `errands.initiator_reports` and `target_reports`, which counted them, are no longer written; the
+  two columns go with a later release, as the version before this one still writes them.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
 - `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot
@@ -10803,8 +10808,8 @@ hits in one conversation you are currently in, newest first. Any conversation yo
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
 characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
-`message_file_names`, migration 081); in one conversation also of what a question with buttons, or a tap on one, says (read from the
-question itself). System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
+`message_file_names`, migration 081), or of what a question with buttons, or a tap on one, says (read from the
+question itself). Both routes match the same: the list of chats says how many there are in one, and that chat's own search shows them. System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
 finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with
 them still matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`

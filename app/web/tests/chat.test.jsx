@@ -133,15 +133,16 @@ describe("conversation list", () => {
     expect(within(moved).getByText("3", { selector: ".badge" })).toBeTruthy();
   });
 
-  it("the search box filters conversations locally by name, handle and last message", async () => {
+  it("the search box filters conversations locally by name and handle; what was said is 聊天记录's to find", async () => {
     await openApp();
     const box = screen.getByLabelText("搜索联系人、群聊、聊天记录");
     fireEvent.change(box, { target: { value: "@ann" } });
     expect(rowNames()).toEqual(["小安"]);
     fireEvent.change(box, { target: { value: "周末" } });
     expect(rowNames()).toEqual(["周末小组"]);
-    fireEvent.change(box, { target: { value: "没有这个" } });
-    expect(screen.getByText("没有符合条件的会话")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "m40" } });
+    expect(rowNames()).toEqual([]);
+    expect(screen.queryByText("没有符合条件的会话")).toBeNull();
   });
 
   it("nothing about Agents or owners in the list, its menu, the chat or the details panel", async () => {

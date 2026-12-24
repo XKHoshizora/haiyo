@@ -58,15 +58,17 @@ function watching(conv: () => string) {
 }
 
 describe("the settings", () => {
-  it("default none for both on a model offering it, a level its model offers is saved; only the owner is sent them", async () => {
+  it("others at none by default, unprompted replies as the Agent's own; a level its model offers is saved, and taken back; only the owner is sent them", async () => {
     const k = await othersKitchen(app, db, { agent: { model: THINK } });
     const read = async () => (await api(app, k.owner, "GET", "/api/agents")).json.agents.find((a: { id: string }) => a.id === k.agent.id);
-    expect(await read()).toMatchObject({ othersReasoning: "none", proactiveReasoning: "none" });
+    expect(await read()).toMatchObject({ othersReasoning: "none", proactiveReasoning: null });
     expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { othersReasoning: "high", proactiveReasoning: "low" })).status).toBe(200);
     expect(await read()).toMatchObject({ othersReasoning: "high", proactiveReasoning: "low", reasoning: "none" });
     // (A level its model does not offer is no choice: fix round 4, F4, below.)
     expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { proactiveReasoning: "medium" })).status).toBe(400);
     expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { othersReasoning: "loud" })).status).toBe(400);
+    expect((await api(app, k.owner, "PATCH", `/api/agents/${k.agent.id}`, { proactiveReasoning: null })).status).toBe(200);
+    expect(await read()).toMatchObject({ othersReasoning: "high", proactiveReasoning: null });
     // A member's reads name neither key.
     for (const path of ["/api/sync", `/api/conversations/${k.g}/members`, `/api/conversations/${k.g}/messages`]) {
       const text = JSON.stringify((await api(app, k.member, "GET", path)).json);
@@ -141,8 +143,11 @@ describe("a member's call runs at the owner's setting, and the hold is priced at
     expect(flat.gateway.calls[0]).toMatchObject({ maxOutputTokens: 800, reasoning: "none" });
   });
 
-  it("a reply nobody asked for runs at proactiveReasoning, not at othersReasoning", async () => {
-    const k = await othersKitchen(app, db, { agent: { model: BIG, proactive: true, othersReasoning: "low", proactiveReasoning: "medium" } });
+  it.each([
+    ["at proactiveReasoning, not at othersReasoning", { reasoning: "low", proactiveReasoning: "medium" }],
+    ["at the Agent's own level when it has none of its own", { reasoning: "medium" }],
+  ])("a reply nobody asked for runs %s", async (_what, levels) => {
+    const k = await othersKitchen(app, db, { agent: { model: BIG, proactive: true, othersReasoning: "low", ...levels } });
     await k.say(k.member, "今晚吃什么");
     const seq = Number((await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1", [k.g])).rows[0]!.seq);
     await db.tx(async (t) => {

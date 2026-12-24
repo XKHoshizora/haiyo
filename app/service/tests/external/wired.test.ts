@@ -9,10 +9,11 @@ import { NO_API_KEYS } from "../../../connector/src/apikey.ts";
 import { main, VERSION } from "../../../connector/src/main.ts";
 import { fakeClaude, removeDir, tempDir } from "../../../connector/tests/helpers.ts";
 import { WAITING_COPY } from "../../src/agents/external/waiting.ts";
+import type { RunRow } from "../../src/agents/runs.ts";
 import { externalWire } from "../../src/messages/principals.ts";
 import { MAX_FRAME_BYTES } from "../../src/sync/ws.ts";
 import { group, signUp, type Actor } from "../helpers/actors.ts";
-import { SITE_ENV } from "../helpers/agents.ts";
+import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { WHEN_WIRED, WITH_OR_WITHOUT_EXTERNAL } from "../helpers/external-routes.ts";
 import { useApp } from "../helpers/harness.ts";
 import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
@@ -326,6 +327,42 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     const again = (await call(owner, "GET", `/api/agents/${agentId}/waiting`)).json.groups as Array<{ calls: Array<{ id: string; seq: number }> }>;
     expect(again.flatMap((x) => x.calls).filter((c) => c.seq === seq)).toHaveLength(1);
   }, 120_000);
+
+  it("a reply of an external Agent in a group: a member is pushed what they read — nothing while it waits for the owner's computer, replying once it runs", async () => {
+    await listen();
+    const tag = Math.floor(Math.random() * 1e9);
+    const [owner, mia] = [await signUp(app, `wiredo${tag}`), await signUp(app, `wiredp${tag}`)];
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
+    const agentId = agent.id as string;
+    const g = await group(app, owner, "外接的群", [mia, await signUp(app, `wireds${tag}`)]);
+    expect((await call(owner, "POST", `/api/conversations/${g}/members`, { principalId: agentId })).status).toBe(201);
+    const said = await call(owner, "POST", `/api/conversations/${g}/messages`, { text: "大家好", clientTxn: "wired-push-1" });
+    // Its owner's computer is away: what it is asked stays queued.
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [agentId]);
+    await db.query(
+      `with c as (insert into external_connections (owner_id, kind, machine, public_key) values ($2, 'connector', 'laptop', 'pk') returning id)
+       insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) select $1, id, 'claude_code', 'local', 'cli', 'key', 'key', 'full' from c`,
+      [agentId, owner.id],
+    );
+    const run = (await db.query<RunRow>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+       values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning *`,
+      [g, agentId, owner.id, said.json.message.seq],
+    )).rows[0]!;
+    const opened = await tryConnect(app, { ticket: await issueTicket(app, mia), origin: SITE });
+    if (!("socket" in opened)) throw new Error(`the member's page was refused: ${opened.status}`);
+    cleanups.push(() => closeAllSockets());
+    const page = opened.socket;
+    const read = async () => ((await call(mia, "GET", `/api/conversations/${g}/runs`)).json.runs as Array<{ agentId: string; state: string }>).find((r) => r.agentId === agentId)?.state ?? null;
+    for (const [status, state] of [["queued", null], ["running", "replying"]] as const) {
+      await db.query("update agent_runs set status = $2, started_at = case when $2 = 'running' then now() end where id = $1", [run.id, status]);
+      const from = page.events.length;
+      app.realtime.pushRunState(g, run.id);
+      const pushed = await page.next((e) => e.type === "run" && e.conversationId === g, { from });
+      expect([status, pushed.state, await read()]).toEqual([status, state, state]);
+    }
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [run.id]);
+  }, 60_000);
 
   it("the connector's socket takes a frame over 4 KiB; /api/ws refuses one (1009) on the same app", async () => {
     await listen();

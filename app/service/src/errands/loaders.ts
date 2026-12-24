@@ -1,4 +1,5 @@
 import { personZone } from "../accounts/zone.ts";
+import { spokenIn, type ReplyLanguage } from "../agents/runtime/language.ts";
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
 import { attachmentsSql, notDesk } from "../messages/model.ts";
@@ -68,6 +69,8 @@ export interface ReportTurn {
 export interface ReportLoad {
   /** The disclosed set at the run's own revision (`disclosedSet(q, id, {revision})`): the names, the opening, the instructions, the notes. */
   disclosed: Disclosed;
+  /** The language the owner it is written for speaks to the Agent in (`ownerSpeaks`). */
+  ownerSpeaks: ReplyLanguage | null;
   /** The thread's range this report is given, oldest first, from the range's old end to `maxWeight`. */
   thread: ReportTurn[];
   /** Where the previous report of this side ended (`reportEndSql`): this one covers what came after it; null for the side's first report. */
@@ -228,7 +231,8 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
   if (o.side !== "initiator") throw new Error("loadReport: only the initiator's report reads the asker's disclosed set (a target report is B9y, M2)");
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const since = await initiatorSince(q, o.errandId);
-  if ("whole" in o) return { disclosed, since, ...(await reportPage(q, o)) };
+  const speaks = await ownerSpeaks(q, o.errandId, "initiator");
+  if ("whole" in o) return { disclosed, ownerSpeaks: speaks, since, ...(await reportPage(q, o)) };
   const LIMIT = 500;
   const { rows } = await reportRows(q, o, since, LIMIT);
   const thread: ReportTurn[] = [];
@@ -261,7 +265,7 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
     } else endpoint = seq - 1;
     break;
   }
-  return { disclosed, thread, since, endpoint, last: true, cut: null, ...(cutFirst ? { cutFirst: true as const } : {}) };
+  return { disclosed, ownerSpeaks: speaks, thread, since, endpoint, last: true, cut: null, ...(cutFirst ? { cutFirst: true as const } : {}) };
 }
 
 /**
@@ -290,6 +294,8 @@ export interface ReportRange {
 export interface EndReportLoad {
   /** Who X (the asking Agent) and A (the asking owner) are — from `errands` + `principals`, never `disclosedSet`. */
   from: { name: string; handle: string; owner: string };
+  /** The language the owner it is written for speaks to the Agent in (`ownerSpeaks`). */
+  ownerSpeaks: ReplyLanguage | null;
   /** One page of this errand's thread, oldest first, labels from Y's perspective (`you` = Y, `them` = X, `your_owner` = B, `their_owner` = A). */
   thread: ReportTurn[];
   /** Where the target's latest report ended (`reportEndSql`); null when Y has written none. */
@@ -333,12 +339,14 @@ export async function loadEndReport(q: Queryable, o: EndReportRange): Promise<En
   const h = head.rows[0];
   if (!h) throw new Error("errands: no such errand");
   const since = await targetSince(q, o.errandId);
+  const from = { name: h.x, handle: h.x_handle, owner: h.a };
+  const speaks = await ownerSpeaks(q, o.errandId, "target");
   // A question gets one call. Starting at the opening as a paged final does can spend the entire call before
   // Y even sees what prompted it. Use the step's recent turns alone, with Y's labels. The final still starts
   // at the opening and reads every page, including anything that did not fit here.
   if (o.interim) {
     const { thread } = await recentThread(q, o, "target");
-    return { from: { name: h.x, handle: h.x_handle, owner: h.a }, since, thread, endpoint: o.upTo, last: true, cut: null };
+    return { from, ownerSpeaks: speaks, since, thread, endpoint: o.upTo, last: true, cut: null };
   }
   const page = await reportPage(q, {
     errandId: o.errandId,
@@ -349,7 +357,30 @@ export async function loadEndReport(q: Queryable, o: EndReportRange): Promise<En
     after: o.after,
     from: o.from ?? null,
   });
-  return { from: { name: h.x, handle: h.x_handle, owner: h.a }, since, ...page };
+  return { from, ownerSpeaks: speaks, since, ...page };
+}
+
+/**
+ * The language `side`'s owner speaks to that side's Agent in: of the last lines the owner wrote in the Agent's own conversation, the newest
+ * whose script says one (「好」 and 「3」 say none). Only the language leaves here, never a word of theirs.
+ */
+async function ownerSpeaks(q: Queryable, errandId: string, side: Side): Promise<ReplyLanguage | null> {
+  const [owner, agent] = side === "initiator" ? ["e.owner_id", "e.initiator_id"] : ["e.target_owner_id", "e.target_id"];
+  // (Looked for among the chat's last 200 messages only: an owner who has written nothing there for so long is not read back to.)
+  const { rows } = await q.query<{ text: string | null; names: string[] }>(
+    `select m.text, array[coalesce(e.initiator_name, px.display_name), coalesce(e.target_name, py.display_name)] as names
+       from errands e join agent_conversations a on a.agent_id = ${agent}
+       join principals px on px.id = e.initiator_id join principals py on py.id = e.target_id
+      cross join lateral (select l.seq, l.sender_id, l.kind, l.body ->> 'text' as text from messages l
+                           where l.conversation_id = a.conversation_id order by l.seq desc limit 200) m
+      where e.id = $1 and m.sender_id = ${owner} and m.kind in ('text', 'file') order by m.seq desc limit 12`,
+    [errandId],
+  );
+  for (const r of rows) {
+    const language = spokenIn(r.text ?? "", r.names);
+    if (language !== null) return language;
+  }
+  return null;
 }
 
 /** A page of a report's range (`reportPage`): its messages, the endpoint of what it gave, whether it is the range's last. */
@@ -672,6 +703,9 @@ async function recentThread(
   return { thread: thread.reverse(), leftOut };
 }
 
+/** The most of a report that stands beside the owner's answer to it (`ExtensionLoad.answering`). */
+const ANSWERING_WEIGHT = 800;
+
 /** What `loadExtension` read: X's extension's whole input (D7) — a step's at revision R, and the extension's own instruction apart. */
 export interface ExtensionLoad extends StepLoad {
   /**
@@ -679,6 +713,11 @@ export interface ExtensionLoad extends StepLoad {
    * own), joined by a line break; null when it names none (a 说 on the vault card: no words of A's).
    */
   instruction: string | null;
+  /**
+   * The report those words answer, as it was delivered to A: 「好」 says nothing without it. The one they quote, else the last A had above
+   * them — never one that came after they were written. Its end when it is long: what it asks stands there. Null when they answer none.
+   */
+  answering: string | null;
 }
 
 /**
@@ -695,16 +734,23 @@ export async function loadExtension(
   o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
 ): Promise<ExtensionLoad> {
   const step = await loadStep(q, { ...o, revision: o.revision - 1 });
-  const { rows } = await q.query<{ text: OutwardWords }>(
+  const { rows } = await q.query<{ text: OutwardWords; report: string | null }>(
     `select ${outwardSql("e", `(select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
                from messages m
-              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text
+              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text')`)} as text,
+            (select m.body ->> 'text' from errand_deliveries d join messages m on m.id = d.message_id and m.conversation_id = e.own_conversation_id
+              where x.report_id is not null and d.errand_id = e.id and d.report_id is not null and d.kind = 'report' and d.owner_id = e.owner_id
+                and m.seq < (select min(s) from unnest(x.call_seqs) s)
+              order by exists (select 1 from messages o where o.conversation_id = m.conversation_id and o.seq = any(x.call_seqs) and o.sender_id = e.owner_id
+                                  and jsonb_typeof(o.body -> 'replyToSeq') = 'number' and (o.body ->> 'replyToSeq')::bigint = m.seq) desc, m.seq desc
+              limit 1) as report
        from errand_extensions x join errands e on e.id = x.errand_id
       where x.errand_id = $1 and x.revision = $2`,
     [o.errandId, o.revision],
   );
   const text = rows[0] ? saidOutward(rows[0].text) : null;
-  return { ...step, instruction: text === null || text.trim() === "" ? null : text };
+  const report = rows[0]?.report?.trim() ?? "";
+  return { ...step, instruction: text === null || text.trim() === "" ? null : text, answering: report === "" ? null : lastToWeight(report, ANSWERING_WEIGHT) };
 }
 
 /**

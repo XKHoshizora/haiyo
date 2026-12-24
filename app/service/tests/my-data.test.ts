@@ -10,7 +10,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, type SystemEvent } from "../src/messages/model.ts";
 import { myData } from "../src/mydata/export.ts";
-import { lineOf, NOTICES, type Place } from "../src/mydata/lines.ts";
+import { DRAFT_STATE, lineOf, NOTICES, notKeptLine, VAULT_ANSWER, type Place } from "../src/mydata/lines.ts";
 import { dayName } from "../src/mydata/pages.ts";
 import { LOCKED_COLUMNS } from "../src/words/plan.ts";
 import { api, befriend, group, signIn, signUp, type Actor } from "./helpers/actors.ts";
@@ -310,8 +310,8 @@ describe("each thing as the app shows it today", () => {
        insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.base + i, $2, $4, ${body} from c, generate_series(1, $3::int) i`,
       [conversation, sender, count, kind],
     );
-  type Shown = { n?: number; kind: string; text: string };
-  const chat = (files: Files, title: string): { members: Array<{ name: string }>; lines: Shown[]; gone?: true } => data(files).chats.find((c: { title: string }) => c.title === title);
+  type Shown = { n?: number; at: string; kind: string; text: string; more?: Array<{ label: string; text: string }> };
+  const chat = (files: Files, title: string): { members: Array<{ name: string }>; last: string | null; lines: Shown[]; gone?: true } => data(files).chats.find((c: { title: string }) => c.title === title);
 
   it("a suggestion for the notes that was put away is not there, one that ran out says so and no more, one that waits is whole", async () => {
     const me = await person("mina");
@@ -353,6 +353,92 @@ describe("each thing as the app shows it today", () => {
     await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [me.id, friend.id]);
     files = await download(me);
     expect(page(files, "点名")).toContain("问 @老同学 和 @已注销用户 一声");
+  });
+
+  it("who left and erased their account is called so from the first line on, also in what was written long before they said or did anything", async () => {
+    const [me, friend, left] = [await person("mina"), await person("friend"), await person("left")];
+    // (I came later: the line that names everybody of the beginning is not mine to read.)
+    const room = await groupOf(friend, "很久以前", [left]);
+    await befriend(app, friend, me);
+    expect((await api(app, friend, "POST", `/api/conversations/${room}/members`, { principalId: me.id })).status).toBeLessThan(300);
+    await say(me, room, `你好 @${left.handle}`);
+    await many(room, friend.id, 600, "text", "jsonb_build_object('text', '第' || i || '句')");
+    expect((await api(app, left, "POST", `/api/conversations/${room}/leave`, { keepAgents: false })).status).toBeLessThan(300);
+    await many(room, friend.id, 200, "text", "jsonb_build_object('text', '后来第' || i || '句')");
+    await db.query("update principals set display_name = '已注销用户', erased_at = now() where id = $1", [left.id]);
+    const { lines } = chat(await download(me), "很久以前");
+    expect(lines.map((l) => l.text)).toContain("你好 @已注销用户");
+    expect(lines.filter((l) => l.text.includes(`@${left.handle}`))).toEqual([]);
+  });
+
+  it("and so in what a whisper found, though they are in no chat of mine any more", async () => {
+    const [me, friend, left] = [await person("mina"), await person("friend"), await person("left")];
+    const before = await groupOf(me, "从前", [friend, left]);
+    const seq = await say(me, before, `行李交给 @${left.handle} 了`);
+    expect((await api(app, left, "POST", `/api/conversations/${before}/leave`, { keepAgents: false })).status).toBeLessThan(300);
+    const now = await groupOf(me, "如今", [friend]);
+    const agent = await mustCreateAgent(app, me, { name: "找得到" });
+    await api(app, me, "POST", `/api/conversations/${now}/members`, { principalId: agent.id });
+    await db.query("insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, status) values ($1, $2, $3, 1, 'found_elsewhere', $4::jsonb, 'open')", [
+      now,
+      me.id,
+      agent.id,
+      JSON.stringify({ text: "在别处查到了", actions: ["tell", "dismiss"], detail: { hits: [{ conversationId: before, seq, at: 0 }] } }),
+    ]);
+    await db.query("update principals set display_name = '已注销用户', erased_at = now() where id = $1", [left.id]);
+    const files = await download(me);
+    expect(chat(files, "如今").lines.find((l) => l.kind === "whisper")!.more![0]!.text).toMatch(/\n行李交给 @已注销用户 了$/);
+    expect(page(files, "如今")).not.toContain(left.handle);
+  });
+
+  it("when something was last said counts what the app shows of a chat, not a notice it hides", async () => {
+    const me = await person("mina");
+    const agent = await mustCreateAgent(app, me, { name: "安静的" });
+    const putAway = async () => {
+      const change = await id("insert into memory_changes (owner_id, agent_id, conversation_id, status, ops) values ($1, $2, $3, 'discarded', $4::jsonb) returning id", [me.id, agent.id, agent.conversationId, JSON.stringify([{ op: "add", kind: "self", noteId: agent.id, after: "x" }])]);
+      await notice(agent.conversationId, { event: "memory_changed", actorId: agent.id, changeId: change, lines: ["要记住：x"], vaultLines: [false], pending: true, unlock: false, full: false, status: "pending" });
+    };
+    await putAway();
+    expect(chat(await download(me), "安静的")).toMatchObject({ last: null, lines: [] });
+    await wrote(agent.conversationId, agent.id, { text: "在的" });
+    await putAway();
+    const { last, lines } = chat(await download(me), "安静的");
+    expect(lines.map((l) => [l.text, l.at])).toEqual([["在的", last]]);
+  });
+
+  it("and however many of those follow it", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const [quiet, silent] = [await groupOf(me, "说过话的", [friend]), await groupOf(me, "只有提示的", [friend])];
+    const seq = await say(friend, quiet, "最后一句");
+    await db.query("delete from messages where conversation_id = $1", [silent]);
+    for (const room of [quiet, silent]) await many(room, friend.id, 240, "system", `'{"event":"persona_fact","agentId":"00000000-0000-4000-8000-000000000000"}'::jsonb`);
+    const files = await download(me);
+    const { last, lines } = chat(files, "说过话的");
+    expect([lines.at(-1)!.n, lines.at(-1)!.at]).toEqual([seq, last]);
+    expect(chat(files, "只有提示的")).toMatchObject({ last: null, lines: [] });
+  });
+
+  it("what is passed on names nobody by my name for them, and who watches a chat of two Agents is there as in the app", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const { s, x, y } = await seedErrand(app, { a: me, b: friend, state: "open" });
+    await db.query("update principals set display_name = case id when $1 then '我家的' else '她家的' end where id in ($1, $2)", [x, y]);
+    await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, '老同学')", [me.id, friend.id]);
+    const text = `转告 @${friend.handle} 一声`;
+    const mentions = [{ id: friend.id, start: 3, length: friend.handle.length + 1 }];
+    await db.tx(async (t) => {
+      await lockConversation(t, s!);
+      await insertMessage(t, s!, y, "text", { text }, randomUUID(), { mentions, asksAgent: false });
+    });
+    const thread = data(await download(me)).chats.find((c: { kind: string }) => c.kind === "agents") as ReturnType<typeof chat>;
+    expect(thread.lines.map((l) => l.text)).toContain(text);
+    expect(thread.members.map((m) => m.name).sort()).toEqual(["我家的", "她家的", me.handle, "老同学"].sort());
+
+    const says = (over: object, at: Partial<Place>) =>
+      lineOf({ conversationId: "c", seq: 1, senderId: y, kind: "text", text, mentions, createdAt: new Date().toISOString(), ...over }, me.id, () => ({ name: "老同学" }), { own: false, agentGroup: false, social: true, groups: true, ...at })?.text;
+    const called = "转告 @老同学 一声";
+    // An errand's report; an errand's thread, but for my own words; in a person's thread the errand's messages alone.
+    expect([says({ report: true }, { own: true }), says({}, { errand: "agent" }), says({ errandReplyOf: "e" }, { errand: "person" })]).toEqual([text, text, text]);
+    expect([says({}, {}), says({ senderId: me.id }, { errand: "agent" }), says({}, { errand: "person" })]).toEqual([called, called, called]);
   });
 
   it("with Agent social switched off nothing is there that the app then hides", async () => {
@@ -405,9 +491,16 @@ describe("each thing as the app shows it today", () => {
          from generate_series(1, 1200) i`,
       [room, me.id, agent.id],
     );
+    // More behind one message than are read at once, a microsecond apart: at the end of a page of messages, and at the end of the chat.
+    await db.query(
+      `insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, status, created_at, resolved_at)
+       select $1, $2, $3, s, 'tools_off', jsonb_build_object('text', '一起来的' || i || '#' || s, 'actions', '[]'::jsonb), 'expired', now() - interval '1 day' + i * interval '1 microsecond', now()
+         from generate_series(1, 350) i, unnest('{500,702}'::int[]) s`,
+      [room, me.id, agent.id],
+    );
     const { lines } = chat(await download(me), "悄悄话很多");
     const whispers = lines.filter((l) => l.kind === "whisper");
-    expect([whispers.length, new Set(whispers.map((l) => l.text)).size]).toEqual([1200, 1200]);
+    expect([whispers.length, new Set(whispers.map((l) => l.text)).size]).toEqual([1900, 1900]);
     let at = 0;
     const astray = lines.filter((l) => (l.kind === "whisper" ? Number(l.text.split("#")[1]) !== at : ((at = l.n!), false)));
     expect(astray).toEqual([]);
@@ -442,6 +535,71 @@ describe("each thing as the app shows it today", () => {
     expect(Object.fromEntries(notes.map((x) => [x.text, x.toldTo]))).toEqual({ 下周的行程: ["老同学"], 只有我知道的: undefined });
     expect(files.get("关于我的记忆.html")!.split("可以告诉 老同学")).toHaveLength(2);
     expect(files.get("关于我的记忆.html")).toContain(says);
+  });
+
+  it("beside a note from the vault stands what I answered, and whom it was told", async () => {
+    const [me, friend] = [await person("mina"), await person("friend")];
+    const { errand, x, y, own, s } = await seedErrand(app, { a: me, b: friend, state: "open" });
+    await db.query("update principals set display_name = '小安' where id = $1", [y]);
+    await db.query("update errands set revision = 1 where id = $1", [errand.id]);
+    for (const [text, how] of [["还没问到的", "related"], ["下周三要去北京出差", "said"], ["住在三楼", "said"], ["怕狗", "unsaid"]] as const) {
+      await db.query(
+        `with n as (insert into owner_notes (owner_id, text, vault) values ($1, $2, true) returning id, updated_at)
+         insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how) select $3, $4, 'owner', n.id, ${exactTs("n.updated_at")}, true, $5 from n`,
+        [me.id, text, errand.id, how === "said" ? 1 : 0, how],
+      );
+    }
+    const run = await id(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, errand_id, errand_step, errand_turn, errand_revision)
+       values ('reply', 'done', $1, $2, $3, $3, 'own', 'human', 0, '{}', $4, 'step', 1, 1) returning id`,
+      [s, x, me.id, errand.id],
+    );
+    await db.query("update messages set client_txn = $2 where id = $1", [await wrote(s!, x, { text: "我主人下周三要去北京出差，周末再约。" }), run]);
+    await notice(own, { event: "errand", actorId: x, errandId: errand.id });
+    await notice(own, { event: "errand_vault", actorId: x, errandId: errand.id, revision: 0 });
+    const card = data(await download(me)).chats.flatMap((c: { lines: Shown[] }) => c.lines).flatMap((l: Shown) => l.more ?? []).find((m: { label: string }) => m.label === "保险箱里的");
+    expect(card.text.split("\n").sort()).toEqual(["住在三楼 · 这次已经发出，下次会用上。", "下周三要去北京出差 · 已告诉小安", "怕狗 · 这次不说", "还没问到的"].sort());
+  });
+
+  it("a persona that was taken says so, with the name that stayed and the notes that were not written", async () => {
+    const me = await person("mina");
+    const agent = await mustCreateAgent(app, me, { name: "换了人设的" });
+    const propose = async (persona: string, status: string, kept: string | null, notKept: object[] | null) => {
+      const draft = randomUUID();
+      const said = await wrote(agent.conversationId, agent.id, { text: "想好了", proposalId: draft });
+      await db.query(
+        "insert into persona_proposals (id, agent_id, message_id, base_persona_version, persona, appellation, about, status, kept_appellation, not_kept) values ($1, $2, $3, 1, $4, '老板', $5::jsonb, $6, $7, $8::jsonb)",
+        [draft, agent.id, said, persona, JSON.stringify(["喜欢爬山", "对花生过敏"]), status, kept, notKept && JSON.stringify(notKept)],
+      );
+    };
+    await propose("温和", "superseded", null, null);
+    await propose("爽快", "confirmed", "阿明", [{ text: "对花生过敏", why: "full" }]);
+    const { lines } = chat(await download(me), "换了人设的");
+    expect(lines.filter((l) => l.text === "想好了").map((l) => l.more)).toEqual([
+      [
+        { label: "人设草稿（已被新的提议取代）", text: "温和" },
+        { label: "怎么称呼你", text: "老板" },
+        { label: "关于你", text: "喜欢爬山\n对花生过敏" },
+      ],
+      [
+        { label: "人设草稿（已采用）", text: "爽快" },
+        { label: "怎么称呼你", text: "阿明\n保留了你在资料里设的称呼，没有改成「老板」。" },
+        { label: "关于你", text: "喜欢爬山\n对花生过敏\n没有记下：「对花生过敏」（记忆已经记满了）" },
+      ],
+    ]);
+  });
+
+  it("what was not done, what was answered and what came of a draft are the web's words", async () => {
+    const at = (file: string) => new URL(`../../web/src/${file}`, import.meta.url);
+    const phrases = await import(at("data/memoryPhrases.js").href);
+    for (const why of ["rule", "secret", "long", "full", "unsure", "failed", "untouched"] as const) {
+      for (const text of ["一条", null]) expect(notKeptLine({ why, text }, "「关于我」")).toBe(phrases.notKeptLine({ why, text }, "「关于我」"));
+    }
+    const copy = await import(at("data/errandCopy.js").href);
+    expect(VAULT_ANSWER).toEqual({ told: copy.vaultTold({ y: "" }), said: copy.VAULT_AFTER_SENT, unsaid: copy.VAULT_NOT_SAID });
+    const card = readFileSync(at("pages/AgentChatBits.jsx"), "utf8");
+    const states = card.slice(card.indexOf("const PROPOSAL_STATUS = {"), card.indexOf("};", card.indexOf("const PROPOSAL_STATUS = {")));
+    expect(DRAFT_STATE).toEqual(Object.fromEntries([...states.matchAll(/(\w+): \["([^"]+)"/g)].map((m) => [m[1], m[2]])));
   });
 
   it("a notice is there only where the app shows it, and the list of them is the web's", () => {

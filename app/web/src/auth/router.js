@@ -97,19 +97,27 @@ export function navigate(path, { replace = false } = {}) {
 
 // ───────── an invitation's link
 /** What a code may look like after the `#` (app/service/src/auth/invites.ts makes 20 of these characters; the service judges it). */
-const INVITE = /^#([A-Za-z0-9_-]{6,100})$/;
-const readInvite = () => (cleanPath(globalThis.location.pathname) === "/register" && INVITE.exec(globalThis.location.hash)?.[1]) || "";
+const INVITE = /^[A-Za-z0-9_-]{6,100}$/;
+function readInvite() {
+  const { pathname, hash } = globalThis.location;
+  const code = hash.slice(1) || globalThis.history.state?.invitation || "";
+  return cleanPath(pathname) === "/register" && INVITE.test(code) ? code : "";
+}
 /**
  * The code of the invitation's link that is open (`/register#<code>`), "" for none. It stays where it is until the registration is taken
- * (`forgetInvitation`): what is after the `#` is sent to nobody, and a reload finds it again. (Another link pasted into this tab loads no
+ * (`hideInvitation`): what is after the `#` is sent to nobody, and a reload finds it again. (Another link pasted into this tab loads no
  * page: the browser says it as a `popstate`.)
  */
 export const useInvitation = () => useSyncExternalStore(subscribe, readInvite, readInvite);
-/** The registration was taken: its code leaves the address bar and the history's entry, where the next one at this browser could read it. */
-export function forgetInvitation() {
+/**
+ * The registration was taken with the code `invitation` (the link's, or one typed in its place): the link's leaves the address bar, where
+ * the next one at this browser could read it. The entry of this tab keeps the one that was taken, unseen, for a reload: its use is taken
+ * only once the address is verified, and one mistyped never is.
+ */
+export function hideInvitation(invitation) {
   if (!readInvite()) return;
   const { pathname, search } = globalThis.location;
-  globalThis.history.replaceState(globalThis.history.state, "", pathname + search);
+  globalThis.history.replaceState({ ...globalThis.history.state, invitation }, "", pathname + search);
   notify();
 }
 

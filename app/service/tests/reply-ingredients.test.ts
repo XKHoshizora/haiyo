@@ -237,7 +237,7 @@ it("names every passage the ordinary system builders use", () => {
   const declarations = new Map<string, ESTree.Node>();
   for (const statement of program.body) {
     if (statement.type === "ImportDeclaration" && statement.importKind !== "type")
-      for (const spec of statement.specifiers) declarations.set(spec.local.name, spec.local);
+      for (const spec of statement.specifiers) if (spec.type !== "ImportSpecifier" || spec.importKind !== "type") declarations.set(spec.local.name, spec.local);
     const d = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
     if (d?.type === "FunctionDeclaration" && d.id && d.body) declarations.set(d.id.name, d.body);
     if (d?.type === "VariableDeclaration") for (const v of d.declarations)

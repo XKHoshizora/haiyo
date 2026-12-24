@@ -7,7 +7,7 @@ import { undoAfter } from "./helpers/migrations.ts";
 
 const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
-const NAME = "184_files_hidden_replay";
+const NAME = "185_files_hidden_replay";
 
 it("a sync names the files taken out lately, and taking the index back leaves a sync that works and names none", async () => {
   const [a, b] = [await signUp(app, "fh_a"), await signUp(app, "fh_b")];
@@ -34,5 +34,5 @@ it("a sync names the files taken out lately, and taking the index back leaves a 
     await runMigrations(url, { quiet: true });
   }
   expect(await removed()).toHaveLength(1);
-  expect(DOWN_REMOVES[NAME]).toMatch(/^184's Down drops only the index/);
+  expect(DOWN_REMOVES[NAME]).toMatch(/^185's Down drops only the index/);
 }, 120_000);

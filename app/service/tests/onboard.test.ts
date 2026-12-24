@@ -216,6 +216,19 @@ describe("关于你 and the 称呼 on 确认", () => {
     expect(res.json.ownerAppellation ?? null).toBeNull();
   });
 
+  it("nor when the Agent got that name after the card was made: 确认 as it is sets none; the same name written by the owner is theirs", async () => {
+    const { owner, agent, conv, id } = await proposed();
+    const other = await proposed();
+    expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { name: "阿青" })).status).toBe(200);
+    const res = await confirm(owner, agent.id, id);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ name: "阿青", persona: PERSONA, ownerAppellation: null });
+    expect((await lastFromAgent(owner, conv, agent.id)).proposal ?? {}).not.toHaveProperty("appellation");
+
+    expect((await api(app, other.owner, "PATCH", `/api/agents/${other.agent.id}`, { name: "阿青" })).status).toBe(200);
+    expect((await confirm(other.owner, other.agent.id, other.id, { appellation: "阿青" })).json.ownerAppellation).toBe("阿青");
+  });
+
   it("修改后确认: the owner edits or removes items and the 称呼; what breaks the rules is 400 and changes nothing", async () => {
     const { owner, agent, id } = await proposed();
     for (const bad of [

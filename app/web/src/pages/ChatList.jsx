@@ -11,7 +11,7 @@ import { Pills } from "../ui/Pills.jsx";
 import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
-import { GlobalHitRow, SearchFooter } from "./SearchHits.jsx";
+import { ChatHitsRow, hitsByChat, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
 import { searchHitView } from "../data/viewmodel.js";
@@ -50,13 +50,16 @@ export function SearchBox({ value, onChange, placeholder }) {
 
 /**
  * Local filter: the conversation's name, a direct chat's other name (their own when the title is my 备注名 for them) and account name
- * (@handle), the last message, what I typed there (`draft`), or 私聊/群聊.
+ * (@handle), what I typed there (`draft`), or 私聊/群聊. What was said is 聊天记录's to find, below: its last line here would list the chat twice.
  */
 function matches(state, conv, q, draft = "") {
   if (!q) return true;
   const peer = conv.type === "human" ? entity(state, otherMember(conv)) : null;
-  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", lastPreview(state, conv), draft, TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
+  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", draft, TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
 }
+
+/** The hits of one chat stand in one row (`hitsByChat`). */
+const chatOf = (m) => m.conversationId;
 
 /** `shown`: on screen, not behind the page that was opened from it (a phone shows one at a time). */
 export function ChatList({ shown = true }) {
@@ -64,7 +67,7 @@ export function ChatList({ shown = true }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   // Below the local matches: the messages that contain the text (searched at the service, in every conversation I am in).
-  const search = useMessageSearch(query, (term, before, signal) => actions.searchAll({ q: term, before, signal }), { scope: "all", recalls: state.recalls, shown });
+  const search = useMessageSearch(query, (term, before, signal) => actions.searchAll({ q: term, before, signal }), { scope: "all", rowOf: chatOf, recalls: state.recalls, shown });
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const [menu, setMenu] = useState(false);
@@ -152,13 +155,20 @@ export function ChatList({ shown = true }) {
         ))}
         {/* (The empty state is for an answer that is really empty: until the first sync has answered the list is loading.) */}
         {rows.length === 0 && !state.loaded && !q && <LoadingRow />}
-        {/* (No conversation at all: the two next steps, StartHere. A filter or a search with nothing to show: says so.) */}
-        {rows.length === 0 && (state.loaded || q) && (state.order.length === 0 && !q ? <StartHere line="还没有会话" inList /> : <li className="rows-empty">没有符合条件的会话</li>)}
+        {/* (No conversation at all: the two next steps, StartHere. A filter with nothing to show: says so. A search: 聊天记录's foot says it.) */}
+        {rows.length === 0 && state.loaded && !q && (state.order.length === 0 ? <StartHere line="还没有会话" inList /> : <li className="rows-empty">没有符合条件的会话</li>)}
         {q && (
           <>
             <li className="rows-label">聊天记录</li>
-            {hits.map((hit) => (
-              <GlobalHitRow key={hit.key} hit={hit} q={search.q} onPick={(h) => jumpTo(h.conversationId, h.seq)} />
+            {hitsByChat(hits).map((found) => (
+              <ChatHitsRow
+                key={found[0].conversationId}
+                hits={found}
+                all={!search.more}
+                q={search.q}
+                onMessage={(h) => jumpTo(h.conversationId, h.seq)}
+                onChat={(convId) => dispatch({ type: "nav/openConv", convId, patch: { find: { convId, q: search.q } } })}
+              />
             ))}
             <SearchFooter search={search} emptyText="没有找到相关聊天记录" />
           </>

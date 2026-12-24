@@ -1,4 +1,5 @@
-import type { WireMessage } from "../messages/model.ts";
+import type { ElsewhereHit } from "../agents/tools/elsewhere.ts";
+import type { Unkept, WireMessage } from "../messages/model.ts";
 import type { SyncPrincipal } from "../messages/principals.ts";
 import type { WireWhisper } from "../whispers/wire.ts";
 
@@ -35,11 +36,25 @@ export const whoIs = (p: Pick<SyncPrincipal, "displayName" | "handle" | "remark"
 /** The names of a page of messages (messages/principals.ts `principalsOf`), over those of the person's chats. */
 export type Names = (id: string | null | undefined) => Who | undefined;
 
-/** As the web says them (web/src/data/viewmodel.js, pages/Messages.jsx, pages/Whisper.jsx, data/errandCopy.js). */
+/** As the web says them (web/src/data/viewmodel.js, pages/Messages.jsx, pages/Whisper.jsx, pages/AgentChatBits.jsx, data/errandCopy.js, data/memoryPhrases.js). */
 export const LEFT = "已退出的成员";
 const REMOVED = "已被管理员移除";
 const RECALLED = "撤回了一条消息";
 const ONLY_YOU = "只有你能看到";
+/** What came of a draft of an Agent's persona. */
+export const DRAFT_STATE: Readonly<Record<NonNullable<WireMessage["proposal"]>["status"], string>> = { open: "待你确认", confirmed: "已采用", discarded: "已放弃", superseded: "已被新的提议取代", stale: "已失效" };
+/** What was answered for a note of the vault; of one that was told, whom follows. */
+export const VAULT_ANSWER: Readonly<Record<string, string>> = { told: "已告诉", said: "这次已经发出，下次会用上。", unsaid: "这次不说" };
+/** What was asked for and not done, `room` where it would have been written; `text` null where it is not to be repeated. */
+export function notKeptLine({ why, text }: Pick<Unkept, "why" | "text">, room: string): string {
+  const note = text === null ? "带密码、密钥或卡号的那条" : `「${text}」`;
+  if (why === "secret") return "没有记下：密码、密钥和卡号不会记进笔记";
+  if (why === "unsure") return `没有忘掉：${note}（没听准是不是要忘掉这条）`;
+  if (why === "untouched") return `没有改动：${note}（这次没做成）`;
+  if (why === "failed") return text === null ? "没有做成：刚才让记、让改或让忘的事（出了点问题，可以再说一遍）" : `没有记下：${note}（这次没做成）`;
+  if (why === "full") return `没有记下：${note}（${room}已经记满了）`;
+  return `没有记下：${note}（${why === "long" ? "太长了" : "这类内容不会自动记进笔记"}）`;
+}
 const WHISPER_DONE: Readonly<Record<string, string>> = { accepted: "已告诉他们", told: "已告诉他们", telling: "正在告诉他们…", declined: "已忽略", expired: "已过期" };
 
 type More = NonNullable<Line["more"]>;
@@ -54,7 +69,15 @@ export interface Place {
   /** Whether Agent social is on here, and its groups. */
   social: boolean;
   groups: boolean;
+  /** The thread of an errand to somebody's Agent, or to a person: there the errand's own messages stand among others. */
+  errand?: "agent" | "person";
+  /** Whom my errands here are for, by the errand's id: its own card names them (`errandFor`), the card of the vault does not. */
+  asked?: ReadonlyMap<string, string>;
 }
+
+/** Whether what `m` says is passed on and not said: the app draws such words as they were written, and nobody in them. */
+const relayed = (m: WireMessage, me: string, at: Place): boolean =>
+  m.report === true || (m.senderId !== me && (at.errand === "agent" || (at.errand === "person" && (m.errandReplyOf ?? m.errand) !== undefined)));
 
 const anywhere = (): boolean => true;
 const inAgentGroup = (at: Place): boolean => at.agentGroup;
@@ -133,17 +156,31 @@ function calledNow(text: string, mentions: WireMessage["mentions"], names: Names
 const ranOut = (n: Notice): boolean =>
   n.event === "memory_changed" && n.status === "expired" && (n.unlock === true || strings(listAt(n, "lines")).some((l) => /^要(?:记住|改成|忘掉|锁进保险箱|合并成|拆成)：/.test(l)));
 
+/** The errand whose card `m` is, and whom it is for as the app calls them; null for any other message. */
+export function errandFor(m: WireMessage, names: Names): [string, string] | null {
+  const { event, errandId, card } = (m.system ?? {}) as Record<string, unknown>;
+  const name = event === "errand" ? (names(wordsAt((card as { target?: unknown } | undefined)?.target, "id"))?.name ?? wordsAt(card, "targetName")) : null;
+  return typeof errandId === "string" && name !== null ? [errandId, name] : null;
+}
+
 /** What a notice shows besides its sentence: an errand's card, what was written to the notes, what a week taught. */
-function onCard(system: Notice): More {
+function onCard(system: Notice, names: Names, at: Place): More {
   const { card, lines, notKept } = system as Record<string, unknown>;
   const notes = listAt(card, "notes").map((n) => wordsAt(n, "text"));
   switch (system.event) {
     case "errand":
       return [...block("要说的话", [wordsAt(card, "opening")]), ...block("补充的话", [wordsAt((card as { supplement?: unknown } | undefined)?.supplement, "text")]), ...block("用到的记忆", notes)];
     case "errand_vault":
-      return block("保险箱里的", notes);
+      return block(
+        "保险箱里的",
+        listAt(card, "notes").map((n) => {
+          const [text, answer] = [wordsAt(n, "text"), wordsAt(n, "answer")];
+          const said = answer === null ? undefined : VAULT_ANSWER[answer];
+          return text === null || said === undefined ? text : `${text} · ${said}${answer === "told" ? (at.asked?.get(String(system.errandId)) ?? "") : ""}`;
+        }),
+      );
     case "memory_changed":
-      return [...block(system.status === "undone" ? "记忆的改动（已撤销）" : "记忆的改动", strings(Array.isArray(lines) ? lines : [])), ...block("没有做到的", (Array.isArray(notKept) ? notKept : []).map((n) => wordsAt(n, "text")))];
+      return [...block(system.status === "undone" ? "记忆的改动（已撤销）" : "记忆的改动", strings(Array.isArray(lines) ? lines : [])), ...block("没有做到的", ((Array.isArray(notKept) ? notKept : []) as Unkept[]).map((n) => notKeptLine(n, n.kind === "self" ? `${names(wordsAt(system, "actorId"))?.name ?? LEFT}自己的记忆` : "「关于我」")))];
     case "learned_week":
       return block("记着的", listAt(card, "items").map((i) => wordsAt(i, "text")));
     case "persona_fact":
@@ -167,7 +204,7 @@ function onChoice(card: NonNullable<WireMessage["card"]>, text: string): More {
 function quoted(replyTo: NonNullable<WireMessage["replyTo"]>, names: Names): Line["quote"] {
   if (!replyTo.visible) return { text: replyTo.recalled ? "引用的消息已撤回" : "引用的消息不在你的可见范围内" };
   const files = [...(replyTo.attachmentName === undefined ? [] : [replyTo.attachmentCount === undefined ? replyTo.attachmentName : `${replyTo.attachmentName} 等 ${replyTo.attachmentCount} 个文件`]), ...(replyTo.fileNames ?? [])];
-  return { who: names(replyTo.senderId)?.name ?? LEFT, text: [calledNow(replyTo.text, replyTo.mentions, names), ...files].filter((x) => x !== "").join("\n") };
+  return { who: names(replyTo.senderId)?.name ?? LEFT, text: [calledNow(replyTo.text, replyTo.report ? [] : replyTo.mentions, names), ...files].filter((x) => x !== "").join("\n") };
 }
 
 /** `m`, as the app sends it to the person `me`, as a line of the chat `at`; null for a notice the app shows nothing of. */
@@ -179,7 +216,7 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
   if (m.system) {
     if (!NOTICES[m.system.event]?.(at, m.system)) return null;
     if (ranOut(m.system)) return { ...base, kind: "notice", text: "已过期" };
-    const more = onCard(m.system);
+    const more = onCard(m.system, names, at);
     // The Agent's own words, in a bubble of its own in the app; they stand in the card, not in the message.
     if (m.system.event === "learned_week") {
       const text = wordsAt(m.system.card, "text") ?? "";
@@ -189,7 +226,7 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
     return text === "" && more.length === 0 ? null : { ...base, kind: "notice", text, ...(more.length > 0 ? { more } : {}) };
   }
   // An album's `text` ends with a hint for old clients; its caption is what was written.
-  const text = m.tap?.label ?? calledNow(m.caption ?? m.text ?? "", m.mentions, names);
+  const text = m.tap?.label ?? calledNow(m.caption ?? m.text ?? "", relayed(m, me, at) ? [] : m.mentions, names);
   const files = [...(m.attachments ?? (m.attachment ? [m.attachment] : [])), ...(m.files ?? [])].map(({ name, size }) => ({ name, size }));
   const p = m.proposal;
   const more: More = [
@@ -197,11 +234,11 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
     ...(m.card ? onChoice(m.card, text) : []),
     ...(p
       ? [
-          ...block("人设草稿", [p.persona]),
+          ...block(`人设草稿（${DRAFT_STATE[p.status]}）`, [p.persona]),
           ...block("简介", [p.intro ?? null]),
           ...block("擅长领域", [p.field ?? null]),
-          ...block("怎么称呼你", [p.appellation ?? null]),
-          ...block("关于你", p.about ?? []),
+          ...block("怎么称呼你", p.keptAppellation && p.appellation ? [p.keptAppellation, `保留了你在资料里设的称呼，没有改成「${p.appellation}」。`] : [p.appellation ?? null]),
+          ...block("关于你", [...(p.about ?? []), ...(p.notKept ?? []).map((n) => notKeptLine(n, "记忆"))]),
         ]
       : []),
     ...block("来源", (m.webSources ?? []).map((s) => `${s.n}. ${s.title} ${s.url}`)),
@@ -220,10 +257,13 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
   };
 }
 
+/** What a whisper found elsewhere, as long as its owner is shown it (whispers/wire.ts `wireWhispers`). */
+export const hitsOf = (w: WireWhisper): ElsewhereHit[] => (w.kind === "found_elsewhere" && (w.detail as { hits?: ElsewhereHit[] } | undefined)?.hits) || [];
+
 /** A whisper as the app shows it to its owner: open, or one that only tells, with its words; an answered one as what became of it. */
 export function whisperLine(w: WireWhisper, names: Names): Line {
   const done = w.status !== "open" && w.actions.length > 0;
-  const hits = done ? [] : listAt(w.detail, "hits").map((h) => [[wordsAt(h, "where"), wordsAt(h, "who"), wordsAt(h, "when")].filter((x) => x !== null).join(" · "), wordsAt(h, "text") ?? ""].join("\n"));
+  const hits = done ? [] : hitsOf(w).map((h) => `${h.where} · ${h.who} · ${h.when}\n${calledNow(h.text, h.mentions, names)}`);
   const more = block("在别处查到的", hits);
   return {
     at: w.createdAt,

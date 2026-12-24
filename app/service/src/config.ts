@@ -820,8 +820,7 @@ export interface ErrandsConfig {
   /** Output tokens of a report and of an end report. */
   reportOutputTokens: number;
   endReportOutputTokens: number;
-  /** Interim and late reports a side, at most. */
-  interimReports: number;
+  /** Late reports a side, at most. */
   lateReports: number;
   /** How long the opening is held on the owner's card before it is sent, in seconds. */
   holdSeconds: number;
@@ -889,12 +888,13 @@ const replySchema = z.strictObject({
 // `judgeShare` 0.2 → 0.3 (with `judge.dailyLimit` 20 000 → 40 000), `threadSearchesPerSide`
 // 3 → 10, the six route thresholds from J1's tuning half, `askerTurnsPerDay` removed.
 /**
- * `nameQuarantineDays` held a name given or changed within that many days back from matching a recipient — a rule nobody could know
- * of, removed (the owner's rule, 2026-12-05). A setting that still names it starts, and it is read as nothing.
+ * Keys read as nothing: a setting that still names one starts. `nameQuarantineDays` held a name given or changed within that many days
+ * back from matching a recipient — a rule nobody could know of, removed (the owner's rule, 2026-12-05). `interimReports` named the most
+ * interim reports a side, and nothing held a side to it (removed 2026-12-24).
  */
 const retiredErrandsKeys = (v: unknown): unknown => {
-  if (typeof v !== "object" || v === null || Array.isArray(v) || !Object.hasOwn(v, "nameQuarantineDays")) return v;
-  const { nameQuarantineDays: _retired, ...rest } = v as Record<string, unknown>;
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return v;
+  const { nameQuarantineDays: _days, interimReports: _reports, ...rest } = v as Record<string, unknown>;
   return rest;
 };
 
@@ -926,7 +926,6 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   threadSearchesPerSide: whole(10, 0, 20),
   reportOutputTokens: whole(600, 1, 100_000),
   endReportOutputTokens: whole(300, 1, 100_000),
-  interimReports: whole(3, 0, 20),
   lateReports: whole(2, 0, 20),
   holdSeconds: whole(10, 0, 600),
   pushQuietMinutes: whole(10, 0, 1440),
