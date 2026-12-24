@@ -8570,9 +8570,9 @@ cannot open, and the text sent without tools has no list. The message being answ
 alone, the older words of that stretch that share the most with it, about 1,200 tokens at most (`olderWords`, `src/messages/passages.ts`;
 `tests/passages.test.ts`): never in the system text, stored, or in what a later reply is given of it. They are read as the Agent may read
 the chat now, the newest `PASSAGES_READ` (4,000) messages, in a savepoint and for at most `PASSAGES_WAIT_MS` (1.5 s): a read that fails
-leaves the reply as it would be without them and logs `older_words_failed`, with no words. They are left out where they would not fit beside
-every message that is shown without them, and no address in them counts as given to the run (`givenOf`: the Agent's own replies are among
-them). An errand whose call is in that stretch is replayed no more,
+leaves the reply as it would be without them and logs `older_words_failed`, with no words. They are placed last (`ContextPlan.build`), in the
+room that every message, picture and file of the call leaves, or left out; and no address in them counts as given to the run (`givenOf`: the
+Agent's own replies are among them). An errand whose call is in that stretch is replayed no more,
 and a report is in no summary: what the two newest of them came to is said in the system text, as an external Agent is told (`receivedReports`, `asked`). `observe` reports `fold` and has the summary written, and the reply reads every
 word. The run's diagnostics count what would be folded as `summary_backlog`. The numbers are in code (`WINDOW`), to be changed after a
 measurement: `scripts/try-window.ts` asks the same questions of invented long chats with the window and with every word. What is said in them

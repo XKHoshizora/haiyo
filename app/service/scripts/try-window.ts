@@ -317,7 +317,7 @@ export function request(c: Longer, at: number, text: string, fold: ReturnType<ty
   }
   const read = [...before, question].filter((l) => l.answers > (fold?.upto ?? 0));
   const entries = read.map((l) => shown(l, c, refs));
-  if (fold) entries.at(-1)!.text = found(c, before.filter((l) => l.answers <= fold.upto), text) + entries.at(-1)!.text;
+  if (fold) entries.at(-1)!.before = found(c, before.filter((l) => l.answers <= fold.upto), text);
   const base = systemText({ name: c.agentName, persona: c.persona, ownerAppellation: null, memory: true, sharedNotes: true }, { displayName: c.ownerName }, now, "normal", ZONE, NO_NOTES, true, detectLanguage(text) ?? undefined, true, "", true);
   const bare = systemText({ name: c.agentName, persona: c.persona, ownerAppellation: null, memory: true, sharedNotes: true }, { displayName: c.ownerName }, now, "normal", ZONE, NO_NOTES, false, detectLanguage(text) ?? undefined, true, "", true);
   const system = withHistory(base, fold?.shown ?? null, false, true, files);

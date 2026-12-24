@@ -1837,7 +1837,7 @@ export async function loadContext(
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
   const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last];
   let entries = asShown();
-  /** The place of the newest message somebody wrote, and the older words that go before it (`olderWords`); "": none. */
+  /** The place of the newest message somebody wrote, and the older words that may go before it (`olderWords`); "": none. */
   const newest = ordered.findLastIndex((l) => l.entry.role === "user" && !l.entry.created);
   let olderSaid = "";
   // The summary's passage goes first when, with it, the newest message would not fit whole (the mark, drawn with it there,
@@ -1957,16 +1957,9 @@ export async function loadContext(
     if (!history.shown) carried = null;
   }
   // The older words, last of all, so that nothing is decided by them: neither what is folded or left out nor what the system text says. They
-  // stand with the newest message, behind all that a provider's cache holds, and only beside every message that is shown without them.
-  if (olderSaid !== "" && carried) {
-    const beside = entries.map((e, at) => (at === newest ? { ...e, before: olderSaid } : e));
-    const plan = new ContextPlan(beside, budget, ratio, floor);
-    plan.keepOlder();
-    if (fitsWhole(beside, budget, ratio) && plan.shownAt().length === could.shownAt().length) {
-      entries = beside;
-      could = plan;
-    }
-  }
+  // stand with the newest message, behind all that a provider's cache holds, and only beside every message whole, in the room that is left
+  // once the files are placed too (`ContextPlan.build`).
+  if (olderSaid !== "" && carried && fitsWhole(entries, budget, ratio)) entries = entries.map((e, at) => (at === newest ? { ...e, before: olderSaid } : e));
   const attachments = new Map<string, Downloadable>();
   // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
   // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
