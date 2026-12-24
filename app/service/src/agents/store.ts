@@ -73,7 +73,8 @@ export interface AgentRow {
    * one's effective level on the model (models/resolve.ts `callLevel`), and the others' numbers hold for that level.
    */
   othersReasoning: ReasoningLevel;
-  proactiveReasoning: ReasoningLevel;
+  /** Null: as its other replies (`reasoning`). */
+  proactiveReasoning: ReasoningLevel | null;
   model: AgentModel;
   paused: boolean;
   deleted: boolean;
@@ -108,7 +109,7 @@ interface AgentDbRow {
   owner_appellation: string | null;
   reasoning: ReasoningLevel;
   others_reasoning: ReasoningLevel;
-  proactive_reasoning: ReasoningLevel;
+  proactive_reasoning: ReasoningLevel | null;
   model_source: "site" | "provider" | null;
   site_model_id: string | null;
   provider_id: string | null;
@@ -390,7 +391,7 @@ export interface AgentPatch {
   ownerAppellation?: string | null;
   reasoning?: ReasoningLevel;
   othersReasoning?: ReasoningLevel;
-  proactiveReasoning?: ReasoningLevel;
+  proactiveReasoning?: ReasoningLevel | null;
   model?: AgentModel;
 }
 

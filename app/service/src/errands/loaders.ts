@@ -368,8 +368,9 @@ async function ownerSpeaks(q: Queryable, errandId: string, side: Side): Promise<
   const [owner, agent] = side === "initiator" ? ["e.owner_id", "e.initiator_id"] : ["e.target_owner_id", "e.target_id"];
   // (Looked for among the chat's last 200 messages only: an owner who has written nothing there for so long is not read back to.)
   const { rows } = await q.query<{ text: string | null; names: string[] }>(
-    `select m.text, array[coalesce(e.initiator_name, ''), coalesce(e.target_name, '')] as names
+    `select m.text, array[coalesce(e.initiator_name, px.display_name), coalesce(e.target_name, py.display_name)] as names
        from errands e join agent_conversations a on a.agent_id = ${agent}
+       join principals px on px.id = e.initiator_id join principals py on py.id = e.target_id
       cross join lateral (select l.seq, l.sender_id, l.kind, l.body ->> 'text' as text from messages l
                            where l.conversation_id = a.conversation_id order by l.seq desc limit 200) m
       where e.id = $1 and m.sender_id = ${owner} and m.kind in ('text', 'file') order by m.seq desc limit 12`,

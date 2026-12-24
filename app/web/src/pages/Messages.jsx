@@ -418,10 +418,10 @@ export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 export const DESK_MARK = "在 DeepSeek Harness";
 
 /**
- * How the line under a reply says the thinking level its run was sent: the Agent form's words. `leftOut`: the model refused the level
- * asked for, the reply was made without one, and the model thought as it does by itself.
+ * How the line under a reply says the thinking level its run was sent: the Agent form's words. `byItself`: the model refused the level
+ * asked for and the reply was made without one, or it was asked not to think and did (some models always do: the thinking stands above).
  */
-const levelWords = (level, leftOut = false) => (leftOut ? "思考：模型默认" : level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
+const levelWords = (level, byItself) => (byItself ? "思考：模型默认" : level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
 
 /**
  * The muted line under a reply of my own Agent: which model and thinking level its run used (`via`, sent to its owner
@@ -430,7 +430,7 @@ const levelWords = (level, leftOut = false) => (leftOut ? "思考：模型默认
  * In a group (`agentId`: the Agent, mine) the model's name is a quiet button opening the model picker for the Agent —
  * whose model it is everywhere; the line goes on saying what that reply used.
  */
-function ReplyVia({ via, agentId = null }) {
+function ReplyVia({ via, agentId = null, thought = false }) {
   const { state } = useStore();
   const withPoints = useShowReplyPoints();
   // An external Agent's reply: its owner's own product replied — no model of the site's to switch; what paid it (W1 carried K5).
@@ -450,7 +450,7 @@ function ReplyVia({ via, agentId = null }) {
   const searched = via.webSearches > 0 ? ` · 联网搜索 ${via.webSearches} 次` : "";
   // Its picture's own cost (pictures in chat): said whatever the reply's points show — the cost of a picture is always visible.
   const drew = via.picture && replyPoints(via.picture.points) ? ` · 画图 · ${replyPoints(via.picture.points)} 点` : "";
-  const rest = ` · ${levelWords(via.reasoning, via.levelLeftOut === true)}${points}${searched}${via.proactive ? " · 主动回复" : ""}${drew}`;
+  const rest = ` · ${levelWords(via.reasoning, via.levelLeftOut === true || (via.reasoning === "none" && thought))}${points}${searched}${via.proactive ? " · 主动回复" : ""}${drew}`;
   if (agentId) {
     return (
       <p className="msg-via">
@@ -713,7 +713,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
         {ownChat && agent && <UsedNotes key={`used:${conv.id}:${msg.id}`} msg={msg} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
         {ownChat && agent && msg.lookOffer && lookOfferOpen(state, conv, msg) && <p className="muted msg-coverage">画一张会从你的点数里扣约 {msg.lookOffer} 点。画好后会直接设为形象，看得到资料的人也能看到。</p>}
-        {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
+        {thinking && msg.via && <ReplyVia via={msg.via} thought={Boolean(msg.reasoning)} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
         {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
             line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}
         {agent && typeof msg.coverage === "string" && <p className="muted msg-coverage">{msg.coverage}</p>}

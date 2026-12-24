@@ -127,9 +127,9 @@ export interface NewAgent {
   webSearch?: boolean;
   ownerAppellation: string | null;
   reasoning: ReasoningLevel;
-  /** The levels of its replies for others and of its proactive replies (migration 076); absent: `none`. */
+  /** The levels of its replies for others (absent: `none`) and of its proactive replies (absent or null: as its other replies). */
   othersReasoning?: ReasoningLevel;
-  proactiveReasoning?: ReasoningLevel;
+  proactiveReasoning?: ReasoningLevel | null;
   model: AgentModel;
 }
 
@@ -162,7 +162,7 @@ export async function createAgent(
   const initial = (level: ReasoningLevel = "none") => level === "none" ? lowest : level;
   const reasoning = initial(input.reasoning);
   const othersReasoning = initial(input.othersReasoning);
-  const proactiveReasoning = initial(input.proactiveReasoning);
+  const proactiveReasoning = input.proactiveReasoning == null ? null : initial(input.proactiveReasoning);
 
   const named = await t.query<{ owner_handle: string; taken: boolean }>(
     `select o.handle::text as owner_handle,
