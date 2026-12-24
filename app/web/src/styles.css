@@ -1712,6 +1712,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .level-boxes label { min-width: 44px; min-height: 44px; white-space: nowrap; }
 .model-panel .level-boxes label span { flex: none; }
 .checks > .tools-unknown { margin: -4px 0 0 26px; font-size: 13px; }
+/* (Boxes one under another have no room for a reach round them: on touch each of the rows is a finger tall itself.) */
+@media (pointer: coarse), (max-width: 480px) {
+  .checks { gap: 0; }
+  .checks label, .side-choices > .check, .connect-which label { min-height: 44px; }
+}
 
 .avatar-editor { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .avatar-editor > p { flex-basis: 100%; margin: 0; }
