@@ -10,6 +10,7 @@ import { announceTimers } from "../agents/timers/announce.ts";
 import { withdrawRecalled, type PostDeps } from "../errands/opening.ts";
 import { closePersonNow } from "../errands/person-close.ts";
 import { personSend, type PersonSend } from "../errands/person-thread.ts";
+import { SHOWN_MAX } from "../errands/resolve.ts";
 import { AppError, albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
@@ -309,7 +310,8 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       onRequest: async () => { if (config.chatChoices !== "on") throw notFound(); },
       schema: {
         params: z.object({ id: uuidParam, seq: positiveIntString() }), querystring: empty,
-        body: z.strictObject({ option: z.number().int().min(0).max(5), chosen: z.boolean().optional(), clientTxn: clientTxnParam }),
+        // (The most any card shows: those an errand may be for. A card with fewer answers for itself, `closed`.)
+        body: z.strictObject({ option: z.number().int().min(0).max(SHOWN_MAX - 1), chosen: z.boolean().optional(), clientTxn: clientTxnParam }),
         response: { 200: sendResult, 201: sendResult },
       },
     },

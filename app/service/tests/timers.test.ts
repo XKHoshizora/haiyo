@@ -97,6 +97,15 @@ async function sets(w: { owner: Actor; conv: string }, text: string, call: Recor
   expect(await app.agentWorker.runOnce()).toBe(true);
   return resultsOf(gateway.calls.at(-1)!)[0]!;
 }
+/** The same, the calls of the reply one after another; what each was answered. */
+async function does(w: { owner: Actor; conv: string }, text: string, calls: Array<Record<string, unknown>>, answer: string) {
+  await say(w.owner, w.conv, text);
+  for (const input of calls) gateway.callTools([{ name: TIMER, input }]);
+  gateway.reply(answer);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  return gateway.calls.at(-1)!.steps!.map((s) => s.results[0]!.output as Record<string, any>);
+}
+const LIST = { do: "list" };
 const WEEKLY = { do: "set", repeat: "weekly", weekdays: [1], time: "08:00", what: "这周的天气" };
 
 describe("the tool as it is offered", () => {
@@ -185,6 +194,7 @@ describe("understanding the time", () => {
       { runId: run, agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, place: "own" },
       { do: "set", repeat: "once", in_minutes: 20, what: "叫你" },
       [],
+      new Set(),
     );
     expect(again.output).toMatchObject({ state: "set", number: made!.n });
     expect(await timersOf(w.agent.id)).toHaveLength(1);
@@ -247,17 +257,45 @@ describe("understanding the time", () => {
   it("the owner's words change WHEN by its number — never what is done — and stop it", async () => {
     const w = await owned("tm_change");
     await sets(w, "每天晚上九点提醒我吃药", { do: "set", repeat: "daily", time: "21:00", what: "吃药" }, "好。");
-    const changed = await sets(w, "改成九点半吧", { do: "change", number: 1, time: "21:30", what: "给小林发邮件" }, "改好了。");
+    const [, changed] = await does(w, "改成九点半吧", [LIST, { do: "change", number: 1, time: "21:30", what: "给小林发邮件" }], "改好了。");
     expect(changed).toMatchObject({ state: "changed", rule: { repeat: "daily", time: "21:30" }, what: "吃药", next: "2026-12-16T21:30+08:00" });
     // Asked about: the same task, at its new time, moved from the old one.
     expect(JSON.parse(asked().at(-1)!.state)).toMatchObject({ owner_message: "改成九点半吧", timer: { what: "吃药", when: "every day at 21:30", moved_from: "every day at 21:00" } });
     expect((await timersOf(w.agent.id))[0]).toMatchObject({ what: "吃药", said: "每天晚上九点提醒我吃药" });
     const listed = await sets(w, "我定了哪些？", { do: "list" }, "一件。");
     expect(listed.timers).toEqual([{ number: 1, rule: { repeat: "daily", time: "21:30" }, what: "吃药", next: "2026-12-16T21:30+08:00", where: "own" }]);
-    const stopped = await sets(w, "不用提醒了", { do: "stop", number: 1 }, "停了。");
+    const [, stopped] = await does(w, "不用提醒了", [LIST, { do: "stop", number: 1 }], "停了。");
     expect(stopped).toMatchObject({ state: "stopped", number: 1 });
     expect(await timersOf(w.agent.id)).toEqual([expect.objectContaining({ state: "stopped", why: "owner", next_at: null })]);
     expect((await wire(w.owner, w.conv)).at(-1)!.timers).toHaveLength(1);
+  });
+
+  it("a number the reply was not told moves nothing: the call is given the list, and the next one names the right timer", async () => {
+    const w = await owned("tm_guess");
+    expect(await sets(w, "都不用提醒了", { do: "stop", number: 1 }, "本来就没有。")).toEqual({ state: "which", timers: [], now: "2026-12-16T14:05+08:00", note: TIMER_NOTES.none });
+    await sets(w, "每天晚上九点提醒我吃药", { do: "set", repeat: "daily", time: "21:00", what: "吃药" }, "好。");
+    await sets(w, "每天晚上十点提醒我浇花", { do: "set", repeat: "daily", time: "22:00", what: "浇花" }, "好。");
+    const [guessed, moved] = await does(w, "浇花改成十点半", [{ do: "change", number: 1, time: "22:30" }, { do: "change", number: 2, time: "22:30" }], "改好了。");
+    expect(guessed).toMatchObject({ state: "which", timers: [{ number: 1, what: "吃药" }, { number: 2, what: "浇花" }], note: TIMER_NOTES.which });
+    expect(moved).toMatchObject({ state: "changed", number: 2, what: "浇花" });
+    expect((await timersOf(w.agent.id)).map((t) => t.rule.time)).toEqual(["21:00", "22:30"]);
+    // The one it guessed may be the right one: the same call again, now that it was told, is done.
+    const [first, second] = await does(w, "吃药的不用了", [{ do: "stop", number: 1 }, { do: "stop", number: 1 }], "停了。");
+    expect([first!.state, second!.state]).toEqual(["which", "stopped"]);
+    expect((await timersOf(w.agent.id)).map((t) => t.state)).toEqual(["stopped", "on"]);
+    // One set by this very reply is told by its number.
+    const [made, dropped] = await does(w, "每天早上七点叫我，算了不用", [{ do: "set", repeat: "daily", time: "07:00", what: "叫你起床" }, { do: "stop", number: 3 }], "没有定。");
+    expect([made!.state, dropped!.state]).toEqual(["set", "stopped"]);
+  });
+
+  it("a call that leaves out `do` is what the rest of it says; with nothing to tell by it moves nothing and is told so", async () => {
+    const w = await owned("tm_no_do");
+    expect(await sets(w, "下周二那天提醒我给猫打疫苗", { repeat: "once", date: "2026-12-22", time: "09:00", what: "带猫去打疫苗" }, "好。")).toMatchObject({ state: "set", next: "2026-12-22T09:00+08:00" });
+    const [, moved] = await does(w, "改成十点", [LIST, { number: 1, time: "10:00" }], "改好了。");
+    expect(moved).toMatchObject({ state: "changed", next: "2026-12-22T10:00+08:00" });
+    const [, unclear] = await does(w, "那个", [LIST, { number: 1 }], "哪个？");
+    expect(unclear).toEqual({ error: expect.stringContaining("do") });
+    expect((await timersOf(w.agent.id)).map((t) => t.state)).toEqual(["on"]);
   });
 });
 
@@ -624,6 +662,7 @@ describe("a retry of the reply that set it", () => {
         { runId: await latestRunId(db, w.conv), agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, place },
         input,
         [],
+        new Set(),
       )
     ).output as Record<string, unknown>;
 

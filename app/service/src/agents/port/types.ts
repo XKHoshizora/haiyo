@@ -184,11 +184,15 @@ export interface RunFlags {
   /** The owner's stop won the post lock after the worker's last check. */
   stoppedAtPost?: true;
   choice?: Choice;
+  /** The service asked for its owner's taps (begin.ts `askPointed`): what each came to, for the note beside them and every later plan. */
+  pointed?: unknown[];
   pollPoint?: number;
   /** A reply a timer made (agents/timers): the fact it was made from, for its last turn and its post's mark. */
   timed?: Timed;
   /** The timers this reply's `timer` calls set or changed: its post carries them, and the line goes under it. */
   timers?: string[];
+  /** The numbers those calls were told, the only ones a later one may name (agents/timers/tool.ts). */
+  timerNumbers?: Set<number>;
   /** Only for an ordinary answer to a person or a turn kept by an Agent room. The last
    * round and the actual post supply the remaining two facts. None goes in diagnostics. */
   ending?: {
@@ -487,6 +491,10 @@ export interface FirstPlan {
   reported?: readonly string[];
   /** How the owner likes to be spoken to (`mannersNote`), for the end of the message being answered; "" with none. */
   speaking?: string;
+  /** Its owner's taps the service has to ask for before this plan is any good (`RunFlags.pointed`), and the zone the answer is told in. */
+  pointed?: { taps: number[]; timeZone: string };
+  /** What those asks came to, as a note (tools/ask.ts `tapNote`), for right after the tap; "" until they were made. */
+  pointedNote?: string;
   lookOffer?: string;
   portrait?: Portrait;
   /** What the plan was made for (its calls left, the Agent's settings): step 3 admits it only for the same. */

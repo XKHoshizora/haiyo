@@ -1452,7 +1452,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             } else {
               carry(ran.outcome);
               const madeCard = isCard(toolCall.name) && (ran.outcome.output as { state?: string } | null)?.state === "offered";
-              if (madeCard) cardOffered = true;
+              // (The service's own card, for whom an errand is for, is one that is offered as well.)
+              if (madeCard || ran.outcome.buttons) cardOffered = true;
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 const fits = (tokens: number): number => weightWithin(Math.max(0, tokens - framing), toolRatio);

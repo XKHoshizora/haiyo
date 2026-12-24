@@ -176,6 +176,11 @@ export interface ToolOutcome {
    * what was asked, leaves it to be told. Said by the tool that did it, never shown to the model.
    */
   changed?: true;
+  /**
+   * `ask_agent` came back with several it may mean, and the service hangs them under the reply as buttons (agents/port/tools.ts): the
+   * stored instruction, whom each stands for, and the words on it. Never part of `output`.
+   */
+  buttons?: { ask: string; who: string[]; options: string[] };
   /** The drawing tool asked for another description in this very reply. Only the tool knows which
    * checks do that. The worker keeps the drawing live without reading the words given to the model. */
   retryDrawing?: true;

@@ -79,8 +79,8 @@ export interface ToolSpec {
   description: string;
   parameters: Record<string, unknown>;
   /**
-   * Optional keys the tool takes whatever they hold and answers for itself (never sent to a model): what is wrong in one is a fact it
-   * tells, where anywhere else a value of the wrong type is a call that cannot run (agents/runtime/loop.ts `fitsSchema`).
+   * Keys the tool takes whatever they hold, or left out though required, and answers for itself (never sent to a model): what is wrong
+   * in one is a fact it tells, where anywhere else it is a call that cannot run (agents/runtime/loop.ts `fitsSchema`).
    */
   asWritten?: readonly string[];
 }

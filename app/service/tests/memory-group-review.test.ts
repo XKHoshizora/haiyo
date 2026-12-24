@@ -380,7 +380,7 @@ describe("what happens to the flags", () => {
     const w = await world("gq");
     const { nextSiteMidnight, siteDay } = await import("../src/accounts/store.ts");
     const seq = await say(w.owner, w.g, "我下周三要搬家了");
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     await flag(w.agent.id, w.g, seq, "own");
     await wake();
     expect(reviewCalls()).toHaveLength(0);

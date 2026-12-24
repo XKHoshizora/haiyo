@@ -516,6 +516,14 @@ function OthersReachedNotice({ msg }) {
  */
 const lookOfferOpen = (state, conv, msg) => !state.agents[msg.from]?.look && !(conv.messages ?? []).some((m) => m.from === ME && m.seq > msg.seq);
 
+/**
+ * Whom an errand is for (`card.who`) is asked once and answered once: a line of mine after the question is its answer, or another matter, so
+ * its buttons are over as I send it, before the service says anything (messages/choices.ts `tapChoice` refuses such a tap). A line that did
+ * not go out or was taken back is none.
+ */
+const answeredInWords = (conv, msg) =>
+  (conv.messages ?? []).some((m) => m.from === ME && (m.seq === null || m.seq > msg.seq) && m.kind !== "system" && m.tap === undefined && m.status !== "failed" && !m.recalled && !m.removed);
+
 /** The cards drawn only in my own conversation with my Agent, only with the `card` the service sent me, and then by each card's own rule. */
 const OWN_CARDS = {
   persona_fact: (state) => socialOn(state),
@@ -679,7 +687,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
         {agent && msg.card && (
           <ChoiceCard
             key={`${conv.id}:${msg.seq}`}
-            card={msg.card}
+            card={msg.card.who && !msg.card.closed && answeredInWords(conv, msg) ? { ...msg.card, closed: "moved_on" } : msg.card}
             mine={msg.card.mine}
             maker={who}
             asked={msg.card.asked}

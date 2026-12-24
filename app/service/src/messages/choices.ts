@@ -22,7 +22,14 @@ export const choiceSpec: ToolSpec = {
   },
 };
 
-export type Choice = z.infer<typeof choiceInput> & { askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string; closesOffsetMs?: number };
+/**
+ * `ask` and `who`: a choice the service made of whom an errand is for (docs/design/2026-12-24-errand-by-tap.md) — the stored instruction
+ * whose question it answers, and the principal each option stands for. Kept with the card; the page is given what the one asked may see of
+ * each (read.ts), never these.
+ */
+export type Choice = z.infer<typeof choiceInput> & {
+  askedId: string; sourceSeq: number; mode?: "vote" | "signup"; closesAt?: string; closesOffsetMs?: number; ask?: string; who?: string[];
+};
 
 // Only the first reply to a single tap may use M for web search, drawing and a follow-up
 // question. Any other call (including a relay) leaves just the actual human words in scope.
@@ -49,15 +56,23 @@ export async function choiceCalls(q: Queryable, runId: string) {
   return rows.map(r => ({ ...r, seq: Number(r.seq), callSeq: Number(r.callSeq) }));
 }
 
-export async function postChoices(t: Tx, message: StoredMessage, runId: string, card?: Choice): Promise<void> {
+/**
+ * The open choices of `agentId` in the chat of `message` are over: with `runId` those of the people it answers (`message` is its answer),
+ * without one every one of them (`message` begins a new topic, before which the Agent remembers nothing it asked). `message` tells the open pages.
+ */
+export async function closeChoices(t: Tx, message: StoredMessage, agentId: string, runId?: string): Promise<void> {
   const changed = await t.query<{ message_id: string }>(
     `update message_cards c set closed_at = now(), closed_why = 'moved_on'
       where c.conversation_id = $1 and c.agent_id = $2 and c.kind = 'choices' and c.closed_at is null and c.closes_at > now()
-        and c.asked_id in (select m.sender_id from agent_runs r join messages m on m.conversation_id = r.conversation_id
+        and ($3::uuid is null or c.asked_id in (select m.sender_id from agent_runs r join messages m on m.conversation_id = r.conversation_id
                             and m.seq = any(coalesce(r.call_seqs,array[r.covers_seq]))
-                          where r.id = $3 and m.kind in ('text','file','tap')) returning c.message_id`,
-    [message.conversationId, message.senderId, runId]);
+                          where r.id = $3 and m.kind in ('text','file','tap'))) returning c.message_id`,
+    [message.conversationId, agentId, runId ?? null]);
   if (changed.rows.length) message.changedChoices = changed.rows.map(r => r.message_id);
+}
+
+export async function postChoices(t: Tx, message: StoredMessage, runId: string, card?: Choice): Promise<void> {
+  await closeChoices(t, message, message.senderId, runId);
   if (!card) return;
   await t.query(
     `insert into message_cards(message_id, conversation_id, agent_id, asked_id, source_seq, kind, closes_at)
@@ -70,6 +85,8 @@ export interface TapInput { card: number; option: number; chosen?: boolean | und
 
 // The ordinary send holds the conversation lock, has checked the session, write permission
 // and retry key, and will trigger and publish this message just like a mention.
+// Whom an errand is for (`who`) is asked once and answered once: a line typed after the question is its answer, or another matter, and the
+// buttons no longer count. The page shows it as the line is sent (web Messages.jsx).
 export async function tapChoice(t: Tx, room: string, sender: string, tap: TapInput, txn: string, fingerprint: string): Promise<StoredMessage> {
   const { rows } = await t.query<{ id: string; agent_id: string }>(
     `select c.message_id as id, c.agent_id from messages m ${VISIBLE_JOIN}
@@ -80,6 +97,8 @@ export async function tapChoice(t: Tx, room: string, sender: string, tap: TapInp
        join principals p on p.id = c.asked_id and p.kind = 'human' and not ${principalDisabledSql("p")}
       where m.conversation_id = $2 and m.seq = $3 and c.kind = 'choices' and c.asked_id = $1 and c.closed_at is null
         and c.closes_at > clock_timestamp() and m.removed_at is null
+        and (m.body->'card'->'who' is null or not exists (select 1 from messages typed where typed.conversation_id = m.conversation_id
+              and typed.sender_id = $1 and typed.seq > m.seq and typed.kind in ('text','file') and typed.removed_at is null))
         and m.body->'card'->'options'->($4::int) is not null for update of c`, [sender, room, tap.card, tap.option]);
   const found = rows[0];
   if (!found) throw closed();

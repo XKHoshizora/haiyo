@@ -2151,7 +2151,8 @@ export function searchHitView(wireMessage, { meId, now }) {
   const attachment = m.kind === "file" ? m.attachment : null;
   // A file name or a choice joined onto the fence line would hide its opening or closing marker.
   const { text: words, mentions } = displayPreview(m.kind === "tap" ? m.tap?.preview : m.text, mentionsIn(m.text, m.mentions));
-  const text = [attachment?.name, words, m.card?.preview ?? m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
+  // (Whom an errand is for, `card.who`: the question is the words themselves.)
+  const text = [attachment?.name, words, m.card?.who ? null : m.card?.preview ?? m.card?.question, ...(m.card?.options ?? [])].filter(Boolean).join(" · ");
   const made = replyFilesOf(m).map((f) => f.name);
   return {
     ...identity,

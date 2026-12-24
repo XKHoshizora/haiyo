@@ -1148,7 +1148,7 @@ describe("what a review does with an answer", () => {
 
   it("a reply still starts with the memory allowance spent (a real message and the worker), and no review call is made", async () => {
     const w = await owned("mub");
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     await say(w.owner, w.conv, "记住我喜欢喝茶");
     gateway.reply("好的。");
     expect(await app.agentWorker.runOnce()).toBe(true);
@@ -1174,7 +1174,7 @@ describe("what a review does with an answer", () => {
     await exchange(w, "我喜欢茶");
     // Used up on the accounting day of the instant the review runs at (the reviewer's clock, 10 minutes on).
     const reviewAt = new Date(clock.now() + 10 * MIN);
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(reviewAt, app.deps.config.siteTimezone)]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(reviewAt, app.deps.config.siteTimezone)]);
     clock.advance(10 * MIN);
     await memory().idle();
     expect(reviewCalls()).toHaveLength(0);

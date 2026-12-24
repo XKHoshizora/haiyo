@@ -8,7 +8,14 @@ import type { ErrandRow, QueuedTurn, RouteOutcome, RouteScores, RunErrand, ToolS
 
 /** Operations the application exposes through `app.deps.errands`. */
 
-export type AskTool = (run: { runId: string; agentId: string; ownerId: string; conversationId: string }) => Promise<{ state: ToolState; handles?: string[]; peer?: string }>;
+/**
+ * `tap`: the ask is that of a tap the run answers (its message's seq) on one of the buttons an earlier ask answered with — the recipient
+ * the one it stands for, the words those the question was about. `buttons`: the choices can hang under this reply as buttons, and with
+ * `ambiguous` the answer may bring them — the stored instruction, whom each stands for, and the words on it (docs/design/2026-12-24-errand-by-tap.md).
+ */
+export type AskTool = (run: { runId: string; agentId: string; ownerId: string; conversationId: string; tap?: number; buttons?: true }) => Promise<{
+  state: ToolState; handles?: string[]; peer?: string; buttons?: { ask: string; who: string[]; options: string[] };
+}>;
 /**
  * `ended`: the errand ended in `acceptOpening`'s own transaction for another reason (e.g. the judge count exhausted: `unavailable (judge)`);
  * like `private`, nothing more for the run.

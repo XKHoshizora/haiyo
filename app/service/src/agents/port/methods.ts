@@ -58,6 +58,7 @@ export interface PortContext {
   heldBack: PortMethods["heldBack"];
   beginOnce: PortMethods["beginOnce"];
   tidy: PortMethods["tidy"];
+  askPointed: PortMethods["askPointed"];
   planIn: DbAgentPort["planIn"];
   afterPlan: PortMethods["afterPlan"];
   askerHook: PortMethods["askerHook"];

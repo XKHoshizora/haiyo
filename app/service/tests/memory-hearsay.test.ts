@@ -383,7 +383,7 @@ describe("before the paid call the judgement model is asked whether the batch is
     const w = await world("jm");
     verdict(0.9, 0.1);
     const { nextSiteMidnight } = await import("../src/accounts/store.ts");
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     const seq = await say(w.mia, w.g, "小李下周要去北京出差");
     await flag(w.agent.id, w.g, seq, "hearsay");
     await wake();
@@ -416,7 +416,7 @@ describe("before the paid call the judgement model is asked whether the batch is
     // Another memory call of the owner's takes the rest of the allowance while the pre-check is asked.
     const ask = judge.ask;
     judge.ask = async (state, questions, signal) => {
-      await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+      await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
       return ask.call(judge, state, questions, signal);
     };
     const perHour = app.deps.config.memory.hearsayPerHour;
@@ -982,7 +982,7 @@ describe("when the call fails", () => {
   it("the owner has no quota: no call, the flags are kept once", async () => {
     const w = await world("p");
     const seq = await say(w.mia, w.g, "小李下周要去北京出差");
-    await db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
+    await db.query("insert into memory_usage (owner_id, day, used_micro) select $1, d::date, 900000000000 from generate_series($2::date, $2::date + 1, interval '1 day') d on conflict (owner_id, day) do update set used_micro = 900000000000", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     await flag(w.agent.id, w.g, seq, "hearsay");
     await wake();
     expect(await flagRows(w.agent.id, "hearsay")).toEqual([seq]);
