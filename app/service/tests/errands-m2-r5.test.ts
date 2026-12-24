@@ -941,7 +941,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
         t,
         [{ id: runDone, agent_id: tDone.y, errand_id: tDone.errand.id, errand_step: "report", errand_report: "final" }],
         "switch",
-        { withSide: false, lateReports: 2 },
+        { withSide: false },
       );
     });
     await deliverPending({ db, config: config(), log });
@@ -960,7 +960,7 @@ describe("R5: edge cases — paging beside X's final, access ended, context_too_
         t,
         [{ id: runEnd, agent_id: tEnd.y, errand_id: tEnd.errand.id, errand_step: "report", errand_report: "final" }],
         "switch",
-        { withSide: false, lateReports: 2 },
+        { withSide: false },
       );
     });
     await deliverPending({ db, config: config(), log });

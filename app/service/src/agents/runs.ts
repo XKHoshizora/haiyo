@@ -793,10 +793,8 @@ export async function interruptRuns(
         "select id, errand_report from agent_runs where errand_id = $1 and agent_id = $2 and status = 'queued' and errand_step = 'report' and errand_report in ('final', 'late') order by id",
         [e.id, agent.id],
       );
-      // (R1S, S2: a late one refused re-derives B's later words — under the cap, else told; a caller with no configuration: told.)
-      const late = config ? { config } : undefined;
-      for (const r of tickets.rows) await refuseReport(t, row, { id: r.id, report: r.errand_report, side: e.side }, late);
-      await refuseReports(t, row, late, e.side);
+      for (const r of tickets.rows) await refuseReport(t, row, { id: r.id, report: r.errand_report, side: e.side });
+      await refuseReports(t, row, e.side);
       touched.push(e.id);
       continue;
     }
@@ -817,10 +815,7 @@ export async function interruptRuns(
     prelocked === null ? [ids, queuedError, agent.id] : [ids, queuedError, agent.id, prelocked],
   );
   if (off) {
-    for (const done of await endCancelled(t, queued.rows, cause, {
-      withSide: true,
-      ...(config ? { lateReports: config.errands.lateReports } : {}),
-    })) {
+    for (const done of await endCancelled(t, queued.rows, cause, { withSide: true })) {
       if (done.ended === null) continue;
       touched.push(done.errandId);
       ended.push(...done.ended.cancelled);
@@ -2731,7 +2726,7 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
   // errands/engine.ts `endCancelled`: nothing is read unless a cancelled run names an errand).
   const stoppedToo: string[] = [];
   if (!config.errands.enabled) {
-    for (const done of await endCancelled(t, queued.rows, "switch", { withSide: false, lateReports: config.errands.lateReports })) {
+    for (const done of await endCancelled(t, queued.rows, "switch", { withSide: false })) {
       if (done.ended === null) continue;
       requeued.push(...done.ended.cancelled);
       stoppedToo.push(...done.ended.running);
