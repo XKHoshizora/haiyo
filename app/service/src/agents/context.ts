@@ -23,7 +23,6 @@ import {
   GROUP_AGENTS_NAMED,
   GROUP_PEOPLE_NAMED,
   labelName,
-  labelSafe,
   newMark,
   NO_NAMESAKES,
   sameNamed,
