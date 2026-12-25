@@ -346,9 +346,9 @@ button, a, [role="button"], [role="tab"], [role="option"], label, summary, selec
 }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-/* (Design 3, `?kbd=3`: `aria-disabled` is unavailable yet receiving its press — the composer's 发送, whose press must not take the focus from the box:
-   ui/composerKeyboard.js. Its look is a disabled button's.) */
-html[data-kbd="3"] .btn[aria-disabled="true"] { cursor: not-allowed; }
+/* (`aria-disabled`: unavailable, yet receiving its press — the composer's 发送, whose press must not take the focus from the box. Its look is a disabled
+   button's.) */
+.btn[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* The ring is for what a person can act on. A heading only takes the focus from the app, so that a screen reader says what opened (ui/focusRules.js,
    auth/AuthRoot.jsx); opened without a press before it (a link, a reload), a browser would draw the ring round it. This is for every page. */
@@ -562,9 +562,9 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 .btn-text { border-color: transparent; background: none; color: var(--purple-dark); }
 .btn:disabled { opacity: 0.5; }
 .btn-primary:disabled { background: var(--disabled-fill); border-color: var(--disabled-fill); color: var(--on-disabled); opacity: 1; }
-/* (Design 3: the same look for `aria-disabled`, hover included — these outweigh the hover rules above.) */
-html[data-kbd="3"] .btn[aria-disabled="true"] { opacity: 0.5; }
-html[data-kbd="3"] .btn-primary[aria-disabled="true"] { background: var(--disabled-fill); border-color: var(--disabled-fill); color: var(--on-disabled); opacity: 1; }
+/* (The same look for `aria-disabled`; with both classes it holds under the mouse too, over the hover rule above.) */
+.btn[aria-disabled="true"] { opacity: 0.5; }
+.btn.btn-primary[aria-disabled="true"] { background: var(--disabled-fill); border-color: var(--disabled-fill); color: var(--on-disabled); opacity: 1; }
 /* ───────── text links (navigation): the one style of a plain link outside rendered Markdown */
 .text-link {
   display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; margin: 0 -6px; border-radius: 6px;

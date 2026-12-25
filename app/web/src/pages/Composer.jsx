@@ -18,7 +18,7 @@ import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useOnScreenKeyboard } from "../ui/pointer.js";
 import { usePictureLoad } from "../ui/usePictureLoad.js";
-import { useComposerKeyboard } from "../ui/composerKeyboard.js";
+import { keepsFocus, useComposerKeyboard } from "../ui/composerKeyboard.js";
 import { useAbove } from "../ui/abovePlacement.js";
 import { kbdMode, useKbdMode } from "../ui/kbdFlags.js";
 
@@ -343,7 +343,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     detect(el.value, el.selectionStart, el.selectionEnd);
   };
   // Design 3 is iOS Safari's keyboard mode (ui/kbdFlags.js); in "old" and "plain" the composer is as before it: another field, its pickers absolute above
-  // the footer, 发送 `disabled`.
+  // the footer.
   const design3 = useKbdMode() === "design3";
   // With design 3, the on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the
   // shell keeps its top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is
@@ -421,6 +421,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const cursor=range.start+prefix.length;
     detect(current.current.text,cursor); setEmojiOpen(false);
     requestAnimationFrame(()=>{focusField(inputRef.current);inputRef.current?.setSelectionRange(cursor,cursor);});
+  };
+  /** A press on a button of the footer leaves the focus in the box I write in: several go off or away as they are pressed (发送, an ×), and the focus
+      with them. (In design 3 ui/composerKeyboard.js holds a press anywhere on the footer.) */
+  const holdFocus = e => {
+    if (e.target.closest?.("button") && keepsFocus(e, inputRef.current)) e.preventDefault();
   };
   const send = () => {
     if(!canSend) return;
@@ -527,7 +532,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     setReplyTo(null);
     openNext();
   };
-  return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
+  return <footer className="composer" ref={rootRef} onMouseDown={holdFocus} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
     {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span>{!answerOnly && <IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn>}</div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
@@ -590,12 +595,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
         <ul className="sr-only" id={tagsId}>{tags.map(t=><li key={`${t.start}:${t.id}`}>{`提到 ${mentionName(text.slice(t.start,t.start+t.length))}`}</li>)}</ul>
         <p className="sr-only" aria-live="polite"><span key={told.n}>{told.text}</span></p>
       </div>
-      {/* With design 3 unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press
-          on it blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`.
-          In the other modes (ui/kbdFlags.js) `disabled`, as before design 3. */}
-      {!disabled && (design3
-        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>
-        : <Btn variant="primary" className="send" disabled={!canSend} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>)}
+      {/* Unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown to hold, and a press on it took the
+          focus from the box and closed a phone's keyboard; its click is refused by `send`. Pressed by a key, the focus was on it: the next words are for the box. */}
+      {!disabled && <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}
+        onKeyDown={e=>{if(isEnter(e)||e.key===" "){e.preventDefault();if(!e.repeat){send();focusField(inputRef.current);}}}}>发送</Btn>}
     </div>}
     {disabled ? <div className="errand-foot">
       <p className="errand-foot-state" role="status">{unsentText({ ended: replyEnded, words, files: chips.length > 0, goesOn: next !== null })}</p>
