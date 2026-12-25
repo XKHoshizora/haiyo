@@ -55,14 +55,23 @@ export function reloadWaitsFor(going) {
   goingOn.add(going);
   return () => void goingOn.delete(going);
 }
+/**
+ * What each field held when the person first went into it, which is what its form was opened with: nobody writes in a field without going into
+ * it. (The page itself does not say it: React keeps a field's `defaultValue` the same as its value.) A field that stays on the page once it is
+ * saved says what is saved, in `data-saved`.
+ */
+const openedWith = new WeakMap();
+globalThis.document?.addEventListener("focus", ({ target: el }) => el instanceof Element && el.matches(FIELDS) && !openedWith.has(el) && openedWith.set(el, el.value), true);
 /** Somebody is writing in `el` now: it has the cursor, and the page is in sight. */
 const writingIn = (el) => el === document.activeElement && document.visibilityState === "visible";
+/** Somebody has written in the field `el` of a form: it holds something else than it was opened with, or than is saved. */
+const writtenIn = (el) => openedWith.has(el) && el.value !== (el.dataset.saved ?? openedWith.get(el));
 /**
- * What a reload would lose (`goingOn`, and the words in any field but a chat's box, whose words are kept: data/unsent.js), or whom it would
- * take the cursor from: somebody writing in a chat's box.
+ * What a reload would lose (`goingOn`, and what is written in any field but a chat's box, whose words are kept: data/unsent.js), or whom it
+ * would take the cursor from: somebody writing in a chat's box.
  */
 const atWork = () =>
-  [...goingOn].some((going) => going()) || [...document.querySelectorAll(FIELDS)].some((el) => el.value !== "" && (!el.closest(".composer") || writingIn(el)));
+  [...goingOn].some((going) => going()) || [...document.querySelectorAll(FIELDS)].some((el) => (el.closest(".composer") ? el.value !== "" && writingIn(el) : writtenIn(el)));
 /** `reloadOnce`, once nothing would be lost by it and nobody be interrupted. */
 export async function reloadWhenFree(key, deps) {
   while (atWork()) await nextChance(ASK_AT_MOST_MS);

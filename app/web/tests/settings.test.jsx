@@ -13,6 +13,7 @@ import { decodeAvatar, fake, resetFake } from "./avatar-fake.js";
 import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
+import { ASK_AT_MOST_MS, reloadWhenFree } from "../src/reloadGuard.js";
 
 beforeEach(() => {
   resetFake();
@@ -211,6 +212,27 @@ describe("display name", () => {
     expect(document.querySelector(".profile-head .muted").textContent).toContain("新昵称");
     expect(document.querySelector(".settings-me").textContent).toContain("新昵称");
     expect(button("保存").disabled).toBe(true);
+  });
+
+  // (reloadGuard.js: 我的资料 opens with my names in its boxes, and a page left open there kept an old build for good.)
+  it("the page's own reload waits for a name that is written and not saved, not for the names the page opened with nor for one saved", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const updateMe = vi.fn(async (displayName) => ({ id: ME_ID, handle: "me_one", displayName }));
+    await openApp({ sync: baseSync, api: { updateMe } });
+    await goSettings();
+    const reload = vi.fn();
+    const held = new Map();
+    const wanted = (key) => reloadWhenFree(key, { storage: { getItem: (k) => held.get(k) ?? null, setItem: (k, v) => void held.set(k, v) }, reload });
+    act(() => nameBox().focus());
+    await wanted("opened");
+    expect(reload).toHaveBeenCalledTimes(1);
+    fireEvent.change(nameBox(), { target: { value: "新昵称" } });
+    void wanted("written");
+    await act(() => vi.advanceTimersByTimeAsync(10 * ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+    await click(button("保存"));
+    await act(() => vi.advanceTimersByTimeAsync(ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("is checked before any request: empty, only spaces, a line break, over 40 characters", async () => {

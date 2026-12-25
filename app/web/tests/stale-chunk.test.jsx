@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A tab left open across a deploy asks for chunk files that are gone, or the line drops as one is asked for: reload once that helps, else say so
 // instead of a blank page. (The page's very first files: tests/opening.test.js.)
-import React from "react";
+import React, { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StoreProvider, createDataLayer } from "../src/data/store.jsx";
@@ -213,15 +213,52 @@ describe("installStaleChunkReload", () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
+  /** A form as the app's are: React's, what the person has written of one field in it shown from its state. */
+  function NameForm({ saved }) {
+    const [name, setName] = useState(saved);
+    return (
+      <form>
+        <input aria-label="昵称" value={name} data-saved={saved} onChange={(e) => setName(e.target.value)} />
+        <textarea aria-label="人设" defaultValue="已保存的人设" />
+      </form>
+    );
+  }
+  const write = (field, value) => act(() => (field.focus(), fireEvent.change(field, { target: { value } })));
+
   it("words in a form would be lost by a reload: not while they are there; the words in a chat's box are kept, and hold nothing up", async () => {
     const { target, reload } = setup();
-    document.body.insertAdjacentHTML("beforeend", '<div class="composer"><textarea>在写</textarea></div><form><textarea>人设</textarea></form>');
+    document.body.insertAdjacentHTML("beforeend", '<div class="composer"><textarea>在写</textarea></div>');
+    render(<NameForm saved="" />);
+    write(screen.getByLabelText("昵称"), "阿哲");
     target.dispatchEvent(new Event("vite:preloadError"));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(reload).not.toHaveBeenCalled();
-    document.querySelector("form textarea").value = "";
+    write(screen.getByLabelText("昵称"), "");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  // (我的资料 opens with the name and the account name in its boxes, and stays open for hours.)
+  it("a form that opened with words in it holds nothing up, looked into or not; once something in it is another it does, emptied as well, until it is as it was", async () => {
+    const { target, reload } = setup();
+    render(<NameForm saved="阿哲" />);
+    const field = screen.getByLabelText("昵称");
+    field.focus();
+    write(field, "阿");
+    write(screen.getByLabelText("人设"), "");
+    field.focus();
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    write(screen.getByLabelText("人设"), "已保存的人设");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    write(field, "阿哲");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    const other = setup();
+    other.target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
+    expect(other.reload).toHaveBeenCalledTimes(1);
   });
 
   it.each([

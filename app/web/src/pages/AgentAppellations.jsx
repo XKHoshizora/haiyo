@@ -79,7 +79,7 @@ function Row({ agentId, entry }) {
         <span>
           <strong>{name}</strong> {entry.kind === "agent" && <Tag>Agent</Tag>} {entry.handle !== null && <small>@{entry.handle}</small>}
         </span>
-        <input aria-label={label} value={text} onChange={(e) => setText(e.target.value)} onBlur={blur} onKeyDown={enterSaves(commit)} readOnly={pending} autoComplete="off" />
+        <input aria-label={label} value={text} data-saved={entry.appellation} onChange={(e) => setText(e.target.value)} onBlur={blur} onKeyDown={enterSaves(commit)} readOnly={pending} autoComplete="off" />
         {error && <p className="field-msg" role="alert">{error}</p>}
       </div>
       <div className="member-actions">

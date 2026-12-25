@@ -238,7 +238,7 @@ function NameForm({ account }) {
   return (
     <form onSubmit={submit}>
       <Field label="昵称" error={error} hint="1–40 个字，只能一行。">
-        <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+        <input value={name} data-saved={account.displayName} onChange={(e) => setName(e.target.value)} autoComplete="off" />
       </Field>
       <Btn type="submit" variant="primary" disabled={busy !== null || unchanged}>
         {busy === "name" ? "保存中…" : "保存"}
@@ -297,6 +297,7 @@ function HandleForm({ account }) {
       <Field label="账号名" error={error} hint={waiting ? `一年可以改一次，${day}起可以再改` : "3 到 24 位小写字母、数字或下划线。一年可以改一次。"}>
         <input
           value={handle}
+          data-saved={account.handle}
           disabled={waiting}
           onChange={(e) => {
             setHandle(e.target.value);
