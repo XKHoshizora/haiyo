@@ -517,7 +517,7 @@ danger (`normal`, `money`, `stops-someone`, `site-key`), the reason categories i
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
 `{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
 `{personId}` (`people.disable`; the disable `stops-someone`, the restore `normal`; **停用账号**, below);
-`agent.disable` `{reportId}` (`agents.moderate`, `stops-someone`), `agent.enable` `{agentId}` and `report.dismiss` `{reportId}`
+`agent.disable` `{reportId}` (`agents.moderate`, `stops-someone`), `agent.enable` `{agentId}`, `report.dismiss` and `report.handle` `{reportId}`
 (`agents.moderate`, `normal`) and `report.material` `{reportId}` (`reports.material`, `normal`; **the
 report queue**, below); the money commands and the personal-account link
 (below). The admin app and the CLI both send
@@ -536,7 +536,7 @@ come from the session, never from the request.
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
   (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 429
   `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
-  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`: 404
+  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`, `report.handle`: 404
   `not_found`, 409 `already_handled`; `report.material`: 404 `not_found`).
 - **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
   role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
@@ -636,11 +636,13 @@ writer gets the same mail, which says how many files went and that the rest stan
 conversation's summaries that cover it are made again and an Agent's own reply loses what its tools were given and gave, either of which may name or hold the
 file. All the files of a message with nothing else to see (no words, no question, no draft of a persona) are the whole message. An id that is no file of it: 400 `invalid_input`, nothing changed.
 Receipt `{reportId, messageRemoved, files, told}`. Neither form can be undone: the words and the files are gone. (`tests/hide-file.test.ts`.) A person's report is acted on from their page (停用账号); any
-report is closed by `report.dismiss`. `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
+report is closed by `report.dismiss`, or as handled by `report.handle`: the app offers that where there is nothing to act on from the report
+(a person, a group, an Agent that is gone; migration 188), and the list says whether the person reported is stopped now (`person.disabled`, with `people.read`). `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
 `agent.disable {reportId}` closes that Agent report
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
-agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
+agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed`, `report.handle {reportId}`
+`handled`; neither does anything else.
 **恢复 Agent**: `agent.enable {agentId}` lifts the live Agent's own ban (`{agentId, wasDisabled}`, 404 `not_found` if gone).
 The report's outcome stays. A look row (`reason: "look"`) offers material alone.
 **查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
@@ -6386,7 +6388,7 @@ reporter's note (trimmed; none when it is empty) and the social conversation the
 reporter and Agent. A repeat appends the new reason and note to the same material, keeping the original queue category and `id` (`fresh: false`). A new report
 (not one met again) tells the site's owners by mail, in the same transaction (`report_received`: Back office, the owners' notice of a
 report). Limit: five a minute. → 201 `{id, fresh}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
-operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed`:
+operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed|handled`:
 ids' prefixes, the Agent's handle, the reason, whether there is a note; never the note) and turns an Agent off and on with
 `agent:disable <full handle>` / `agent:enable <full handle>`: a disabled Agent is gone to everyone but its owner. That is one fact, `gone`,
 read by the one access decision (`reach` and its SQL twin `refusedSql`), so it holds wherever the decision is asked: the lookup, the
@@ -6396,7 +6398,7 @@ it stop (queued ones cancelled, running ones interrupted: recorded `access_ended
 the calls of others that wait for one are dropped, the owner's own wait on and get their reply — at once after a route, by the stale-run
 sweep within a minute after the command line), and its owner's own replies go on; no row is touched, and enabling gives access back. The command line has no live connection: screens that are open
 catch up at their next sync (a typed message to a disabled Agent is answered 403 at once). `reports:close --outcome disabled` disables the
-Agent too, by the same path (an outcome that only recorded would read as having acted); `dismissed` only records.
+Agent too, by the same path (an outcome that only recorded would read as having acted); `dismissed` and `handled` only record.
 
 #### `POST /api/reports/content`
 

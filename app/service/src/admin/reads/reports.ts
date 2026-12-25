@@ -1,4 +1,5 @@
 import type { Tx } from "../../db.ts";
+import { operatorDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { ownAgentSql, type ReportOutcome, type ReportReason } from "../../social/reports.ts";
 import type { Page } from "./people.ts";
@@ -44,8 +45,8 @@ interface ReportRow {
   agent?: Who | null;
   owner?: (Who & { id: string }) | null;
   reporter?: Who | null;
-  /** Only with `people.read`: the person reported (with their id, whose page their name opens). */
-  person?: (Who & { id: string }) | null;
+  /** Only with `people.read`: the person reported (with their id, whose page their name opens), and whether their account is stopped now. */
+  person?: (Who & { id: string; disabled: boolean }) | null;
   /** Only with `people.read`: the group's title, for a group's report. */
   groupTitle?: string | null;
 }
@@ -55,7 +56,8 @@ export const REPORT_QUEUES = ["open", "handled", "looks"] as const;
 /** SQL: principal `p` (a `principals` alias of a left join) is there to be named: its row exists and the person was not erased. */
 const present = (p: string): string => `${p}.id is not null and not exists (select 1 from erasures e where e.principal_id = ${p}.id)`;
 /** SQL: `{name, handle}` of principal `p`, the handle as everyone is shown it (`handleOf`). */
-const who = (p: string, id = false): string => `json_build_object(${id ? `'id', ${p}.id, ` : ""}'name', ${p}.display_name, 'handle', ${handleOf(p)})`;
+const who = (p: string, id = false, state = false): string =>
+  `json_build_object(${id ? `'id', ${p}.id, ` : ""}${state ? `'disabled', ${operatorDisabledSql(p)}, ` : ""}'name', ${p}.display_name, 'handle', ${handleOf(p)})`;
 
 /**
  * As listReports, oldest waiting first; the handled queue starts at the last decision so its Agent can be restored from there.
@@ -87,7 +89,7 @@ export async function reportPage(
             case when not (${gone}) and ${present("ap")} then ${who("ap")} end as agent,
             case when ${present("op")} then ${who("op", true)} end as owner,
             case when ${present("rp")} then ${who("rp")} end as reporter,
-            ${looks ? "null::json" : `case when ${present("pp")} then ${who("pp", true)} end`} as person,
+            ${looks ? "null::json" : `case when ${present("pp")} then ${who("pp", true, true)} end`} as person,
             ${looks ? "null::text" : "case when r.target_kind = 'group' then (select c.title from conversations c where c.id = r.conversation_id) end"} as "groupTitle"` : ""}
        from ${table} r left join agents a on a.principal_id = r.agent_id
        ${names ? `left join principals ap on ap.id = r.agent_id

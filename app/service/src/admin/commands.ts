@@ -13,7 +13,7 @@ import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, ope
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { operatorAdd, operatorDisable, operatorReset, operatorRestore } from "./commands/operators.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
-import { agentDisable, agentEnable, materialGrant, messageHide, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
+import { agentDisable, agentEnable, materialGrant, messageHide, reportDismiss, reportHandle, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
 import { connectionKey, connectionMoveIn, connectionRetire, connectionSave, mailNewCompanies, sitePublish, siteRestore } from "./commands/site.ts";
 import { siteNumberClear, siteNumberSet } from "./commands/site-numbers.ts";
@@ -58,6 +58,7 @@ export const COMMANDS: Registry = {
   [agentDisable.name]: agentDisable,
   [agentEnable.name]: agentEnable,
   [reportDismiss.name]: reportDismiss,
+  [reportHandle.name]: reportHandle,
   [reportMaterial.name]: reportMaterial,
   [messageHide.name]: messageHide,
   [accountGrant.name]: accountGrant,

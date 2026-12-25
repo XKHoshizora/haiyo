@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Flex, Spin, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { operationShort } from "../kit/copy.js";
 import { DecisionDialog } from "../kit/DecisionDialog.jsx";
+import { PersonLink } from "../kit/PersonLink.jsx";
 
 /**
  * Each decision says what it changes (§2d). Disabling takes the REPORT id, so closing it and stopping the Agent cannot
@@ -29,8 +30,15 @@ const ACTIONS = {
   "report.dismiss": {
     title: "驳回举报",
     submit: "确认驳回",
-    consequence: "只驳回这条举报，Agent 的状态不变。",
+    consequence: "只把这条举报记为已驳回，别的都不变。",
     result: () => "已驳回举报",
+  },
+  // A justified one whose subject is not acted on from here (screens/Reports.jsx `only`).
+  "report.handle": {
+    title: "记为已处理",
+    submit: "确认已处理",
+    consequence: "只把这条举报记为已处理，别的都不变。",
+    result: () => "已把举报记为已处理",
   },
   "report.material": {
     title: "查看举报材料",
@@ -108,6 +116,7 @@ export function ReportDialog({ command, row, files, onFiles = null, onReceipt, o
         <>
           {row.ownAgent ? <Typography.Paragraph>{OWN_AGENT}</Typography.Paragraph> : null}
           <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>举报 ID：{row.id}</Typography.Paragraph>
+          {row.person?.disabled ? <Typography.Paragraph>这个账号现在已停用。<PersonLink id={row.person.id}>打开个人页</PersonLink></Typography.Paragraph> : null}
           {files?.map((f) => <Typography.Paragraph key={f.id} style={{ overflowWrap: "anywhere" }}>{f.label}</Typography.Paragraph>)}
         </>
       )}
