@@ -131,7 +131,7 @@ export interface ToolDeps {
    * (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`. `social`: what the guide may
    * speak of; absent, as off.)
    */
-  config: Partial<Pick<Config, "chatChoices" | "social">> & Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
+  config: Partial<Pick<Config, "chatChoices" | "siteModelOffice" | "social">> & Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -269,7 +269,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return { output: currentTime(deps.now?.() ?? new Date(), zoneOf(scope)) };
     case APP_GUIDE:
       // (What the site has as the call is made, asked of the same places its offer is.)
-      return { output: { guide: guideText({ social: deps.config.social?.enabled === true, pictures: deps.pictures != null, web: deps.webEngine != null, timers: deps.judge != null }) } };
+      return { output: { guide: guideText({ social: deps.config.social?.enabled === true, asks: deps.config.social?.enabled === true && deps.config.errands?.crossOwner === true, office: deps.config.siteModelOffice === "on", pictures: deps.pictures != null, web: deps.webEngine != null, timers: deps.judge != null }) } };
     case READ_FILE:
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:

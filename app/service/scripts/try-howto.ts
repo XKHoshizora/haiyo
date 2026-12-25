@@ -52,7 +52,7 @@ const AGENT = { id: "00000000-0000-4000-8000-000000000001", handle: "xiaoman", n
 const OWNER = { id: "00000000-0000-4000-8000-000000000002", name: "阿青", handle: "aqing" };
 const FRIEND = { id: "00000000-0000-4000-8000-000000000003", name: "小林", handle: "linlin" };
 /** A site with everything the guide may speak of. (The guide and the clock are the only tools here that really run, and need no more than this.) */
-const box = createToolbox({ config: { tools: DEFAULT_TOOLS, social: { enabled: true } }, judge: {}, pictures: {}, webEngine: {} } as unknown as Parameters<typeof createToolbox>[0]);
+const box = createToolbox({ config: { tools: DEFAULT_TOOLS, social: { enabled: true }, errands: { crossOwner: true }, siteModelOffice: "on" }, judge: {}, pictures: {}, webEngine: {} } as unknown as Parameters<typeof createToolbox>[0]);
 
 export interface Request extends Pick<ModelCall, "system" | "messages"> { place: Place; tools: NonNullable<ModelCall["tools"]>; perTool: Readonly<Record<string, number>>; mark: string | null }
 
@@ -181,7 +181,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
   }
   if (o["dry-run"]) {
     say(`${asks.length} questions about the app, ${others.length} about something else, ${talks.length} talks of an Agent without a persona (${talks.reduce((n, t) => n + t.asks.length, 0)} answers)`);
-    say(`the guide weighs ${weight(guideText({ social: true, pictures: true, web: true, timers: true }))}`);
+    say(`the guide weighs ${weight(guideText({ social: true, asks: true, office: true, pictures: true, web: true, timers: true }))}`);
     return 0;
   }
   const at = endpointOf({ ...env, ...(o.model === undefined ? {} : { BENCH_MODEL: o.model }) });

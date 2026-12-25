@@ -470,7 +470,7 @@ export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, 
           const spec = turn.tools.find((t) => t.name === call.name);
           if (!spec || !fitsSchema(call.input, spec.parameters)) return { id: call.id, name: call.name, output: { error: UNUSABLE } as object };
           const admitted = guard.admit(call);
-          return { id: call.id, name: call.name, output: admitted === "run" ? (call.name === APP_GUIDE ? { guide: guideText({ social: true, pictures: false, web: false, timers: true }) } : currentTime(new Date(), ZONE)) : { note: admitted === "repeat" ? REPEATED : OVER_CAP } };
+          return { id: call.id, name: call.name, output: admitted === "run" ? (call.name === APP_GUIDE ? { guide: guideText({ social: true, asks: true, office: true, pictures: false, web: false, timers: true }) } : currentTime(new Date(), ZONE)) : { note: admitted === "repeat" ? REPEATED : OVER_CAP } };
         });
         steps.push({ assistant, results });
         forced = guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : null;

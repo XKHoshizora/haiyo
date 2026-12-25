@@ -13,8 +13,8 @@ import { weight } from "../src/metering/tokens.ts";
  * The guide to the app (tools/guide.ts, tools/guide-text.ts): what an Agent looks into when a person asks how something is done here.
  * What it says must be what the page says: every 「label」 of it is looked for in the web's source.
  */
-const ON: GuideSwitches = { social: true, pictures: true, web: true, timers: true };
-const OFF: GuideSwitches = { social: false, pictures: false, web: false, timers: false };
+const ON: GuideSwitches = { social: true, asks: true, office: true, pictures: true, web: true, timers: true };
+const OFF: GuideSwitches = { social: false, asks: false, office: false, pictures: false, web: false, timers: false };
 
 const WEB = path.join(import.meta.dirname, "..", "..", "web", "src");
 /** The web's source without its comments: a label only spoken of there is on no page. */
@@ -38,14 +38,16 @@ describe("the guide's text", () => {
     expect([onThePage("发起群聊"), onThePage("发起群"), onThePage("扫一扫")]).toEqual([true, false, false]);
   });
 
-  it("is short: under 1500 tokens, and whole in one tool result", () => {
-    expect(weight(guideText(ON))).toBeLessThan(1500);
+  it("is short: under 1900 tokens, and whole in one tool result", () => {
+    expect(weight(guideText(ON))).toBeLessThan(1900);
     expect(weight(JSON.stringify({ guide: guideText(ON) }))).toBeLessThan(DEFAULT_TOOLS.resultMaxWeight);
   });
 
   it("speaks only of what the site has: a switch that is off takes its words out", () => {
     const said: Array<[keyof GuideSwitches, RegExp]> = [
-      ["social", /别人怎么用我的 Agent|转告/],
+      ["social", /别人怎么用我的 Agent/],
+      ["asks", /转告/],
+      ["office", /Excel/],
       ["pictures", /画图/],
       ["web", /上网|联网搜索/],
       ["timers", /到点/],
@@ -92,7 +94,7 @@ describe("the tool", () => {
     expect(spec.parameters).toEqual({ type: "object", properties: {}, additionalProperties: false });
     expect(await guideFrom(depsWith())).toBe(guideText(OFF));
     expect(await guideFrom(depsWith({
-      config: { tools: DEFAULT_TOOLS, social: { enabled: true } }, pictures: {}, webEngine: {}, judge: {},
+      config: { tools: DEFAULT_TOOLS, social: { enabled: true }, errands: { crossOwner: true }, siteModelOffice: "on" }, pictures: {}, webEngine: {}, judge: {},
     }))).toBe(guideText(ON));
   });
 });

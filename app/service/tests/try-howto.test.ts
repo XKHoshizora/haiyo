@@ -11,7 +11,7 @@ import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
 
 const ENV = { BENCH_BASE_URL: "https://bench.invalid/v1", BENCH_KEY: "KEY-CANARY" };
 const [tuning, heldout] = [load("tuning"), load("heldout")];
-const GUIDE = guideText({ social: true, pictures: true, web: true, timers: true });
+const GUIDE = guideText({ social: true, asks: true, office: true, pictures: true, web: true, timers: true });
 
 /** A made-up model: what `says` gives for the person's last words, after a look into the guide where `looks` says so. */
 function model(says: (asked: string) => string, looks: (asked: string) => boolean = () => false) {
