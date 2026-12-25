@@ -7,7 +7,7 @@
 //
 // (What the order cannot tell: a read sent while a write is on its way may be served before or after the write is done. Its answer is
 // held if it is the later one sent; a write's own push brings the record again at once.)
-import { applyAgent, applyAgentLook, applyAgents, applyLooks, applyRemark, dropAgent, heldEntryOf, setPrincipalHandle, setPrincipalName } from "./model.js";
+import { agentOfRow, applyAgent, applyAgentLook, applyAgents, applyLooks, applyRemark, dropAgent, heldEntryOf, setPrincipalHandle, setPrincipalName } from "./model.js";
 import { remarkOf } from "./remarks.js";
 
 /** The key of my Agent's record. */
@@ -94,10 +94,10 @@ export function holdNames(order, state, next, people, ticket) {
   return next;
 }
 
-/** Everyone an answer names, wherever in it: each `{id, displayName}`, and an Agent's owner (`ownerId`, `ownerName`). */
+/** Everyone an answer names, wherever in it: each `{id, displayName}`, the Agent of a row that says its id beside it (model.js `agentOfRow`), and an Agent's owner (`ownerId`, `ownerName`). */
 export function everyoneIn(answer) {
   if (!answer || typeof answer !== "object") return [];
-  const own = typeof answer.id === "string" && typeof answer.displayName === "string" ? [answer] : [];
+  const own = [answer, agentOfRow(answer)].filter((p) => typeof p?.id === "string" && typeof p.displayName === "string");
   const owner = typeof answer.ownerId === "string" && typeof answer.ownerName === "string" ? [{ id: answer.ownerId, displayName: answer.ownerName }] : [];
   return [...own, ...owner, ...Object.values(answer).flatMap(everyoneIn)];
 }

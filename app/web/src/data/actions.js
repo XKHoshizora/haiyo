@@ -16,7 +16,7 @@ import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
-import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks, holdNames, everyoneIn } from "./order.js";
+import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks, holdNames, nameKey, everyoneIn } from "./order.js";
 import { ALBUMS_OFF_REFILL_TEXT, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
@@ -1055,6 +1055,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       setModel(named(getModel(), everyoneIn(answer), ticket));
       after?.(answer, ticket);
     });
+  }
+  /** `next`, the model with a name, an account name or a 备注名 of `id` as the service has just taken it from me: the newest word on it, as its push is (sync.js). */
+  function calledNow(id, next) {
+    order.word(nameKey(id));
+    setModel(next);
   }
 
   /**
@@ -2212,7 +2217,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // my profile
     /** Resolves the name as stored; throws the route's error (a 401 signs out). */
     updateDisplayName: (displayName) =>
-      call(() => api.updateMe(displayName), (res) => setModel(applyMyName(getModel(), res?.displayName ?? displayName))),
+      call(() => api.updateMe(displayName), (res) => calledNow(realId(ME), applyMyName(getModel(), res?.displayName ?? displayName))),
     /**
      * My handle, once a year: value the handle as stored; me, my entry and my Agents' full handles change at once. A
      * refusal's text is `profileErrorText("handle")`'s (`handle_taken`, `handle_change_too_soon` with its date).
@@ -2220,7 +2225,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     changeHandle: (handle) =>
       attempt(() => api.updateHandle(handle), {
         map: (res) => (typeof res?.handle === "string" ? res.handle : handle),
-        after: (stored) => setModel(applyMyHandle(getModel(), stored)),
+        after: (stored) => calledNow(realId(ME), applyMyHandle(getModel(), stored)),
         text: (error) => profileErrorText("handle", error),
       }),
     /** value: when my handle may change again (an ISO time), or null when it may now (`GET /api/me`). */
@@ -2258,7 +2263,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     setRemark: (principalId, remark) =>
       call(
         () => api.setRemark(realId(principalId), remark),
-        (res) => setModel(applyRemark(getModel(), realId(principalId), res && "remark" in res ? res.remark : null)),
+        (res) => calledNow(realId(principalId), applyRemark(getModel(), realId(principalId), res && "remark" in res ? res.remark : null)),
       ),
     // Agent social (lane A, lane B): thin on purpose: the route's answer, or its error as it came (a 401 signs out). What a page
     // keeps of it is the page's: nothing is held here, and none is called while the site's switch is off (state.social.enabled).

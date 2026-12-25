@@ -3,7 +3,9 @@
 // extagents finishing review's last line, LOOK-8). A push is the latest word at the moment it comes.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDataLayer } from "../src/data/store.jsx";
-import { A1, AG1, ANN, BO, D1, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, fakeTimers, fakeTransport, settle, syncOf, wire } from "./fixtures.js";
+import { applyMyName, applySync, initial } from "../src/data/model.js";
+import { createOrder, holdNames, nameKey } from "../src/data/order.js";
+import { A1, AG1, ANN, BO, D1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, fakeTimers, fakeTransport, settle, syncOf, wire } from "./fixtures.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 // (Someone else's Agent.)
@@ -238,5 +240,85 @@ describe("what somebody is called: the newest word on it, whichever answer comes
     expect(names(app)).toBe("安安");
     await app.actions.listAgentFriends();
     expect(names(app, BO)).toBe("波波");
+  });
+
+  const since = "2026-11-16T01:00:00.000Z";
+  /** BO's Agent as a request of my Agent AG1 names it — its id stands beside its name (`agentId`) —, and as one that waits on AG1 does. */
+  const asked = (displayName) => ({ mine: [{ agentId: OAG, subjectId: AG1, state: "requested", conversationId: null, since, until: null, ended: null, agent: { handle: "bo.chef", displayName, ownerName: "阿波" } }], waiting: [] });
+  const waits = (displayName) => ({ mine: [], waiting: [{ agentId: AG1, subject: { id: OAG, handle: "bo.chef", displayName, avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "阿波" }, since, until: "2026-11-19T01:00:00.000Z" }] });
+  /** The page with `requests` held (`principals`: who the snapshot names besides). */
+  const openAsking = async (requests, api = {}, principals = []) => {
+    const app = await open({ api });
+    app.transport.handlers.agentContacts = () => requests;
+    app.transport.handlers.sync = () => ({ ...before(), principals: [...PRINCIPALS, ...principals], social: { enabled: true } });
+    app.transport.socket.drop(1006);
+    app.timers.advance(60_000);
+    await settle();
+    expect(app.model().agentContacts).toEqual(requests);
+    return app;
+  };
+
+  it.each([
+    ["my own Agent's request", asked, (m) => m.agentContacts.mine[0].agent],
+    ["a request that waits on an Agent of mine", waits, (m) => m.agentContacts.waiting[0].subject],
+  ])("an Agent held by %s alone: renamed there at once, by a push and by whatever answer names it, and still after a list that was on its way", async (_what, requests, entry) => {
+    let found = "大厨";
+    const app = await openAsking(requests("厨师"), {
+      searchPrincipals: vi.fn(async () => ({ circle: [{ id: OAG, handle: "bo.chef", displayName: found, kind: "agent", ownerId: BO, ownerName: "阿波" }] })),
+      setRemark: vi.fn(async (id, remark) => ({ id, remark })),
+    });
+    app.transport.socket.emit({ type: "principal", id: OAG, avatarVersion: 0, handle: "bo.chef", displayName: "主厨" });
+    expect(entry(app.model()).displayName).toBe("主厨");
+    await app.actions.searchPrincipals("厨");
+    expect(entry(app.model()).displayName).toBe("大厨");
+    // Asked for before the next search, and before the 备注名 I give; answered after both.
+    const answer = deferred();
+    app.transport.handlers.agentContacts = () => answer.promise;
+    app.actions.refreshSocial();
+    await settle();
+    found = "掌勺";
+    await app.actions.searchPrincipals("厨");
+    await app.actions.setRemark(OAG, "阿波家的");
+    const older = requests("大厨");
+    answer.resolve(older);
+    await settle();
+    expect(app.model().agentContacts).not.toBe(older);
+    expect(entry(app.model())).toMatchObject({ displayName: "掌勺", remark: "阿波家的" });
+  });
+
+  it("such a request's row tells the rest of the page: its Agent is called so wherever it is held", async () => {
+    const app = await openAsking(asked("厨师"), {}, [agentPrincipal(OAG, "bo.chef", "厨师")]);
+    expect(names(app, OAG)).toBe("厨师");
+    app.transport.handlers.agentContacts = () => asked("大厨");
+    app.actions.refreshSocial();
+    await settle();
+    expect(names(app, OAG)).toBe("大厨");
+  });
+
+  it.each([
+    ["my name", "updateMe", async () => ({ displayName: "美美" }), (a) => a.updateDisplayName("美美"), ME_ID, { displayName: "美美" }],
+    ["my account name", "updateHandle", async () => ({ handle: "mei_new" }), (a) => a.changeHandle("mei_new"), ME_ID, { handle: "mei_new" }],
+    ["my 备注名 for somebody", "setRemark", async () => ({ id: ANN, remark: "安安" }), (a) => a.setRemark(ANN, "安安"), ANN, { displayName: "小安", remark: "安安" }],
+  ])("%s, just taken by the service: an answer asked for before does not bring the old one back, the push of it not here yet", async (_what, route, taken, change, id, now) => {
+    const answer = deferred();
+    const app = await open({ api: { [route]: vi.fn(taken), getMessage: vi.fn(() => answer.promise) } });
+    const asking = app.actions.foundMessage(D1, 5);
+    await settle();
+    await change(app.actions);
+    expect(app.model().principals[id]).toMatchObject(now);
+    answer.resolve({ message: wire(D1, 5, ANN, "在"), principals: was });
+    await asking;
+    expect(app.model().principals[id]).toMatchObject(now);
+    if (id === ME_ID) expect(app.model().me).toMatchObject(now);
+  });
+
+  it("so too where no conversation of mine names me yet: a snapshot that was on its way leaves me my new name", () => {
+    const order = createOrder();
+    const older = syncOf([], [], []);
+    const ticket = order.send();
+    const held = applyMyName(applySync(initial(), older), "美美");
+    order.word(nameKey(ME_ID));
+    expect(held.principals[ME_ID]).toBeUndefined();
+    expect(holdNames(order, held, applySync(held, older), [older.me], ticket).me.displayName).toBe("美美");
   });
 });

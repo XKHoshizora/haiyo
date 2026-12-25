@@ -680,7 +680,8 @@ function raiseVersionsOf(versions, principals) {
 
 /**
  * `state` with `change` made to every entry this page holds of principal `id`: its own, those of the last `/api/social` (a friend I have no
- * conversation with is held there alone), and those of who waits on my Agents. (`change` gives back the same entry when nothing changes.)
+ * conversation with is held there alone), those of who waits on my Agents, and those of the Agents I or my Agents asked. (`change` gives
+ * back the same entry when nothing changes.)
  */
 function eachEntryOf(state, id, change) {
   let next = state;
@@ -688,21 +689,36 @@ function eachEntryOf(state, id, change) {
   if (entry && change(entry) !== entry) next = { ...next, principals: { ...next.principals, [id]: change(entry) } };
   const one = (p) => (p?.id === id ? change(p) : p);
   const list = (people) => (Array.isArray(people) && people.some((p) => one(p) !== p) ? people.map(one) : people);
-  const rowsOf = (rows, key) => (Array.isArray(rows) && rows.some((r) => one(r?.[key]) !== r?.[key]) ? rows.map((r) => ({ ...r, [key]: one(r[key]) })) : rows);
+  const rowsOf = (rows, key, idOf = (r) => r?.[key]?.id) => {
+    const now = (r) => (r?.[key] && idOf(r) === id ? change(r[key]) : r?.[key]);
+    return Array.isArray(rows) && rows.some((r) => now(r) !== r?.[key]) ? rows.map((r) => (now(r) === r?.[key] ? r : { ...r, [key]: now(r) })) : rows;
+  };
   const social = next.social;
   if (social) {
     const changed = { friends: list(social.friends), blocked: list(social.blocked), incoming: rowsOf(social.incoming, "principal"), outgoing: rowsOf(social.outgoing, "principal") };
     if (Object.entries(changed).some(([key, value]) => value !== social[key])) next = { ...next, social: { ...social, ...changed } };
   }
-  const waiting = rowsOf(next.agentContacts?.waiting, "subject");
-  if (waiting !== next.agentContacts?.waiting) next = { ...next, agentContacts: { ...next.agentContacts, waiting } };
+  const contacts = next.agentContacts;
+  if (contacts) {
+    const waiting = rowsOf(contacts.waiting, "subject");
+    const mine = rowsOf(contacts.mine, "agent", (r) => r.agentId);
+    if (waiting !== contacts.waiting || mine !== contacts.mine) next = { ...next, agentContacts: { ...contacts, waiting, mine } };
+  }
   return next;
 }
 
-/** The entry this page holds of principal `id`: its own, else the one of the last `/api/social`; null when it holds none. */
+/**
+ * The Agent of a row that says its id beside it (`{agentId, agent}`: a request of mine, or of an Agent of mine), as an entry like any other;
+ * null for anything else, and where the service names the Agent to me no more.
+ */
+export const agentOfRow = (row) => (typeof row?.agentId === "string" && row.agent && typeof row.agent === "object" ? { ...row.agent, id: row.agentId } : null);
+
+/** The entry this page holds of principal `id`: its own, else one `eachEntryOf` reaches (the last `/api/social`, the requests on and of my Agents), or me; null when it holds none. */
 export function heldEntryOf(state, id) {
   const { friends = [], blocked = [], incoming = [], outgoing = [] } = state.social ?? {};
-  return state.principals[id] ?? [...friends, ...blocked, ...[...incoming, ...outgoing].map((r) => r?.principal)].find((p) => p?.id === id) ?? null;
+  const { waiting = [], mine = [] } = state.agentContacts ?? {};
+  const rows = [...[...incoming, ...outgoing].map((r) => r?.principal), ...waiting.map((r) => r?.subject), ...mine.map(agentOfRow)];
+  return state.principals[id] ?? [...friends, ...blocked, ...rows, state.me].find((p) => p?.id === id) ?? null;
 }
 
 /**
@@ -723,8 +739,8 @@ export const setPrincipalName = (state, principalId, name) => setPrincipalWord(s
 
 /**
  * My 备注名 for principal `principalId` as it is now (`remark`; null: removed) — the answer to my own change (`PUT …/remark`), or a
- * `remark` push of it (another device of mine): set wherever this page holds that principal — every entry (`eachEntryOf`), and an Agent's
- * row of my Agents' contacts. A principal held nowhere: no change (the next read that names it carries it). Anything else: no change.
+ * `remark` push of it (another device of mine): set wherever this page holds that principal (`eachEntryOf`). A principal held nowhere: no
+ * change (the next read that names it carries it). Anything else: no change.
  */
 export function applyRemark(state, principalId, remark) {
   if (typeof principalId !== "string" || !(remark === null || typeof remark === "string")) return state;
@@ -734,13 +750,7 @@ export function applyRemark(state, principalId, remark) {
     if ((p.remark ?? null) === kept) return p;
     return kept !== null ? { ...p, remark: kept } : without(p, "remark");
   };
-  let next = eachEntryOf(state, id, withRemark);
-  const rows = next.agentContacts?.mine;
-  if (rows?.some((r) => r.agentId === id && r.agent && (r.agent.remark ?? null) !== kept)) {
-    const named = (agent) => (kept !== null ? { ...agent, remark: kept } : without(agent, "remark"));
-    next = { ...next, agentContacts: { ...next.agentContacts, mine: rows.map((r) => (r.agentId === id && r.agent ? { ...r, agent: named(r.agent) } : r)) } };
-  }
-  return next;
+  return eachEntryOf(state, id, withRemark);
 }
 
 /**

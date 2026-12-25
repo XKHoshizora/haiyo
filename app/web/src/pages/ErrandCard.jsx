@@ -44,7 +44,7 @@ import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { isPersonCard, personTargetOf, supplementOf } from "../data/personErrand.js";
 import { personIsOpen } from "../state/questionOpen.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
-import { isMyAgent, nameOf, shownNameOf } from "../state/selectors.js";
+import { isMyAgent, nameOf, ownerNameOf, shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
 import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
@@ -62,7 +62,7 @@ export const cardNames = (state, conv, card) => {
   return {
     x: nameOf(state, conv.agentId) ?? "",
     y: card?.target ? shownNameOf(state, card.target) : typeof card?.targetName === "string" ? card.targetName : "",
-    b: card?.target?.ownerName ?? "",
+    b: card?.target ? ownerNameOf(state, card.target) : "",
     yHandle: card?.target?.handle ?? "",
   };
 };

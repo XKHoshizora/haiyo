@@ -143,6 +143,14 @@ describe("A's card, each state", () => {
     expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
   });
 
+  it("the other Agent's owner renamed since the card was read: the card says the name now", async () => {
+    const { transport } = await openChat([...BASE, errand(3)]);
+    expect(card(3).getAttribute("aria-label")).toBe("托办 · 阿波的小米 @xiaomi");
+    await push(transport, { type: "principal", id: BO, avatarVersion: 0, handle: "bo", displayName: "波波" });
+    expect(card(3).getAttribute("aria-label")).toBe("托办 · 波波的小米 @xiaomi");
+    expect(head(3)).toEqual(["发给小米", "波波的 Agent"]);
+  });
+
   it("ended: no button but the chips; once it had been sent, 查看对话 stays; never sent, the words are quiet", async () => {
     await openChat([
       ...BASE,
