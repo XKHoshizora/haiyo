@@ -188,6 +188,15 @@ it("whom an errand may be for, and whom a question was for, are called what they
   </StoreProvider>);
   expect(screen.getByText(/^问的是/).textContent).toBe("问的是阿安");
   expect(document.querySelector(".choice-who .errand-who-1").textContent).toBe("阿安");
+  // Read out, and once it is chosen, they are the same.
+  expect(screen.getByRole("button", { name: "阿安（好友） @ann" })).toBeTruthy();
+  cleanup();
+  const theirs = { id: "g1", name: "小明", handle: "@ann.ming", type: "Agent", owner: "小安" };
+  render(<StoreProvider initialState={{ ...state, agents: { ...state.agents, g1: { id: "g1", name: "小明", displayName: "小明", handle: "@ann.ming", ownerId: ANN } } }}>
+    <ChoiceCard card={{ ...forWhom, options: ["小安（好友） @ann", "小明（小安的 Agent） @ann.ming"], who: [who[0], theirs], selected: 1 }} mine maker="小助手" onPick={vi.fn()} />
+  </StoreProvider>);
+  expect(screen.getByRole("button", { name: "小明（阿安的 Agent） @ann.ming" })).toBeTruthy();
+  expect(screen.getByText("已选：小明（阿安的 Agent） @ann.ming")).toBeTruthy();
 });
 
 it.each([true, false])("clears the retry only when a refresh confirms the requested selection (%s)", async chosen => {

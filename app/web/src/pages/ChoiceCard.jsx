@@ -37,9 +37,20 @@ function PollNames({ count, index, version, onNames }) {
 function WhoFor({ who, label }) {
   const { state } = useStore();
   if (!who) return <ErrandHead name={label} line1={label} wrap />;
-  const name = shownNameOf(state, { id: who.id, displayName: who.name, remark: who.remark });
-  const whose = who.type === "Agent" ? cardWhose({ b: ownerNameOf(state, { id: who.id, ownerName: who.owner }) }, !who.owner) : who.type;
-  return <ErrandHead agentId={who.id} name={name} line1={name} line2={`${whose} · ${entity(state, who.id)?.handle ?? who.handle}`} wrap />;
+  const { name, owner, handle } = whoNow(state, who);
+  const whose = who.type === "Agent" ? cardWhose({ b: owner }, !owner) : who.type;
+  return <ErrandHead agentId={who.id} name={name} line1={name} line2={`${whose} · ${handle}`} wrap />;
+}
+/** What one of them is called now: the name, an Agent's owner ("": it is mine), the account name. */
+const whoNow = (state, who) => ({
+  name: shownNameOf(state, { id: who.id, displayName: who.name, remark: who.remark }),
+  owner: who.owner ? ownerNameOf(state, { id: who.id, ownerName: who.owner }) : "",
+  handle: entity(state, who.id)?.handle ?? who.handle,
+});
+/** The same in one line, read out on the button and said once it is chosen: the service's words for it (app/service/src/errands/ask.ts `buttonWords`), with the names now. */
+function whoWords(state, who) {
+  const { name, owner, handle } = whoNow(state, who);
+  return `${name}（${who.type !== "Agent" ? who.type : owner ? `${owner}的 Agent` : "我的 Agent"}） ${handle}`;
 }
 
 export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onNames }) {
@@ -48,6 +59,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
   const [notice, setNotice] = useState("");
   const [expired, setExpired] = useState(() => Date.parse(card.closesAt) <= Date.now());
   const selected = card.selected ?? null;
+  const options = card.options.map((label, i) => (card.who?.[i] ? whoWords(state, card.who[i]) : label));
   const ended = card.closed || selected !== null || (!card.mode && gone);
   useEffect(() => {
     if (ended || expired) return;
@@ -63,7 +75,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
       const action = !card.mode ? "已选" : !result.picks.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
       // (Several may be mine: all of them are said, or the one before would seem lost.)
       const said = result.picks?.includes(index) ? result.picks : [index];
-      setNotice(`${action}：${card.options.filter((_, i) => said.includes(i)).join("、")}`);
+      setNotice(`${action}：${options.filter((_, i) => said.includes(i)).join("、")}`);
     } else if (result?.code === "closed") {
       setExpired(true);
       setNotice("刚刚结束了");
@@ -126,7 +138,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     );
   }
   let hint = mine ? "也可以直接打字回复" : "问的是" + asked;
-  if (selected !== null) hint = `已选：${card.options[selected]}`;
+  if (selected !== null) hint = `已选：${options[selected]}`;
   else if (gone || card.closed === "gone") hint = maker + "已经不在这里了";
   else if (card.closed || expired) hint = "已结束";
 
@@ -136,7 +148,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
       {!card.who && <div className="errand-who-2">{maker}发起 · Agent</div>}
       {!card.who && <div className="errand-who-1">{card.question}</div>}
       <div className={card.who ? "choice-who" : "choice-buttons"}>
-        {card.options.map((label, index) => (
+        {options.map((label, index) => (
           <button
             key={index}
             type="button"
