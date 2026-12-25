@@ -24,7 +24,7 @@ export function focusView(view) {
 }
 
 /** What a person writes in. */
-const FIELDS = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])';
+export const FIELDS = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])';
 
 /**
  * The box of the chat `view`, the cursor after what is written in it already; whether it has the focus now. Not while the person is writing

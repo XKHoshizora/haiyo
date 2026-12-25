@@ -6049,8 +6049,8 @@ in progress, from any tab: not counted; try again when one ends) or 429 `rate_li
 
 #### `GET /api/attachments/:id`
 
-*Session: required.* The bytes, iff a message carrying the attachment is visible to you now; everything else
-is the same 404 `not_found`. Headers as under Attachments.
+*Session: required.* The bytes, iff a message carrying the attachment is visible to you now, or it is your own upload that no message
+carries yet; everything else is the same 404 `not_found`. Headers as under Attachments.
 
 **Byte ranges.** Every answer says `Accept-Ranges: bytes`: a video or an audio file plays and seeks in a browser only through them. A `Range:
 bytes=…` header with one range (`a-b`, `a-`, or the suffix `-n`; an end past the file's end is clipped) is answered `206` with `Content-Range:
@@ -10912,8 +10912,9 @@ conversation that no message carries yet (400 otherwise); each upload can be sen
 through `POST /api/conversations/:id/albums` (Messages), all or none.
 
 **Download.** `GET /api/attachments/:id` serves the bytes iff a message carrying the attachment is
-visible to you now (the same rule as for reading the message); everything else — unknown, never sent
-(also for the uploader), sent before you joined, after you left — is the same 404. Headers: the
+visible to you now (the same rule as for reading the message), or it is your own upload that no message carries yet (a composer
+loaded again shows what it holds, and learns whether it is still there); everything else — unknown, never sent by its uploader, sent
+before you joined, after you left — is the same 404. Headers: the
 server's `Content-Type` (markup such as HTML or SVG is always `application/octet-stream`),
 `Content-Length`, `Content-Disposition: inline` only for `inline` attachments, else `attachment`, with an
 ASCII `filename` (the name with unsafe characters replaced; `file` and the real extension when nothing of it is a letter or a digit) and the exact name as `filename*=UTF-8''…`; `X-Content-Type-Options: nosniff`,

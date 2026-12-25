@@ -1,6 +1,7 @@
 // A staged file can need another upload if the sender leaves and rejoins before the send answers.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDataLayer } from "../src/data/store.jsx";
+import { UPLOADS_AGAIN } from "../src/data/uploadErrors.js";
 import { toView, formatSize } from "../src/data/viewmodel.js";
 import { ME } from "../src/data/identities.js";
 import { ANN, ATT, D1, G1, ME_ID, apiError, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, notice, range, settle, syncOf, wire } from "./fixtures.js";
@@ -165,6 +166,25 @@ describe("retrying a staged file after rejoining the conversation", () => {
     await settle();
     expect(up.calls).toHaveLength(4);
     expect(messages(G1).map((m) => m.seq)).toEqual([60, 61]);
+  });
+
+  it("a re-upload the line breaks every time goes a few times by itself, then waits for 重试", async () => {
+    const { actions, api, up, last, timers, transport } = await staleSends();
+    api.sentByTxn = vi.fn(async () => Promise.reject(apiError(404, "not_found")));
+    void actions.retrySend("tx-1");
+    for (let i = 0; i <= UPLOADS_AGAIN; i += 1) {
+      expect(up.calls).toHaveLength(2 + i);
+      up.fail(1 + i, apiError(0, "network_error"));
+      await settle();
+      expect(last(G1).waits ?? false).toBe(i < UPLOADS_AGAIN);
+      timers.advance(60_000);
+      await settle();
+    }
+    transport.socket.drop(1006);
+    timers.advance(600_000);
+    await settle();
+    expect(up.calls).toHaveLength(2 + UPLOADS_AGAIN);
+    expect(last(G1)).toMatchObject({ status: "failed", failure: "网络不通，连上后点重试", offers: ["retry", "discard"] });
   });
 
   it("a failed re-upload keeps its clientTxn through another retry and can be removed", async () => {

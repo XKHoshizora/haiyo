@@ -114,7 +114,6 @@ describe("every screen on the layer", () => {
     expect(layer().children).toHaveLength(1);
     expect(layer().firstElementChild.classList.contains("auth-stack")).toBe(true);
     expect(screen.getByRole("alert")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "刷新页面" })).toBeTruthy();
-    expect(layer().firstElementChild.contains(screen.getByRole("button", { name: "刷新页面" }))).toBe(true);
+    expect(layer().firstElementChild.contains(screen.getByRole("button", { name: "重新加载" }))).toBe(true);
   });
 });

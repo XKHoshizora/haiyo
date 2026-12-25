@@ -1,4 +1,5 @@
 // What a file card shows of a file besides its size: which icon (its kind), and its name cut for a narrow card.
+import { firstChars } from "./graphemes.js";
 
 /** The kinds a file card has an icon for (ui/FileCard.jsx draws one each). */
 export const FILE_KINDS = ["pdf", "document", "spreadsheet", "slides", "archive", "audio", "video", "code", "image", "other"];
@@ -67,15 +68,16 @@ const NO_EXTENSION = 6;
 /**
  * A file name in two parts for a card too narrow for it: the head, which the card cuts with "…" in its middle, and the
  * tail, which stays whole — the extension and a little before it, so what the file is shows. Counted in code points (a
- * Chinese name or an emoji is never cut in two); `head + tail` is always the name. A short name is all tail.
+ * Chinese name or an emoji, with its skin tone, is never cut in two); `head + tail` is always the name. A short name is all tail.
  */
 export function splitFileName(name) {
-  const chars = Array.from(String(name ?? ""));
+  const whole = String(name ?? "");
+  const chars = Array.from(whole);
   const dot = chars.lastIndexOf(".");
   const extension = dot > 0 && chars.length - dot <= EXTENSION_MAX ? chars.length - dot : 0;
   const keep = Math.min(chars.length, extension ? extension + BEFORE_EXTENSION : NO_EXTENSION);
-  const cut = chars.length - keep;
-  return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
+  const head = firstChars(whole, chars.length - keep);
+  return { head, tail: whole.slice(head.length) };
 }
 
 /**
@@ -86,13 +88,12 @@ export function splitFileName(name) {
  */
 export function elideHead({ head, tail, width, measure }) {
   if (!head || !(width > 0) || measure(head + tail) <= width) return head;
-  const chars = Array.from(head);
   let low = 0;
-  let high = chars.length - 1;
+  let high = Array.from(head).length - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (measure(`${chars.slice(0, mid).join("")}…${tail}`) <= width) low = mid;
+    if (measure(`${firstChars(head, mid)}…${tail}`) <= width) low = mid;
     else high = mid - 1;
   }
-  return `${chars.slice(0, low).join("")}…`;
+  return `${firstChars(head, low)}…`;
 }

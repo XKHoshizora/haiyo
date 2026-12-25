@@ -65,7 +65,8 @@ describe("previewOfMarkdown", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
-  it("imports nothing: no Markdown library reaches the main thread through it", () => {
-    expect(readFileSync("src/ui/markdownPreview.js", "utf8")).not.toMatch(/^\s*import\s[^;]*from\s+["'](?!\.\/markdownRules\.js)/m);
+  it("imports nothing but rules that import nothing: no Markdown library reaches the main thread through it", () => {
+    expect(readFileSync("src/ui/markdownPreview.js", "utf8")).not.toMatch(/^\s*import\s[^;]*from\s+["'](?!\.\/(?:markdownRules|graphemes)\.js)/m);
+    expect(readFileSync("src/ui/graphemes.js", "utf8")).not.toMatch(/^\s*import\s/m);
   });
 });

@@ -487,6 +487,8 @@ export function uploadAttachment(conversationId, file, options) {
   return upload(attachmentUploadUrl(conversationId), form, options);
 }
 export const attachmentUrl = (attachmentId) => `/api/attachments/${seg(attachmentId)}`;
+/** Whether an uploaded file is still there for me, sent or not: true, false (an upload nobody sent goes after an hour), null (not known). */
+export const attachmentThere = (attachmentId) => headExists(attachmentUrl(attachmentId));
 /**
  * The beginning of a sent file as text, to open it here → {kind: "xlsx" | "docx" | "pptx" | "text", text, end} (`end` false: the file goes on);
  * 404, 413, 422 or 503 with the reader's code when it cannot be shown. `signal` ends the request, and the read, when the view is closed.

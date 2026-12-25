@@ -5,8 +5,9 @@
 // - a page opened over the list or in place of another: if the focus was lost with what it was on (one column hides the list,
 //   `display: none`; a page that went away takes its controls; a dialog that closed with it), it goes to the new page's heading;
 // - back at the list: if the focus was lost, to the row (or control) of the list it was last on, else the list's heading;
-// - a chat opened to be written in (`toWrite`), with the list beside it and a mouse: its box has the cursor, so that what is typed next goes there.
-//   On a touch screen it would bring the keyboard up unasked; Back, Forward and a message found by a search are not that;
+// - a chat opened to be written in (`toWrite`), with the list beside it, by a mouse or a key: its box has the cursor, so that what is typed next goes
+//   there. On a touch screen, and for the finger or pen that opened it on any other, it would bring the keyboard up unasked; Back, Forward and a
+//   message found by a search are not that;
 // - otherwise (the row that opened a page is still on screen, beside it) the focus stays.
 // The page is said once: by its heading taking the focus, or else by the polite announcer — never both, never neither.
 // And whenever something the focus was on is removed from under it (a row that went with an action, a list that re-sorted), the
@@ -25,6 +26,8 @@ export function useRouteFocus({ where, label, title, toBox }) {
   const inList = useRef(null);
   /** What opened the chat's panel. */
   const opener = useRef(null);
+  /** What the person pressed with last: "mouse", "touch", "pen", or null for a key. A device may have them all (a tablet with a mouse). */
+  const pressedBy = useRef(null);
 
   useEffect(() => {
     document.title = title;
@@ -57,10 +60,15 @@ export function useRouteFocus({ where, label, title, toBox }) {
       if (!removed) return;
       restoreFocus({ candidates: [last], neighbours, anchors });
     });
+    const pressed = (e) => (pressedBy.current = e.pointerType ?? null);
+    window.addEventListener("pointerdown", pressed, true);
+    window.addEventListener("keydown", pressed, true);
     document.addEventListener("focusin", note);
     document.addEventListener("focusout", blurred);
     watch.observe(document.body, { childList: true, subtree: true });
     return () => {
+      window.removeEventListener("pointerdown", pressed, true);
+      window.removeEventListener("keydown", pressed, true);
       document.removeEventListener("focusin", note);
       document.removeEventListener("focusout", blurred);
       watch.disconnect();
@@ -72,7 +80,8 @@ export function useRouteFocus({ where, label, title, toBox }) {
     before.current = where;
     if (!was) return;
     const main = document.querySelector(".main-col");
-    if (toBox && where.toWrite !== was.toWrite && !where.overlay) focusBox(main);
+    const byHand = pressedBy.current === "touch" || pressedBy.current === "pen";
+    if (toBox && !byHand && where.toWrite !== was.toWrite && !where.overlay) focusBox(main);
     // (The row of the chat that is open already, pressed again: nothing else changed.)
     if (was.key === where.key) return;
     const list = document.querySelector(".list-col");

@@ -45,8 +45,8 @@ function keptMessage(entry, joinedSeq) {
 
 /**
  * The words of one composer, with what they answer: a reply that came back without its quote or its question would go out as something else.
- * So would a caption without its files: those the service has are kept by their ids (it holds an upload nobody sent for an hour; one that is
- * gone by then says so when it is sent), and of the others, whose File goes with the page, how many there were (`lostFiles`), with those an
+ * So would a caption without its files: those the service has are kept by their ids (it holds an upload nobody sent for an hour; whether each
+ * is still there is asked once the page is back: data/actions.js `askKept`), and of the others, whose File goes with the page, how many there were (`lostFiles`), with those an
  * earlier reload took and that have not been picked again.
  */
 function keptDraft(model, conversationId, draft = "") {

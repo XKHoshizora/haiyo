@@ -22,7 +22,7 @@ import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.
 import { readPage, type Page, type PageFailure } from "./reading/page.ts";
 import { PREVIEW_CHARS, previewFromText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
-import { assertAttachmentSpace, findDownloadable, insertAttachment, type Downloadable } from "./store.ts";
+import { assertAttachmentSpace, findDownloadable, findUnsent, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
 
 /**
@@ -499,7 +499,7 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
   /** The attachment the caller may download now (the same 404 for everything else). */
   async function downloadable(req: FastifyRequest<{ Params: { id: string } }>): Promise<Downloadable> {
     const me = await requirePrincipal(req);
-    const found = await findDownloadable(db, me.id, req.params.id);
+    const found = (await findDownloadable(db, me.id, req.params.id)) ?? (await findUnsent(db, me.id, req.params.id));
     if (!found) throw notFound();
     return found;
   }

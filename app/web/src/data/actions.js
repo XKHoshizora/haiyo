@@ -20,7 +20,6 @@ import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdA
 import { ALBUMS_OFF_REFILL_TEXT, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
-  chipsMayGoAgain,
   clearStaged,
   composerEmpty,
   heldFilesTwin,
@@ -35,6 +34,7 @@ import {
   stageItems,
   stagedOf,
   unstageItem,
+  unstageLost,
   applyExternal,
   applyGone,
   applyTakenOut,
@@ -72,6 +72,7 @@ import {
   dropWhisper,
   firstUnread,
   unreadBelow,
+  forgetCuts,
   forgetShownNote,
   isUnsure,
   waitsForNetwork,
@@ -335,17 +336,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       if (lostAnswer(errorOf(err))) return false;
     }
     if (at !== epoch()) return false;
-    for (const { clientTxn: key, conversationId } of chipsToSettle()) {
-      setModel(setStagedItem(getModel(), conversationId, key, { again: true }));
-      uploadChip(conversationId, key);
-    }
+    for (const { clientTxn: key, conversationId } of chipsToSettle()) uploadChip(conversationId, key);
     return true;
   }
 
   /**
-   * Settles one of them → whether it is. It is asked about first where it may be stored — and where the browser says that it is offline, so
-   * that a line does not read as being sent every time the network is tried —; one that waits and is not stored is then sent as 重试 sends it, by
-   * the same key: the service stores it once, whatever became of the attempts before. A refusal is the line's own from then on.
+   * Settles one of them → whether it is. It is asked about first where it may be stored, where the browser says that it is offline (a line
+   * does not read as being sent every time the network is tried), and where the line has broken its upload (no try of those that are left
+   * goes while nobody answers); one that waits and is not stored is then sent as 重试 sends it, by the same key: the service stores it once,
+   * whatever became of the attempts before. A refusal is the line's own from then on.
    */
   async function settleLine(line) {
     if (line.chip) return settleChips();
@@ -353,9 +352,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const held = () => getModel().pending[clientTxn];
     const waits = () => Boolean(held()) && waitsForNetwork(held(), now());
     const settle = async () => {
-      if ((isUnsure(line) || offline()) && !(await askAbout(line))) return false;
+      if ((isUnsure(line) || offline() || line.cut > 0) && !(await askAbout(line))) return false;
       if (editing.has(clientTxn)) return true;
-      if (waits() && !isUnsure(held())) await retrySend(clientTxn);
+      if (waits() && !isUnsure(held())) await sendAgain(clientTxn);
       return !waits();
     };
     if (!waits()) return settle();
@@ -509,7 +508,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     } catch (err) {
       if (job.cancelled || jobs.get(clientTxn) !== job) return releaseSlot(job); // cancelled, replaced or stopped
       const error = errorOf(err);
-      endJob(clientTxn, job, failed(clientTxn, p.conversationId, job.token, error));
+      endJob(clientTxn, job, failed(clientTxn, p.conversationId, job.token, error, { cut: true }));
       return;
     }
     if (job.cancelled || jobs.get(clientTxn) !== job) return releaseSlot(job);
@@ -553,7 +552,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    * any other); one that was uploaded is only sent again, never uploaded twice. One that would be refused the same way again (a stale
    * mention, its upload swept: `messageOffers`) is not sent as it is: it goes back to its composer instead (`reviseFailed`; F6).
    */
-  function retrySend(clientTxn) {
+  function sendAgain(clientTxn) {
     const p = getModel().pending[clientTxn];
     if (!p || p.status !== "failed") return refused("not_found", clientTxn);
     // An album: the same key and the same payload — unless what refused it would refuse it again (it offers 编辑 instead).
@@ -571,6 +570,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     }
     setModel(markSending(getModel(), { clientTxn, conversationId: p.conversationId }));
     return deliver(clientTxn);
+  }
+  /** 重试 on it. */
+  function retrySend(clientTxn) {
+    setModel(forgetCuts(getModel(), clientTxn));
+    return sendAgain(clientTxn);
   }
 
   // ───────── files staged for one message, and albums (design 2026-12-01 §5, §4.2-4.3)
@@ -713,7 +717,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         return;
       }
       stagedJobs.delete(job.key);
-      patchChip(job, { status: "failed", progress: 0, error });
+      const { cut = 0 } = stagedOf(getModel(), job.conversationId).items.find((i) => i.key === job.key);
+      patchChip(job, { status: "failed", progress: 0, error, cut: cut + 1 });
       if (error.code === "cannot_send") {
         setModel(setCanSend(getModel(), job.conversationId, { ok: false, reason: error.reason ?? "not_friends" }));
         request({ social: true, conversation: job.conversationId });
@@ -777,8 +782,23 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     if (!item || item.status !== "failed" || retryHopeless(item.error) || !stagedFiles.has(key)) {
       return { ok: false, error: dropped("not_found") };
     }
+    setModel(setStagedItem(getModel(), conversationId, key, { cut: 0 }));
     uploadChip(conversationId, key);
     return { ok: true };
+  }
+
+  /**
+   * Whether the staged files that only the service has (the page was loaded again since they went up) are still there: it holds what nobody
+   * sent for an hour. One that is gone is said to be, now, and not when it is sent; each as its own answer comes.
+   */
+  function askKept() {
+    const at = epoch();
+    const ask = async (conversationId, { key, id }) => {
+      if ((await api.attachmentThere?.(id)) !== false || at !== epoch()) return;
+      if (stagedOf(getModel(), conversationId).items.some((i) => i.key === key)) setModel(unstageLost(getModel(), conversationId, [key]));
+    };
+    for (const [conversationId, { items }] of Object.entries(getModel().staged ?? {}))
+      for (const item of items) if (item.status === "done" && !stagedFiles.has(item.key)) void ask(conversationId, item);
   }
 
   /** The site said no to albums (404, 409 albums_unavailable): 1 a message until it is read again, now. */
@@ -854,7 +874,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       return failed(clientTxn, p.conversationId, token, { ...rejected.error, ids });
     }
     const bad = results.find((r) => r.error);
-    if (bad) return failed(clientTxn, p.conversationId, token, bad.error);
+    if (bad) return failed(clientTxn, p.conversationId, token, bad.error, { cut: true });
     return deliverAlbum(clientTxn, { reuploaded: true });
   }
 
@@ -2410,8 +2430,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     unsure,
     /** The way to the service is there again: what waited for it goes. */
     backAgain() {
-      setModel(chipsMayGoAgain(getModel()));
       unsure.wake();
+      askKept();
     },
     reset() {
       // (A 不回答 still in its 撤销 window was P's decision: it goes now, never lost with the page's state.)

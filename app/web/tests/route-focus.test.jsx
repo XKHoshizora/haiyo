@@ -2,7 +2,7 @@
 // A change of page moves the focus to a sensible place and says where the person is, and the tab's title names the page.
 // One column (375 px: the list and the page are shown one at a time, the other `display: none`): opening a conversation
 // puts the focus on its heading, never on <body>; Back (the browser's or the page's own) puts it back on the row that opened
-// it. Two columns: a chat opened to be written in has the cursor in its box (a mouse; on a touch screen the row stays focused) and the page
+// it. Two columns: a chat opened to be written in has the cursor in its box (not one opened by a finger, nor on a touch screen: the row stays focused) and the page
 // is announced instead. The details panel takes the focus when it
 // opens and gives it back to 会话资料. jsdom draws nothing: the one-column layout is modelled by what is hidden.
 import React from "react";
@@ -170,6 +170,26 @@ describe("two columns (1280 px)", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     await flush();
     expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("opened by a finger or a pen where the main pointer is a mouse: the row stays focused; by the mouse or a key after that, the cursor is in the box", async () => {
+    await openApp({ sync, social: social() });
+    const down = (el, pointerType) => fireEvent(el, Object.assign(new Event("pointerdown", { bubbles: true }), { pointerType }));
+    for (const pointerType of ["touch", "pen"]) {
+      down(row("小安"), pointerType);
+      await press(row("小安"));
+      expect(document.activeElement).toBe(row("小安"));
+      expect(announced()).toContain("小安 · 消息");
+      down(row("周末小组"), "mouse");
+      await press(row("周末小组"));
+      expect(document.activeElement).toBe(box());
+    }
+    down(row("小安"), "touch");
+    await press(row("小安"));
+    expect(document.activeElement).toBe(row("小安"));
+    fireEvent.keyDown(row("周末小组"), { key: "Enter" });
+    await press(row("周末小组"));
+    expect(document.activeElement).toBe(box());
   });
 
   it("nor in our phone app on a wide tablet, whose web view may report no coarse pointer: the keyboard does not come up unasked", async () => {

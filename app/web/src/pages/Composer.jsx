@@ -16,6 +16,7 @@ import { formatSize } from "../data/viewmodel.js";
 import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useOnScreenKeyboard } from "../ui/pointer.js";
+import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { useComposerKeyboard } from "../ui/composerKeyboard.js";
 import { useAbove } from "../ui/abovePlacement.js";
 import { kbdMode, useKbdMode } from "../ui/kbdFlags.js";
@@ -615,6 +616,11 @@ function chipState(item) {
   if (item.status === "uploading") return `上传中 ${Math.round((item.progress ?? 0) * 100)}%`;
   return "等待上传";
 }
+/** The picture, or a file's mark: also for one that cannot be drawn. */
+function ChipThumb({ src }) {
+  const { fault, onError } = usePictureLoad(src);
+  return src && !fault ? <img src={src} alt="" onError={onError} /> : <FileText className="staging-icon" size={24} />;
+}
 const chipRetries = (item) => item.status === "failed" && !retryHopeless(item.error);
 
 /**
@@ -647,7 +653,7 @@ function StagedChips({ conv, items, inputRef }) {
         <li key={item.key} className={`staging-chip ${item.status}`} data-chip={item.key}>
           <span className="sr-only">{`${chipKind(item.mime)} ${item.name}，${formatSize(item.size)}，${chipState(item)}`}</span>
           <span className="staging-thumb" aria-hidden="true">
-            {item.thumb ? <img src={item.thumb} alt="" /> : <FileText className="staging-icon" size={24} />}
+            <ChipThumb key={item.thumb} src={item.thumb} />
           </span>
           <span className="staging-text" aria-hidden="true">
             <span className="staging-name">{item.name}</span>

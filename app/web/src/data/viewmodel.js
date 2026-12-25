@@ -2105,7 +2105,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
 }
 
 /**
- * A conversation's staging as its composer reads it (design 2026-12-01 §5): `items` the chips in order (`text`: why one failed),
+ * A conversation's staging as its composer reads it (design 2026-12-01 §5): `items` the chips in order (`text`: why one failed;
+ * `thumb`: the picture, from the file picked here or, after a reload, from the service),
  * `quoteSeq` and `quote` (the held message it replies to, as the list shows it; null when none, or not held), `block` why 发送 must
  * wait for the chips (still uploading, failed, or 2+ where the site allows 1; null when nothing stops it), `ready` whether the chips
  * may go now (at least one, none in the way), `notice` a line to show and say once (`{n, text}`) or null. The text box is the composer's.
@@ -2116,13 +2117,13 @@ function stagedView(s, conv, perMessage) {
     name: i.name,
     size: i.size,
     mime: i.mime ?? null,
-    thumb: i.thumb ?? null,
+    thumb: i.thumb ?? (i.inline && i.id ? attachmentUrl(i.id) : null),
     status: i.status,
     progress: i.progress ?? 0,
     id: i.id ?? null,
     inline: Boolean(i.inline),
     error: i.error ?? null,
-    text: i.status === "failed" ? chipFailureText(i.error, formatSize(i.error?.maxBytes), i.again) : null,
+    text: i.status === "failed" ? chipFailureText(i.error, formatSize(i.error?.maxBytes), i.cut) : null,
   }));
   const done = items.filter((i) => i.status === "done").length;
   const failed = items.filter((i) => i.status === "failed").length;

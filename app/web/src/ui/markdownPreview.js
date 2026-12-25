@@ -3,6 +3,7 @@
 // PREVIEW_SOURCE_CHARS characters of the text, line by line, so its cost has a fixed ceiling whatever the text is.
 // What it cannot read as a marker it leaves as written; the message itself is rendered properly where it is opened.
 import { withoutBidiControls } from "./markdownRules.js";
+import { firstChars } from "./graphemes.js";
 
 /** How much of the text is read, and the most the preview is (the list cuts the line to its width anyway). */
 export const PREVIEW_SOURCE_CHARS = 600;
@@ -73,6 +74,6 @@ export function previewOfMarkdown(text) {
       parts.push(withoutMarkers(raw));
     }
   }
-  const oneLine = (value) => Array.from(value.replace(/\s+/g, " ").trim()).slice(0, PREVIEW_CHARS).join("");
+  const oneLine = (value) => firstChars(value.replace(/\s+/g, " ").trim(), PREVIEW_CHARS);
   return oneLine(parts.join(" ")) || oneLine(source);
 }
