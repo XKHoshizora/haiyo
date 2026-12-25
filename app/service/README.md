@@ -1608,7 +1608,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `agent_paused` | Retrying the reply of a paused Agent, or tapping one of its choices |
 | 409 | `account_changed` | Any route with *Session: required*, when the request names another account (`X-Account`) than its session's |
 | 409 | `busy_run` | Retrying while a reply of that Agent is already queued or running |
-| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, a later reply took it on, or its owner began a new topic after them (the web closes the failure quietly) |
+| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, a later reply took it on, or its owner began a new topic after them (`reason: "new_topic"`). The web closes the failure, and says why for a new topic only: the page had not heard of it |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
 | 409 | `content_refused` | Retrying a reply whose message the model's provider would not take, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not accept the content it was sent (Calling a model, Failures) |
@@ -2526,7 +2526,8 @@ model —, content its provider refused, `content_refused` or `answer_refused`, 
 group, whoever called it (an Agent's relayed call included), and a timer's reply, which answers no call: its retry keeps the
 fact it was made from (`agent_runs.timed`; An Agent's timers, At the hour) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
-waited behind it gets its own reply as it ends), a new Agent's greeting (what its owner wrote while it ran always gets an
+waited behind it gets its own reply as it ends), one whose owner began a new topic while it was made (the failure stands, with no
+重试: another try would find nothing left to answer), a new Agent's greeting (what its owner wrote while it ran always gets an
 ordinary reply, however the greeting ends — answered, failed, stopped, lost at a restart, released at shutdown or by
 the stale-run sweep: every ending takes what waited behind it, Agents and runs, One identity per reply), or a run queued by the owner's own 重试
 (`owner_retry`: the owner is there). At most once per wait of `AGENTS.autoRetryDelaysMs` per original call (default
@@ -2596,7 +2597,8 @@ or everyone whose call it answered has had a block with you, either way, since t
 such a person is dropped and the others are still answered; with none left nothing was called or charged).
 `retryable`: it failed and may be tried again — also after what its owner has to put right first, which nothing says was done:
 a key, an address, an account without money, a persona too long for the model (`provider_rejected`, `address_not_allowed`, `provider_unpaid`,
-`context_too_small`) (false for a follow-up to an announcement, while the Agent's model is not there to call —
+`context_too_small`) (false for a follow-up to an announcement, once a new topic began after all it was to answer (it failed after its
+owner began one: `withStartedOver`), while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
 `GET …/runs` —, after `model_refused` and `content_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
@@ -2707,7 +2709,8 @@ current member of that of a conversation that does not exist); 409 `busy_run` wh
 `invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
 retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since), or, in an Agent's own
-conversation, a new topic began after all it was to answer (it would end `cancelled` without a word): the web closes that failure quietly;
+conversation, a new topic began after all it was to answer (it would end `cancelled` without a word; `reason: "new_topic"`): the web closes that
+failure, quietly but for a new topic, which it says in a line;
 409 `model_refused` for a run its model's interface refused, and `content_refused` for one whose message its provider refused, while the
 Agent's model is still called the same way (The route
 a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and these two.

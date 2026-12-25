@@ -14,7 +14,7 @@ import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
 import { placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
-import { dismissRun, externalRoute, groupRuns, groupRunsIn, haltAgents, latestOwnRuns, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, type RunRow, type StopResult } from "./runs.ts";
+import { dismissRun, externalRoute, groupRuns, groupRunsIn, haltAgents, latestOwnRuns, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withStartedOver, type RunRow, type StopResult } from "./runs.ts";
 
 const RUN_BATCH_SIZE = 128;
 const empty = z.object({});
@@ -74,9 +74,12 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     const drawing = app.agentPort.ledger ? await drawingRuns(q, running) : new Set<string>();
     const answers = new Map<string, z.infer<typeof ownAnswer>>();
     for (const [id, { agentId, run }] of found) {
-      // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
+      // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now, and never once a new topic began after it.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) answers.set(id, { run: null });
-      else if (run.status === "failed") answers.set(id, await failedOwn(q, readerId, agentId, run));
+      else if (run.status === "failed") {
+        await withStartedOver(q, [run]);
+        answers.set(id, await failedOwn(q, readerId, agentId, run));
+      }
       else {
         const stopped = run.status === "stopped" && typeof run.covers_seq === "string";
         answers.set(id, { run: toWireRun(run, undefined), ...(drawing.has(run.id) ? { activity: "image" as const } : {}), ...(stopped ? { after: Number(run.covers_seq) } : {}) });

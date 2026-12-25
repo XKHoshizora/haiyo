@@ -21,6 +21,7 @@ import {
   scheduleAutoRetry,
   takeDeferred,
   transientFailure,
+  withStartedOver,
   withTellable,
   toWireRun,
   type Announced,
@@ -291,6 +292,7 @@ export async function recoverRun(t: Tx, config: Config, runId: string, log: Pick
   const timed = state.triggered_by === "timed";
   if (timed && (posted || kept.status === "failed")) await timedRunEnded(t, runId, posted ? "posted" : "failed");
   await withTellable(t, updated.rows, config.whispers.elsewhereTtlHours);
+  if (conversationId === agent.conversationId) await withStartedOver(t, updated.rows);
   const ended: Announced = { ownerId: agent.ownerId, conversationId, run: toWireRun(updated.rows[0]!, undefined, { social: state.social }) };
   // A run the service lost mid-call failed for a passing reason: the system tries it again by itself (runs.ts
   // `scheduleAutoRetry`), the retry keeping its assignment and taking the slot first (never one its owner asked to stop: a stop of

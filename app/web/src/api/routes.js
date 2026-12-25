@@ -298,7 +298,7 @@ export const getGroupRuns = (conversationId) => request("GET", `/api/conversatio
 export const stopRun = (conversationId, runId) => request("POST", `/api/conversations/${seg(conversationId)}/runs/${seg(runId)}/stop`);
 /**
  * Tries the failed reply `runId` again: the failure shown, named by its id (in a group as in an Agent's conversation). → {run};
- * 409 nothing_to_retry when nothing of it is left to answer (its calls refused since, a later reply took it on, or a new topic began after it). `agentId`: the
+ * 409 nothing_to_retry when nothing of it is left to answer (its calls refused since, a later reply took it on, or, `reason` `new_topic`, a new topic began after it). `agentId`: the
  * Agent whose failure it is, where the line names one (a group, a social conversation): an external Agent's failure in a social
  * conversation is found only by it (external Agents wiring 2026-12-08 EI-8; the service's run-routes.ts ignores it elsewhere).
  */

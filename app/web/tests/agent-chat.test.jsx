@@ -1921,6 +1921,16 @@ describe("the status line of a failed reply", () => {
     expect(mainText()).not.toContain("现在没有可以重试的回复");
   });
 
+  it("a retry refused because a new topic began on another device: the line goes, and a toast says why and what to do", async () => {
+    const retryRun = vi.fn(async () => Promise.reject(apiError(409, "nothing_to_retry", "new_topic")));
+    const { transport } = await openAgentChat({ api: { retryRun } });
+    await runPush(transport, runOf(R1, "failed", { error: "busy", retryable: true }));
+    await click(within(statusLine()).getByRole("button", { name: "重试" }));
+    await flush();
+    expect(statusLines()).toHaveLength(0);
+    expect(toastText()).toBe("已经开始了新话题，之前的回复不能再重试。想接着问，就再发一次。");
+  });
+
   it("a retry over the reply limit (429) says why in the line, not in a toast", async () => {
 
     const { transport } = await openAgentChat({ api: { retryRun: vi.fn(async () => Promise.reject(apiError(429, "rate_limited"))) } });

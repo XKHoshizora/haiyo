@@ -139,6 +139,25 @@ export async function withTellable<R extends RunRow>(q: Queryable, rows: readonl
 }
 
 /**
+ * Each failed one of `rows` whose messages are all from before a new topic its owner began since (`startedOver`) gets `started_over`, in
+ * place: 重试 of it would be refused (`retryRun`), so its owner's wire does not offer it. For runs of an Agent's own conversation (there is no
+ * topic elsewhere); one statement, only for a failure. A timer's reply is made from its fact, whatever the topic.
+ */
+export async function withStartedOver<R extends RunRow>(q: Queryable, rows: readonly R[]): Promise<readonly R[]> {
+  const failed = rows.filter((r) => r.status === "failed");
+  if (failed.length === 0) return rows;
+  const over = await q.query<{ id: string }>(
+    `select r.id from agent_runs r
+      where r.id = any($1::uuid[]) and r.timed is null
+        and exists (select 1 from messages m where m.conversation_id = r.conversation_id and m.seq >= r.covers_seq
+                       and m.kind = 'system' and m.body ->> 'event' = 'topic_reset')`,
+    [failed.map((r) => r.id)],
+  );
+  for (const r of failed) if (over.rows.some((o) => o.id === r.id)) r.started_over = true;
+  return rows;
+}
+
+/**
  * The run slot its owner holds of whisper `w`'s told reply, when that is the Agent's latest reply there and it failed: as
  * it reads now (`tellable` by THE rule), with its group and Agent — what its owner is pushed once the whisper stops
  * reading open (sync/hub.ts, the whisper's own delivery: one place, whatever ended it), so 重试 is no longer offered on
@@ -201,6 +220,8 @@ export interface RunRow {
   tellable?: boolean | null;
   /** With `tellable` true: the moment it stops (its whisper is a day old), for the wire's `retryableUntil`. */
   tellable_until?: Date | null;
+  /** Its owner began a new topic after all it was to answer (`withStartedOver`): never offered 重试. Absent: not so, or not asked. */
+  started_over?: boolean;
   /** The route its call was admitted on (models/resolve.ts `routeOf`); null when it was never admitted. Never on the wire. */
   route?: string | null;
   /** The model its call was admitted on, as usage records name it (with `route`: the wire's `asked`); null when it was never admitted. */
@@ -234,14 +255,14 @@ function askedOf(r: RunRow): WireRun["asked"] | null {
 /**
  * `retryable`: by its one rule (`retryable`, with the Agent's model's route as `modelRoutes` gives it, where known), never for a run
  * that did not fail — nor for a told reply whose whisper may not be told again (`tellable` false: declined, expired, a day
- * old, told; its retry would be refused `stale_whisper`); `retryableUntil`, for a told reply offered it, the moment that
+ * old, told; its retry would be refused `stale_whisper`), nor for one of an old topic (`started_over`); `retryableUntil`, for a told reply offered it, the moment that
  * stops (its whisper is a day old: fix round 3), so its owner's screen stops offering it then on its own. `resetsAt` only
  * for `no_quota` on a free-tier model. `greets` only for a new Agent's first reply (owner, 2026-12-04): the chat shows it is being
  * greeted, and a set-up greeting that failed is never offered 重试 (`retryRun` takes no greeting) — its owner's next message starts the
  * set-up, which the failed line says.
  */
 export function toWireRun(r: RunRow, route?: string | null, here?: { social: boolean; external?: boolean }): WireRun {
-  const offered = retryHere(here?.social === true, here?.external === true) && retryable(r, route) && r.tellable !== false && r.greets !== true && !r.follow_up_of;
+  const offered = retryHere(here?.social === true, here?.external === true) && retryable(r, route) && r.tellable !== false && r.started_over !== true && r.greets !== true && !r.follow_up_of;
   const asked = r.status === "failed" ? askedOf(r) : null;
   return {
     id: r.id,
@@ -3136,6 +3157,8 @@ export async function scheduleAutoRetry(
   if (!ready) return null;
   const { calls } = ready;
   const covers = calls?.at(-1) ?? Number(run.covers ?? 0);
+  // Its owner began a new topic while it was made: another try would end as it begins, without a word. The failure stands and says so.
+  if (!timed && (await startedOver(t, conversationId === agent.conversationId ? "own" : "group", agent.id, conversationId, covers))) return null;
   const queued = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane,
                                   asker_ids, call_seqs, whisper_id, greets, retry_of, auto_attempt, not_before, timed)
@@ -3197,6 +3220,8 @@ const startedOver = async (t: Tx, place: Place, agentId: string, conversationId:
   const topic = place === "own" ? ((await stayOf(t, agentId, conversationId))?.topic ?? 0) : 0;
   return topic > 0 && upTo <= topic;
 };
+/** Why `retryRun` refuses such a one: the one `nothing_to_retry` whose owner may not know it, from a page that has not heard of the topic. */
+const NEW_TOPIC = { reason: "new_topic" } as const;
 
 /** The failed run a 重试 names (`retryRun`), read under its pair's locks. */
 interface FailedRun {
@@ -3236,7 +3261,7 @@ interface FailedRun {
  * writing again); 409 `agent_deleted` / `agent_paused`; 409 `busy_run` while the Agent has a reply queued or running there; 400
  * `invalid_request` when the run did not fail, it is from before the Agent's current stay in the group, or the Agent has no model;
  * 409 `nothing_to_retry` (the web's quiet answer: the failure is closed) when a later run took it on since or no call of it is left (nor,
- * of a reply nobody asked for, the message it was decided on), or its owner began a new topic after all of them; 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
+ * of a reply nobody asked for, the message it was decided on), or its owner began a new topic after all of them (`reason: "new_topic"`, which the web says); 409 `model_gone` while its model is not there to call (`retryable`'s rule); 409
  * `stale_whisper` for a told reply whose whisper reads open no more; 409 `model_refused` for a run its model's interface refused, and
  * `content_refused` for one whose message its model's provider refused, while the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
  * `nothing_to_retry`, which wins when nothing is left to answer;
@@ -3310,7 +3335,7 @@ export async function retryRun(
   if (place === "group" && (joinedSeq === null || covers <= joinedSeq)) throw new AppError(400, "invalid_request");
   // An external Agent's: its rows copied, THE evaluator's verdict (`externalRetry`, what `groupRuns` offers by too).
   if (standing !== null) {
-    if (await startedOver(t, place, agent.id, conversationId, covers)) throw new AppError(409, "nothing_to_retry");
+    if (await startedOver(t, place, agent.id, conversationId, covers)) throw new AppError(409, "nothing_to_retry", NEW_TOPIC);
     return retryExternal(t, ownerId, conversationId, agent, standing, failed, covers, config);
   }
   // A later reply took it on (retried, its calls answered): nothing of it is left to answer — the quiet answer (T2 fix 2, R6).
@@ -3326,7 +3351,7 @@ export async function retryRun(
   const calls = zeroCall ? [] : ((await standingSeqs(t, failed.id)) ?? [covers]);
   if ((!zeroCall && calls.length === 0) || failed.origin_gone) throw new AppError(409, "nothing_to_retry");
   // (A timer's is made from its fact, whatever the topic.)
-  if (failed.timed === null && (await startedOver(t, place, agent.id, conversationId, calls.at(-1) ?? covers))) throw new AppError(409, "nothing_to_retry");
+  if (failed.timed === null && (await startedOver(t, place, agent.id, conversationId, calls.at(-1) ?? covers))) throw new AppError(409, "nothing_to_retry", NEW_TOPIC);
   const route = await modelRouteOf(t, config, agent);
   if (route === null) throw new AppError(409, "model_gone");
   // Its model's upstream does not serve it on the route it was called on (design 2026-12-04 §7), or will not take the message: a permanent
