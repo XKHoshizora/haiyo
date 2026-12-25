@@ -3,6 +3,7 @@ import { READ_FILE } from "../src/agents/tools/file.ts";
 import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
 import { toolSpecs, withAlbumWording } from "../src/agents/tools/index.ts";
 import { activitySpec } from "../src/agents/tools/activity.ts";
+import { guideSpec } from "../src/agents/tools/guide.ts";
 import { sendFileSpec } from "../src/agents/tools/send-file.ts";
 import type { ToolSpec } from "../src/models/gateway.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
@@ -20,8 +21,8 @@ import { scriptedGateway } from "./helpers/models.ts";
  * Every literal below is copied VERBATIM from `git show de3c6525:app/service/src/agents/tools/{search,clock,file}.ts`
  * (`searchSpec`, `clockSpec`, `fileSpec`), but for the two descriptions changed on purpose since, each in the same bytes (`BASE_CLOCK`,
  * `BASE_FILE`), and what the search says of its `query` (`BASE_SEARCH_PARAMETERS`) and of `more` (`BASE_SEARCH`). `toolSpecs`' order and `withoutFileTool` are unchanged since de3c6525 (index.ts). What a reply's request is sent is
- * those three, then what its toolbox offers after them on purpose since: `send_file` (an Agent can hand over a file, design
- * 2026-12-10; tools/send-file.ts), its own bytes (`sentTools`) — the three before it still de3c6525's.
+ * those three, then what its toolbox offers after them on purpose since: `app_guide` (how the app works; tools/guide.ts) and `send_file` (an
+ * Agent can hand over a file, design 2026-12-10; tools/send-file.ts), their own bytes (`sentTools`) — the three before it still de3c6525's.
  */
 
 /**
@@ -85,9 +86,9 @@ const BASE_FILE = {
 const BASE_FILE_POINTER = "，可以用 read_file 读";
 /** de3c6525's `toolSpecs({place})`, as JSON: [search, clock, file]. */
 const baseTools = (place: keyof typeof BASE_SEARCH) => [{ name: "search_messages", description: BASE_SEARCH[place], parameters: BASE_SEARCH_PARAMETERS }, BASE_CLOCK, BASE_FILE];
-/** What a reply's request is sent (no web search, no pictures on this site): de3c6525's three, then `send_file` (index.ts `createToolbox`). */
+/** What a reply's request is sent (no web search, no pictures on this site): de3c6525's three, then `app_guide` and `send_file` (index.ts `createToolbox`). */
 // (No `timer`: this site has no decision model, which a timer needs — agents/timers.)
-const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), sendFileSpec, ...(place === "own" ? [activitySpec] : [])];
+const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), guideSpec, sendFileSpec, ...(place === "own" ? [activitySpec] : [])];
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
 describe("the tools as de3c6525 offered them (no album shown)", () => {
@@ -160,7 +161,7 @@ async function toolsSent(persona: number): Promise<ToolSpec[]> {
 }
 
 describe("a text-only conversation, sent to the model", () => {
-  it("in the Agent's own conversation and in a group: the tools are de3c6525's, byte for byte, then send_file and only at home my_activity", async () => {
+  it("in the Agent's own conversation and in a group: the tools are de3c6525's, byte for byte, then app_guide, send_file and only at home my_activity", async () => {
     expect(JSON.stringify(await toolsSent(10))).toBe(JSON.stringify(sentTools("own")));
     const [v, m, o] = [await signUp(app, "wdgv"), await signUp(app, "wdgm"), await signUp(app, "wdgo")];
     const g = await group(app, v, "措辞群", [m, o]);
@@ -174,7 +175,7 @@ describe("a text-only conversation, sent to the model", () => {
   });
 
   // The boundary: the longest persona at which a text-only reply is still offered tools is where the definitions' reservation decides.
-  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte (then send_file), or none.
+  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte (then app_guide and send_file), or none.
   it("at the context limit keeps the whole offer up to the last character that fits", async () => {
     let lo = 1;
     expect((await toolsSent(lo)).length).toBeGreaterThan(0);

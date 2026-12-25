@@ -309,7 +309,7 @@ describe("a small window and a long persona", () => {
     const c = configWith();
     const small = { ...c, siteModels: c.siteModels.map((m) => (m.id === "fast" ? { ...m, contextTokens: 4096, reasoning: ["low" as const] } : m)) };
     const limits: number[] = [];
-    for (const [name, persona] of [["Kc", 200], ["Kd", 1000], ["Ke", 1500], ["Kf", 1900]] as const) {
+    for (const [name, persona] of [["Kc", 200], ["Kd", 1000], ["Ke", 1350], ["Kf", 1750]] as const) {
       const r = rig(undefined, small);
       const e = await drafting(await signUp(app, name));
       await db.query("update agents set persona = $2 where principal_id = $1", [e.x, "稳".repeat(persona)]);

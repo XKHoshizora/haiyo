@@ -8965,11 +8965,13 @@ is decided for each one as it ends (Metering, Forgiveness), and the rounds that 
 nothing, after them is charged what they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
 outcome classes are logged: never a tool's input or output, the model's text, or a name it made up.
 
-**The three tools** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`;
-`tests/tools-scope.test.ts`, `tests/tools-search.test.ts`, `tests/tools-file.test.ts`, `tests/tools-clock.test.ts`). The
+**The three tools, and the guide** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`, `tools/guide.ts`;
+`tests/tools-scope.test.ts`, `tests/tools-search.test.ts`, `tests/tools-file.test.ts`, `tests/tools-clock.test.ts`, `tests/app-guide.test.ts`). The
 service's toolbox (built always; tests build it only when they ask, `useApp({ tools: true })`) offers every reply that may
 be offered tools three: `search_messages` (kind `search`, at most `TOOLS.searchPerReply` calls a reply), `current_time`
-(`time`, `timePerReply`) and `read_file` (`file`, `filePerReply`). Such a reply's system text says, in place of the
+(`time`, `timePerReply`) and `read_file` (`file`, `filePerReply`); and, in every reply to a person (no errand's, no turn between
+Agents only), `app_guide`, how things are done in the app (once a reply, no kind: nothing is shown while it runs), of which only its own
+description speaks. Such a reply's system text says, in place of the
 sentence that it has none (`prompt.ts` `toolsPassage`, the same words for every such reply): what the three are for; not
 to look things up for small talk, only when an answer needs it; to say so in one short sentence first when it is going to
 look something up or do something that takes time, then use the tool, and not to announce it when it answers directly;
@@ -9065,6 +9067,11 @@ what looks like one is what someone wrote.
   told, nor when. The reply keeps the messages handed over and the words (What a reply looked up).
 - `current_time` `{}`: `{"date": "2026-11-20", "weekday": "周五", "time": "14:05", "zone": "Asia/Shanghai"}`, where the
   site is (`SITE_TIMEZONE`).
+- `app_guide` `{}`: `{"guide": "…"}`, one plain text about the app (`tools/guide-text.ts` `guideText`): where things are, by the words on
+  the page in 「」, whose they are to do, what the Agent can do when simply told, who sees what, points, and what does not exist. It is in
+  no prompt. A line about something the site has switched off (`SOCIAL.enabled`, pictures, the web search, a decision model for timers)
+  is left out, a number comes from its constant, and `tests/app-guide.test.ts` finds every 「label」 of it in `app/web/src`: rename a
+  button and that test asks for the guide's words too. `scripts/try-howto.ts` measures the answers.
 - `read_file` `{file, from?}`: the text of the file `file` numbers (`f1` or `〔f1〕`, read by the one matcher of tokens:
   spaces around the letter and the digits, case, full-width forms and leading zeros do not matter, a space between the
   digits or a look-alike bracket does;
@@ -9319,7 +9326,7 @@ In a group only the call behind a card it posted there can return.
   and the file numbers assigned on this request. Only a whole input has `bindings`, the private map from its
   file numbers to original attachment ids, empty when the input used none. Older rows lack this evidence.
   Keep the whole query and filters for `search_web` and `search_messages`, the filters for `my_activity`,
-  and a genuine empty object for `current_time` and `ask_agent`. Lookup inputs must fit 256 weight as JSON.
+  and a genuine empty object for `current_time`, `app_guide` and `ask_agent`. Lookup inputs must fit 256 weight as JSON.
   A value that would need cutting, cleaning or dropping costs the call its input. The search count or page
   numbers remain. A web search may also keep excerpts of its first three pages, titles at most 20 weight
   each and snippets at most 40. Only a real tool result can show these excerpts or an errand's reports.

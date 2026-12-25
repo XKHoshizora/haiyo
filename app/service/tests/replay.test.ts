@@ -11,6 +11,7 @@ import {
   EXCERPT_SNIPPET_MAX_WEIGHT,
   EXCERPT_TITLE_MAX_WEIGHT,
   hasExcerpt,
+  GUIDE_NOTE,
   INPUT_MAX_WEIGHT,
   maxCallsOf,
   MESSAGES_NOTE,
@@ -39,6 +40,7 @@ import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES
 import { activitySpec } from "../src/agents/tools/activity.ts";
 import { askSpec } from "../src/agents/tools/ask.ts";
 import { clockSpec, CURRENT_TIME } from "../src/agents/tools/clock.ts";
+import { APP_GUIDE, guideSpec } from "../src/agents/tools/guide.ts";
 import { answeringLook, GENERATE_IMAGE, imageEditSpec, imageSpec } from "../src/agents/tools/image.ts";
 import { searchSpec } from "../src/agents/tools/search.ts";
 import { sendFileSpec } from "../src/agents/tools/send-file.ts";
@@ -56,7 +58,7 @@ import { estimateTokens, TOOL_TEXT_FACTOR, weight } from "../src/metering/tokens
  */
 
 const DAY = "2026-11-22";
-const ALL = new Map([webSpec, searchSpec("own"), clockSpec, askSpec, sendFileSpec, activitySpec, imageEditSpec].map((t) => [t.name, t.parameters]));
+const ALL = new Map([webSpec, searchSpec("own"), clockSpec, askSpec, sendFileSpec, activitySpec, guideSpec, imageEditSpec].map((t) => [t.name, t.parameters]));
 /** The step-1 tools' per-reply caps at their defaults (config.ts): web 3, messages search 6, clock 1. */
 const CAP = maxCallsOf({ web: { perReply: 3 }, searchPerReply: 6, timePerReply: 1 });
 const storedToolCalls = (trace: readonly ToolTrace[], refs: RunRefs | null, maxCalls = CAP) => storedCapped(trace, refs, maxCalls);
@@ -296,6 +298,16 @@ describe("what it returns as (replayOf)", () => {
     expect(entry.replay?.flatMap((r) => r.calls.map((c) => c.name))).toEqual([CURRENT_TIME]);
     expect(entry.receipt?.includes("results_returned_then") && entry.receipt.includes(activity.name)).toBe(true);
     expect(/longer|memory/.test(JSON.stringify(entry))).toBe(false);
+  });
+
+  it("a look into the app's guide returns as a call without its text, and takes no search's place", () => {
+    const guide: ToolTrace = { name: APP_GUIDE, round: 1, outcome: "ok", input: {} };
+    const searches = Array.from({ length: CAP }, (_, k) => web(`q${k}`, [1], 2));
+    const stored = storedToolCalls([guide, ...searches], null);
+    const entry = withReplay({ role: "assistant", text: "" }, stored, facts(), { tools: ALL, maxCalls: CAP });
+    expect(entry.replay?.flatMap((r) => r.calls)).toHaveLength(CAP + 1);
+    expect(entry.replay?.[0]).toMatchObject({ calls: [{ name: APP_GUIDE, input: {} }], results: [{ name: APP_GUIDE, output: { text_kept_here: false, note: GUIDE_NOTE, date: DAY } }] });
+    expect(weight(JSON.stringify(entry.replay![0]!.results[0]!.output))).toBeLessThanOrEqual(RESULT_MAX_WEIGHT);
   });
 
   it("returns facts for an old shortened search, a missing argument and a changed reference without losing their neighbours", () => {

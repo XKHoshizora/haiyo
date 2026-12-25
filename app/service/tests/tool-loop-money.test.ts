@@ -9,7 +9,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { FINAL_LINES, LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { CARE, DIAGRAM_LINE, NEVER_KEPT, NO_TOOLS, noTools, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, withHistory } from "../src/agents/runtime/prompt.ts";
+import { CARE, DIAGRAM_LINE, NEVER_KEPT, NO_TOOLS, noTools, OLD_MATTER, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, weeksAround, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -1059,7 +1059,8 @@ describe("the money of a reply that offers tools", () => {
  * rule, the proposal's 称呼 and 关于你 lines, the persona about the Agent alone, the card never bare), in tokens, for these Agents
  * (memory on, no 称呼): the personas below were measured before it, so each is that much shorter now and leaves the conversation what it
  * left then. Measured on the text itself: the part between the proposal rule and the memory sentence, against what it was. And what came
- * after them all: what goes before any persona (CARE), and the memory passage's words on what is never kept.
+ * after them all: what goes before any persona (CARE), the memory passage's words on what is never kept, the days of this week and the next
+ * (measured as today's text has them: a date of two digits weighs more), and the sentence on older open matters.
  */
 const SETUP_GROWTH = (() => {
   const text = systemPrompt({ name: "小", persona: "", ownerAppellation: null, memory: true }, { displayName: "x" }, new Date(), "normal", "UTC");
@@ -1071,7 +1072,7 @@ const SETUP_GROWTH = (() => {
     "<af-persona>完整的人格设定正文</af-persona>",
     "主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n",
   ].join("\n");
-  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`) + estimateTokens(NEVER_KEPT);
+  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was) + estimateTokens(`\n\n${CARE}`) + estimateTokens(NEVER_KEPT) + estimateTokens(`\n${weeksAround(new Date(), "UTC")}`) + estimateTokens(`${OLD_MATTER}\n`);
 })();
 
 describe("the tools' definitions, and room for what they bring back, in the context plan", () => {
@@ -1170,7 +1171,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
     // The line about the missing messages belongs to the system, before taking the third for results (a third of it, rounded either way).
     expect([3, 4]).toContain(Math.floor(full / 3) - results);
-    expect(results).toBeGreaterThan(850);
+    expect(results).toBeGreaterThan(800);
     expect(results).toBeLessThan(1100);
     const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));

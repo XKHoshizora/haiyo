@@ -1068,9 +1068,10 @@ describe("the context budget", () => {
     const kept = texts.slice(0, -1);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept).toEqual(sent.slice(sent.length - kept.length));
-    const used = estimateTokens(call.system) + texts.reduce((n, t) => n + estimateTokens(t), 0);
-    expect(used).toBeLessThanOrEqual(2000 - 200);
-    expect(used + 200).toBeGreaterThan(2000 - 200);
+    const used = texts.reduce((n, t) => n + estimateTokens(t), 0);
+    const room = Math.floor((2000 - 200 - estimateTokens(call.system)) * (1 - CONTEXT_HEADROOM));
+    expect(used).toBeLessThanOrEqual(room);
+    expect(used + 200).toBeGreaterThan(room);
   });
 
   it("the newest owner message alone over the budget is cut from the front", async () => {

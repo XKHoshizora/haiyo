@@ -176,6 +176,8 @@ const rows: Row[] = [
   // (Last of the messages, in both kinds of group: group-your-turn.test.ts.)
   ["yourTurn", c => JSON.stringify(c.messages).includes(yourTurn(["同名"])[0]!.text.split("。")[0]!), G, "no: no other Agent has spoken", G, G, "no: no other Agent has spoken"],
   ["current_time", tool("current_time"), Y, Y, Y, P, Y],
+  // (P: only a person asks how the app works.)
+  ["app_guide", tool("app_guide"), Y, Y, Y, P, Y],
   ["search_web", tool("search_web"), Y, Y, Y, P, Y],
   ["search_messages", tool("search_messages"), Y, Y, Y, P, T],
   ["read_file", tool("read_file"), Y, Y, Y, P, T],

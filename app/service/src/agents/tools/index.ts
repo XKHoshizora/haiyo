@@ -16,6 +16,8 @@ import type { Activity, RunTicket, StatusOf, ToolOutcome } from "../runtime/port
 import { activitySpec, MY_ACTIVITY, myActivity } from "./activity.ts";
 import { clockSpec, CURRENT_TIME, currentTime, zoneOf } from "./clock.ts";
 import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
+import { APP_GUIDE, GUIDE_PER_REPLY, guideSpec } from "./guide.ts";
+import { guideText } from "./guide-text.ts";
 import type { RunRefs } from "./refs.ts";
 import type { Given } from "../given.ts";
 import { albumSearchWording, FILE_POINTER, SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
@@ -33,6 +35,7 @@ import { TIMER, timerSpec } from "../timers/words.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
+export { APP_GUIDE } from "./guide.ts";
 export { isTableName, mayBeDocument, READ_FILE } from "./file.ts";
 export { SEARCH_MESSAGES } from "./search.ts";
 export { SEARCH_WEB } from "./web/tool.ts";
@@ -124,8 +127,11 @@ export interface ToolDeps {
   blobs: BlobStore;
   /** Whose batch is looked at next (app `Deps.searches`): an Agent's searches take their turns as a person's do, under its own principal. */
   searches: Searches;
-  /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
-  config: Partial<Pick<Config, "chatChoices">> & Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
+  /**
+   * (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`. `social`: what the guide may
+   * speak of; absent, as off.)
+   */
+  config: Partial<Pick<Config, "chatChoices" | "social">> & Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone" | "judge">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -166,8 +172,8 @@ export interface ElsewhereAsk {
 
 /**
  * The tools a reply is offered: the search (in a group, of that group only), the clock, the file; the web search when it is (`web`);
- * and, last, `ask_agent` when it is (`ask`: errands, ask.ts). (What the toolbox adds after them — `consult_owner`, `send_file`,
- * `generate_image` — is its offer's: `createToolbox`.)
+ * and, last, `ask_agent` when it is (`ask`: errands, ask.ts). (What the toolbox adds after them — `consult_owner`, `app_guide`,
+ * `send_file`, `generate_image` — is its offer's: `createToolbox`.)
  */
 export function toolSpecs(where: { place: Place; web?: boolean; ask?: boolean; file?: false }): ToolSpec[] {
   const search = where.file === false ? withoutFileTool(searchSpec(where.place)) : searchSpec(where.place);
@@ -261,6 +267,9 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return myActivity(deps.db, scope, input);
     case CURRENT_TIME:
       return { output: currentTime(deps.now?.() ?? new Date(), zoneOf(scope)) };
+    case APP_GUIDE:
+      // (What the site has as the call is made, asked of the same places its offer is.)
+      return { output: { guide: guideText({ social: deps.config.social?.enabled === true, pictures: deps.pictures != null, web: deps.webEngine != null, timers: deps.judge != null }) } };
     case READ_FILE:
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:
@@ -339,7 +348,7 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const ask = where.ask === true && deps.errands !== undefined;
       // Y's answer in an errand's conversation (errands B6b): a social reply's tools without `read_file`.
       const file = where.errand === "answer" ? ({ file: false } as const) : {};
-      const all = { [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply };
+      const all = { [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply, [APP_GUIDE]: GUIDE_PER_REPLY };
       const base: Record<string, number> = where.errand === "answer" ? { [SEARCH_MESSAGES]: searchPerReply, [CURRENT_TIME]: timePerReply } : all;
       const asked = ask ? { ...base, [ASK_AGENT]: ASK_PER_REPLY } : base;
       // (Y's lifted answer: `consult_owner` after its tools, at most once a reply. Clamped, the offer is exactly milestone 1's.)
@@ -358,6 +367,8 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // site can draw (`deps.pictures`) — never in an errand's answer. Its repeats are its own to answer (`repeatsToTool`). With an
       // engine that takes pictures (`pictures.edit`, design 2026-12-09) it is offered with `images`; without, exactly as it was.
       const drawing = where.draw === true && deps.pictures != null && where.errand === undefined;
+      // The guide (guide.ts): `app_guide`, to every reply that gets here but an errand's answer, which is written for another Agent. Nothing
+      // is shown while it runs: it looks into nothing of anybody's.
       // An Agent can hand over a file (design 2026-12-10): `send_file`, after the reply's other tools and before the picture, to every
       // reply that gets here — its own conversation, a group, a social conversation — but an errand's answer (`where.errand`): an
       // errand's turn posts only the text its checks read, never an attachment (conversation.ts `postAsAgent`). It has no count of
@@ -384,7 +395,7 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // (`timer` answers its own repeats: the number a model guessed may be the one it is then told.)
       const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T & { statusOf?: StatusOf; repeatsToTool?: readonly string[] } =>
         sending
-          ? { ...offer, tools: [...offer.tools, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...tell, ...cards], ...(where.office === true ? { statusOf: officeStatus } : {}), ...(timer ? { repeatsToTool: [TIMER] } : {}) }
+          ? { ...offer, tools: [...offer.tools, guideSpec, where.office === true ? sendFileOfficeSpec : sendFileSpec, ...(activity ? [activitySpec] : []), ...(timer ? [timerSpec] : []), ...tell, ...cards], ...(where.office === true ? { statusOf: officeStatus } : {}), ...(timer ? { repeatsToTool: [TIMER] } : {}) }
           : offer;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);

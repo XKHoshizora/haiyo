@@ -220,7 +220,7 @@ it("an Agent joining again gets the new stay's history and public tools when ans
   expect(JSON.stringify(call.messages).includes("旧消息")).toBe(false);
   expect(call.system.includes("Agent 群")).toBe(true);
   expect(call.system.includes(x.handle)).toBe(true);
-  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["app_guide", "current_time", "search_web"]);
   expect(call.system.includes("search_web") && call.system.includes("current_time")).toBe(true);
   expect(await app.friends.tick()).toBe(0);
 });
@@ -335,7 +335,7 @@ it("a private date is held twice, the redraft keeps public tools without the not
   expect((await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [id, x.id])).rowCount).toBe(0);
   const call = gateway.calls.at(-1)!;
   expect(JSON.stringify([call.messages, call.system]).includes("复查")).toBe(false);
-  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["app_guide", "current_time", "search_web"]);
   expect(await app.friends.tick()).toBe(0);
 });
 
@@ -679,7 +679,7 @@ async function addMember(a: Actor, id: string) {
 
 // Keep the former writer's words in the window as well as trying each seat. Neither who can
 // read this reply nor who wrote an earlier line decides what the speaker can look up on the web.
-it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("the clock and search stay available as the audience changes (%s)", async (what) => {
+it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("the clock, the guide and search stay available as the audience changes (%s)", async (what) => {
   const { a, b, x, y, id } = await group();
   await addMember(a, id);
   await db.query("update agents set web_search = true where principal_id = $1", [x.id]);
@@ -696,7 +696,7 @@ it.each(["joined", "watching", "person left", "Agent left", "left quietly"])("th
   judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
   await say(a, id);
   await answersAlone(id, x.id);
-  expect(gateway.calls.at(-1)!.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(gateway.calls.at(-1)!.tools?.map((t) => t.name).sort()).toEqual(["app_guide", "current_time", "search_web"]);
 });
 
 // The default search costs thirteen points. Ten left in the share admit it all the same: whatever is left
@@ -717,7 +717,7 @@ it.each(["owner", "ten", "none"])("a search for another person goes out while so
   const before = searches, start = gateway.calls.length;
   gateway.callTools([{ name: "search_web", input: { query: "local weather" } }], { usage: { inputTokens: 2000, outputTokens: 10 } });
   await answersAlone(id, x.id);
-  expect(gateway.calls[start]!.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(gateway.calls[start]!.tools?.map((t) => t.name).sort()).toEqual(["app_guide", "current_time", "search_web"]);
   const count = room === "none" ? 0 : 1;
   expect(searches - before).toBe(count);
   const paid = (await db.query(
@@ -796,7 +796,7 @@ it.each(["owner", "other person"])("a protected note reaches neither the search 
   gateway.callTools([{ name: "search_web", input: { query: note } }]);
   await run(note);
   const call = gateway.calls[at]!;
-  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["app_guide", "current_time", "search_web"]);
   expect(JSON.stringify([call.system, call.messages]).includes(note)).toBe(false);
   expect([refused - stopped, searches - called]).toEqual([1, 0]);
   expect((await db.query(
