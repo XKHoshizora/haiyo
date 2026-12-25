@@ -33,10 +33,8 @@ export const restsOn = (name, count) => `${name}记着的 ${count} 条`;
 
 export function LearnedWeek({ msg, conv }) {
   const { state, dispatch, actions } = useStore();
-  const { mounted, busy, refusal, decide } = useDecision();
+  const { busy, refusal, decide } = useDecision();
   const [open, setOpen] = useState(false);
-  // What this screen last set (null: as the service sent it).
-  const [set, setSet] = useState(null);
   const listId = useId();
   const toggle = useGrowOnOpen(open);
   const card = cardOf(msg.system);
@@ -45,12 +43,11 @@ export function LearnedWeek({ msg, conv }) {
   if (card === null) return null;
   // One that cannot be named is 「Agent」.
   const name = entity(state, msg.system.actorId)?.name || "Agent";
-  const muted = set ?? card.muted;
+  // The Agent's record says it, wherever it was set (my other devices are told that the Agent changed); the card, until that is read.
+  const told = entity(state, conv.agentId)?.learnedDigest;
+  const muted = typeof told === "boolean" ? !told : card.muted;
   const decidable = !publishBlock(state, conv);
-  const say = async (on) => {
-    const res = await decide(on ? "back" : "mute", actions.patchAgent(conv.agentId, { learnedDigest: on }));
-    if (mounted.current && res.ok) setSet(!on);
-  };
+  const say = (on) => decide(on ? "back" : "mute", actions.patchAgent(conv.agentId, { learnedDigest: on }));
   const notes = (
     <div className="shown-notes learned-week">
       <button type="button" ref={toggle} className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>

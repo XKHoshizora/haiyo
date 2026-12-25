@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { A1, AG1, ANN, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, group, notice, syncOf, wire } from "./fixtures.js";
-import { click, elapse, installBrowser, openApp, openAtFoot, toastText } from "./harness.jsx";
+import { click, elapse, installBrowser, openApp, openAtFoot, push, toastText } from "./harness.jsx";
 
-beforeEach(() => installBrowser());
+beforeEach(() => {
+  installBrowser();
+  OTHER_DEVICE.set = {};
+});
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -23,13 +26,15 @@ const WORDS = "对了，我还记得你不吃香菜，周五要交稿。";
 const CARD = { text: WORDS, items: [{ kind: "owner", id: N1, text: "不吃香菜" }, { kind: "owner", id: N2, text: "周五要交稿" }], vault: 1, muted: false };
 const week = (conv, seq, card) => notice(conv, seq, "最近记下的", { event: "learned_week", actorId: AG1, digestId: D1, ...(card ? { card } : {}) });
 
+/** What my other device has set of the Agent since this one read it. */
+const OTHER_DEVICE = { set: {} };
 async function openChat(messages, api = {}, convs = []) {
   const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
   const lastSeq = messages.filter((m) => m.conversationId === A1).reduce((max, m) => Math.max(max, m.seq), 0);
   const app = await openApp({
     sync: () => syncOf([agentConv(A1, AG1, { lastSeq, readSeq: lastSeq, agent: { paused: false, deleted: false } }), ...convs], messages, [...PRINCIPALS, agentPrincipal()]),
-    api: { listProviders: vi.fn(async () => ({ providers: [] })), patchAgent: vi.fn(async () => record), ...api },
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
+    api: { listProviders: vi.fn(async () => ({ providers: [] })), patchAgent: vi.fn(async (_, patch) => ({ ...record, ...patch })), ...api },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => ({ ...record, ...OTHER_DEVICE.set }), run: () => ({ run: null }), models: () => MODELS },
   });
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
   return app;
@@ -113,6 +118,17 @@ describe("what my Agent learned, mentioned after its reply", () => {
     await click(within(card()).getByRole("button", { name: "撤销" }));
     expect(api.patchAgent).toHaveBeenLastCalledWith(AG1, { learnedDigest: true });
     expect(within(card()).getByRole("button", { name: "以后不用说" })).toBeTruthy();
+  });
+
+  it("以后不用说 pressed on another device of mine, and taken back there, is said here at once", async () => {
+    const { transport } = await openChat(CHAT());
+    await unfold();
+    for (const learnedDigest of [false, true]) {
+      OTHER_DEVICE.set = { learnedDigest };
+      await push(transport, { type: "agent", id: AG1 });
+      expect(within(card()).queryByRole("button", { name: learnedDigest ? "以后不用说" : "撤销" })).toBeTruthy();
+      expect(within(card()).queryByRole("button", { name: learnedDigest ? "撤销" : "以后不用说" })).toBeNull();
+    }
   });
 
   it("a card of an Agent already told so says it, with the way back; a refusal is said on the card and changes nothing", async () => {

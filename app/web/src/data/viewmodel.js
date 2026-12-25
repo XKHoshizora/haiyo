@@ -1777,6 +1777,8 @@ function agentView(a, version, loaded) {
     ...(typeof a.whisperElsewhere === "boolean" ? { whisperElsewhere: a.whisperElsewhere } : {}),
     // 联网搜索: the service sends it only while the site offers web search.
     ...(typeof a.webSearch === "boolean" ? { webSearch: a.webSearch } : {}),
+    // Whether it may mention what it learned lately (pages/LearnedWeek.jsx 以后不用说): only the owner's view has it.
+    ...(typeof a.learnedDigest === "boolean" ? { learnedDigest: a.learnedDigest } : {}),
     model: a.model ?? null,
     /** False when the service says its model is not there to call any more (then MODEL_GONE's words, errorTexts.js); true otherwise. */
     modelUsable: a.modelUsable !== false,
