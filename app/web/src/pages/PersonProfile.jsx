@@ -13,7 +13,7 @@ import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents } from "./AgentCard.jsx";
-import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
+import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 
 /** What stops me from writing to this person (a friend) or sending them a request (anyone else), or "" when I can. */
 export function whyNot(state, person) {
@@ -141,11 +141,9 @@ export function PersonAgents({ person, agents: given = null, onLive }) {
  * the @), displayName}; `agents`: their Agents when in hand. `onLive()`: an Agent of theirs let me in at once (this sheet closes first).
  * `met`: the caller knows them from a conversation of ours, so 举报 is offered even when this page holds no trace of it (they left since).
  */
-export function PersonProfile({ person: given, agents = null, onClose, onLive, returnTo = null, met = false }) {
+export function PersonProfile({ person, agents = null, onClose, onLive, returnTo = null, met = false }) {
   const { state } = useStore();
   const [blocking, setBlocking] = useState(false);
-  // The person with the 备注名 I saved here since (one this page does not hold: what was handed in is from before).
-  const [person, remarkSaved] = useSavedProfile(given);
   // The name I am shown (my 备注名 for them, when I gave one): the sheet's title; their own then under it (`RealNameLine`).
   const name = shownNameOf(state, person);
   const live = () => {
@@ -168,7 +166,7 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
           </li>
         </ul>
         <Reason>{whyNot(state, person)}</Reason>
-        <RemarkRow id={person.id} profile={person} onSaved={remarkSaved} />
+        <RemarkRow id={person.id} profile={person} />
         {socialOn(state) && <PersonAgents person={{ ...person, displayName: name }} agents={agents} onLive={live} />}
         {person.id !== state.account?.id && (
           <div className="contact-quiet">

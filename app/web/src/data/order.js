@@ -89,7 +89,8 @@ export function holdNames(order, state, next, people, ticket) {
     const word = later ? heldEntryOf(state, p.id) : p;
     if (!word) continue;
     next = setPrincipalName(setPrincipalHandle(next, p.id, word.handle), p.id, word.displayName);
-    if (later) next = applyRemark(next, p.id, remarkOf(word));
+    // (An answer that names somebody by their account name says my 备注名 for them too, or that there is none: the newer word on one set here before.)
+    if (later || (p.id in (next.remarks ?? {}) && typeof p.handle === "string")) next = applyRemark(next, p.id, remarkOf(word));
   }
   return next;
 }

@@ -159,6 +159,11 @@ export function initial() {
      * named it — a sync's or a read's principal (absent: 0), a card or search answer, a `principal` push, my own Agent's record.
      */
     lookRevisions: {},
+    /**
+     * principal id → my 备注名 for them as last set here or on another device of mine, null once removed (`applyRemark`): what a page that
+     * shows an answer from before (a search's row, a card) goes by for somebody this page holds nowhere (selectors.js `remarkFor`).
+     */
+    remarks: {},
     /** agent id → my Agent as the service answers it (deleted ones included). */
     agents: {},
     /** provider id → my model provider: {id, name, protocol (its first interface), baseUrl, keyLast4, endpoints?, models}. Never an API key. */
@@ -742,8 +747,8 @@ export const setPrincipalName = (state, principalId, name) => setPrincipalWord(s
 
 /**
  * My 备注名 for principal `principalId` as it is now (`remark`; null: removed) — the answer to my own change (`PUT …/remark`), or a
- * `remark` push of it (another device of mine): set wherever this page holds that principal (`eachEntryOf`). A principal held nowhere: no
- * change (the next read that names it carries it). Anything else: no change.
+ * `remark` push of it (another device of mine): set wherever this page holds that principal (`eachEntryOf`), and remembered for somebody it
+ * holds nowhere (`remarks`). Anything else: no change.
  */
 export function applyRemark(state, principalId, remark) {
   if (typeof principalId !== "string" || !(remark === null || typeof remark === "string")) return state;
@@ -753,7 +758,8 @@ export function applyRemark(state, principalId, remark) {
     if ((p.remark ?? null) === kept) return p;
     return kept !== null ? { ...p, remark: kept } : without(p, "remark");
   };
-  return eachEntryOf(state, id, withRemark);
+  const next = eachEntryOf(state, id, withRemark);
+  return next.remarks?.[id] === kept ? next : { ...next, remarks: { ...next.remarks, [id]: kept } };
 }
 
 /**
@@ -1059,6 +1065,7 @@ export function applySync(state, sync) {
     whispers: answeredWhispers(state.whispers ?? {}, conversations),
     // The looks of the Agents this snapshot names are its word; those of Agents it does not name (a card's) stay as last said.
     lookRevisions: sameOwner ? state.lookRevisions ?? {} : {},
+    remarks: sameOwner ? state.remarks ?? {} : {},
   };
   // Reconnecting also updates detached history and search results outside the latest page.
   for (const m of sync.messages) {

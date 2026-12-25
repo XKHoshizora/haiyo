@@ -2117,6 +2117,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     avatarVersions: versions,
     /** Agent id → the revision of its look this reader may see (0 or absent: none); `lookRevisionFor` reads it. */
     lookRevisions: model.lookRevisions ?? {},
+    /** principal id → my 备注名 for them as last set (null: removed), for one held nowhere; `remarkFor` reads it. */
+    remarks: model.remarks ?? {},
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
     social: { enabled: model.socialOn === true, ...(model.agentGroups ? { groups: true } : {}) },
     /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */

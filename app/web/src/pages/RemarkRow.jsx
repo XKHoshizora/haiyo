@@ -2,14 +2,14 @@
 // one-field editor (保存 / 取消; an empty box removes it); with one set, the card's large name is it (data/remarks.js `shownName`) and
 // 「昵称：{their own name}」 goes under it (`RealNameLine`). For anyone whose card I can open and who is not me or one of my own Agents: a
 // person, or another person's Agent. Only I ever see it: nothing here is shown to anyone else.
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { remarkName as remarkProblem } from "../auth/validation.js";
 import { friendErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
 import { REMARK_LABEL, REMARK_MAX, REMARK_UNSET, realNameLine, remarkOf } from "../data/remarks.js";
 import { useStore } from "../data/store.jsx";
 import { ChevronRight } from "../icons.js";
-import { entity, isMyAgent, ownNameOf } from "../state/selectors.js";
+import { isMyAgent, ownNameOf, remarkFor } from "../state/selectors.js";
 import { Btn, Field, Modal, focusInvalid } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 
@@ -17,31 +17,13 @@ import { useAction } from "./useAction.js";
 export const remarkable = (state, id) => typeof id === "string" && id !== ME && id !== state.account?.id && !isMyAgent(state, id);
 
 /**
- * Mine for `id` and their own name, as this page knows them. Mine from their entry when the page holds them (it follows every change, mine
- * and my other devices'), else from `profile` — the card or row the service answered (a search's, a share link's), with what I saved here
- * since (`useSavedProfile`). Their own name: `ownNameOf`.
+ * Mine for `id` and their own name, as this page knows them (`remarkFor`, `ownNameOf`); `profile`: the card or row the service answered (a
+ * search's, a share link's), when it holds them nowhere.
  */
 function useNames(id, profile) {
   const { state } = useStore();
-  const held = entity(state, id);
-  return {
-    remark: held ? remarkOf(held) : remarkOf(profile),
-    own: ownNameOf(state, { ...profile, id }),
-  };
-}
-
-/**
- * A card answer in hand (`profile`, of someone the page may not hold) with the 备注名 I saved on it since (`onSaved`, for `RemarkRow`):
- * `[profile as it now is, onSaved]`. The page's entry, when it holds them, follows by itself (data/model.js `applyRemark`).
- */
-export function useSavedProfile(profile) {
-  const [saved, setSaved] = useState(undefined);
-  const shown = useMemo(() => {
-    if (!profile || saved === undefined) return profile;
-    const { remark: _old, ...rest } = profile;
-    return saved === null ? rest : { ...rest, remark: saved };
-  }, [profile, saved]);
-  return [shown, setSaved];
+  const p = { ...profile, id };
+  return { remark: remarkFor(state, p), own: ownNameOf(state, p) };
 }
 
 /** 「昵称：{their own name}」 under a card's large name while it is my 备注名 for them; nothing otherwise. */
@@ -54,9 +36,9 @@ export function RealNameLine({ id, profile = null, className = "muted" }) {
 
 /**
  * The row 「备注名」 and its editor, for `id` (a principal id as the page holds it); `profile`: the service's answer in hand when the page
- * does not hold them, and `onSaved(remark)` told what was kept (`useSavedProfile`). Nothing for me or one of my own Agents.
+ * does not hold them. Nothing for me or one of my own Agents.
  */
-export function RemarkRow({ id, profile = null, onSaved = null }) {
+export function RemarkRow({ id, profile = null }) {
   const { state } = useStore();
   const [editing, setEditing] = useState(false);
   const { remark, own } = useNames(id, profile);
@@ -74,13 +56,13 @@ export function RemarkRow({ id, profile = null, onSaved = null }) {
           </button>
         </li>
       </ul>
-      {editing && <RemarkEditor id={id} current={remark} own={own} onSaved={(kept) => onSaved?.(kept)} onClose={() => setEditing(false)} />}
+      {editing && <RemarkEditor id={id} current={remark} own={own} onClose={() => setEditing(false)} />}
     </>
   );
 }
 
 /** The one field: up to `REMARK_MAX` characters, 保存 / 取消; saving an empty box removes it (their own name shows again). */
-function RemarkEditor({ id, current, own, onSaved, onClose }) {
+function RemarkEditor({ id, current, own, onClose }) {
   const { actions, dispatch } = useStore();
   const { busy, run } = useAction();
   const [value, setValue] = useState(current ?? "");
@@ -96,9 +78,7 @@ function RemarkEditor({ id, current, own, onSaved, onClose }) {
     }
     const res = await run("remark", () => actions.setRemark(id, value.trim()), (e) => friendErrorText("remark", e));
     if (!res.ok) return;
-    const kept = remarkOf(res.value);
-    onSaved(kept);
-    dispatch({ type: "toast", text: kept ? "备注名已保存" : "备注名已清除" });
+    dispatch({ type: "toast", text: remarkOf(res.value) ? "备注名已保存" : "备注名已清除" });
     onClose();
   };
   const hint = own ? `只有你自己看得到，最多 ${REMARK_MAX} 个字。清空后显示对方的昵称「${own}」。` : `只有你自己看得到，最多 ${REMARK_MAX} 个字。清空后显示对方的昵称。`;

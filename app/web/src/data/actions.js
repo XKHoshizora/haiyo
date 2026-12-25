@@ -2262,7 +2262,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** Uploads my new avatar; on success every URL of it gets a new version. */
     uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), uuid()))),
     // social
-    lookupPrincipal: (handle) => call(() => api.lookupPrincipal(handle)),
+    lookupPrincipal: (handle) => callNaming(() => api.lookupPrincipal(handle)),
     sendFriendRequest: (handle) => call(() => api.sendFriendRequest(handle), () => request({ social: true }), staleSocial),
     acceptFriendRequest: (requestId) =>
       call(

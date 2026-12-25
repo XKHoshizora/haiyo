@@ -50,12 +50,15 @@ export const nameOf = (state, id) => entity(state, id)?.name || "未知";
 export const ownNameOf = (state, p) => entity(state, p?.id)?.displayName || p?.displayName || entity(state, p?.id)?.name || "";
 /** The account name of such a `p`, with its @, the newest word on it too. */
 export const accountOf = (state, p) => entity(state, p.id)?.handle || `@${p.handle}`;
-/** The name I am shown for such a `p` (`remark?`): my 备注名 for them, held or as it says when the store does not hold them, else their own (`ownNameOf`). */
-export const shownNameOf = (state, p) => {
-  if (!p) return "";
-  const held = entity(state, p.id);
-  return (held ? remarkOf(held) : remarkOf(p)) ?? ownNameOf(state, p);
+/** My 备注名 for such a `p` (`remark?`), the newest word on it too: as the store holds them, else as I set it since `p` was answered, else as `p` says; null: none. */
+export const remarkFor = (state, p) => {
+  const held = entity(state, p?.id);
+  if (held) return remarkOf(held);
+  const set = state.remarks?.[p?.id];
+  return set === undefined ? remarkOf(p) : set;
 };
+/** The name I am shown for such a `p`: my 备注名 for them (`remarkFor`), else their own (`ownNameOf`). */
+export const shownNameOf = (state, p) => (p ? (remarkFor(state, p) ?? ownNameOf(state, p)) : "");
 /** The name I am shown for the owner of `agent`, an Agent's card or row as the service answered it (`ownerId`, `ownerName`); "" when nothing says one. */
 export const ownerNameOf = (state, agent) => shownNameOf(state, { id: agent.ownerId ?? state.agents[agent.id]?.ownerId, displayName: agent.ownerName });
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.

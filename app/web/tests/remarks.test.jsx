@@ -70,9 +70,10 @@ describe("the one helper", () => {
     // Someone held only by a request of the contacts.
     model = applyRemark(model, BO, "老波");
     expect(model.social.incoming[0].principal.remark).toBe("老波");
-    // The same again, or someone held nowhere: nothing changes.
+    // The same again: nothing changes. Someone held nowhere: remembered, for a page that shows an answer from before.
     expect(applyRemark(model, ANN, "阿安")).toBe(model);
-    expect(applyRemark(model, "00000000-0000-4000-8000-0000000000ff", "谁")).toBe(model);
+    const nowhere = "00000000-0000-4000-8000-0000000000ff";
+    expect(applyRemark(model, nowhere, "谁")).toEqual({ ...model, remarks: { ...model.remarks, [nowhere]: "谁" } });
     model = applyRemark(model, ANN, null);
     // An Agent I only asked for is held by its row of the contacts list alone: my name for it changes there too.
     const asked = { ...model, agentContacts: { mine: [{ agentId: "00000000-0000-4000-8000-0000000000fe", agent: { handle: "x.y", displayName: "旅伴", ownerName: "阿波" } }], waiting: [] } };
@@ -172,6 +173,45 @@ describe("the card", () => {
     expect(card().getByText("小帮手", { selector: "strong" })).toBeTruthy();
     expect(card().queryByText(/^昵称：/)).toBeNull();
     expect(card().getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名未设置");
+  });
+
+  it("a stranger found by the exact search, and an Agent of theirs: what I save on the profile and the card stays in the results and is there when they are opened again; so is a change on another device", async () => {
+    const [ZED, AGZ] = ["00000000-0000-4000-8000-0000000000e1", "00000000-0000-4000-8000-0000000000e2"];
+    const person = { id: ZED, handle: "zed", displayName: "阿泽", avatarVersion: 0 };
+    const helper = { id: AGZ, handle: "zed.helper", displayName: "泽助手", avatarVersion: 0, kind: "agent", ownerId: ZED, ownerName: "阿泽", intro: "", field: "" };
+    const searchPrincipals = vi.fn(async (q, options = {}) => (options.exact ? { circle: [], exact: { person, agents: [helper] } } : { circle: [] }));
+    const { transport } = await openApp({ sync: () => ({ ...syncOf([], [], PRINCIPALS), social: { enabled: true } }), api: { searchPrincipals, setRemark: remarkRoute() }, handlers: { agentContacts: () => ({ mine: [], waiting: [] }) } });
+    await goContacts();
+    await click(button("添加好友"));
+    fireEvent.change(screen.getByLabelText("昵称或账号名"), { target: { value: "zed" } });
+    await click(button("查找"));
+    const top = () => within([...document.querySelectorAll('[role="dialog"]')].at(-1));
+    const found = () => within(screen.getByRole("list", { name: "查找结果" })).getByRole("button", { name: /zed/ });
+    const name = async (value) => {
+      await click(top().getByRole("button", { name: /^备注名/ }));
+      fireEvent.change(top().getByLabelText("备注名"), { target: { value } });
+      await click(top().getByRole("button", { name: "保存" }));
+    };
+    await click(found());
+    await name("泽哥");
+    expect(top().getByRole("heading", { level: 2 }).textContent).toBe("泽哥");
+    await click(top().getAllByRole("button", { name: "关闭" }).at(-1));
+    expect(found().textContent).toContain("泽哥");
+    expect(found().textContent).not.toContain("阿泽");
+    await click(found());
+    expect(top().getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名泽哥");
+    expect(top().getByText("昵称：阿泽")).toBeTruthy();
+
+    // (The Agent of a person's list: the same row, and its owner by my 备注名 too.)
+    const theirs = () => within(top().getByRole("list", { name: "泽哥的 Agent" })).getByRole("button");
+    expect(theirs().textContent).toContain("主人：泽哥");
+    await click(theirs());
+    await name("小泽");
+    await click(top().getAllByRole("button", { name: "关闭" }).at(-1));
+    expect(theirs().textContent).toContain("小泽");
+
+    await push(transport, { type: "remark", id: ZED, remark: null });
+    expect(top().getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名未设置");
   });
 
   it("never for me nor one of my own Agents", async () => {
