@@ -123,8 +123,8 @@ describe("profile page", () => {
     expect(signOut.parentElement.classList.contains("row-actions")).toBe(true);
   });
 
-  it("signing out is asked about once, and says that what is not sent is lost only when something is", async () => {
-    const LOST = "还没发出的内容会丢失。";
+  it("signing out is asked about once, and says that what is not sent may be lost only when something is", async () => {
+    const LOST = "还没发出的内容可能会丢失。";
     const ask = async () => {
       await goSettings();
       await click(inMain().getByRole("button", { name: "退出登录" }));
@@ -153,8 +153,8 @@ describe("profile page", () => {
     expect(await ask()).toBe(true);
   });
 
-  it("what I had not sent is said to be lost before the first sync of a page loaded again too, and on the page that asks for the terms, which asks the same", async () => {
-    const LOST = "还没发出的内容会丢失。";
+  it("what I had not sent is said to be at risk before the first sync of a page loaded again too, and on the page that asks for the terms, which asks the same", async () => {
+    const LOST = "还没发出的内容可能会丢失。";
     const reload = async (me, over = {}) => {
       cleanup();
       const api = { getMe: async () => me, ...over };
