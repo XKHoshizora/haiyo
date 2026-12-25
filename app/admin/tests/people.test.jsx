@@ -47,10 +47,11 @@ const lookFor = async (value) => {
 
 /** The page of @mika, opened from the lookup. */
 async function openMika(server) {
-  renderApp(server, "/people");
+  const view = renderApp(server, "/people");
   await lookFor("mika@example.test");
   fireEvent.click(await screen.findByRole("button", { name: "打开" }));
   expect(await screen.findByText("512 点（可动用 498 点，14 点被正在进行的回复占用）")).toBeTruthy();
+  return view;
 }
 
 describe("找人", () => {
@@ -369,14 +370,40 @@ describe("the person page's money dialogs", () => {
   });
 
   it("收回点数: the service's refusal is shown with its own §3 line", async () => {
-    const server = peopleServer({ "POST /api/admin/commands/account.takeBack": () => ({ status: 409, json: { error: "over_unreserved", n: "20", message: "现在最多能收回 20 点，其余已被正在进行的回复占用" } }) });
+    const server = peopleServer({ "POST /api/admin/commands/account.takeBack": () => ({ status: 409, json: { error: "over_unreserved", n: "20", message: "余额里有 492 点被正在进行的回复占用，现在最多能收回 20 点" } }) });
     await openMika(server);
     click("收回点数");
     expect(await screen.findByText("从 @mika 收回点数")).toBeTruthy();
     type("点数", "30");
     expect(screen.getByText("收回后余额：512 → 482 点 · 现在最多能收回 498 点")).toBeTruthy();
     click("收回 30 点");
-    expect(await screen.findByText("现在最多能收回 20 点，其余已被正在进行的回复占用")).toBeTruthy();
+    expect(await screen.findByText("余额里有 492 点被正在进行的回复占用，现在最多能收回 20 点")).toBeTruthy();
+  });
+
+  it("收回点数: more than can go says why truly — held by replies, or simply not there — sends nothing, and never shows less than will be there", async () => {
+    let summary = SUMMARY;
+    const server = peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: summary }) });
+    const { unmount } = await openMika(server);
+    const go = async (points) => {
+      type("点数", points);
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: `收回 ${points} 点` }));
+    };
+    click("收回点数");
+    await screen.findByLabelText("点数");
+    for (const points of ["500", "600"]) {
+      await go(points);
+      expect(await screen.findByText("余额里有 14 点被正在进行的回复占用，现在最多能收回 498 点")).toBeTruthy();
+      expect(screen.getByText("收回后余额：512 → 14 点 · 现在最多能收回 498 点")).toBeTruthy();
+    }
+    unmount();
+    summary = { ...SUMMARY, unreserved: "512", held: "0" };
+    renderApp(server, `/people/${MIKA}`);
+    fireEvent.click(await screen.findByRole("button", { name: "收回点数" }));
+    await screen.findByLabelText("点数");
+    await go("600");
+    expect(await screen.findByText("余额只有 512 点，最多能收回 512 点")).toBeTruthy();
+    expect(screen.getByText("收回后余额：512 → 0 点 · 现在最多能收回 512 点")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/account.takeBack")).toHaveLength(0);
   });
 
   it("撤销这笔: the entry named, the receipt with the committed amount and the new balance", async () => {

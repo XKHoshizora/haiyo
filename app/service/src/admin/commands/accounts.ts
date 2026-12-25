@@ -130,7 +130,10 @@ export const accountTakeBack: Command<{ principalId: string; points: string }> =
     await linkedAccount(t, ctx.operatorId);
     const { handle } = await person(t, input.principalId);
     const { balanceMicro: before, unreservedMicro } = await unreserved(t, ctx.config, input.principalId);
-    if (micro > unreservedMicro) throw new CommandRefused(409, "over_unreserved", { n: formatPoints(unreservedMicro) });
+    if (micro > unreservedMicro) {
+      const held = (before > 0n ? before : 0n) - unreservedMicro;
+      throw new CommandRefused(409, "over_unreserved", { n: formatPoints(unreservedMicro), held: formatPoints(held) });
+    }
     const entry = await applyManualLedger(t, input.principalId, -micro, "adjust", { auditId: await ctx.auditId() });
     const day = await utcToday(t);
     const points = formatPoints(micro);

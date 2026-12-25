@@ -5,6 +5,9 @@ export const REASONS = [
   { value: "test", label: "测试" },
   { value: "other", label: "其他" },
 ];
+/** Why no more than `most` points can be taken back now: some of the balance is `held` by running replies, or there is no more of it (points as text). */
+export const takeBackLimit = ({ most, held }) =>
+  held !== "0" ? `余额里有 ${held} 点被正在进行的回复占用，现在最多能收回 ${most} 点` : most === "0" ? "余额里没有可以收回的点数" : `余额只有 ${most} 点，最多能收回 ${most} 点`;
 export const TRIAL_LINES = {
   key_refused: "这家供应商不认这个密钥，请检查有没有复制完整",
   unpaid: "这家供应商的账户余额不足，请先去充值",

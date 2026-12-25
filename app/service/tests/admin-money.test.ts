@@ -302,7 +302,7 @@ describe("account.takeBack (收回点数): bounded by the unreserved balance", (
     const run = await runningReply(mika.id, 30);
     expect(await send(o, "account.takeBack", body({ principalId: mika.id, points: "70.000001" }))).toMatchObject({
       status: 409,
-      json: { error: "over_unreserved", n: "70", message: "现在最多能收回 70 点，其余已被正在进行的回复占用" },
+      json: { error: "over_unreserved", n: "70", held: "30", message: "余额里有 30 点被正在进行的回复占用，现在最多能收回 70 点" },
     });
     expect(await balance(mika.id)).toBe(micro(100));
     // A free-tier reply is promised the allowance first: within it, it holds nothing of the balance; past it, the rest.
@@ -323,6 +323,9 @@ describe("account.takeBack (收回点数): bounded by the unreserved balance", (
     await spend(mika.id, 30, run);
     expect(await balance(mika.id)).toBe(micro(40));
     expect(await balance(mika.id)).toBe(await ledgerSum(mika.id));
+    // More than there is, with nothing held: no running reply is blamed.
+    await db.query("update agent_runs set hold_micro = 0 where id = $1", [free]);
+    expect((await send(o, "account.takeBack", body({ principalId: mika.id, points: "41" }))).json).toMatchObject({ n: "40", held: "0", message: "余额只有 40 点，最多能收回 40 点" });
   });
 });
 
@@ -351,7 +354,7 @@ describe("release gate 4: a concurrent grant and spend stays consistent", () => 
       expect(await balance(mika.id)).toBe("0");
       expect(await ledgerSum(mika.id)).toBe("0");
       // Nothing more can go: the take-back of 1 more is refused at 0.
-      expect((await send(o, "account.takeBack", body({ principalId: mika.id, points: "1" }))).json).toMatchObject({ error: "over_unreserved", n: "0" });
+      expect((await send(o, "account.takeBack", body({ principalId: mika.id, points: "1" }))).json).toMatchObject({ error: "over_unreserved", n: "0", held: "0", message: "余额里没有可以收回的点数" });
     }
     expect((await reconcile(db)).balanceMismatch).toEqual([]);
     expect((await reconcile(db)).ledgerWithoutAudit).toEqual([]);

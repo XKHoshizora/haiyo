@@ -666,7 +666,8 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
   amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
 - `account.takeBack` `{principalId, points}` (`points.takeBack`): under the account's lock, refused beyond the
   **unreserved** balance — the balance less what running replies and open pictures are promised of it (the pool's room for
-  a balance-only promise): 409 `over_unreserved` `{n}`. An `adjust` entry, negative.
+  a balance-only promise): 409 `over_unreserved` `{n, held}`, whose sentence names
+  running replies only where they hold something. An `adjust` entry, negative.
 - `account.reverse` `{principalId, entryId}` (`points.reverse`, 撤销这笔): once per grant or take-back of the back office
   (an audit id), for the same person (else 404 `not_found`; usage, an unaudited or a reversal entry: 409
   `not_reversible`; again: 409 `already_reversed`). A grant's reversal takes back what is left of it within the unreserved
