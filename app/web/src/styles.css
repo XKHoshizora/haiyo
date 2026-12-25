@@ -354,8 +354,8 @@ button:disabled { cursor: not-allowed; }
    auth/AuthRoot.jsx); opened without a press before it (a link, a reload), a browser would draw the ring round it. This is for every page. */
 :is(h1, h2, h3, h4, h5, h6):focus-visible { outline: none; }
 /* Nor round a whole list that takes the focus itself as it opens (on a phone, a sheet over the page: ui/Select.jsx, the model selector): what the
-   keyboard is on is one of its options, and that one is marked in it. */
-.select-list:focus-visible, .model-select .ams-list:focus-visible { outline: none; }
+   keyboard is on is one of its options, and that one is marked in it. (Transparent, not none: forced colours take that mark's background away and draw this in a colour of theirs.) */
+.select-list:focus-visible, .model-select .ams-list:focus-visible { outline-color: transparent; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--ink-3); }
 .lab-logo { display: inline-block; flex: none; vertical-align: -0.2em; margin-right: 6px; }

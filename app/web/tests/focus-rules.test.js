@@ -35,8 +35,9 @@ it("whatever a person can act on shows the focus to a keyboard; a heading, which
   expect(naming(/tabindex/)).toEqual([]);
 });
 
-it("a list that takes the focus itself on opening draws no frame round all of its options: the one the keyboard is on is marked in it", () => {
+it("a list that takes the focus itself on opening draws no frame round all of its options: the one the keyboard is on is marked in it; where forced colours take that mark away, the frame is there", () => {
   const rules = stylesheet();
-  for (const list of [".select-list", ".model-select .ams-list"]) expect(rulesFor(rules, `${list}:focus-visible`, null).map((r) => r.decl.outline), list).toEqual(["none"]);
+  // (A transparent outline: forced colours draw it in a colour of theirs.)
+  for (const list of [".select-list", ".model-select .ams-list"]) expect(rulesFor(rules, `${list}:focus-visible`, null).map((r) => r.decl), list).toEqual([{ "outline-color": "transparent" }]);
   expect(rulesFor(rules, ".select-option.active", null)[0].decl.background).toBe("var(--purple-tint)");
 });

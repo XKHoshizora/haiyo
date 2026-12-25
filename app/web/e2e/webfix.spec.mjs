@@ -506,5 +506,5 @@ test("F3 (desktop): the model picker focuses its list when it opens (the owner's
   await opener.focus();
   await page.keyboard.press("Enter");
   await expect(list).toBeFocused();
-  await expect(list).toHaveCSS("outline-style", "none");
+  await expect(list).toHaveCSS("outline-color", "rgba(0, 0, 0, 0)");
 });
