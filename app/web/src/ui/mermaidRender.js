@@ -20,7 +20,8 @@
 // page's own work between two, and a drawing that has not finished in MERMAID_TIMEOUT_MS is given up (its picture, if it ever comes, is
 // not shown: the block stays code). The time limit can only end a wait between Mermaid's own asynchronous steps; the size bounds are
 // what bound a step. Each result — the picture, or that it failed — is kept by its source and theme (MERMAID_KEPT), so a text shown
-// again is not drawn again, and one that failed is not tried again.
+// again is not drawn again, and one that failed is not tried again. A chunk of Mermaid's that did not come is no failure of the drawing
+// (MERMAID_LOST): it is not kept, and the block asks again when the connection is back.
 //
 // Where it draws: Mermaid measures and draws in an element of the page and takes the SVG text from it, then removes what it drew. Here
 // that element is a stage of its own (`.diagram-stage`: off-screen and hidden — so out of reach of the pointer, the focus and a screen
@@ -28,6 +29,7 @@
 // Content-Security-Policy (`script-src 'self'`) would stop any inline handler in it as well. Nothing of it is ever shown from there. A
 // diagram that would make Mermaid fetch a picture while it draws there is not drawn (`fetchesWhileDrawing`).
 import { MERMAID_MAX_CHARS, mermaidPicture } from "./diagramSource.js";
+import { isChunkLoadError, optionalChunk } from "../staleChunk.js";
 
 /** A drawing given up after this long, in milliseconds. */
 export const MERMAID_TIMEOUT_MS = 4000;
@@ -109,11 +111,13 @@ export function mermaidConfig(theme) {
 
 /** What a source that is not drawn comes to. */
 export const MERMAID_FAILED = Object.freeze({ failed: true });
+/** The same for now: what it is drawn with did not come. */
+export const MERMAID_LOST = Object.freeze({ failed: true });
 const TIMED_OUT = Symbol("timed out");
 
 const importMermaid = () => import("mermaid");
 let load = importMermaid;
-/** Mermaid's module, once asked for (a load that failed is not asked for again: a stale tab reloads itself, staleChunk.js). */
+/** Mermaid's module, once asked for (a load that failed is forgotten, and asked for again with the next drawing). */
 let library = null;
 /** The theme Mermaid was last set up for. */
 let configured = null;
@@ -183,19 +187,26 @@ export function fetchesWhileDrawing(diagram) {
   return valuesOf(db?.getActors?.()).some((actor) => actor?.properties?.icon);
 }
 
-/** One drawing: Mermaid's SVG as a picture's file, or MERMAID_FAILED. Never throws. */
+/** One drawing: Mermaid's SVG as a picture's file, MERMAID_FAILED or MERMAID_LOST. Never throws. */
 async function drawOne(source, theme) {
   // (A turn of the page's own work before each drawing: several diagrams never make one long task.)
   await new Promise((resolve) => setTimeout(resolve, 0));
-  let mermaid;
   try {
-    library ??= load().then((module) => module.default ?? module);
-    mermaid = await library;
+    // (All of it, not the library alone: Mermaid loads what a kind of diagram needs when one is drawn.)
+    return await optionalChunk(() => draw(source, theme));
   } catch {
-    return MERMAID_FAILED;
+    return MERMAID_LOST;
   }
+}
+/** The same; throws where a chunk did not come, and only there. */
+async function draw(source, theme) {
   let timer;
   try {
+    library ??= load().then((module) => module.default ?? module);
+    const mermaid = await library.catch((error) => {
+      library = null;
+      throw error;
+    });
     if (configured !== theme) {
       mermaid.initialize(mermaidConfig(theme));
       configured = theme;
@@ -210,7 +221,8 @@ async function drawOne(source, theme) {
     const result = await Promise.race([mermaid.render(`haiyo-diagram-${drawn}`, source, stageNow()), timeout]);
     if (result === TIMED_OUT) return MERMAID_FAILED;
     return mermaidPicture(result?.svg) ?? MERMAID_FAILED;
-  } catch {
+  } catch (error) {
+    if (isChunkLoadError(error)) throw error;
     return MERMAID_FAILED;
   } finally {
     clearTimeout(timer);
@@ -218,8 +230,9 @@ async function drawOne(source, theme) {
 }
 
 /**
- * Draws a Mermaid source for the page's theme ("light" or "dark"): resolves with its picture `{ svg, width, height }` or MERMAID_FAILED
- * (empty, over the bounds, not Mermaid, failed or too slow). One at a time, in the order asked; the same source asked twice is drawn once.
+ * Draws a Mermaid source for the page's theme ("light" or "dark"): resolves with its picture `{ svg, width, height }`, MERMAID_FAILED
+ * (empty, over the bounds, not Mermaid, failed or too slow) or MERMAID_LOST. One at a time, in the order asked; the same source asked twice
+ * is drawn once.
  */
 export function renderMermaid(source, theme) {
   if (typeof source !== "string" || source.trim() === "" || source.length > MERMAID_MAX_CHARS) return Promise.resolve(MERMAID_FAILED);
@@ -229,7 +242,7 @@ export function renderMermaid(source, theme) {
   if (pending.has(key)) return pending.get(key);
   const job = queue.then(() => drawOne(source, theme)).then((result) => {
     pending.delete(key);
-    keep(key, result);
+    if (result !== MERMAID_LOST) keep(key, result);
     if (pending.size === 0) {
       stage?.remove();
       stage = null;

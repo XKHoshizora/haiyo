@@ -4,6 +4,10 @@ export { RELOAD_GUARD_MS } from "./reloadGuard.js";
 
 const KEY = "stale-chunk-reload";
 
+const CHUNK_FAILURE = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
+/** The rejected dynamic import of a chunk, or its styles, that did not come (as against any other error). */
+export const isChunkLoadError = (error) => error?.name === "ChunkLoadError" || CHUNK_FAILURE.test(String(error?.message ?? ""));
+
 /** The server is asked again after this long, then after twice as long each time, up to ASK_AT_MOST_MS. */
 export const ASK_AGAIN_MS = 5000;
 
@@ -61,8 +65,8 @@ let optional = 0;
 /** An optional chunk was lost before on this page: see below. */
 let lostBefore = false;
 /**
- * Loads a chunk the app can do without (the PDF drawing). A failed load is its caller's to say (「现在打不开…」) and reloads nothing: a phone
- * that lost its signal is not a stale page. Where "later" would never come, the page reloads itself, as for any other chunk: when the server
+ * Loads a chunk the app can do without (the PDF drawing, Mermaid). A failed load is its caller's to say (「现在打不开…」) and reloads nothing: a
+ * phone that lost its signal is not a stale page. Where "later" would never come, the page reloads itself, as for any other chunk: when the server
  * has a newer build (this one's file is gone for good), or when it fails again although the server is there (Chrome keeps the first failure).
  */
 export async function optionalChunk(load, deps) {

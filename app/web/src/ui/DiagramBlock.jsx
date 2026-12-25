@@ -9,7 +9,7 @@
 // page (zoom, save as an .svg). Its box is reserved before it is drawn and fitted to its own shape once known (ui/diagramSource.js
 // `diagramBox`). A source that is empty, too big, does not parse or cannot be drawn stays code, with one quiet line: 这段图没画出来 —
 // never an error box. A file that cannot be shown stays its file card.
-import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { CodeBlock, CopyButton } from "./CodeBlock.jsx";
 import { Layers, Ratings } from "./DisplayCards.jsx";
 import { parseLayers, parseRatings } from "./displayCards.js";
@@ -21,7 +21,8 @@ import { useTheme } from "./theme.js";
 import { useGrowOnSize } from "./useGrowOnSize.js";
 import { WideTable } from "./WideTable.jsx";
 import { DIAGRAM_BOX, SVG_MAX_BYTES, WAITING_BOX, diagramBox, diagramParts, isSvgName, svgPicture } from "./diagramSource.js";
-import { peekMermaid, renderMermaid } from "./mermaidRender.js";
+import { MERMAID_LOST, peekMermaid, renderMermaid } from "./mermaidRender.js";
+import { useBackAgain } from "./usePictureLoad.js";
 import { formatSize } from "../data/viewmodel.js";
 import { Download } from "../icons.js";
 
@@ -164,7 +165,8 @@ function SvgDiagram({ source }) {
 
 /**
  * A fenced Mermaid diagram: drawn once it comes near the visible part of the list, for the page's theme (ui/mermaidRender.js); its box
- * held meanwhile. When the theme changes it is drawn again, the picture of the old theme shown until the new one is there.
+ * held meanwhile. When the theme changes it is drawn again, the picture of the old theme shown until the new one is there. Where what it is
+ * drawn with did not come it is code, until the connection is back.
  */
 function MermaidDiagram({ source }) {
   const { resolved: theme } = useTheme();
@@ -173,6 +175,7 @@ function MermaidDiagram({ source }) {
   const key = `${theme}\n${source}`;
   const [held, setHeld] = useState(() => ({ key, source, result: peekMermaid(source, theme) }));
   const result = held.key === key ? held.result : peekMermaid(source, theme);
+  useBackAgain(() => setHeld((was) => (was.result === MERMAID_LOST ? { ...was, result: null } : was)));
   useEffect(() => {
     if (result || !near) return undefined;
     let alive = true;
@@ -224,20 +227,23 @@ export function TextWithDiagrams({ text, mentions }) {
 /**
  * A file: an `.svg` within SVG_MAX_BYTES, once sent, is fetched (it is served as a download, so its bytes are read here and shown as
  * any picture made from source) and shown as the drawing, with its name and 下载 under it; anything else — and one that cannot be
- * fetched, is not an SVG or cannot be drawn — is its file card (ui/FileCard.jsx), as before.
+ * fetched, is not an SVG or cannot be drawn — is its file card (ui/FileCard.jsx), as before. One that did not come is asked for again when the
+ * connection is back.
  */
 export function SvgFile({ name, size, mime = null, url = null, upload = null }) {
   const showable = isSvgName(name) && Boolean(url) && !upload && Number.isFinite(size) && size <= SVG_MAX_BYTES && blobs();
   const [fetched, setFetched] = useState(null);
+  const [asked, ask] = useReducer((n) => n + 1, 0);
+  useBackAgain(() => fetched?.lost && ask());
   useEffect(() => {
     if (!showable) return undefined;
     const stop = new AbortController();
     fetch(url, { credentials: "same-origin", signal: stop.signal })
       .then((response) => (response.ok ? response.text() : null))
       .then((text) => setFetched({ url, text, picture: typeof text === "string" ? svgPicture(text) : null }))
-      .catch(() => !stop.signal.aborted && setFetched({ url, text: null, picture: null }));
+      .catch(() => !stop.signal.aborted && setFetched({ url, text: null, picture: null, lost: true }));
     return () => stop.abort();
-  }, [showable, url]);
+  }, [showable, url, asked]);
   const card = <FileCard name={name} size={size} mime={mime} url={url} upload={upload} />;
   if (!showable) return card;
   const known = fetched?.url === url ? fetched : null;

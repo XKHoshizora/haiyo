@@ -9,6 +9,7 @@ import { agentLookUrl } from "../api/routes.js";
 import { isMyAgent, lookRevisionFor, nameOf } from "../state/selectors.js";
 import { isSocialConv, socialEnds } from "../state/social.js";
 import { SingleImageViewer } from "../ui/ImageViewer.jsx";
+import { useBackAgain } from "../ui/usePictureLoad.js";
 import { LookReportButton } from "./LookReport.jsx";
 
 /** The words of the button the look's picture (and, with a look, the chat header's avatar) is: what it opens. */
@@ -31,13 +32,9 @@ export function lookAgentOf(state, conv) {
  * all — until the connection is live again: then it is asked for once more (LOOK-22), as an open viewer asks whether it still may show.
  */
 export function LookPicture({ agentId, name, revision, onOpen, className = "" }) {
-  const { state } = useStore();
   const src = agentLookUrl(agentId, "card", revision);
   const [failed, setFailed] = useState(null);
-  const live = state.connection === "live";
-  useEffect(() => {
-    if (live) setFailed(null);
-  }, [live]);
+  useBackAgain(() => setFailed(null));
   if (failed === src) return null;
   return (
     <button type="button" className={`look-picture ${className}`.trim()} aria-label={lookButtonLabel(name)} onClick={(event) => onOpen(event.currentTarget)}>

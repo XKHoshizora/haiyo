@@ -1,10 +1,7 @@
 import { AuthPage } from "./AuthPage.jsx";
 import React from "react";
 import { Btn } from "./primitives.jsx";
-
-const CHUNK_FAILURE = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
-/** The rejected dynamic import of a chunk, or its styles, that did not come (as against any other error while rendering). */
-export const isChunkLoadError = (error) => error?.name === "ChunkLoadError" || CHUNK_FAILURE.test(String(error?.message ?? ""));
+import { isChunkLoadError } from "../staleChunk.js";
 
 /**
  * Catches an error under the lazy application chunk instead of leaving a blank page: a failed chunk load (a line that dropped, a stale tab

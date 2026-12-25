@@ -573,13 +573,17 @@ describe("avatars on screen", () => {
     expect(document.querySelector(".msg.mine .avatar-fallback").textContent.startsWith("M")).toBe(true);
   });
 
-  it("an image that fails to load leaves the initial", async () => {
-    await openApp({ sync });
+  it("an image that fails to load leaves the initial, and is asked for again when the connection is back", async () => {
+    const { transport, timers } = await openApp({ sync });
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     const avatar = document.querySelector(".main-col .msg .avatar");
     fireEvent.error(avatar.querySelector("img"));
     expect(avatar.querySelector("img")).toBeNull();
     expect(avatar.textContent).toBe("小");
+    await act(async () => transport.socket.drop(1006));
+    await act(async () => timers.advance(60_000));
+    await flush();
+    expect(avatar.querySelector("img")).not.toBeNull();
   });
 
   it("a group keeps the prototype's composite of member avatars", async () => {
