@@ -12,11 +12,12 @@ import { LegalLink, LegalLinks } from "../legal/LegalLinks.jsx";
 import { LEGAL_CHANGES, LEGAL_VERSIONS } from "../legal/versions.js";
 import { Eye, EyeOff } from "../icons.js";
 
-function Link({ to, children, primary = false }) {
+/** `go`: what a plain press does instead of opening `to`, where the address is `to` already. */
+function Link({ to, children, primary = false, go = () => navigate(to) }) {
   const onClick = (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    navigate(to);
+    go();
   };
   // The one prominent link of a page is a button, as wide as a form's own; the others are the shared text link.
   return primary ? (
@@ -429,18 +430,20 @@ export function Forgot({ api, signedIn, email: mine = "" }) {
   );
 }
 
-/** The token was taken from the address (router.js `captureResetToken`) before this renders; this tab keeps it until it is used or refused, an hour at most. */
-export function ResetPassword({ api }) {
+/**
+ * The token was taken from the address (router.js `captureResetToken`) before this renders; this tab keeps it until it is used or refused, an hour at most.
+ * `done`: what the reset answered, once it is done (`onDone`). The address is the sign-in's by then (AuthRoot.jsx), and 去登录 (`onSignIn`) shows its page.
+ */
+export function ResetPassword({ api, signedIn, done, onDone, onSignIn }) {
   const [token, setToken] = useState(takeResetToken);
-  /** What the reset answered, once it is done. */
-  const [done, setDone] = useState(null);
   const form = useAuthForm({
     initial: { password: "" },
     rules: { password: rules.newPassword },
     submit: async ({ password }) => {
       try {
-        setDone(await api.resetPassword({ newPassword: password, token }));
+        const answer = await api.resetPassword({ newPassword: password, token });
         clearResetToken();
+        onDone(answer);
       } catch (err) {
         if (err?.code !== "invalid_token") throw err;
         clearResetToken();
@@ -451,14 +454,14 @@ export function ResetPassword({ api }) {
 
   if (done) {
     return (
-      <AuthCard title="密码已重置" footer={<Link to="/signin" primary>去登录</Link>}>
+      <AuthCard title="密码已重置" footer={<Link to="/signin" go={onSignIn} primary>去登录</Link>}>
         <Notice tone="ok">密码已重置，请用新密码登录。{done.disconnected ? "之前连接的电脑和助手也已断开，登录后需要重新连接。" : null}</Notice>
       </AuthCard>
     );
   }
   if (!token) {
     return (
-      <AuthCard title="重置密码" footer={<Link to="/forgot" primary>重新申请</Link>}>
+      <AuthCard title="重置密码" footer={<><Link to="/forgot" primary>重新申请</Link>{signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin">去登录</Link>}</>}>
         <Notice tone="warn">{messageFor("invalid_token")}</Notice>
       </AuthCard>
     );

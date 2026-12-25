@@ -1042,10 +1042,38 @@ describe("forgot and reset password", () => {
     submit("重置密码");
     await screen.findByText("密码已重置，请用新密码登录。");
     expect(api.resetPassword).toHaveBeenCalledWith({ newPassword: "a-long-new-password", token: "tok-123" });
-    expect(place()).toBe("/reset-password");
+    // (The page stays; its address is the sign-in's, in the place of the used link's.)
+    expect(place()).toBe("/signin");
+    const entries = window.history.length;
+    fireEvent.click(screen.getByRole("link", { name: "去登录" }));
+    await screen.findByRole("button", { name: "登录" });
+    expect([place(), window.history.length]).toEqual(["/signin", entries]);
   });
 
-  it("reset: the page loaded again before the password is set still has its link; used, it is gone", async () => {
+  it("reset done where I am signed in: its page stays though the reset ended that session, and is not found again after going elsewhere", async () => {
+    at("/reset-password?token=tok-123");
+    mount(fakeApi());
+    await screen.findByRole("button", { name: "重置密码" });
+    await waitFor(() => expect(layers[0].start).toHaveBeenCalled());
+    const entries = window.history.length;
+    typeInto("新密码", "a-long-new-password");
+    submit("重置密码");
+    await screen.findByText("密码已重置，请用新密码登录。");
+    expect([place(), window.history.length]).toEqual(["/signin", entries]);
+    act(() => layers[0].closeWith4001());
+    expect(screen.getByRole("heading", { name: "密码已重置" })).toBeTruthy();
+    const go = (path) =>
+      act(() => {
+        window.history.replaceState(null, "", path);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    go("/forgot");
+    await screen.findByRole("button", { name: "发送重置邮件" });
+    go("/signin");
+    await screen.findByRole("button", { name: "登录" });
+  });
+
+  it("reset: the page loaded again before the password is set still has its link; once it is set, the sign-in is loaded", async () => {
     /** The page as a phone loads it again: its modules anew, the address and the tab's storage as they were. */
     const loadedAgain = async (api) => {
       cleanup();
@@ -1074,7 +1102,7 @@ describe("forgot and reset password", () => {
     await screen.findByText("密码已重置，请用新密码登录。");
     expect(api.resetPassword).toHaveBeenCalledWith({ newPassword: "a-long-new-password", token: "tok-123" });
     await loadedAgain(outApi());
-    await screen.findByText("链接无效或已过期，请重新申请。");
+    await screen.findByRole("button", { name: "登录" });
   });
 
   it("reset: back on the page of an older link and loaded again, it never takes the token of the newer one", async () => {
@@ -1129,6 +1157,17 @@ describe("forgot and reset password", () => {
     expect(screen.queryByLabelText("新密码")).toBeNull();
     expect(screen.getByRole("link", { name: "重新申请" }).getAttribute("href")).toBe("/forgot");
     expect(screen.getByRole("link", { name: "重新申请" }).classList.contains("auth-submit")).toBe(true);
+    // (The password may have been set by this very link already.)
+    fireEvent.click(screen.getByRole("link", { name: "去登录" }));
+    await screen.findByRole("button", { name: "登录" });
+  });
+
+  it("reset: a link that is no good, where I am signed in, leads back into the app", async () => {
+    at("/reset-password");
+    mount(fakeApi());
+    await screen.findByText("链接无效或已过期，请重新申请。");
+    fireEvent.click(await screen.findByRole("link", { name: "进入应用" }));
+    await screen.findByTestId("app");
   });
 });
 
