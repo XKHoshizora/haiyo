@@ -23,6 +23,7 @@ import React, { useContext, useEffect, useId, useLayoutEffect, useRef, useState 
 import { useStore } from "../data/store.jsx";
 import { lookupLine, searchHitView, sourcesLine } from "../data/viewmodel.js";
 import { GrowContext } from "../ui/ImageViewer.jsx";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { ChatHitRow } from "./SearchHits.jsx";
 import { noteSourcesChoice, openingScroll, sourcesChoice, WebSources } from "./WebSources.jsx";
 import { ChevronDown } from "../icons.js";
@@ -42,6 +43,8 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
   const opening = useRef(false);
   /** What each row found loaded as, by `conversationId:seq`: kept across closing and opening the line. */
   const loaded = useRef(new Map());
+  const [came, setCame] = useState(0);
+  const messages = useGrowOnOpen(open, came);
   const pagesOpen = choice.open;
   const grew = useContext(GrowContext);
   useLayoutEffect(() => {
@@ -87,7 +90,7 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
     <>
       <div className="msg-lookups">
         {opens ? (
-          <button type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+          <button type="button" ref={messages} aria-expanded={open} onClick={() => setOpen((was) => !was)}>
             {line}
           </button>
         ) : (
@@ -106,7 +109,7 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
             {found.length > 0 && (
               <ul className="lookup-rows">
                 {found.map((ref) => (
-                  <FoundRow key={`${ref.conversationId}:${ref.seq}`} found={ref} onJump={onJump} kept={loaded.current} />
+                  <FoundRow key={`${ref.conversationId}:${ref.seq}`} found={ref} onJump={onJump} kept={loaded.current} onLoaded={() => setCame((n) => n + 1)} />
                 ))}
               </ul>
             )}
@@ -127,9 +130,9 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
 /**
  * One message the reply found: loading, then its sender, time and a line of it (a button that jumps to it); 看不到了 when
  * the service says it is not there for me (`not_found`), else that it could not be opened now. `kept`: the rows loaded
- * so far (a failure other than `not_found` is not kept: it is asked for again the next time the line opens).
+ * so far (a failure other than `not_found` is not kept: it is asked for again the next time the line opens). `onLoaded()`: it is another height now.
  */
-function FoundRow({ found, onJump, kept }) {
+function FoundRow({ found, onJump, kept, onLoaded }) {
   const { state, actions } = useStore();
   const meId = state.account?.id ?? null;
   const key = `${found.conversationId}:${found.seq}`;
@@ -140,7 +143,9 @@ function FoundRow({ found, onJump, kept }) {
     actions.foundMessage(found.conversationId, found.seq).then((res) => {
       const now = res.ok ? { message: res.message } : res.error?.code === "not_found" ? { gone: true } : { failed: true };
       if (!now.failed) kept.set(key, now);
-      if (live) setLoaded(now);
+      if (!live) return;
+      setLoaded(now);
+      onLoaded();
     });
     return () => {
       live = false;

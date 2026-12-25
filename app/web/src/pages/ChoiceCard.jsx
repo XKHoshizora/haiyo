@@ -4,11 +4,13 @@ import { cardWhose } from "../data/errandCopy.js";
 import { useStore } from "../data/store.jsx";
 import { entity, ownerNameOf, shownNameOf, votersNow } from "../state/selectors.js";
 import { ErrandHead } from "./ErrandCard.jsx";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 
 function PollNames({ count, index, version, onNames }) {
   const { state } = useStore();
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState(null);
+  const summary = useGrowOnOpen(open, result);
   const load = useEffectEvent(() => onNames(version));
   useEffect(() => {
     if (!open) return;
@@ -24,7 +26,7 @@ function PollNames({ count, index, version, onNames }) {
       setOpen(e.currentTarget.open);
       if (!e.currentTarget.open) setResult(null);
     }}>
-      <summary>查看全部 {count} 人</summary>
+      <summary ref={summary}>查看全部 {count} 人</summary>
       {open && (result?.version === version ? names || "没能加载，请收起再试" : "正在加载…")}
     </details>
   );

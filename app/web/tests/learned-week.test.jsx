@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { A1, AG1, ANN, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, group, notice, syncOf, wire } from "./fixtures.js";
-import { click, elapse, installBrowser, openApp, toastText } from "./harness.jsx";
+import { click, elapse, installBrowser, openApp, openAtFoot, toastText } from "./harness.jsx";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -53,6 +53,11 @@ describe("what my Agent learned, mentioned after its reply", () => {
     expect([...card().querySelectorAll(".learned-week-items li")].map((li) => li.textContent)).toEqual(["不吃香菜", "周五要交稿", "另有 1 条在保险箱里"]);
     expect(within(card()).getByRole("button", { name: "以后不用说" })).toBeTruthy();
     expect(row().textContent).not.toMatch(/它/);
+  });
+
+  it("its notes, opened at the chat's foot, come into sight from under the writing box", async () => {
+    await openChat(CHAT());
+    expect(await openAtFoot(within(card()).getByRole("button", { name: /记着的/ }))).toBe(300);
   });
 
   it("words no longer sent (a note was taken back or changed): no bubble, only the quiet line with the notes still there and the way to stop it", async () => {

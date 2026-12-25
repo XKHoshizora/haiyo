@@ -2,13 +2,13 @@
 // conversation with that Agent): a small closed chip (one sentence with the Agent's name, state/notices.js) that opens to the lines of the change with 撤销; and the
 // two confirmation cards (记住 / 不用 for new notes, 取出 / 不用 for a note to take out of the vault). Following
 // TopicDivider (a notice) and ProposalCard (decisions, one at a time, a refusal said on the card).
-import React, { useContext, useLayoutEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ChevronDown, Lock } from "../icons.js";
 import { isMergedSource, notKeptLine, notKeptWay } from "../data/memoryPhrases.js";
 import { noticeWords } from "../state/notices.js";
 import { entity, publishBlock } from "../state/selectors.js";
-import { GrowContext } from "../ui/ImageViewer.jsx";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { Btn, Tag } from "../ui/primitives.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
 import { MemoryLink } from "./ShownNotes.jsx";
@@ -74,13 +74,7 @@ export function MemoryNotice({ msg, conv }) {
   const { mounted, busy, refusal, decide } = useDecision();
   const system = msg.system;
   const [open, setOpen] = useState(false);
-  // Opened at the chat's foot, its lines are brought into view (they opened under the composer); scrolled up, nothing moves.
-  const chip = useRef(null);
-  const grew = useContext(GrowContext);
-  useLayoutEffect(() => {
-    if (open) grew?.(chip.current);
-    // Only its opening moves the list: `grew` is another function at every drawing of the chat.
-  }, [open]);
+  const chip = useGrowOnOpen(open);
   // Refused as stale (the memory changed since): the notice keeps its lines and offers nothing more.
   const [stale, setStale] = useState(false);
   // A deleted Agent's changes can no longer be decided, as its proposals cannot.

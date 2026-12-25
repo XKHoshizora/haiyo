@@ -10,6 +10,7 @@ import { entity, publishBlock } from "../state/selectors.js";
 import { Avatar, Btn } from "../ui/primitives.jsx";
 import { ChevronDown } from "../icons.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { useDecision } from "./AgentChatBits.jsx";
 import { copyAction } from "./messageActions.js";
 
@@ -37,6 +38,7 @@ export function LearnedWeek({ msg, conv }) {
   // What this screen last set (null: as the service sent it).
   const [set, setSet] = useState(null);
   const listId = useId();
+  const toggle = useGrowOnOpen(open);
   const card = cardOf(msg.system);
   // (A message's own menu: on a touch screen a bubble's text cannot be selected.)
   const menu = useBubbleMenu(() => [copyAction(dispatch, card.text)], () => msg.atTitle || null);
@@ -51,7 +53,7 @@ export function LearnedWeek({ msg, conv }) {
   };
   const notes = (
     <div className="shown-notes learned-week">
-      <button type="button" className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
+      <button type="button" ref={toggle} className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
         <span>{restsOn(name, card.items.length + card.vault)}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
