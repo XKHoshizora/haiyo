@@ -35,8 +35,8 @@ const fieldsIn = (shape) => [...shape.matchAll(/"(\w+)"(?=\s*[:,}\]|])/g)].filte
 
 // ── The README's text, copied (app/service/README.md, "Errands").
 
-/** "Wire shapes of the four notices": `errand` (A's card). */
-const README_ERRAND = `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id", "version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`;
+/** "Wire shapes of the four notices": `errand` (A's card; `external`, of external Agents alone, is no field of the fixtures below). */
+const README_ERRAND = `{"state", "reason", "target": AgentCard | null, "targetName", "external"?, "opening", "holdUntil", "notes": [{"kind", "id", "version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`;
 /** "Wire shapes of the four notices": `errand_received` (B's card). */
 const README_RECEIVED = `{"askedBy": {"owner", "agent"}, "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null, "version"}`;
 /** "Wire shapes of the four notices": `errand_vault`. */
