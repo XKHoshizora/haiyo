@@ -381,7 +381,7 @@ describe("after an owner's message: hush → nobody; else the higher yes of to_<
     }
   });
 
-  it("a pair with an owner an operator disabled (停用账号): nothing is asked and nobody is chosen; after a restore the judgement is asked again", async () => {
+  it("a pair with an owner an operator disabled (停用账号): the other's message is refused, nothing is asked and nobody is chosen; after a restore the judgement is asked again", async () => {
     const restore = open();
     try {
       const p = await friends();
@@ -389,7 +389,8 @@ describe("after an owner's message: hush → nobody; else the higher yes of to_<
       answers({ hush: 0, to_a: 0.9, to_b: 0.9 });
       await db.query("update principals set disabled_at = now() where id = $1", [p.b.id]);
       const from = judge.calls.length;
-      await say(p.a, p.conv, "你们聊");
+      expect(await api(app, p.a, "POST", `/api/conversations/${p.conv}/messages`, { text: "你们聊", clientTxn: `fc${++txn}` })).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "agent_unavailable" } });
+      await app.friends.idle();
       expect(asked(from)).toEqual([]);
       expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
       expect((await db.query("select 1 from friend_judge_usage where continue_calls > 0 and owner_id in ($1, $2)", [p.a.id, p.b.id])).rowCount).toBe(0);
