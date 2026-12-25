@@ -17,7 +17,7 @@ import { postingRun } from "../src/messages/read.ts";
 import { friendNamedSql } from "../src/agents/tell/tool.ts";
 import { remarksSaidSql } from "../src/principals/remarks.ts";
 import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
-import { blockedByReader } from "../src/social/relations.ts";
+import { accountStandingSql, blockedByReader } from "../src/social/relations.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -281,6 +281,8 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // 2026-12-23: the rows of conversations, Agents and errands are locked `for no key update` (conversations/store.ts `lockConversation`): the
   // same locks, as many. (First: an entry below may spell the end of a statement that takes one.)
   ["for no key update", "for update", "a lock no longer holds back whoever only checks a foreign key to the row"],
+  // 2026-12-25: whether a social conversation takes a message also hangs on the visitor's own account: two columns of the statement there was.
+  [` ${shapeOf(accountStandingSql("case when x.with_person then x.who end"))},`, "", "conversations/store.ts `socialCanSendMany` reads whether the visitor's account is stopped or deleted"],
   // 2026-12-24: a read marker is written by the statement that writes several people's at once (messages/read.ts `markReads`), of one here.
   [
     shapeOf(`with prev as (
