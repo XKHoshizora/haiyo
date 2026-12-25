@@ -61,16 +61,27 @@ export const remarkFor = (state, p) => {
 export const shownNameOf = (state, p) => (p ? (remarkFor(state, p) ?? ownNameOf(state, p)) : "");
 /** The name I am shown for the owner of `agent`, an Agent's card or row as the service answered it (`ownerId`, `ownerName`); "" when nothing says one. */
 export const ownerNameOf = (state, agent) => shownNameOf(state, { id: agent.ownerId ?? state.agents[agent.id]?.ownerId, displayName: agent.ownerName });
-const LEFT = "（已退群）";
+/** What stands for an erased account, and after the name of somebody who has left, in what a card says (app/service/src/messages/polls.ts). */
+const ERASED = "已注销用户", LEFT = "（已退群）";
+/** Whom a card names by `id`, as this page holds them; and whether their account is erased, as the card (`said`) or this page knows: either may be the older. */
+const heldBy = (state, id) => entity(state, id === state.account?.id ? ME : id);
+const isErased = (p, said) => said === ERASED || p?.erased === true;
+/** The name I am shown now for principal `id`, whom a card called `said` as it was read. */
+export function calledNow(state, id, said) {
+  const p = heldBy(state, id);
+  return isErased(p, said) ? ERASED : p?.name ?? said;
+}
 /**
  * A poll's `voters` ({id, name}: `name` what they were called as the card was read, never by my 备注名) with the name I am shown for each now. What the
  * card says behind a name stays: who left the group, and the account name where two are called alike — also two whom I am shown alike only
- * now. One this page does not hold, and an erased account, stay as the card says.
+ * now. One this page does not hold stays as the card says; an erased account has no name left.
  */
 export function votersNow(state, voters) {
-  const held = voters.map((v) => entity(state, v.id === state.account?.id ? ME : v.id));
-  const names = held.map((p) => (p && !p.erased ? shownName(p) : null));
+  const held = voters.map((v) => heldBy(state, v.id));
+  const erased = voters.map((v, i) => isErased(held[i], v.name));
+  const names = held.map((p, i) => (p && !erased[i] ? shownName(p) : null));
   return voters.map((v, i) => {
+    if (erased[i]) return { ...v, name: ERASED };
     if (names[i] === null) return v;
     const { handle } = held[i];
     const alike = names.filter((name) => name === names[i]).length > 1 || (!remarkOf(held[i]) && v.name.includes(` ${handle}`));

@@ -160,6 +160,20 @@ it("who voted is called what they are called now: a rename and a 备注名 of mi
   expect(names()).toBe("小梅、老波 @ann、老波 @bo、阿波 @cy（已退群）、阿泽（已退群）");
 });
 
+it("an erased account keeps no old name, whether the card knows of it and this page still holds it from before, or the other way round", () => {
+  const CY = "00000000-0000-4000-8000-0000000000c1";
+  const voters = [{ id: ANN, name: "已注销用户", options: [0] }, { id: BO, name: "阿波", options: [0] }, { id: CY, name: "阿成（已退群）", options: [0] }];
+  const asked = { askedId: ANN, asked: "已注销用户", maker: "小助手" };
+  const members = [...group().members, { id: AG1, role: "speaker", isCreator: false }];
+  const offers = [wire(G1, 1, AG1, "投票", { card: { ...poll, ...asked, counts: [3, 0], voters } }), wire(G1, 2, AG1, "请选", { card: { ...card, ...asked, selected: null } })];
+  const state = toView(M.applySync(M.initial(), syncOf([group(G1, { members, lastSeq: 2, readSeq: 2 })], offers, [...PRINCIPALS, { ...principal(CY, "gone_1", "已注销用户"), erased: true }, agentPrincipal()])), { now: Date.now() });
+  expect(state.people[ANN].name).toBe("小安");
+  const conv = state.convs[G1];
+  render(<StoreProvider initialState={state}>{conv.messages.map((m) => <MessageItem key={m.id} msg={m} conv={conv} />)}</StoreProvider>);
+  expect(document.querySelector(".poll-who").textContent).toBe("已注销用户、阿波、已注销用户");
+  expect(screen.getByText(/^问的是/).textContent).toBe("问的是已注销用户");
+});
+
 it("whom an errand may be for, and whom a question was for, are called what they are called now", () => {
   const who = [{ id: ANN, name: "小安", handle: "@ann", type: "好友" }];
   const offer = wire(G1, 1, AG1, "请选", { card: { ...card, askedId: ANN, asked: "小安", maker: "小助手", selected: null } });
