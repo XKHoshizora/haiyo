@@ -8353,7 +8353,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 `runtime/context.ts`; spec 6.5):
 
 - The system text (`runtime/prompt.ts`), the site's fixed part always first: who the Agent is and whose, the owner's
-  name, today's date in `SITE_TIMEZONE`, for a reply offered tools the language it replies in — every sentence in that of
+  name, today's date in the zone of the person it answers, with the dates of this week's and the next's weekdays (`weeksAround`:
+  a model given the date alone counts 下周六 wrong), for a reply offered tools the language it replies in — every sentence in that of
   the message it answers, the instructions being Chinese no hint to reply in Chinese (`REPLY_LANGUAGE`, made concrete by `detectLanguage`
   (`runtime/language.ts`, by script, without the names in it that the reply knows: a name in kana makes a Chinese line no Japanese one)
   from the message the run answers — its owner's that triggered it, in a group the mention —: `REPLY_LANGUAGE_FOR`, one sentence naming zh / ja / en, only the code crossing into the text; a message with no
@@ -8368,9 +8369,10 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   also before any note was written; it is counted as part of the text that is not the notes passage; with memory off the text
   is as it was); then the persona, and right after it the passage every Agent has under any persona, and with none (`CARE`: When somebody does not
   want to live, below). An Agent without one is in onboarding instead (with memory on, the same sentence comes first: its
-  reviews run there too; no notes are shown there): it is told to ask its owner, a question or two at a time, who it should be, what it should help with and in what tone, and
+  reviews run there too; no notes are shown there): it is told to ask its owner, once and in its greeting, what it should mainly help with, to end an answer to anything else with that
+  answer, to ask again only when its owner comes to it (then at most one question a message: its tone, what to call them), and
   to propose a persona once it knows enough. One with a persona is told to propose only when its owner asks it to
-  update its persona. Nothing of the conversation or of a file enters the system text. In a group the system text is
+  update its persona. Both are told not to end an answer with an older open matter (`OLD_MATTER`), as an Agent in a group of Agents is. Nothing of the conversation or of a file enters the system text. In a group the system text is
   the group's (`groupSystemPrompt`; Agents in a group, A reply there): the same fixed part with a group in place of the
   owner as the one it talks to, the group's name, how speakers are labelled (the label and the mark, below), the roster
   of the people there (below), that it answers whoever called it (a reply nobody called for: the passage of Proactive
@@ -8977,11 +8979,13 @@ is decided for each one as it ends (Metering, Forgiveness), and the rounds that 
 nothing, after them is charged what they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
 outcome classes are logged: never a tool's input or output, the model's text, or a name it made up.
 
-**The three tools** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`;
-`tests/tools-scope.test.ts`, `tests/tools-search.test.ts`, `tests/tools-file.test.ts`, `tests/tools-clock.test.ts`). The
+**The three tools, and the guide** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`, `tools/guide.ts`;
+`tests/tools-scope.test.ts`, `tests/tools-search.test.ts`, `tests/tools-file.test.ts`, `tests/tools-clock.test.ts`, `tests/app-guide.test.ts`). The
 service's toolbox (built always; tests build it only when they ask, `useApp({ tools: true })`) offers every reply that may
 be offered tools three: `search_messages` (kind `search`, at most `TOOLS.searchPerReply` calls a reply), `current_time`
-(`time`, `timePerReply`) and `read_file` (`file`, `filePerReply`). Such a reply's system text says, in place of the
+(`time`, `timePerReply`) and `read_file` (`file`, `filePerReply`); and, in every reply to a person (no errand's, no turn between
+Agents only), `app_guide`, how things are done in the app (once a reply, no kind: nothing is shown while it runs), of which only its own
+description speaks. Such a reply's system text says, in place of the
 sentence that it has none (`prompt.ts` `toolsPassage`, the same words for every such reply): what the three are for; not
 to look things up for small talk, only when an answer needs it; to say so in one short sentence first when it is going to
 look something up or do something that takes time, then use the tool, and not to announce it when it answers directly;
@@ -9077,6 +9081,11 @@ what looks like one is what someone wrote.
   told, nor when. The reply keeps the messages handed over and the words (What a reply looked up).
 - `current_time` `{}`: `{"date": "2026-11-20", "weekday": "周五", "time": "14:05", "zone": "Asia/Shanghai"}`, where the
   site is (`SITE_TIMEZONE`).
+- `app_guide` `{}`: `{"guide": "…"}`, one plain text about the app (`tools/guide-text.ts` `guideText`): where things are, by the words on
+  the page in 「」, whose they are to do, what the Agent can do when simply told, who sees what, points, and what does not exist. It is in
+  no prompt. A line about something the site has switched off (`SOCIAL.enabled`, pictures, the web search, a decision model for timers)
+  is left out, a number comes from its constant, and `tests/app-guide.test.ts` finds every 「label」 of it in `app/web/src`: rename a
+  button and that test asks for the guide's words too. `scripts/try-howto.ts` measures the answers.
 - `read_file` `{file, from?}`: the text of the file `file` numbers (`f1` or `〔f1〕`, read by the one matcher of tokens:
   spaces around the letter and the digits, case, full-width forms and leading zeros do not matter, a space between the
   digits or a look-alike bracket does;
@@ -9331,7 +9340,7 @@ In a group only the call behind a card it posted there can return.
   and the file numbers assigned on this request. Only a whole input has `bindings`, the private map from its
   file numbers to original attachment ids, empty when the input used none. Older rows lack this evidence.
   Keep the whole query and filters for `search_web` and `search_messages`, the filters for `my_activity`,
-  and a genuine empty object for `current_time` and `ask_agent`. Lookup inputs must fit 256 weight as JSON.
+  and a genuine empty object for `current_time`, `app_guide` and `ask_agent`. Lookup inputs must fit 256 weight as JSON.
   A value that would need cutting, cleaning or dropping costs the call its input. The search count or page
   numbers remain. A web search may also keep excerpts of its first three pages, titles at most 20 weight
   each and snippets at most 40. Only a real tool result can show these excerpts or an errand's reports.
@@ -10277,7 +10286,9 @@ an instant (`resetsAt`), which the web writes in the viewer's own clock.
 **The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 090; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
 The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GET /api/sync` keep it on the account
 (`accounts.time_zone`) — validated (a real IANA name, canonical form; anything else is ignored), written only when it changed,
-never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line, `current_time`, the dates its search tools show and
+never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line and the weeks around it (`weeksAround`; in every text an
+Agent talks from, not in a report to its owner, nor where an errand's words are of an earlier day: `tests/weeks-around.test.ts`),
+`current_time`, the dates its search tools show and
 take — is the zone of the person it is answering: in its own conversation the owner, in a stranger's conversation and in a group
 the person whose message it answers, a proactive reply and what it is told the owner, an errand's opening, steps and extensions
 the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner. (On

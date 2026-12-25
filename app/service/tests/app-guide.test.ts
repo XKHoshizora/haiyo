@@ -1,0 +1,100 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { DELETION_GRACE_DAYS } from "../src/accounts/withdraw.ts";
+import type { RunTicket } from "../src/agents/runtime/port.ts";
+import { guideText, type GuideSwitches } from "../src/agents/tools/guide-text.ts";
+import { APP_GUIDE, createToolbox, CURRENT_TIME, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
+import { DEFAULT_TOOLS } from "../src/config.ts";
+import { RECALL_MINUTES } from "../src/messages/recall.ts";
+import { weight } from "../src/metering/tokens.ts";
+
+/**
+ * The guide to the app (tools/guide.ts, tools/guide-text.ts): what an Agent looks into when a person asks how something is done here.
+ * What it says must be what the page says: every 「label」 of it is looked for in the web's source.
+ */
+const ON: GuideSwitches = { social: true, asks: true, office: true, pictures: true, web: true, timers: true };
+const OFF: GuideSwitches = { social: false, asks: false, office: false, pictures: false, web: false, timers: false };
+
+const WEB = path.join(import.meta.dirname, "..", "..", "web", "src");
+/** The web's source without its comments: a label only spoken of there is on no page. */
+const source = readdirSync(WEB, { recursive: true, encoding: "utf8" })
+  .filter((f) => /\.jsx?$/.test(f))
+  .map((f) => readFileSync(path.join(WEB, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""))
+  .join("\n");
+/** `label` stands there as a whole: a string of its own, or all the words between two tags. */
+const onThePage = (label: string): boolean => {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`["'\`>]\\s*${escaped}\\s*["'\`<]`).test(source);
+};
+const labelsOf = (text: string): string[] => [...new Set([...text.matchAll(/「([^」]+)」/g)].map((m) => m[1]!))];
+
+describe("the guide's text", () => {
+  it("names nothing that is not on a page: every 「label」 stands in app/web/src as it is written here", () => {
+    const labels = labelsOf(guideText(ON));
+    expect(labels.length).toBeGreaterThan(50);
+    expect(labels.filter((label) => !onThePage(label))).toEqual([]);
+    // (The search finds what is there, and not what is not.)
+    expect([onThePage("发起群聊"), onThePage("发起群"), onThePage("扫一扫")]).toEqual([true, false, false]);
+  });
+
+  it("is short: under 1900 tokens, and whole in one tool result", () => {
+    expect(weight(guideText(ON))).toBeLessThan(1900);
+    expect(weight(JSON.stringify({ guide: guideText(ON) }))).toBeLessThan(DEFAULT_TOOLS.resultMaxWeight);
+  });
+
+  it("speaks only of what the site has: a switch that is off takes its words out", () => {
+    const said: Array<[keyof GuideSwitches, RegExp]> = [
+      ["social", /别人怎么用我的 Agent/],
+      ["asks", /转告/],
+      ["office", /Excel/],
+      ["pictures", /画图/],
+      ["web", /上网|联网搜索/],
+      ["timers", /到点/],
+    ];
+    for (const [key, words] of said) {
+      expect([key, words.test(guideText({ ...OFF, [key]: true }))]).toEqual([key, true]);
+      expect([key, words.test(guideText({ ...ON, [key]: false }))]).toEqual([key, false]);
+    }
+  });
+
+  it("takes its numbers from where they are kept", () => {
+    expect(guideText(ON)).toContain(`不到 ${RECALL_MINUTES} 分钟的消息`);
+    expect(guideText(ON)).toContain(`申请删除后 ${DELETION_GRACE_DAYS} 天内`);
+  });
+});
+
+describe("the tool", () => {
+  const RUN: RunTicket = { id: "r1", conversationId: "c1", agentId: "a1", ownerId: "o1" };
+  const depsWith = (over: Partial<Record<keyof ToolDeps, unknown>> = {}): ToolDeps =>
+    ({ config: { tools: DEFAULT_TOOLS, errands: { ownWordSearches: 3, stepSearches: 1 } }, ...over }) as unknown as ToolDeps;
+  const guideFrom = async (deps: ToolDeps) => {
+    const { output } = await createToolbox(deps).run({ ...RUN, place: "own" } as RunScope, { id: "t", name: APP_GUIDE, input: {} }, new AbortController().signal);
+    return (output as { guide: string }).guide;
+  };
+
+  it("is offered wherever the clock is, once a reply, but in no errand", () => {
+    const box = createToolbox(depsWith());
+    for (const place of ["own", "group", "social"] as const) {
+      const offer = box.offer(RUN, { place });
+      expect(offer.tools.filter((t) => t.name === APP_GUIDE)).toHaveLength(1);
+      expect(offer.tools.some((t) => t.name === CURRENT_TIME)).toBe(true);
+      expect(offer.perTool[APP_GUIDE]).toBe(1);
+      expect(offer.kinds).not.toHaveProperty(APP_GUIDE);
+    }
+    for (const errand of ["opening", "step", "answer"] as const) {
+      const offer = box.offer(RUN, { place: "social", errand });
+      expect([errand, offer.tools.some((t) => t.name === APP_GUIDE), Object.hasOwn(offer.perTool, APP_GUIDE)]).toEqual([errand, false, false]);
+    }
+  });
+
+  it("says when to look, takes no argument, and answers with the text for this site", async () => {
+    const spec = createToolbox(depsWith()).offer(RUN, { place: "own" }).tools.find((t) => t.name === APP_GUIDE)!;
+    expect(spec.description).toMatch(/怎么做、在哪里、有没有某个功能.*先看它再回答，不要凭印象说.*和这个应用无关的事不用看/s);
+    expect(spec.parameters).toEqual({ type: "object", properties: {}, additionalProperties: false });
+    expect(await guideFrom(depsWith())).toBe(guideText(OFF));
+    expect(await guideFrom(depsWith({
+      config: { tools: DEFAULT_TOOLS, social: { enabled: true }, errands: { crossOwner: true }, siteModelOffice: "on" }, pictures: {}, webEngine: {}, judge: {},
+    }))).toBe(guideText(ON));
+  });
+});

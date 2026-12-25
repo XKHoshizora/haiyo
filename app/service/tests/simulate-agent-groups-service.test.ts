@@ -123,7 +123,7 @@ it.each(talks)("the bench asks the judge and the speakers exactly what the servi
   expect([...asked].sort()).toEqual([...service].sort());
 
   // A run's mark is drawn at random and the zone of the date is the site's: nothing else may differ.
-  const plain = (text: string, mark: string) => text.replaceAll(mark, "MARK").replace(/今天是.*?。/, "今天。");
+  const plain = (text: string, mark: string) => text.replaceAll(mark, "MARK").replace(/今天是.*?。(\n这周：[^\n]*)?/, "今天。");
   const theirs = gateway.calls.slice(turns);
   expect(theirs).toHaveLength(spoken.length);
   for (const [i, call] of theirs.entries()) {
@@ -132,6 +132,6 @@ it.each(talks)("the bench asks the judge and the speakers exactly what the servi
     expect(plain(mine.system, mine.mark)).toBe(plain(call.system, mark));
     expect(plain(mine.withoutTools, mine.mark)).toBe(plain(call.systemWithoutTools!, mark));
     expect(plain(JSON.stringify(mine.messages), mine.mark)).toBe(plain(JSON.stringify(call.messages), mark));
-    expect(call.tools!.map((t) => t.name)).toEqual(["current_time"]);
+    expect(call.tools).toEqual(mine.tools);
   }
 });

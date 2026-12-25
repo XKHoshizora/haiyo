@@ -32,11 +32,13 @@ import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
 import { agentGroupSystemText, DIAGRAM_LINE_GROUP, labelName, labelSafe, newMark, oneLine, speakerRole } from "../src/agents/runtime/prompt.ts";
 import { clockSpec, CURRENT_TIME, currentTime } from "../src/agents/tools/clock.ts";
+import { APP_GUIDE, GUIDE_PER_REPLY, guideSpec } from "../src/agents/tools/guide.ts";
+import { guideText } from "../src/agents/tools/guide-text.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { DEFAULT_TOOLS, friendsSchema, PROTOCOLS, type FriendsConfig, type Protocol } from "../src/config.ts";
 import { createJudge, type Answer, type Judge, type Question } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
-import { createModelGateway, passingFailure, type ModelCall, type ModelEvent, type ModelGateway } from "../src/models/gateway.ts";
+import { createModelGateway, passingFailure, type ModelCall, type ModelEvent, type ModelGateway, type ToolSpec } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
 
 /** The bounds, as docs/acceptance/agent-friends/group-ends.md gives them with their reasons. `cut`: a talk of this many Agent lines after a
@@ -145,10 +147,11 @@ export function plan(rooms: readonly Room[], count: number, seed: number): Play[
 
 /** `wrote`: what the turn was for, when an Agent wrote it. */
 export interface Line { seq: number; who: string; agent: boolean; name: string; handle: string; text: string; wrote?: GroupCause }
-export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; refs: RunRefs; mark: string }
+export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; tools: readonly ToolSpec[]; refs: RunRefs; mark: string }
 
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
- * with what it reads from the database. An Agent here has the clock, no web search, no look and no notes. `told` false: without the line
+ * with what it reads from the database. An Agent here has the clock and, answering a person,
+ * the app's guide; no web search, no look and no notes. `told` false: without the line
  * that names the Agents who have just spoken (scripts/try-echo.mjs). */
 export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, told = true): Turn {
   const seen = lines.slice(-GROUP_CONTEXT_MESSAGES);
@@ -176,7 +179,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq)));
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
-  return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, refs, mark };
+  return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, tools: answering && !answering.agent ? [clockSpec, guideSpec] : [clockSpec], refs, mark };
 }
 
 // ───────── one conversation
@@ -450,13 +453,13 @@ export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, 
   return {
     ask: judgeAsks(judge, usage, wait),
     async speak(turn) {
-      const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: { [CURRENT_TIME]: DEFAULT_TOOLS.timePerReply } });
+      const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: { [CURRENT_TIME]: DEFAULT_TOOLS.timePerReply, [APP_GUIDE]: GUIDE_PER_REPLY } });
       const steps: NonNullable<ModelCall["steps"]> = [];
       let forced: keyof typeof FINAL_LINES | null = null;
       for (;;) {
         const done = await round({
           ...endpoint, system: forced ? withFinalLine(turn.system, FINAL_LINES[forced]) : turn.system, systemWithoutTools: turn.withoutTools, messages: turn.messages,
-          tools: [clockSpec], ...(forced ? { toolChoice: "none" as const } : {}), ...(steps.length ? { steps: [...steps] } : {}),
+          tools: [...turn.tools], ...(forced ? { toolChoice: "none" as const } : {}), ...(steps.length ? { steps: [...steps] } : {}),
           reasoning: "none", maxOutputTokens: MAX_OUTPUT, signal: AbortSignal.timeout(180_000),
         });
         if (!done) return null;
@@ -464,9 +467,10 @@ export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, 
         if (!toolCalls.length || forced) return { text: turnText({ text: done.text, refs: turn.refs, truncated, stopped: false }, turn.mark) };
         guard.roundDone();
         const results = toolCalls.map((call) => {
-          if (call.name !== CURRENT_TIME || !fitsSchema(call.input, clockSpec.parameters)) return { id: call.id, name: call.name, output: { error: UNUSABLE } as object };
+          const spec = turn.tools.find((t) => t.name === call.name);
+          if (!spec || !fitsSchema(call.input, spec.parameters)) return { id: call.id, name: call.name, output: { error: UNUSABLE } as object };
           const admitted = guard.admit(call);
-          return { id: call.id, name: call.name, output: admitted === "run" ? currentTime(new Date(), ZONE) : { note: admitted === "repeat" ? REPEATED : OVER_CAP } };
+          return { id: call.id, name: call.name, output: admitted === "run" ? (call.name === APP_GUIDE ? { guide: guideText({ social: true, asks: true, office: true, pictures: false, web: false, timers: true }) } : currentTime(new Date(), ZONE)) : { note: admitted === "repeat" ? REPEATED : OVER_CAP } };
         });
         steps.push({ assistant, results });
         forced = guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : null;

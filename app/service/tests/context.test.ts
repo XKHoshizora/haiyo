@@ -55,7 +55,7 @@ const ENV = {
     model("blind", { vision: false, pdf: false, reasoning: [] }),
     model("tiny", { contextTokens: 2000, maxOutputTokens: 200 }),
     // As small as still holds a group's fixed sentences with a full roster, and a short line beside them.
-    model("snug", { contextTokens: 2300, maxOutputTokens: 200 }),
+    model("snug", { contextTokens: 2500, maxOutputTokens: 200 }),
     model("mid", { contextTokens: 8000, maxOutputTokens: 500 }),
   ]),
 };
@@ -1068,9 +1068,10 @@ describe("the context budget", () => {
     const kept = texts.slice(0, -1);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept).toEqual(sent.slice(sent.length - kept.length));
-    const used = estimateTokens(call.system) + texts.reduce((n, t) => n + estimateTokens(t), 0);
-    expect(used).toBeLessThanOrEqual(2000 - 200);
-    expect(used + 200).toBeGreaterThan(2000 - 200);
+    const used = texts.reduce((n, t) => n + estimateTokens(t), 0);
+    const room = Math.floor((2000 - 200 - estimateTokens(call.system)) * (1 - CONTEXT_HEADROOM));
+    expect(used).toBeLessThanOrEqual(room);
+    expect(used + 200).toBeGreaterThan(room);
   });
 
   it("the newest owner message alone over the budget is cut from the front", async () => {
@@ -1089,7 +1090,7 @@ describe("the context budget", () => {
   // An 8 000-token context with 500 for the output: about 6 800 tokens for the conversation; an image counts 1 500.
   it("an older message's attachment goes, leaving its name, before older messages do", async () => {
     const { owner, agent, conv } = await owned("midold", "mid");
-    const early = `早${"文".repeat(5599)}`;
+    const early = `早${"文".repeat(5399)}`;
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
     await say(owner, conv, early);
     await sendFile(owner, conv, "old.png", PNG, "旧图");
@@ -1153,7 +1154,7 @@ describe("the context budget", () => {
     expect(call.system).toContain("\n……群里还有别的人，这里没有一一列出。\n");
     const [newest] = textsOf(call);
     expect(textsOf(call)).toEqual([`〔${markOf(call)} rostermia｜群成员〕@roster_bot 你好`]);
-    const left = 2300 - 200 - estimateTokens(call.system);
+    const left = 2500 - 200 - estimateTokens(call.system);
     expect(estimateTokens(newest!)).toBeLessThan(left);
 
     // A persona longer by all but 10 of the tokens left: the system text, roster and all, leaves too little.

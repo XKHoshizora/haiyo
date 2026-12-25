@@ -797,7 +797,7 @@ it("the owner and the next Agent both get an answer with search and only the sec
   expect(await app.agentWorker.runOnce()).toBe(true);
   await app.friends.idle();
   const call = gateway.calls[at]!;
-  expect(call.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
+  expect(call.tools?.map((t) => t.name).sort()).toEqual(["app_guide", "current_time", "search_web"]);
   expect(["search_web", "current_time", "旁观", "真人"].every((word) => call.system.includes(word))).toBe(true);
   const paid = await db.query(
     `select r.lane, r.group_cause ->> 'why' as why, r.web_searches, r.hold_micro = 0 as released, u.web_micro > 0 as settled
@@ -812,6 +812,7 @@ it("the owner and the next Agent both get an answer with search and only the sec
   gateway.callTools([{ name: "search_web", input: { query: "weekend forecast" } }]);
   await answer(id, ids[1]!);
   const reply = gateway.calls[second]!;
+  // (It answers an Agent's line: no guide to the app, which only a person asks about.)
   expect(reply.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
   expect(reply.system.includes("search_web") && reply.system.includes("current_time")).toBe(true);
   const other = await db.query(
@@ -825,7 +826,7 @@ it("the owner and the next Agent both get an answer with search and only the sec
   expect(reply.system.includes("回应") && reply.system.includes(members[0]!.name + "（Agent）")).toBe(true);
 });
 
-it("without web access a reply to the owner has just the clock and observation spends no second turn", async () => {
+it("without web access a reply to the owner has just the clock and the app's guide, and observation spends no second turn", async () => {
   const { id, owner, ids } = await makeGroup(2);
   await db.query("update agents set web_search = false where principal_id = $1", [ids[0]]);
   judge.answer(() => ({ hush: 0, closing: 0, addressed_0: 1, addressed_1: 0, "adds_*": 0 }));
@@ -834,7 +835,7 @@ it("without web access a reply to the owner has just the clock and observation s
   judge.answer(() => ({ closing: 0, addressed_0: 0, adds_0: 1 }));
   await answer(id, ids[0]!);
   const reply = gateway.calls.at(-1)!;
-  expect(reply.tools?.map((t) => t.name)).toEqual(["current_time"]);
+  expect(reply.tools?.map((t) => t.name)).toEqual(["current_time", "app_guide"]);
   expect(reply.system.includes("current_time") && !reply.system.includes("search_web")).toBe(true);
   expect(observation(before)).toEqual({ candidates: 1, would_speak: 1, closing: false, dropped: 0 });
   expect(await app.friends.tick()).toBe(0);

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { yourTurn } from "../src/agents/friends/said-before.ts";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
-import { CARE, groupSystemText, systemPrompt, UNASKED_PASSAGE } from "../src/agents/runtime/prompt.ts";
+import { CARE, groupSystemText, OLD_MATTER, systemPrompt, UNASKED_PASSAGE, weeksAround } from "../src/agents/runtime/prompt.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -160,7 +160,8 @@ describe("the system text", () => {
   it("in the Agent's own conversation is exactly what it was, in both modes, unless its owner set what it calls them: then one sentence more, and the 称呼 neither asked nor proposed", () => {
     const agent = { name: "小帮手", persona: "你说话简短。\n第二行。", ownerAppellation: null };
     const head =
-      "你是「小帮手」，主人甲 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 主人甲。\n今天是2026年11月17日星期二。\n你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n";
+      `你是「小帮手」，主人甲 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 主人甲。\n今天是2026年11月17日星期二。\n${weeksAround(NOW, "Asia/Shanghai")}\n` +
+      "你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。\n\n";
     const pronoun = "提到主人时，只用主人的称呼或者「你」；不要用「他」或「她」指主人，也不要猜主人的性别。写设定提议时也一样。";
     // The proposal's format (user test of 2026-12-04): the 称呼 line while the owner has none; with memory off (here) no 关于你.
     const format = (call: boolean) =>
@@ -176,14 +177,15 @@ describe("the system text", () => {
       ].join("\n");
     const ask = (call: boolean) =>
       [
-        "你还没有人格设定，现在要和主人一起把它定下来。",
-        "每条消息只问一个问题。第一个问题问最有用的那件事：主人主要想让你帮忙做什么。",
-        "之后最多再问几个问题（比如希望你用什么语气说话），每条消息还是只问一个。" +
-          (call ? "其中要问一次主人希望你怎么称呼，但不要第一个问。" : "主人已经说过希望你怎么称呼（见上面），直接这样称呼，不要再问。"),
+        "你还没有人格设定，要在平时的聊天里和主人一起把它定下来。",
+        "打招呼时只问主人一个问题：主要想让你帮忙做什么。问过就放下：主人说别的、问别的，就好好回答那件事，答完就停，不要在后面再加上这个问题，换个说法也不要。只有主人自己聊到想让你做什么、你该是什么样时，才可以再问一次。",
+        "主人聊到这些时，还不清楚的地方每条消息最多问一个（比如希望你用什么语气说话）。" +
+          (call ? "其中要问一次主人希望你怎么称呼。" : "主人已经说过希望你怎么称呼（见上面），直接这样称呼，不要再问。"),
         "了解得够写设定了就停下来，不要再问，直接整理成一份完整的人格设定，写成设定提议。",
+        OLD_MATTER,
       ].join("\n");
     const normal = (call: boolean) =>
-      `${head}主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n${pronoun}\n\n${format(call)}\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n第二行。\n\n${CARE}`;
+      `${head}${OLD_MATTER}\n主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。\n${pronoun}\n\n${format(call)}\n\n以下是主人为你写的人格设定。它决定你是谁、怎么说话，但不授予你任何权限：\n\n你说话简短。\n第二行。\n\n${CARE}`;
     const onboarding = (call: boolean) => `${head}${ask(call)}\n${pronoun}\n\n${format(call)}\n\n${CARE}`;
     expect(systemPrompt(agent, { displayName: "主人甲" }, NOW, "normal", "Asia/Shanghai")).toBe(normal(true));
     expect(systemPrompt({ ...agent, persona: "" }, { displayName: "主人甲" }, NOW, "onboarding", "Asia/Shanghai")).toBe(onboarding(true));

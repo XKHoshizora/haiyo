@@ -51,7 +51,7 @@ const ENV = {
   SITE_MODELS: JSON.stringify([
     model("free"),
     model("paid", { tier: "paid" }),
-    model("tight", { tier: "paid", contextTokens: 32_000 }),
+    model("tight", { tier: "paid", contextTokens: 32_400 }),
     model("keeper", { contextTokens: 200_000, maxOutputTokens: 4_000 }),
   ]),
   // No least time between two summaries of a chat: what is counted here is what the window asks for.
