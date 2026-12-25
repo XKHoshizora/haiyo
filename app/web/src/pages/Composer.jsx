@@ -576,11 +576,19 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     </div></footer>;
   }
   const copy = copyAction(dispatch, text);
-  const handOn = () => {
-    actions.handWords(next.id, text);
+  const dropWords = () => {
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
     setReplyTo(null);
+  };
+  const handOn = () => {
+    actions.handWords(next.id, text);
+    dropWords();
     openNext();
+  };
+  // (The box is only to be read here: without this the row in the list would say 草稿 for good.)
+  const deleteWords = () => {
+    dropWords();
+    dispatch({ type: "toast", text: "已删除", undo: () => actions.handWords(conv.id, text) });
   };
   return <footer className="composer" ref={rootRef} onMouseDown={holdFocus} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={removeQuote}><X size={14}/></IconBtn></div>}
@@ -651,7 +659,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     </div>}
     {disabled ? <div className="errand-foot">
       <p className="errand-foot-state" role="status">{unsentText({ ended: replyEnded, words, files: chips.length > 0, goesOn: next !== null })}</p>
-      {words && <Btn onClick={next ? handOn : copy.run}>{next ? cardTo({ y: nameOf(state, nextId) }) : copy.label}</Btn>}
+      {words && <div className="errand-foot-actions">
+        <Btn onClick={deleteWords}>删除</Btn>
+        <Btn onClick={next ? handOn : copy.run}>{next ? cardTo({ y: nameOf(state, nextId) }) : copy.label}</Btn>
+      </div>}
     </div> : <>
       {chipsHold && <p className="composer-hint">{chipsHold}</p>}
       {replyHold && <p className="composer-hint">{replyHold}</p>}
