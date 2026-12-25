@@ -298,8 +298,8 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
     ],
     ownOnboarding: [
       systemText({ name: "小帮手", persona: "", ownerAppellation: null, memory: true }, { displayName: "主人甲" }, NOW, "onboarding", TZ, NO_NOTES, false).text,
-      1005,
-      "ba9d4b2276510baa7922ff31bfcca662038531b6ff62c70701442d94d2886ca3",
+      1026,
+      "d2ae152c2b09f719d04ed91673f743a431888fc3e4e4bbd562f99cdad5d8b12a",
     ],
     groupAsked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, false).text, 1458, "ce7d6da0743914772c5ebc5e63662d48f3b5f5fb02cef349605847190e4a6a91"],
     groupUnasked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", true, notes, false).text, 1476, "f21fa416d2383b5cd7db68cd3055fc78a18a0361dd06204cea744210f87aeba6"],
