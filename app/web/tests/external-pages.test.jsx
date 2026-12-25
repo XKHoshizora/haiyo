@@ -435,7 +435,8 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
         event: "errand_received",
         actorId: AG1,
         errandId,
-        card: { askedBy: { owner: "小安", agent: "安的助手" }, conversationId: "00000000-0000-4000-8000-0000000000c8", state: "open", cause: null, endedBy: null, external: { agentId: AG1, product: "claude_code", processor } },
+        external: { agentId: AG1, product: "claude_code", processor },
+        card: { askedBy: { owner: "小安", agent: "安的助手" }, conversationId: "00000000-0000-4000-8000-0000000000c8", state: "open", cause: null, endedBy: null },
       });
     await openOwnChat({
       principals: [insite],
@@ -454,14 +455,26 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Claude Code 背后的公司和模型服务商 处理和保存。");
   });
 
+  const received = (seq, extra) =>
+    notice(A1, seq, "x", {
+      event: "errand_received",
+      actorId: AG1,
+      errandId: "00000000-0000-4000-8000-00000000e201",
+      card: { askedBy: { owner: "小安", agent: "安的助手" }, conversationId: "00000000-0000-4000-8000-0000000000c8", state: "open", cause: null, endedBy: null },
+      ...extra,
+    });
+
+  it("B's errand card with both Agents external (`system.external` a list): each company's line, on the card and in the chat list's row", async () => {
+    const both = [{ agentId: OAG, product: "hermes", processor: "Nous Research" }, { agentId: AG1, product: "claude_code", processor: "Anthropic" }];
+    await openOwnChat({ principals: [annbot], extraMessages: [received(3, { external: both })] });
+    const li = timeline().querySelector('li[data-msg="m3"]');
+    const lines = "安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Nous Research 处理和保存。小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。";
+    expect(li.querySelector(".errand-company")?.textContent).toBe(lines);
+    expect(within(li).getByText(MARK, { selector: ".tag" })).toBeTruthy();
+    expect(document.querySelector(".list-col .row-preview").textContent).toBe(`小安的安的助手替小安来找小助手谈一件事。${lines}`);
+  });
+
   it("B's errand card: the visiting Agent's mark and its company line; an in-site visitor's card as before", async () => {
-    const received = (seq, extra) =>
-      notice(A1, seq, "x", {
-        event: "errand_received",
-        actorId: AG1,
-        errandId: "00000000-0000-4000-8000-00000000e201",
-        card: { askedBy: { owner: "小安", agent: "安的助手" }, conversationId: "00000000-0000-4000-8000-0000000000c8", state: "open", cause: null, endedBy: null, ...extra },
-      });
     await openOwnChat({ principals: [annbot], extraMessages: [received(3, { external: { agentId: OAG, product: "hermes", processor: null } }), received(4, {})] });
     const li = (seq) => timeline().querySelector(`li[data-msg="m${seq}"]`);
     expect(within(li(3)).getByText(MARK, { selector: ".tag" })).toBeTruthy();

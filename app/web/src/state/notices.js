@@ -5,7 +5,7 @@
 import { errandLead, lineText, personClosedText, receivedWho, receivedWhy } from "../data/errandCopy.js";
 import { memorySentence } from "../data/memoryPhrases.js";
 import { isPersonCard, personTargetOf } from "../data/personErrand.js";
-import { cardExternalFor, companyLine } from "../data/viewmodel.js";
+import { cardExternalFor, companyLine, externalsOf } from "../data/viewmodel.js";
 import { entity, nameOf, ownerNameOf, shownNameOf } from "./selectors.js";
 
 /**
@@ -42,16 +42,18 @@ export const receivedNames = (state, conv, card) => ({
 });
 
 /**
- * Of whom B's card says what company reads along (§3.5; W1/W2 finishing, D / #2), `{x, company}`: `x` the card's `external` when it is about
- * the visitor X, `company` its line, X or this conversation's own Agent Y named. Never attributed to an in-site visitor, never dropped when Y
- * is external.
+ * What B's notice (its `system`) says of who reads along (§3.5; W1/W2 finishing, D / #2), `{x, company}`: `x` its `external` about the
+ * visitor X, `company` the line of X and of this conversation's own Agent Y, each when it is external, in that order. Never attributed to an
+ * in-site visitor, never dropped when Y is external.
  */
-export function receivedCompany(conv, card, names) {
-  const visitor = card.askedBy?.agent && typeof card.askedBy.agent === "object" ? card.askedBy.agent : null;
+export function receivedCompany(conv, system, names) {
+  const visitor = system.card.askedBy?.agent && typeof system.card.askedBy.agent === "object" ? system.card.askedBy.agent : null;
   const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
-  const x = cardExternalFor(card.external, typeof visitor?.id === "string" ? visitor.id : null, ownId);
-  const y = !x && ownId !== null ? cardExternalFor(card.external, ownId) : null;
-  return { x, company: x ? companyLine(x, names.x) : y ? companyLine(y, names.y) : null };
+  const said = externalsOf(system);
+  const about = (id, other = null) => said.find((raw) => cardExternalFor(raw, id, other)) ?? null;
+  const x = about(typeof visitor?.id === "string" ? visitor.id : null, ownId);
+  const y = ownId === null ? null : about(ownId);
+  return { x, company: [companyLine(x, names.x), companyLine(y, names.y)].filter(Boolean).join("") || null };
 }
 
 /** The card of errand `errandId` in `conv` as held now (the newest copy that `matches`), or null when it is not held here. */
@@ -99,7 +101,7 @@ export function noticeWords(state, conv, msg) {
   if (event === "errand") return namesY(system.card) ? errandLead(cardNames(state, conv, system.card)) : msg.text;
   if (event === "errand_received") {
     const names = receivedNames(state, conv, system.card);
-    const { company } = receivedCompany(conv, system.card, names);
+    const { company } = receivedCompany(conv, system, names);
     return `${receivedWho(names)}${receivedWhy(names)}${company ? `。${company}` : ""}`;
   }
   return msg.text;

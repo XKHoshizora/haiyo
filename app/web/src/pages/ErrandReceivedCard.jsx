@@ -65,7 +65,7 @@ export function ErrandReceivedCard({ msg, conv }) {
   // External disclosure (§3.5): X's mark stands beside X only when the visitor X is external; whose company the line names is `receivedCompany`'s.
   const visitor = card.askedBy?.agent && typeof card.askedBy.agent === "object" ? card.askedBy.agent : null;
   const visitorId = typeof visitor?.id === "string" ? visitor.id : null;
-  const { x: xExternal, company } = receivedCompany(conv, card, names);
+  const { x: xExternal, company } = receivedCompany(conv, msg.system, names);
   const x = externalOf(state, visitorId ?? xExternal?.agentId ?? null, visitor?.external ?? xExternal);
   return (
     <li className="msg-memory errand-row" data-msg={msg.id}>
