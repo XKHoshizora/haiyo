@@ -551,6 +551,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // (Its × is gone: the box takes the focus, never the page.)
     focusField(inputRef.current);
   };
+  const removeQuote = e => {
+    // (The same, where the focus was on the ×: a finger's press brings no keyboard up.)
+    if (document.activeElement === e.currentTarget) focusField(inputRef.current);
+    setReplyTo(null);
+  };
   // Sending is impossible (a deleted Agent, a group left, a block, a question over, ...: `block`): the reason is said once, by the notice above the
   // messages (or by the question's card: `saidThere`), and nothing here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran). But what I wrote
   // before I knew stands where I wrote it, to read and to take along: an answer to a person's question goes on to our own chat (under what already
@@ -578,7 +583,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     openNext();
   };
   return <footer className="composer" ref={rootRef} onMouseDown={holdFocus} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
-    {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={removeQuote}><X size={14}/></IconBtn></div>}
     {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span>{!answerOnly && <IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn>}</div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     {!disabled && <div className="composer-tools">

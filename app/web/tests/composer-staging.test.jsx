@@ -483,14 +483,28 @@ describe("the chips and the quote belong to their conversation", () => {
     expect(box().value).toBe("草稿");
   });
 
-  it("取消回复 lets the quote go", async () => {
+  it("取消回复 lets the quote go; pressed by a key, the next words are for the box", async () => {
     await openApp();
     await openChat("小安");
     fireEvent.click(within(timeline().querySelector("li[data-msg='m2'] .msg-foot")).getByRole("button", { name: /回复/ }));
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "取消回复" }));
+    const cancel = screen.getByRole("button", { name: "取消回复" });
+    cancel.focus();
+    fireEvent.click(cancel);
     await flush();
     expect(document.querySelector(".reply-chip")).toBeNull();
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("取消回复 pressed by a finger, the box put away: it stays away", async () => {
+    await openApp();
+    await openChat("小安");
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m2'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    act(() => box().blur());
+    fireEvent.click(screen.getByRole("button", { name: "取消回复" }));
+    await flush();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("the quote of an album: its caption, or how many files when it has none", async () => {
