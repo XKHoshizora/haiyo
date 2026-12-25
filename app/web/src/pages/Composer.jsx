@@ -552,8 +552,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     focusField(inputRef.current);
   };
   const removeQuote = e => {
-    // (The same, where the focus was on the ×: a finger's press brings no keyboard up.)
-    if (document.activeElement === e.currentTarget) focusField(inputRef.current);
+    // (The same, but a finger's press, a click with a `detail`, brings no keyboard up.)
+    if (!onScreen || e.detail === 0) focusField(inputRef.current);
     setReplyTo(null);
   };
   // Sending is impossible (a deleted Agent, a group left, a block, a question over, ...: `block`): the reason is said once, by the notice above the
