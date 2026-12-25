@@ -372,13 +372,13 @@ export function caretOutside(tags, at, from = null) {
 const CODE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`/g;
 
 /**
- * Tags for each `@name` typed in full instead of picked from the list (「@画图测试 …」): as if it had been picked. `people`:
- * `[{id, name}]` of the conversation, by the name everyone reads. The longest name that fits counts; a name two of them
- * share, one inside a longer word, in code, in an address or in a tag, names nobody here.
+ * Each `@name` typed in full instead of picked from the list (「@画图测试 …」): `[{ids, start, length}]`, `ids` whom it may mean. `people`:
+ * `[{id, name}]` of the conversation, by the name everyone reads and by the 备注名 I gave them (one of two names is in it twice). The longest
+ * name that fits counts; one inside a longer word, in code, in an address or in a tag names nobody here.
  */
-export function typedNames(text, tags, people) {
+function namesIn(text, tags, people) {
   const byName = new Map();
-  for (const { id, name } of people) if (name) byName.set(name, byName.has(name) ? null : id);
+  for (const { id, name } of people) if (name) byName.set(name, (byName.get(name) ?? new Set()).add(id));
   const names = [...byName.keys()].sort((a, b) => b.length - a.length);
   if (names.length === 0 || !text.includes("@")) return [];
   const skip = [...rangesOf(tags), ...[...text.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length])];
@@ -389,10 +389,27 @@ export function typedNames(text, tags, people) {
     const handle = /^@(\w+\.\w+)/.exec(text.slice(at))?.[1];
     if (handle && AGENT_HANDLE.test(handle.toLowerCase())) continue;
     const name = names.find((n) => text.startsWith(n, at + 1) && !(WORD.test(n.at(-1)) && WORD.test(text[at + 1 + n.length] ?? "")));
-    if (name === undefined || byName.get(name) === null) continue;
-    found.push({ id: byName.get(name), start: at, length: name.length + 1 });
+    if (name !== undefined) found.push({ ids: [...byName.get(name)], start: at, length: name.length + 1 });
   }
   return outsideAddresses(text, found);
+}
+/** Tags for each of them that means one: as if it had been picked. */
+export const typedNames = (text, tags, people) => namesIn(text, tags, people).flatMap(({ ids, start, length }) => (ids.length === 1 ? [{ id: ids[0], start, length }] : []));
+/** The first that may mean several (`{ids, start, length}`): only who wrote it can say whom, and has where the account follows, 「@小暖（@nuan）」; null: none. */
+export const sharedName = (text, tags, people) => namesIn(text, tags, people).find(({ ids, start, length }) => ids.length > 1 && !/^ ?[（(][@＠]/.test(text.slice(start + length))) ?? null;
+
+/** `text` with each of its `tags` written as `written(tag)` says, and the tags where they are then, in order: `{ text, tags }`. */
+export function rewritten(text, tags, written) {
+  let out = "";
+  let at = 0;
+  const moved = [...tags].sort((a, b) => a.start - b.start).map((tag) => {
+    out += text.slice(at, tag.start);
+    const start = out.length;
+    out += written(tag);
+    at = tag.start + tag.length;
+    return { ...tag, start, length: out.length - start };
+  });
+  return { text: out + text.slice(at), tags: moved };
 }
 
 // ───────── the text as it is sent

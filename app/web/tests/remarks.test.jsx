@@ -256,7 +256,7 @@ describe("wherever a name is drawn", () => {
     syncOf(
       [direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), group(G1, { lastSeq: 2, readSeq: 2 })],
       [wire(D1, 1, ANN, "早"), wire(G1, 1, BO, "@小安 你看", { mentions: [{ id: ANN, start: 0, length: 3 }] }), wire(G1, 2, ANN, "大家好")],
-      annAs("阿安"),
+      annAs(remark),
     );
 
   it("the chat list (its title and a group's last line) and its search by either name; a group message's sender, a mention of her and the members", async () => {
@@ -316,6 +316,23 @@ describe("wherever a name is drawn", () => {
     fireEvent.keyDown(input(), { key: "Enter" });
     await flush();
     expect(api.sendMessage.mock.calls.at(-1)?.[1]).toEqual({ clientTxn: "tx-1", text: "@小安", mentions: [{ id: ANN, start: 0, length: 3 }] });
+  });
+
+  it("my 备注名 typed by hand after @ calls her as a picked one does: her own name goes out, with her id, the mentions after it in their place; my page shows the 备注名", async () => {
+    const { api } = await openApp({ sync: groupSync("老安（隔壁）") });
+    await goChats();
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const input = screen.getByLabelText("消息内容");
+    const value = "@老安（隔壁） 你呢？@阿波 也来，@老安（隔壁）";
+    fireEvent.change(input, { target: { value, selectionStart: value.length, selectionEnd: value.length } });
+    fireEvent.click(button("发送"));
+    await flush();
+    expect(api.sendMessage.mock.calls.at(-1)?.[1]).toEqual({
+      clientTxn: "tx-1",
+      text: "@小安 你呢？@阿波 也来，@小安",
+      mentions: [{ id: ANN, start: 0, length: 3 }, { id: BO, start: 7, length: 3 }, { id: ANN, start: 14, length: 3 }],
+    });
+    expect([...document.querySelectorAll(".messages li .bubble")].at(-1).textContent).toContain("@老安（隔壁）");
   });
 
   it("a change on another device of mine (the `remark` push) is shown at once, and taken back", async () => {

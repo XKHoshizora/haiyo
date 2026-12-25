@@ -12,7 +12,7 @@ import { useStageFiles } from "./useSendFiles.js";
 import { ANSWER_TEXT_ONLY, NOTHING_ASKED, QUESTION_ENDED, REPLY_TEXT_ONLY, askedNext, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
 import { copyAction, quoteWords, replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
-import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
+import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, rewritten, settleEdits, sharedName, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
 import { formatSize } from "../data/viewmodel.js";
 import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
@@ -45,6 +45,8 @@ export const MENTIONS_FULL_TEXT = `一条消息最多 @ ${MENTION_LIMIT} 个。`
 const staleText = (texts) => `${texts.join("、")} 已不在这个群，已改成普通文字。`;
 /** …when a tag came to sit in an address (fix round 2, M-1). */
 const addressedText = (texts) => `${texts.join("、")} 在网址里，已改成普通文字。`;
+/** What the @ list says when 发送 found a name that several here are called. */
+const sharedText = (n, name) => `这里有 ${n} 个“${name}”，选一个`;
 /** …when more tags than a message may hold came back (改一下, an undo; fix round 2, M-7). */
 const OVER_TEXT = `一条消息最多 @ ${MENTION_LIMIT} 个，多出的已改成普通文字。`;
 
@@ -76,7 +78,9 @@ const draftOf = (kept) => ({
  * left, it was taken out) turns into plain text without its `@`, and a line says so (`withoutStale`). A screen reader
  * is told the box's mentions (`提到 …`, the box's description) and each change of them. Picking from the list writes
  * `@` and the name the list shows — a person's name or an Agent's — at most MENTION_LIMIT of them; what is sent with the
- * text is the tags (`mentions`); an `@` typed and not picked is plain text, which the service reads once. A message the
+ * text is the tags (`mentions`); a member's name typed in full is that member, too, and my 备注名 for one goes out as the name everyone
+ * reads. A name that several here are called is asked about once, by 发送: the @ list opens with those alone, and the next 发送 sends, whether
+ * one was chosen or not. Any other `@` typed and not picked is plain text, which the service reads once. A message the
  * service refused for a stale mention can be put back here, text and tags (`state.refills`, Messages.jsx 改一下).
  *
  * Files (design 2026-12-01 §5) wait as chips above the box until 发送 (`StagedChips`), each uploading at once; they and the quote
@@ -148,6 +152,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const current = useRef(draft);
   /** A tag being inserted by a pick: added once the text holds it. */
   const picking = useRef(null);
+  /** 发送 has asked which of several of one name is meant: pressed again it sends, chosen or not. */
+  const asked = useRef(false);
   /** Whether an IME composition is under way (nothing is rewritten meanwhile). */
   const composition = useRef(false);
   /** Where the caret goes once the text set by the composer itself is shown. */
@@ -171,8 +177,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if (names.includes(typed) || entity(state,id)?.handle?.toLowerCase() === `@${typed}`) return 2;
     return names.some(name => name.startsWith(typed)) ? 1 : 0;
   };
-  const named = mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)) : [];
+  const named = mention?.among ? people.filter(id => mention.among.includes(id)) : mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)) : [];
   const matches = byShownName(state, named).sort((a,b) => fits(b) - fits(a));
+  // (-1: none, until a key or a press chooses. Of several of one name none is the likelier.)
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));
@@ -217,6 +224,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     publishedEmpty.current = next.text === "";
     setDraftState(next);
     picking.current = null;
+    asked.current = false;
     setTold("");
     setStaleNote("");
     // (The quote and the chips stay with their conversation, as its words do: design 2026-12-01 §5.)
@@ -340,7 +348,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       const to = caretOutside(current.current.tags, el.selectionStart, from);
       if (to !== null) el.setSelectionRange(to, to);
     }
-    detect(el.value, el.selectionStart, el.selectionEnd);
+    // (While whom a name means is asked, the list stays, wherever the caret goes.)
+    if (mention?.among) selection.current = { start: el.selectionStart, end: el.selectionEnd };
+    else detect(el.value, el.selectionStart, el.selectionEnd);
   };
   // Design 3 is iOS Safari's keyboard mode (ui/kbdFlags.js); in "old" and "plain" the composer is as before it: another field, its pickers absolute above
   // the footer.
@@ -363,6 +373,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const after = afterEdit(before, value, { hint: selection.current, composing: composition.current, history, picking: picking.current });
     if (after.picked) picking.current = null;
     if (after.caret !== null) caretAfter.current = after.caret;
+    if (after.text === "") asked.current = false;
     setDraft(after);
     if (after.added.length > 0) setTold(`已提到 ${after.added.join("、")}`);
     else if (after.removed.length > 0) setTold(`已去掉提到 ${after.removed.join("、")}`);
@@ -402,14 +413,27 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     insert(snippet, range);
     setMention(null); setEmojiOpen(false);
   };
+  // What a mention's text says: their own name, never my 备注名 for them: the text is what everyone else reads (and an Agent, and the search).
+  // Who it means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx). One held without its own name: by its
+  // account name (never `name`, which may be my 备注名); one with neither is not picked.
+  const ownName = id => entity(state, id)?.displayName || String(entity(state, id)?.handle ?? "").replace(/^@/, "");
   const chooseMention = id => {
     if (disabled || !mention || full) return;
-    // The text says their own name, never my 备注名 for them: the text is what everyone else reads (and an Agent, and the search). Who it
-    // means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx). One held without its own name: by its
-    // account name (never `name`, which may be my 备注名); one with neither is not picked.
-    const who = entity(state, id);
-    const name = who?.displayName || String(who?.handle ?? "").replace(/^@/, "");
+    const name = ownName(id);
     if (!name) return;
+    if (mention.among) {
+      // The name is written already: it becomes that one's tag where it stands, and the caret stays where the words go on.
+      const tag = { id, start: mention.start, length: mention.end - mention.start };
+      const { text: was, tags: held, removals } = current.current;
+      const next = rewritten(was, [...held, tag], t => t === tag ? `@${name}` : was.slice(t.start, t.start + t.length));
+      const { end } = selection.current;
+      if (next.text !== was) caretAfter.current = end >= mention.end ? end + next.text.length - was.length : end;
+      asked.current = false;
+      setDraft({ ...next, removals });
+      setTold(`已提到 ${name}`);
+      setMention(null);
+      return;
+    }
     picking.current = { id, start: mention.start, length: name.length + 1, text: `@${name}` };
     replace(`@${name} `, mention);
   };
@@ -434,15 +458,30 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // The words, their picked mentions, the quote and the chips: one message (the chips and the quote clear at once, in the data layer).
     // (The card chosen for it, while it is open; else an ordinary message — and a card that has ended lets go of the composer.)
     const errandReplyOf = chipOn ? question.replyTo : null;
-    // (A member's name typed in full is that member, as one picked from the list is.)
+    // (A member's name typed in full is that member, as one picked from the list is: also my 备注名 for them, which goes out as their own name.)
     const picked = ready.tags.filter(t => !t.broken);
-    const typed = typedNames(ready.text, picked, people.map(id => ({ id, name: entity(state, id)?.displayName })));
-    const mentions = [...picked, ...typed].sort((a, b) => a.start - b.start);
-    const sending = actions.sendStaged(conv.id, ready.text, { mentions, ...(errandReplyOf ? { errandReplyOf } : {}) });
+    const names = people.filter(ownName).flatMap(id => [{ id, name: entity(state, id).displayName }, { id, name: entity(state, id).remark }]);
+    const shared = asked.current || picked.length >= MENTION_LIMIT ? null : sharedName(ready.text, picked, names);
+    if (shared) {
+      const { ids, start, length } = shared;
+      const name = ready.text.slice(start + 1, start + length);
+      asked.current = true;
+      if (ready.caret !== null) caretAfter.current = ready.caret;
+      setDraft(ready);
+      setActive(-1);
+      setEmojiOpen(false);
+      setMention({ start, end: start + length, query: name, among: ids });
+      setTold(sharedText(ids.length, name));
+      return;
+    }
+    const typed = typedNames(ready.text, picked, names);
+    const { text: going, tags: mentions } = rewritten(ready.text, [...picked, ...typed], t => typed.includes(t) ? `@${ownName(t.id)}` : ready.text.slice(t.start, t.start + t.length));
+    const sending = actions.sendStaged(conv.id, going, { mentions, ...(errandReplyOf ? { errandReplyOf } : {}) });
     if (replyEnded) actions.setReplyTo(conv.id, null);
     const from = conv.id;
     if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok && shown.current === from) setTold("已发送"); });
     picking.current = null;
+    asked.current = false;
     // (The box is empty now: whatever composition was open is over, whether or not the browser says so. m-9.)
     composition.current = false;
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
@@ -461,10 +500,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)) keyFrom.current = e.currentTarget.selectionStart;
     if(isEscape(e)) {setMention(null);setEmojiOpen(false);return;}
     if(mention && !e.shiftKey && ((isEnter(e) && matches[selected]) || ["ArrowDown","ArrowUp","Tab"].includes(e.key))) {
-      if(e.key==="Tab" && !matches.length) {setMention(null);return;}
+      if(e.key==="Tab" && !matches[selected]) {setMention(null);return;}
       e.preventDefault();
       if(e.key==="ArrowDown") setActive((selected+1)%Math.max(1,matches.length));
-      else if(e.key==="ArrowUp") setActive((selected-1+matches.length)%Math.max(1,matches.length));
+      else if(e.key==="ArrowUp") setActive((Math.max(selected,0)-1+matches.length)%Math.max(1,matches.length));
       else if(matches[selected]) chooseMention(matches[selected]);
       return;
     }
@@ -564,7 +603,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           onDoubleClick={()=>setHeight(64)}
           onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />}
         {mention && !disabled && <div className="mention-picker" ref={mentionPicker} id="mention-picker" role="listbox" aria-label="选择要提及的成员">
-          <div className="mention-heading">提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</div>
+          <div className="mention-heading">{mention.among ? sharedText(matches.length, mention.query) : <>提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>
             <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id)?.handle}</small></span>

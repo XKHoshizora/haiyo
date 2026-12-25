@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
-import { ADDRESS_PATTERN, addressRanges, afterEdit, capped, cleanWithMentions, editOf, inAddress, mentionSegments, mentionsIn, retag, settleEdits, typedNames, withoutAddressed, withoutStale } from "../src/data/mentions.js";
+import { ADDRESS_PATTERN, addressRanges, afterEdit, capped, cleanWithMentions, editOf, inAddress, mentionSegments, mentionsIn, retag, rewritten, settleEdits, sharedName, typedNames, withoutAddressed, withoutStale } from "../src/data/mentions.js";
 import { markMentions } from "../src/ui/mentionMarks.js";
 import { messageText } from "../src/auth/validation.js";
 import { MentionText } from "../src/ui/MentionText.jsx";
@@ -82,6 +82,122 @@ describe("typedNames: a member's name typed in full is that member", () => {
     expect(of("@小周 在吗")).toEqual([]);
     expect(of("`@Ann` ```\n@Ann\n``` https://x.org/@Ann")).toEqual([]);
     expect(of("@Ann 好", [{ id: "z", start: 0, length: 4 }])).toEqual([]);
+  });
+  it("sharedName: the first name in the text that several are called, and who they are; none in code, in an address, inside a longer word or in a tag", () => {
+    const shared = (text, tags = []) => sharedName(text, tags, people);
+    expect(shared("@Ann 和 @小周 在吗 @小周")).toEqual({ ids: ["d", "e"], start: 7, length: 3 });
+    expect(shared("@小周 在吗", [{ id: "d", start: 0, length: 3 }])).toBeNull();
+    expect(shared("`@小周` https://x.org/@小周 @Ann @画图")).toBeNull();
+    // The account beside the name says who is meant: the service reads that.
+    expect(shared("@小周（@zhou_2）在吗")).toBeNull();
+    // One who has two names (theirs, and my 备注名 for them) that are the same is one.
+    expect(sharedName("@小周", [], [{ id: "d", name: "小周" }, { id: "d", name: "小周" }])).toBeNull();
+    expect(sharedName("@Zoe Zoey @Zoey", [], [{ id: "d", name: "Zoe" }, { id: "e", name: "Zoe" }])).toEqual({ ids: ["d", "e"], start: 0, length: 4 });
+    expect(sharedName("@Zoey", [], [{ id: "d", name: "Zoe" }, { id: "e", name: "Zoe" }])).toBeNull();
+  });
+  it("rewritten: other words in place of some tags move the ranges after them", () => {
+    const tags = [{ id: "b", start: 7, length: 3 }, { id: "a", start: 0, length: 5 }];
+    expect(rewritten("@老川隔壁 看@阿波！", tags, (t) => (t.id === "a" ? "@阿川" : "@阿波"))).toEqual({ text: "@阿川 看@阿波！", tags: [{ id: "a", start: 0, length: 3 }, { id: "b", start: 5, length: 3 }] });
+  });
+});
+
+describe("a name that several here are called, typed by hand", () => {
+  const TWO = [principal(ME_ID, "me_one", "Mei"), principal(ANN, "ann", "小暖"), principal(BO, "bo", "小暖")];
+  const list = () => screen.queryByRole("listbox");
+  const heading = () => list().querySelector(".mention-heading").textContent;
+  const handles = () => screen.getAllByRole("option").map((o) => o.querySelector("small").textContent);
+  const sendButton = () => screen.getByRole("button", { name: "发送" });
+
+  it("发送 opens the @ list with those alone, says how many there are, and changes no word; the one chosen is called, and the next 发送 sends", async () => {
+    const { api } = await openApp({ principals: TWO });
+    await openChat("周末小组");
+    edit("早，@小暖 你呢", 2);
+    press("Enter");
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(heading()).toBe("这里有 2 个“小暖”，选一个");
+    expect(document.querySelector(".composer [aria-live]").textContent).toBe("这里有 2 个“小暖”，选一个");
+    expect(handles()).toEqual(["@ann", "@bo"]);
+    // (Neither is the likelier: none is chosen for me.)
+    expect(screen.getAllByRole("option").map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "false"]);
+    expect(input().value).toBe("早，@小暖 你呢");
+    fireEvent.click(screen.getAllByRole("option")[1]);
+    expect(list()).toBeNull();
+    expect(input().value).toBe("早，@小暖 你呢");
+    expect(chips()).toEqual(["@小暖"]);
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "早，@小暖 你呢", mentions: [{ id: BO, start: 2, length: 3 }] });
+  });
+
+  it("the arrow keys choose there as they do elsewhere", async () => {
+    const { api } = await openApp({ principals: TWO });
+    await openChat("周末小组");
+    const chosen = () => screen.getAllByRole("option").findIndex((o) => o.getAttribute("aria-selected") === "true");
+    edit("@小暖 你呢");
+    press("Enter");
+    press("ArrowUp");
+    expect(chosen()).toBe(1);
+    press("ArrowDown");
+    fireEvent.keyUp(input(), { key: "ArrowDown" });
+    expect(chosen()).toBe(0);
+    press("Enter");
+    press("Enter");
+    expect(sentBody(api).mentions).toEqual([{ id: ANN, start: 0, length: 3 }]);
+  });
+
+  it("发送 again without a choice sends the words as they stand: by Enter, by the button, after the list was closed; the next message is asked about again", async () => {
+    const { api } = await openApp({ principals: TWO });
+    await openChat("周末小组");
+    const twice = [() => press("Enter"), () => fireEvent.click(sendButton()), () => (press("Escape"), press("Enter"))];
+    for (const [n, again] of twice.entries()) {
+      edit("@小暖 你呢");
+      fireEvent.click(sendButton());
+      expect(api.sendMessage).toHaveBeenCalledTimes(n);
+      expect(list()).not.toBeNull();
+      again();
+      expect(sentBody(api)).toEqual({ clientTxn: `tx-${n + 1}`, text: "@小暖 你呢" });
+      expect(list()).toBeNull();
+      expect(input().value).toBe("");
+    }
+  });
+
+  it("each such name is asked about in its turn; a member picked from the list before is left alone", async () => {
+    const { api } = await openApp({ principals: TWO });
+    await openChat("周末小组");
+    pick("", "小暖", 1);
+    edit("@小暖 和@小暖，还有@小暖！");
+    press("Enter");
+    fireEvent.click(screen.getAllByRole("option")[0]);
+    expect(chips()).toEqual(["@小暖", "@小暖"]);
+    press("Enter");
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("option")[1]);
+    press("Enter");
+    expect(sentBody(api).mentions).toEqual([
+      { id: BO, start: 0, length: 3 },
+      { id: ANN, start: 5, length: 3 },
+      { id: BO, start: 11, length: 3 },
+    ]);
+  });
+
+  it("my 备注名 for one that is the name of another asks too; the one meant by the 备注名 goes out by their own name, the caret still after the same words", async () => {
+    const { api } = await openApp({ principals: [principal(ME_ID, "me_one", "Mei"), { ...principal(ANN, "ann", "安"), remark: "小暖" }, principal(BO, "bo", "小暖")] });
+    await openChat("周末小组");
+    edit("@小暖 你呢");
+    press("Enter");
+    expect(heading()).toBe("这里有 2 个“小暖”，选一个");
+    fireEvent.click(screen.getAllByRole("option").find((o) => o.querySelector("small").textContent === "@ann"));
+    expect(input().value).toBe("@安 你呢");
+    expect([input().selectionStart, input().selectionEnd]).toEqual([5, 5]);
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "@安 你呢", mentions: [{ id: ANN, start: 0, length: 2 }] });
+  });
+
+  it.each(["`@小暖` 是代码", "看 https://x.org/@小暖", "x@小暖"])("not asked in code, in an address or inside a longer word: 「%s」", async (text) => {
+    const { api } = await openApp({ principals: TWO });
+    await openChat("周末小组");
+    edit(text);
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text });
   });
 });
 
