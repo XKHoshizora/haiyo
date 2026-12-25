@@ -162,8 +162,9 @@ const plainKnown = (client, text) => {
  * as tags — plain, and in the rich tree, where the worker is asked for the text with each mention between two marks
  * (mentionMarks.js; Markdown.jsx turns them into tags, and inside code into nothing: plain text there). Its citations
  * (places in `text`, from the message's `CitesContext`, cites.jsx) are shown as links where they stand, the same ways.
+ * `readable` false: the text is Markdown nobody wrote (a Word file's, ui/FileViewer.jsx); while its tree is coming nothing stands there.
  */
-export const AgentText = memo(function AgentText({ text, id = null, mentions = null }) {
+export const AgentText = memo(function AgentText({ text, id = null, mentions = null, readable = true }) {
   const cited = useContext(CitesContext);
   const cites = cited?.cites ?? NO_IDS;
   // The mentions and citations, as a key that stays the same while they do (the message's view is made again at every change).
@@ -227,7 +228,8 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   // A stored card or diagram is plain text until the worker has answered (a chat just opened, a message scrolled near).
   // Its source would flash where the card is about to be: hold the card's place instead, as while it streamed.
   const fenced = useMemo(() => displayFences(shown).next().done !== true, [shown]);
-  let body = fenced && !result?.plain ? <StreamTail source={shown} /> : plain;
+  const meanwhile = readable ? plain : null;
+  let body = fenced && !result?.plain ? <StreamTail source={shown} /> : meanwhile;
   let kind = "plain";
   if (prior && granted) {
     body = (
@@ -245,7 +247,7 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
     body = plainOf(plain, result);
     kind = withNote(result) ? "note" : "plain";
   } else if (result?.tree && granted) {
-    body = <Rich tree={result.tree} plain={plain} view={view} mentionIds={mentionIds} citeList={links} />;
+    body = <Rich tree={result.tree} plain={meanwhile} view={view} mentionIds={mentionIds} citeList={links} />;
     kind = "rich";
   }
   useShownKind(view, kind);

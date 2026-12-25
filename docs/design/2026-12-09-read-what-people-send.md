@@ -69,7 +69,7 @@ sh -c 'ulimit -v <KiB> && ulimit -t 20 && ulimit -f 0 && exec "$0" "$@"' \
 
 1. a known-good job (a tiny built-in .docx) returns its expected text — **the child starts** and its modules load under the limit;
 2. the child reports its limit from `/proc/self/limits` and it equals what was asked — **the limit is in force**;
-3. only then, a job allocating in 64 MiB steps up to the limit plus 128 MiB must be refused or killed — bounded by the limit step 2 just verified, so the check cannot exhaust the container.
+3. only then, a job allocating the limit plus 128 MiB in two halves (since 2026-12-25; in 64 MiB steps before, which left what remained to answer with to chance) must be refused — bounded by the limit step 2 just verified, so the check cannot exhaust the container.
 
 Step 1 failing is "the child failed to start"; step 2 or 3, "the limit does not work". Each is logged as such and leaves the feature **off**: `read_file` answers these files as today. Windows (where development runs) and macOS have no such limit: off there. Tests may opt in with `READING_UNBOUNDED=1`, which `NODE_ENV=production` refuses.
 

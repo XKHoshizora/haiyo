@@ -346,6 +346,18 @@ describe("the format the child read", () => {
       expect(await extract(unbounded(file), { kind: "office", from: 0, chars: 10 }, Buffer.alloc(0), never())).toEqual({ ok: false, code: "failed" });
     }
   });
+
+  it("Markdown is only what a person's view asked for: a read of an Agent's never gets it", async () => {
+    const bytes = docx("<w:p><w:r><w:t>标题</w:t></w:r></w:p>");
+    const job = { kind: "office", from: 0, chars: 10 } as const;
+    expect(await extract(unbounded(childScript()), { ...job, view: true }, bytes, never())).toMatchObject({ ok: true, kind: "markdown" });
+    expect(await extract(unbounded(childScript()), job, bytes, never())).toMatchObject({ ok: true, kind: "docx" });
+    const file = script("markdown.mjs", `process.stdout.write(${JSON.stringify(`${JSON.stringify({ ok: true, kind: "markdown", end: true })}\nhello`)});`);
+    expect(await extract(unbounded(file), { ...job, view: true }, Buffer.alloc(0), never())).toMatchObject({ ok: true, kind: "markdown" });
+    for (const other of [job, { kind: "text", from: 0, chars: 10, complete: true }] as ChildJob[]) {
+      expect(await extract(unbounded(file), other, Buffer.alloc(0), never())).toEqual({ ok: false, code: "failed" });
+    }
+  });
 });
 
 describe("the start-up check", () => {
@@ -446,8 +458,8 @@ describe("the start-up check", () => {
 
   it.runIf(process.platform === "linux")("on Linux, the real check passes: the child starts under the data limit, reports it, and is refused memory past it", async () => {
     const { log, lines } = logged();
-    expect(await startReading({ platform: "linux", env: {}, log })).toBe(true);
-    expect(lines).toEqual([expect.objectContaining({ level: "info" })]);
+    // (The line says which step failed, if one did.)
+    expect({ on: await startReading({ platform: "linux", env: {}, log }), lines }).toEqual({ on: true, lines: [expect.objectContaining({ level: "info" })] });
     expect(readingLauncher()).toEqual({ limited: true, script: childScript() });
   }, 60_000);
 

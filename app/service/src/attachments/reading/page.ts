@@ -67,11 +67,12 @@ type Reader =
 /**
  * One page [from, chars) for read_file, an upload or a person's view. The first bytes decide whether UTF-8 alone will do.
  * Only a zip needs the whole file. The old encodings need the same head for every page to keep their positions.
+ * `view`: a Word document as Markdown, for a person's eyes (docx-view.ts); never set for an Agent.
  */
 export async function readPage(
   blobs: BlobStore,
   found: Pick<Downloadable, "blobKey" | "name" | "size">,
-  { from, chars, signal }: { from: number; chars: number; signal: AbortSignal },
+  { from, chars, signal, view = false }: { from: number; chars: number; signal: AbortSignal; view?: boolean },
   reader: Reader,
 ): Promise<Page> {
   const got = await readPrefix(blobs, found.blobKey, Math.min(found.size, chars * UTF8_MAX_BYTES_PER_CHAR), { probe: startsLikeText, signal });
@@ -83,7 +84,7 @@ export async function readPage(
     return { ok: true, kind: "text", text: shown.slice(from, text.chars).join(""), end: shown.length === text.chars };
   }
   return inChild(blobs, found, got.data, FILE_READ_MAX_CHARS * UTF8_MAX_BYTES_PER_CHAR, signal, reader, async (launcher, office, bytes) => {
-    const out = await extract(launcher, office ? { kind: "office", from, chars } : { kind: "text", from, chars, complete: bytes.complete }, bytes.data, signal);
+    const out = await extract(launcher, office ? { kind: "office", from, chars, ...(view ? { view } : {}) } : { kind: "text", from, chars, complete: bytes.complete }, bytes.data, signal);
     const trusted = out.ok && (out.text === "" || fileText(Buffer.from(out.text, "utf8"), true, Number.MAX_SAFE_INTEGER)?.text === out.text) && Array.from(out.text).length <= chars - from;
     return out.ok && !trusted ? "untrusted" : out;
   });

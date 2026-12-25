@@ -277,19 +277,23 @@ export interface Relationship {
 
 /**
  * The relationships of the part `of` (its `_rels/<name>.rels`), by id: the internal ones only, each target resolved against `of`'s
- * folder. None when the file has no such part.
+ * folder. None when the file has no such part. The targets of the others (a link's address) go into `external` when it is given.
  */
-export async function relationships(zip: Zip, of: string): Promise<Map<string, Relationship>> {
+export async function relationships(zip: Zip, of: string, external?: Map<string, string>): Promise<Map<string, Relationship>> {
   const folder = path.posix.dirname(of);
   const rels = path.posix.join(folder, "_rels", `${path.posix.basename(of)}.rels`);
   const out = new Map<string, Relationship>();
   if (!zip.entries.has(rels)) return out;
   await scanPart(zip, rels, {
     open(name, attrs) {
-      if (name !== "Relationship" || attrs.get("TargetMode") === "External") return;
+      if (name !== "Relationship") return;
       const id = attrs.get("Id");
       const target = attrs.get("Target");
       if (id === undefined || target === undefined) return;
+      if (attrs.get("TargetMode") === "External") {
+        external?.set(id, target);
+        return;
+      }
       const part = target.startsWith("/") ? target.slice(1) : path.posix.normalize(path.posix.join(folder, target));
       out.set(id, { type: (attrs.get("Type") ?? "").split("/").at(-1)!, part });
     },

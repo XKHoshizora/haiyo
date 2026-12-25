@@ -10,6 +10,7 @@ import { album } from "./albums.js";
 import { A1, AG1, ME_ID, wire } from "./fixtures.js";
 import { flush, installBrowser } from "./harness.jsx";
 import { openReplyChat as openChat, row } from "./message-chat.js";
+import { SLOW_TEXT_NOTE } from "../src/ui/slowTexts.jsx";
 
 const pdf = vi.hoisted(() => ({ openPdf: null }));
 vi.mock("../src/ui/pdfDocument.js", () => ({ openPdf: (...args) => pdf.openPdf(...args) }));
@@ -28,7 +29,10 @@ const note = (n) => file(n, "草案.docx", OFFICE, { title: "草案", lines: ["�
 const contract = (n) => file(n, "合同.pdf", "application/pdf");
 const SAMPLES = JSON.parse(readFileSync("../shared/fixtures/reader-texts.json", "utf8"));
 
-/** What the service answers a view (`{status, body}`, or null: nothing yet), and the views asked for: `[id, signal]`. */
+/** A Word file somebody sent, as the service's own tests have it: its Markdown, and what the page draws of it. */
+const WORD = JSON.parse(readFileSync("../shared/fixtures/word-view.json", "utf8")).samples;
+
+/** What the service answers a view (`{status, body}`, null: nothing yet, or by the query), and the views asked for: `[id, signal, query]`. */
 let answer;
 let asked;
 beforeEach(() => {
@@ -36,11 +40,12 @@ beforeEach(() => {
   answer = { status: 200, body: { kind: "docx", text: "草案\n第一段\n", end: true } };
   asked = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init = {}) => {
-    const id = /^\/api\/attachment-text\/(.+)$/.exec(String(url))?.[1];
+    const [, id, query = ""] = /^\/api\/attachment-text\/([^?]+)(\?.*)?$/.exec(String(url)) ?? [];
     if (!id) return { ok: false, status: 404, headers: new Headers(), text: async () => '{"error":"not_found"}' };
-    asked.push([id, init.signal]);
-    if (!answer) return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
-    return { ok: answer.status === 200, status: answer.status, headers: new Headers(), text: async () => JSON.stringify(answer.body) };
+    asked.push([id, init.signal, query]);
+    const said = typeof answer === "function" ? answer(query) : answer;
+    if (!said) return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+    return { ok: said.status === 200, status: said.status, headers: new Headers(), text: async () => JSON.stringify(said.body) };
   });
 });
 afterEach(() => {
@@ -224,6 +229,58 @@ describe("what it shows", () => {
     expect([...paper.querySelectorAll("ul li")].map((li) => li.textContent.trim())).toEqual(["水和干粮", "雨衣"]);
     expect([...paper.querySelectorAll("ol li")].map((li) => li.textContent.trim())).toEqual(["地铁二号线到底", "走步道上山"]);
     expect(within(view()).getByText(NO_PICTURES)).toBeTruthy();
+  });
+
+  it("a Word file somebody sent: its headings, lists with their numbers, bold and tables; its links open nothing, it is asked for once, and its marks are never seen, not for a moment", async () => {
+    const seen = [];
+    const watch = new MutationObserver(() => seen.push(view()?.textContent ?? ""));
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    const markdown = (what) => WORD.find(({ name }) => name.startsWith(what)).markdown;
+    await openOne(note(1), text("markdown", ["numbers of headings", "numbered lists", "bold", "a table:", "links", "what looks like"].map(markdown).join("\n")));
+    await flush();
+    watch.disconnect();
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.filter((words) => words.includes("9\\.1") || words.includes("---|"))).toEqual([]);
+    const paper = view().querySelector(".file-view-paper");
+    expect(within(paper).getAllByRole("heading").map((h) => [h.tagName, h.textContent]).slice(0, 2)).toEqual([["H1", "第九章 目标"], ["H2", "9.1 范围"]]);
+    expect([...paper.querySelectorAll("ol")].map((ol) => ol.getAttribute("start"))).toEqual([null, "4", null, "4"]);
+    expect([...paper.querySelectorAll("strong")].map((b) => b.textContent)).toContain("注意：");
+    expect(cells(paper.querySelector("table"))[0]).toEqual(["季度", "", "备注"]);
+    expect(paper.querySelector("img, a")).toBeNull();
+    expect(paper.textContent).toContain("域 (https://example.com/wps)");
+    expect(paper.textContent).toContain("<img src=x onerror=alert(1)> &amp; &#10; $$x$$ \\ | a | b |");
+    expect(asked.map(([, , query]) => query)).toEqual(["?view=markdown"]);
+  });
+
+  it("a Word file whose Markdown the page cannot draw, here for its very large table: its lines, asked for in its place, and no mark of the other is seen", async () => {
+    const row = (n) => `| ${n} | 单\\*价 |\n`;
+    const large = `# 清单\n\n${row("品名")}| --- | --- |\n${Array.from({ length: 400 }, (_, n) => row(n)).join("")}`;
+    let lines = null;
+    await openOne(note(1), (query) => (query === "?view=markdown" ? text("markdown", large, false) : lines));
+    expect(asked.map(([, , query]) => query)).toEqual(["?view=markdown", ""]);
+    expect(view().textContent).toContain("加载中…");
+    expect(view().textContent).not.toContain("---");
+    // Closed meanwhile, the second request ends as the first would.
+    expect(asked[1][1].aborted).toBe(false);
+    await press(within(view()).getByRole("button", { name: "返回" }));
+    expect(asked[1][1].aborted).toBe(true);
+    lines = text("docx", "# 清单\n品名\t单*价\n1\t单*价\n", false);
+    await press(opens(1)[0]);
+    await flush();
+    expect(view().querySelector(".file-view-text").textContent).toBe("# 清单");
+    expect(cells(view().querySelector("table"))).toEqual([["品名", "单*价"], ["1", "单*价"]]);
+    expect(within(view()).getByText(GOES_ON)).toBeTruthy();
+    expect(view().textContent).not.toMatch(/---|\\/);
+  });
+
+  it("a Word document an Agent made whose Markdown the page cannot draw: that Markdown as a text to read, with the page's note, as before", async () => {
+    const row = (n) => `| ${n} | 单价 |\n`;
+    const large = `# 清单\n\n${row("品名")}| --- | --- |\n${Array.from({ length: 400 }, (_, n) => row(n)).join("")}`;
+    await openOne(note(1), text("markdown", large));
+    await flush();
+    expect(asked.map(([, , query]) => query)).toEqual(["?view=markdown", ""]);
+    const paper = view().querySelector(".file-view-paper");
+    expect(paper.textContent).toBe(`${large}${SLOW_TEXT_NOTE}`);
   });
 
   it("a Markdown file that goes on says so at its end", async () => {
