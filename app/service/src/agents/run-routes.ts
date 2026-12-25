@@ -100,7 +100,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     return { run: toWireRun(run, agent ? await modelRouteOf(q, config, agent) : undefined) };
   };
 
-  const groupEntry = z.object({ agentId: z.string(), state: z.enum(["replying", "unavailable"]), run: wireRunSchema.optional(), activity: z.literal("image").optional() });
+  const groupEntry = z.object({ agentId: z.string(), state: z.enum(["replying", "unavailable"]).optional(), run: wireRunSchema.optional(), activity: z.literal("image").optional(), after: z.number().optional() });
   const groupAnswer = z.object({ runs: z.array(groupEntry) });
   const readGroup = async (q: Queryable, readerId: string, id: string) => ({
     runs: await groupRuns(q, readerId, id, config, { pictures: app.agentPort.ledger }),

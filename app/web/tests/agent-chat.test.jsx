@@ -2769,6 +2769,20 @@ describe("Agents in a group (batch 2C)", () => {
     expect(line()).toBeTruthy();
     await messagePush(transport, wire(G1, 2, ANN, "我自己看吧"));
     expect(line()).toBeNull();
+    // After a reload too, by the message the reply answers.
+    const handlers = { groupRuns: () => ({ runs: [{ agentId: AG1, run: runOf(R1, "stopped"), after: 1 }] }) };
+    cleanup();
+    const again = await openGroup([wire(G1, 1, ANN, "@小助手 几点？")], { handlers });
+    expect(line()).toBeTruthy();
+    await act(async () => again.transport.socket.drop(1006));
+    await act(async () => again.timers.advance(60_000));
+    await flush();
+    expect(line()).toBeTruthy();
+    await messagePush(again.transport, wire(G1, 2, ANN, "我自己看吧"));
+    expect(line()).toBeNull();
+    cleanup();
+    await openGroup([wire(G1, 1, ANN, "@小助手 几点？"), wire(G1, 2, ANN, "我自己看吧")], { handlers });
+    expect(line()).toBeNull();
   });
 
   it("a stopped or cut reply of an Agent still says so in a group (my own Agent's with its thinking)", async () => {

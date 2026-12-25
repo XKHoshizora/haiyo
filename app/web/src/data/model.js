@@ -2781,7 +2781,7 @@ export function ownsAgent(state, agentId) {
 function slotValue(state, agentId, entry) {
   // What its tool is doing now (a push's `activity`), for either: a kind, never more.
   const activity = isActivity(entry.activity) ? { activity: entry.activity, ...(entry.activity === "image" && isProgress(entry.progress) ? { progress: entry.progress } : {}) } : {};
-  if (ownsAgent(state, agentId) && isRun(entry.run)) return { run: wireRun(entry.run), ...activity };
+  if (ownsAgent(state, agentId) && isRun(entry.run)) return { run: wireRun(entry.run), ...(Number.isSafeInteger(entry.after) ? { after: entry.after } : {}), ...activity };
   if ("state" in entry && isGroupState(entry.state)) return { state: entry.state, ...activity };
   return null;
 }
@@ -2798,7 +2798,7 @@ function heldMessageOf(state, conversationId, agentId, since) {
 }
 
 /** My Agent's slot after `run` (or none): `applyRun`'s rules, for one Agent of the group (`activity` likewise). */
-function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
+function ownerSlot(prev, { run, after, activity, progress }, ordered, from, heldReply) {
   const prevRun = prev && "run" in prev ? prev.run : null;
   let next = run;
   if (next && next.status === "failed" && prev?.dismissed === next.id) next = null;
@@ -2824,6 +2824,7 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
     if (ordered) placed = true;
     else slot.joined = true;
   } else if (!ordered) slot.joined = true;
+  if (!ordered && slot.joined && after !== undefined) slot.since = after; // (a stopped one: the last message it answers)
   if (placed) {
     slot.since = from;
     if (!slot.posted && heldReply(from)) slot.posted = true;
@@ -2881,7 +2882,7 @@ function putGroupSlot(state, conversationId, agentId, value, { ordered, since })
   const from = typeof since === "number" ? since : conv.lastSeq;
   const heldReply = (after) => heldMessageOf(state, conversationId, agentId, after);
   const next =
-    "run" in value ? ownerSlot(prev, value.run, ordered, from, heldReply, value.activity, value.progress) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity, value.progress);
+    "run" in value ? ownerSlot(prev, value, ordered, from, heldReply) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity, value.progress);
   if (next === prev) return state;
   return putGroupSlots(state, conversationId, emptySlot(next) ? without(slots, agentId) : { ...slots, [agentId]: next });
 }
@@ -2899,7 +2900,7 @@ export function applyGroupRun(state, conversationId, agentId, push, { ordered = 
 }
 
 /**
- * `GET /api/conversations/:id/runs` (`{runs: [{agentId, state, run?}]}`): an answer, applied by the rules that make a
+ * `GET /api/conversations/:id/runs` (`{runs: [{agentId, state?, run?, after?}]}`): an answer, applied by the rules that make a
  * late one harmless. An Agent it does not list has nothing to show (unless a push of this connection said otherwise).
  * A malformed answer changes nothing.
  */

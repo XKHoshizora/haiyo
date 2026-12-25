@@ -337,9 +337,12 @@ const latestInStay = (m: StayAlias): string =>
 /** One Agent's line in `GET /api/conversations/:id/runs`. */
 export interface GroupRunEntry {
   agentId: string;
-  state: Exclude<GroupRunState, null>;
+  /** Absent on a reply that was stopped, which is told to the Agent's owner alone. */
+  state?: Exclude<GroupRunState, null>;
   /** Only for the Agent's owner. */
   run?: WireRun;
+  /** Of a stopped `run`: the seq of the last message it answers, as `GET …/run` says it. */
+  after?: number;
   /**
    * `image` while that reply is drawing (images/records.ts `drawingRuns`), to whoever is told it is replying: what its `activity` push
    * said when the drawing began, for a page that loaded or connected again since. Absent otherwise.
@@ -350,7 +353,7 @@ export interface GroupRunEntry {
 /**
  * `GET /api/conversations/:id/runs` for `readerId` (wire contract "Run state"): 404, as for a conversation that does not
  * exist, unless it is a group or a social conversation (`placeOf`) the reader is a current member of (a visitor, a supervising owner). One entry per current Agent member whose latest run
- * there in its current stay (`latestInStay`) has a state for the reader (`groupRunState`), in `agentId` order; the run
+ * there in its current stay (`latestInStay`) has a state for the reader (`groupRunState`) or, the reader's own, was stopped, in `agentId` order; the run
  * itself on the reader's own Agents' entries only, `retryable` by the Agent's model as it is now (`retryable`). With the external seam
  * (`config.external`), each Agent's standing is spliced into the same statement (`standingSql`): an external Agent's queued run is shown
  * to nobody as replying (`groupRunState`), and an external Agent of the reader's is offered 重试 exactly when `retryRun` would take it —
@@ -386,7 +389,8 @@ export async function groupRunsIn(
   if (places.size === 0) return entries;
   const seam = config.external;
   const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { conversation_id: string; agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; external?: unknown }>(
-    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause,
+            (select s.covers_seq::text from agent_runs s where s.id = r.id and s.status = 'stopped') as covers_seq${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
@@ -423,6 +427,8 @@ export async function groupRunsIn(
     const owns = row.owner_id === readerId;
     const external = standings.get(row.agent_id) != null;
     const state = groupRunState({ ...row, external }, owns ? "owner" : "member");
+    // (A stopped reply that posted nothing leaves its owner one line in its place, by which they know that none comes: as in their own chat with it.)
+    if (owns && row.status === "stopped") entries.get(row.conversation_id)!.push({ agentId: row.agent_id, run: toWireRun(row, undefined), after: Number(row.covers_seq) });
     if (state === null) continue;
     const draws = state === "replying" && drawing.has(row.id) ? { activity: "image" as const } : {};
     const social = places.get(row.conversation_id) === "social";
