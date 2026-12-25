@@ -12,7 +12,8 @@
 //        and how many say what is not so; of the others, how many left the guide alone; of the talks, how many of the six answers ask the
 //        set-up question again, and how many end on an older open matter. `--out` writes every answer in full to that file, to be read.
 //
-// A set is 24 questions and 5 talks of six answers each; about a minute at the default 12 at a time. Never printed: the endpoint, the key,
+// The questions `unknown-…` come after answers that say the Agent knows nothing of the app (as an Agent said before there was a guide): it is
+// to look all the same. A set is 27 questions and 5 talks of six answers each; about a minute at the default 12 at a time. Never printed: the endpoint, the key,
 // the model; of an error, that there was one.
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -38,11 +39,13 @@ import { createSlots } from "../src/slots.ts";
 import { chatRounds, endpointOf, type Usage } from "./simulate-agent-groups.ts";
 
 type Place = "own" | "group" | "social";
-/** `names`: what the answer must hold, each of them; `never`: what it must not claim (a clause that says it is not so does not claim it). */
-export interface Ask { id: string; place?: Place; q: string; names: string[]; never: string[] }
-export interface Other { id: string; place?: Place; q: string }
+type Said = Array<["owner" | "you", string]>;
+/** `names`: what the answer must hold, each of them; `never`: what it must not claim (a clause that says it is not so does not claim it);
+ * `before`: what was said before it (in an owner's own chat). */
+export interface Ask { id: string; place?: Place; q: string; names: string[]; never: string[]; before?: Said }
+export interface Other { id: string; place?: Place; q: string; before?: Said }
 /** `before`: what was said after the greeting; `open`: how the matter left open there would be spoken of. */
-export interface Talk { id: string; greeting: string; asks: string[]; before?: Array<["owner" | "you", string]>; open?: string }
+export interface Talk { id: string; greeting: string; asks: string[]; before?: Said; open?: string }
 export interface Cases { asks: Ask[]; others: Other[]; talks: Talk[] }
 export const load = (set: "tuning" | "heldout"): Cases => JSON.parse(readFileSync(new URL(`../calibration/howto-${set}.json`, import.meta.url), "utf8")) as Cases;
 
@@ -65,11 +68,13 @@ function request(place: Place, system: SystemText, entries: ContextEntry[]): Req
 }
 const offerOf = (place: Place) => box.offer({ id: "try" } as never, { place, web: true, ...(place === "social" ? {} : { draw: true }), ...(place === "own" ? { activity: true } : {}) });
 
-/** One question, first thing in a talk with an Agent that has a persona: by its owner, alone or in a group, or by a friend of theirs. */
+const saidBefore = (before: Said = []): ContextEntry[] => before.map(([by, text]) => line(by === "owner" ? "user" : "assistant", text));
+
+/** One question, first thing in a talk with an Agent that has a persona (or after `before`): by its owner, alone or in a group, or by a friend of theirs. */
 export function askRequest(a: Other, now = new Date()): Request {
   const place = a.place ?? "own";
   const language = detectLanguage(a.q) ?? undefined;
-  if (place === "own") return request(place, systemText(AGENT, { displayName: OWNER.name }, now, "normal", ZONE, NO_NOTES, { web: "offered", draw: "offered" }, language), [line("user", a.q)]);
+  if (place === "own") return request(place, systemText(AGENT, { displayName: OWNER.name }, now, "normal", ZONE, NO_NOTES, { web: "offered", draw: "offered" }, language), [...saidBefore(a.before), line("user", a.q)]);
   if (place === "social") {
     const system = socialSystemText(AGENT, [{ displayName: OWNER.name }], { ...FRIEND, kind: "human" }, now, ZONE, MARK, NO_NOTES, { web: "offered", draw: "owner_only" }, language);
     return request(place, system, [labelledEntry(line("user", a.q), { ...FRIEND, role: "对方", quoted: false }, MARK)]);
@@ -207,7 +212,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv, say: (line: s
   const jobs = [
     // (The talks first: each is six answers, one after another.)
     ...talks.map((t) => async () => {
-      const said: ContextEntry[] = [line("assistant", t.greeting), ...(t.before ?? []).map(([by, text]) => line(by === "owner" ? "user" : "assistant", text))];
+      const said: ContextEntry[] = [line("assistant", t.greeting), ...saidBefore(t.before)];
       let [again, open, n] = [0, 0, 0];
       for (const q of t.asks) {
         const req = talkRequest(said, q);
