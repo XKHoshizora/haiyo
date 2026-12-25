@@ -374,7 +374,8 @@ const CODE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`/g;
 /**
  * Each `@name` typed in full instead of picked from the list (「@画图测试 …」): `[{ids, start, length}]`, `ids` whom it may mean. `people`:
  * `[{id, name}]` of the conversation, by the name everyone reads and by the 备注名 I gave them (one of two names is in it twice). The longest
- * name that fits counts; one inside a longer word, in code, in an address or in a tag names nobody here.
+ * name that fits counts, and what stands inside it (「@组长（@波）」) names nobody; nor does one inside a longer word, in code, in an address or in a tag,
+ * or one that would reach into a tag.
  */
 function namesIn(text, tags, people) {
   const byName = new Map();
@@ -383,13 +384,18 @@ function namesIn(text, tags, people) {
   if (names.length === 0 || !text.includes("@")) return [];
   const skip = [...rangesOf(tags), ...[...text.matchAll(CODE)].map((m) => [m.index, m.index + m[0].length])];
   const found = [];
-  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+  let next;
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", next)) {
+    next = at + 1;
     if (skip.some(([a, b]) => at >= a && at < b) || !mayMention(text, at)) continue;
     // Leave a dotted handle intact for the service. An inferred tag over the owner would hide the whole token.
     const handle = /^@(\w+\.\w+)/.exec(text.slice(at))?.[1];
     if (handle && AGENT_HANDLE.test(handle.toLowerCase())) continue;
-    const name = names.find((n) => text.startsWith(n, at + 1) && !(WORD.test(n.at(-1)) && WORD.test(text[at + 1 + n.length] ?? "")));
-    if (name !== undefined) found.push({ ids: [...byName.get(name)], start: at, length: name.length + 1 });
+    const fits = (n) => text.startsWith(n, at + 1) && !(WORD.test(n.at(-1)) && WORD.test(text[at + 1 + n.length] ?? "")) && !skip.some(([a]) => a > at && a <= at + n.length);
+    const name = names.find(fits);
+    if (name === undefined) continue;
+    found.push({ ids: [...byName.get(name)], start: at, length: name.length + 1 });
+    next += name.length;
   }
   return outsideAddresses(text, found);
 }

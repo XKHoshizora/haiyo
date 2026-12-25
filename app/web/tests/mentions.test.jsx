@@ -83,6 +83,13 @@ describe("typedNames: a member's name typed in full is that member", () => {
     expect(of("`@Ann` ```\n@Ann\n``` https://x.org/@Ann")).toEqual([]);
     expect(of("@Ann 好", [{ id: "z", start: 0, length: 4 }])).toEqual([]);
   });
+  it("a name that holds another's is one name: what stands inside it names nobody; and one that reaches into a tag held already is not it", () => {
+    const people = [{ id: "a", name: "安" }, { id: "a", name: "组长（@波）" }, { id: "b", name: "波" }];
+    const typed = (text, tags = [], more = []) => typedNames(text, tags, [...people, ...more]).map((m) => [m.id, text.slice(m.start, m.start + m.length)]);
+    expect(typed("@组长（@波） 你好，@波 也来")).toEqual([["a", "@组长（@波）"], ["b", "@波"]]);
+    expect(typed("@组长（@波）", [{ id: "b", start: 4, length: 2 }])).toEqual([]);
+    expect(typed("@组长（@波）", [{ id: "b", start: 4, length: 2 }], [{ id: "c", name: "组长" }])).toEqual([["c", "@组长"]]);
+  });
   it("sharedName: the first name in the text that several are called, and who they are; none in code, in an address, inside a longer word or in a tag", () => {
     const shared = (text, tags = []) => sharedName(text, tags, people);
     expect(shared("@Ann 和 @小周 在吗 @小周")).toEqual({ ids: ["d", "e"], start: 7, length: 3 });
