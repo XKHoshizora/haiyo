@@ -475,11 +475,11 @@ test("an IME composition inside a tag keeps what was composed and takes the tag;
   await expect(box).toHaveValue("");
   await expect(messageList(chatPane(page, title)).locator("li.msg.mine[data-msg^='m']").filter({ hasText: "再见" })).toHaveCount(1);
   const last = (await storedMessages(ann, groupId)).at(-1);
-  // What was composed is sent as it stood (Chrome commits it when the box loses focus); no piece of the tag is.
+  // What was composed is sent as it stood, the box keeping the focus (Composer.jsx `holdFocus`); no piece of the tag is.
   expect(last.text).toBe("再见 zai");
   expect(last.mentions ?? null).toBeNull();
 
-  // 发送 clicked without the box losing focus (as a tap that keeps the keyboard up does), the composition still open:
+  // The same with a click that no press came before (a screen reader's), the composition still open:
   // the send itself cuts what is left of the tag (Composer.jsx send, tidy round m-4), and sends what was composed.
   await box.click();
   await page.keyboard.type("再来 ");

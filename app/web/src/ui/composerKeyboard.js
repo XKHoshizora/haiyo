@@ -57,6 +57,8 @@ const shells = new Set();
 const tell = (what) => shells.forEach((fn) => fn(what));
 
 const zoomed = (vv) => Boolean(vv) && Math.abs(vv.scale - 1) >= 0.01;
+/** Whether a press on a control beside `field` leaves the focus in it: it has it, and the control is not meant to take it (`data-takes-focus`: 表情, the two pickers). */
+export const keepsFocus = (e, field) => e.target !== field && document.activeElement === field && !(e.target instanceof Element && e.target.closest("[data-takes-focus]"));
 export const editable = (el) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable);
 const widthKey = () => Math.round(window.innerWidth);
 /** Inside the iOS app's own shell (shell/bridge.js `startShell` marks <html data-shell>), which may size its web view to the keyboard. */
@@ -561,12 +563,10 @@ export function useComposerKeyboard(fieldRef, areaRef, { enabled = true, resetKe
       if (e.timeStamp < ownMouseUntil && e.target !== field) e.preventDefault();
     };
     // A press on any control of the footer while the field has the focus keeps it there (Safari blurs the field, closing the keyboard, at a
-    // button's mousedown) — unless the control is meant to take it (`data-takes-focus`: 表情, the two pickers). An unavailable control is
+    // button's mousedown) — unless the control is meant to take it (`keepsFocus`). An unavailable control is
     // `aria-disabled`, not `disabled`, so that its press reaches this guard too (a `disabled` button gets no mousedown to hold).
     const mouseDown = (e) => {
-      if (e.target === field || document.activeElement !== field) return;
-      if (e.target instanceof Element && e.target.closest("[data-takes-focus]")) return;
-      e.preventDefault();
+      if (keepsFocus(e, field)) e.preventDefault();
     };
     // A key typed (a hardware keyboard: no resize comes) with the field's box already inside the visible part: the lift goes at once.
     // (A key or an input — a third-party or IME keyboard may send no keydown — also says the keyboard is there: no fallback for this session.)

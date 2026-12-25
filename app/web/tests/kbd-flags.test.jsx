@@ -240,8 +240,11 @@ describe("the stylesheet: every design-3 rule hangs on html[data-kbd=\"3\"] (or 
     expect(css).toContain(".emoji-picker, .mention-picker { position: absolute; z-index: 45; bottom: calc(100% + 8px);");
     expect(css).toContain('html[data-kbd="3"] .composer { flex-shrink: 1;');
     expect(css).toContain('html[data-kbd="3"] :is(.emoji-picker, .mention-picker) { position: fixed;');
-    expect(css).toContain(".btn-primary:disabled { background: var(--disabled-fill);");
-    expect(css).not.toMatch(/^\.btn[^{]*\[aria-disabled/m);
+    // (发送 is `aria-disabled` in every mode, and looks as a disabled button does.)
+    const look = (selector) => css.split("\n").find((l) => l.startsWith(`${selector} {`))?.slice(selector.length);
+    expect(look(".btn-primary:disabled")).toContain("background: var(--disabled-fill);");
+    expect(look('.btn.btn-primary[aria-disabled="true"]')).toBe(look(".btn-primary:disabled"));
+    expect(css).not.toMatch(/data-kbd[^{]*\[aria-disabled/);
   });
 });
 
@@ -296,6 +299,7 @@ async function openGroup() {
   fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
   await flush();
   input().getBoundingClientRect = () => ({ top: 790, bottom: 854, height: 64, left: 22, right: 380, width: 358, x: 22, y: 790 });
+  return { api };
 }
 const input = () => screen.getByLabelText("消息内容");
 const app = () => document.querySelector(".app");
@@ -359,7 +363,7 @@ describe("plain (our shell from build 4; here ?kbd=plain with <html data-shell>)
   it("the web view shrinks: data-keyboard at the root's shrink, no inline style ever, no lift, nothing scrolled back; the root back: the padding back", async () => {
     await openGroup();
     expect(document.documentElement.getAttribute("data-kbd")).toBe("plain");
-    expect(screen.getByRole("button", { name: "发送" }).disabled, "the composer as before design 3").toBe(true);
+    expect(screen.getByRole("button", { name: "发送" }).getAttribute("aria-disabled"), "one 发送 in every mode").toBe("true");
     tapInput();
     expect(input().hasAttribute("data-lifted")).toBe(false);
     act(() => input().focus());
@@ -438,7 +442,7 @@ describe("our shell, its hello late (build 4) while the composer has the focus a
   });
 });
 
-describe("old (jsdom's own UA, not iOS Safari): the composer exactly as before design 3", () => {
+describe("old (jsdom's own UA, not iOS Safari): the keyboard's handling as before design 3", () => {
   beforeEach(() => setup(""));
   afterEach(teardown);
 
@@ -463,16 +467,43 @@ describe("old (jsdom's own UA, not iOS Safari): the composer exactly as before d
     expect(app().getAttribute("style") ?? "").toBe("");
   });
 
-  it("发送 with an empty composer is `disabled` (as before), not aria-disabled; its press is not held", async () => {
+  it("a press on 发送 leaves the focus in the box, with something to send or nothing; with the focus elsewhere it is not held and opens no keyboard", async () => {
     await openGroup();
     const send = screen.getByRole("button", { name: "发送" });
-    expect(send.disabled).toBe(true);
-    expect(send.hasAttribute("aria-disabled")).toBe(false);
+    const held = (target) => {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      act(() => void target.dispatchEvent(down));
+      return down.defaultPrevented;
+    };
+    expect(send.disabled, "a disabled button gets no mousedown to hold").toBe(false);
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    expect(held(send)).toBe(false);
+    fireEvent.click(send);
+    expect(document.activeElement).not.toBe(input());
     act(() => input().focus());
+    expect(held(send)).toBe(true);
     fireEvent.change(input(), { target: { value: "你好", selectionStart: 2, selectionEnd: 2 } });
-    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    act(() => void send.dispatchEvent(down));
-    expect(down.defaultPrevented).toBe(false);
+    expect(send.hasAttribute("aria-disabled")).toBe(false);
+    expect(held(send)).toBe(true);
+    // (What is meant to take the focus takes it; a press beside the buttons is the browser's own.)
+    expect(held(screen.getByRole("button", { name: "表情" }))).toBe(false);
+    expect(held(document.querySelector(".composer-hint") ?? document.querySelector(".composer-row"))).toBe(false);
+  });
+
+  it("发送 by keyboard: Enter or Space on the button sends once and puts the focus into the box; with nothing to send only the focus moves", async () => {
+    const { api } = await openGroup();
+    const send = screen.getByRole("button", { name: "发送" });
+    for (const [n, key] of ["Enter", " "].entries()) {
+      fireEvent.change(input(), { target: { value: "你好", selectionStart: 2, selectionEnd: 2 } });
+      act(() => send.focus());
+      expect(fireEvent.keyDown(send, { key }), "the browser's own click does not come on top").toBe(false);
+      expect(api.sendMessage).toHaveBeenCalledTimes(n + 1);
+      expect(document.activeElement).toBe(input());
+      act(() => send.focus());
+      fireEvent.keyDown(send, { key });
+      expect(api.sendMessage).toHaveBeenCalledTimes(n + 1);
+      expect(document.activeElement).toBe(input());
+    }
   });
 
   it("the pickers are not placed by script (absolute above the footer, as before)", async () => {

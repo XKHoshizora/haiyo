@@ -36,6 +36,24 @@ for (const width of [320, 390]) {
   });
 }
 
+for (const width of [320, 390]) {
+  test(`at ${width} px the × that closes a chat's search and the one that closes 表情 each take a finger`, async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: { viewport: { width, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+    const agent = await agentApi(ann, { name: `朵朵${uniq(4)}`, model: null });
+    const chat = await openChat(ann.page, agent.name);
+    const takesAFinger = async (name) => {
+      const { width: w, height: h } = await hitArea(chat.getByRole("button", { name }));
+      expect(Math.min(w, h), `${name}: ${w}×${h}`).toBeGreaterThanOrEqual(43);
+    };
+    await chat.getByRole("button", { name: "搜索本会话" }).tap();
+    await takesAFinger("关闭会话搜索");
+    await chat.getByRole("button", { name: "关闭会话搜索" }).tap();
+    await expect(chat.getByRole("textbox", { name: "在本会话中搜索" })).toHaveCount(0);
+    await chat.getByRole("button", { name: "表情", exact: true }).tap();
+    await takesAFinger("关闭表情");
+  });
+}
+
 /** Ann on a phone of 390 px, and three friends of hers. */
 async function withFriends(people) {
   const ann = await people.member("Ann", { contextOptions: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });

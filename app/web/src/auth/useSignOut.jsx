@@ -3,7 +3,8 @@ import { Btn, Modal } from "../ui/primitives.jsx";
 
 /**
  * What signs the account out, asked about once wherever it is offered (设置, the page that asks for the terms): `ask()`, and the `dialog` to
- * draw. `signOut()` → {ok}. `unsent()`: whether something of mine is not sent and goes with it: said only then.
+ * draw. `signOut()` → {ok}. `unsent()`: whether something of mine is not sent and may go with it: said only then. (May: a draft is there again
+ * when the same person signs in again in this tab; a message still on its way is not.)
  */
 export function useSignOut({ signOut, unsent }) {
   const [asking, setAsking] = useState(false);
@@ -30,7 +31,7 @@ export function useSignOut({ signOut, unsent }) {
         </>
       }
     >
-      {unsent() && <p>还没发出的内容会丢失。</p>}
+      {unsent() && <p>还没发出的内容可能会丢失。</p>}
       {failed && <p className="field-msg" role="alert">退出登录失败，请检查网络后重试</p>}
     </Modal>
   );

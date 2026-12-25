@@ -78,7 +78,7 @@ describe("ROOT — where a reply goes is a card's id, chosen once and kept", () 
     expect(chip().textContent).toContain("回复阿波的问题");
     expect(document.querySelector(".composer").textContent).not.toContain("这个问题已经结束");
     type("可以，下周也行");
-    expect(sendButton().disabled).toBe(false);
+    expect(sendButton().hasAttribute("aria-disabled")).toBe(false);
     await click(sendButton());
     expect(app.api.sendMessage).toHaveBeenCalledTimes(1);
     expect(app.api.sendMessage.mock.calls[0][1]).toMatchObject({ text: "可以，下周也行", errandReplyOf: E2 });

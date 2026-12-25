@@ -346,13 +346,16 @@ button, a, [role="button"], [role="tab"], [role="option"], label, summary, selec
 }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-/* (Design 3, `?kbd=3`: `aria-disabled` is unavailable yet receiving its press — the composer's 发送, whose press must not take the focus from the box:
-   ui/composerKeyboard.js. Its look is a disabled button's.) */
-html[data-kbd="3"] .btn[aria-disabled="true"] { cursor: not-allowed; }
+/* (`aria-disabled`: unavailable, yet receiving its press — the composer's 发送, whose press must not take the focus from the box. Its look is a disabled
+   button's.) */
+.btn[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* The ring is for what a person can act on. A heading only takes the focus from the app, so that a screen reader says what opened (ui/focusRules.js,
    auth/AuthRoot.jsx); opened without a press before it (a link, a reload), a browser would draw the ring round it. This is for every page. */
 :is(h1, h2, h3, h4, h5, h6):focus-visible { outline: none; }
+/* Nor round a whole list that takes the focus itself as it opens (on a phone, a sheet over the page: ui/Select.jsx, the model selector): what the
+   keyboard is on is one of its options, and that one is marked in it. (Transparent, not none: forced colours take that mark's background away and draw this in a colour of theirs.) */
+.select-list:focus-visible, .model-select .ams-list:focus-visible { outline-color: transparent; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--ink-3); }
 .lab-logo { display: inline-block; flex: none; vertical-align: -0.2em; margin-right: 6px; }
@@ -536,11 +539,11 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 :where(a).btn { color: inherit; text-decoration: none; }
 @media (hover: hover) { .btn:hover:not(:disabled) { background: var(--surface-solid); } }
 .btn-sm { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 8px; }
-/* On a touch screen a button and the two quiet triggers of a chat keep their size and take a finger's 44px each way: an invisible reach round what is
-   drawn smaller, as far as it is short of that, and none round what is not. */
+/* On a touch screen a button, the two quiet triggers of a chat and the × that ends a line (a chat's search, 表情, a line of 关于你) keep their size and
+   take a finger's 44px each way: an invisible reach round what is drawn smaller, as far as it is short of that, and none round what is not. */
 @media (pointer: coarse), (max-width: 480px) {
-  .btn, .memory-chip, .ams-trigger { position: relative; }
-  .btn::after, .memory-chip::after, .ams-trigger::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  .btn, .memory-chip, .ams-trigger, :is(.chat-search, .emoji-heading, .proposal-about-row) > .icon-btn { position: relative; }
+  .btn::after, .memory-chip::after, .ams-trigger::after, :is(.chat-search, .emoji-heading, .proposal-about-row) > .icon-btn::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   .btn:not(.btn-sm) { min-height: 40px; }
   /* (Entries touching one another have no room for a reach round them: each is a finger tall itself.) */
   .menu button { min-height: 44px; }
@@ -559,9 +562,9 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 .btn-text { border-color: transparent; background: none; color: var(--purple-dark); }
 .btn:disabled { opacity: 0.5; }
 .btn-primary:disabled { background: var(--disabled-fill); border-color: var(--disabled-fill); color: var(--on-disabled); opacity: 1; }
-/* (Design 3: the same look for `aria-disabled`, hover included — these outweigh the hover rules above.) */
-html[data-kbd="3"] .btn[aria-disabled="true"] { opacity: 0.5; }
-html[data-kbd="3"] .btn-primary[aria-disabled="true"] { background: var(--disabled-fill); border-color: var(--disabled-fill); color: var(--on-disabled); opacity: 1; }
+/* (The same look for `aria-disabled`; with both classes it holds under the mouse too, over the hover rule above.) */
+.btn[aria-disabled="true"] { opacity: 0.5; }
+.btn.btn-primary[aria-disabled="true"] { background: var(--disabled-fill); border-color: var(--disabled-fill); color: var(--on-disabled); opacity: 1; }
 /* ───────── text links (navigation): the one style of a plain link outside rendered Markdown */
 .text-link {
   display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; margin: 0 -6px; border-radius: 6px;
@@ -1423,20 +1426,22 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 .composer-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 3px; }
 .composer-input { position: relative; flex: 1; min-width: 0; }
 /* The box and, behind it, the layer that draws its tags (Composer.jsx) lay their text out alike: the same type, padding,
-   border width, wrapping and scrollbar gutter, so each tag sits under its own text. */
+   border width, wrapping and scrollbar gutter, so each tag sits under its own text. They stand in one cell, which is as high as the layer's words: the box
+   grows with them from the least height (`--least`, what its upper edge was dragged to) to the greatest, and scrolls inside past that. */
 .composer textarea, .composer-mirror {
+  grid-area: 1 / 1; min-width: 0; max-height: min(360px, 42dvh);
   font: inherit; font-size: 16px; line-height: 1.5; padding: 12px 14px; border: 1px solid transparent; border-radius: 12px;
   white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; letter-spacing: normal; tab-size: 8;
   scrollbar-gutter: stable; scrollbar-width: thin;
 }
-.composer-field { position: relative; border-radius: 12px; background: rgba(var(--glass-rgb), 0.72); }
+.composer-field { display: grid; grid-template-columns: minmax(0, 1fr); position: relative; border-radius: 12px; background: rgba(var(--glass-rgb), 0.72); }
 .composer-field:focus-within { background: var(--surface-solid); }
 .composer-field.composer-field-off { background: rgba(var(--glass-rgb), 0.35); }
-.composer-mirror { position: absolute; inset: 0; overflow: hidden; color: transparent; pointer-events: none; user-select: none; }
+.composer-mirror { min-height: min(var(--least), 42dvh); overflow: hidden; color: transparent; pointer-events: none; user-select: none; }
 .composer-mirror::-webkit-scrollbar { width: 7px; }
 .composer-mirror .mention-chip { border-radius: 4px; background: color-mix(in srgb, var(--purple) 14%, transparent); }
 .composer textarea {
-  position: relative; display: block; width: 100%; min-width: 0; min-height: 56px; max-height: min(360px, 42dvh); resize: none; overflow-y: auto;
+  position: relative; display: block; width: 100%; resize: none; overflow-y: auto;
   border-color: var(--line-strong); background: transparent; outline: none;
   scrollbar-color: var(--scrollbar) transparent;
 }
@@ -1867,7 +1872,6 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .vis-banner, .chat > .notice, .chat-search { margin-left: 12px; margin-right: 12px; }
   .composer, .quick-bar { padding-left: 12px; padding-right: 12px; }
   .composer textarea, .composer-mirror { font-size: 14px; padding: 12px; }
-  .composer textarea { min-height: 64px; }
   .btn.send { min-width: 68px; font-size: 16px; }
   .page { padding: 10px 20px 0; }
   .page > .profile-head, .page > .back { flex-shrink: 0; }

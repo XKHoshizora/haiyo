@@ -213,8 +213,18 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
   const unsentKept = useCallback(() => box.layer.unsentKept?.(accountId.current) ?? false, [box]);
   const sessionApi = useMemo(() => ({ signOut, unsentKept, deleteAccount, takeNews }), [signOut, unsentKept, deleteAccount, takeNews]);
 
+  // What a password reset answered, while its page says that it is done. The address is the sign-in's from then on, in the place of the used link's: a
+  // reload opens the sign-in, not a page that calls the link invalid.
+  const [reset, setReset] = useState(null);
+  useLayoutEffect(() => {
+    if (reset) navigate("/signin", { replace: true });
+  }, [reset]);
+  // (Gone Back from there: the sign-in is an ordinary page again.)
+  useEffect(() => {
+    if (route.name !== "signin") setReset(null);
+  }, [route.name]);
   // A public page opens whatever the session is doing, also when the service cannot be reached.
-  const decision = session.status === "failed" && route.name !== "legal" ? { view: "failed" } : decide(route, session.status);
+  const decision = reset && route.name === "signin" ? { view: "reset" } : session.status === "failed" && route.name !== "legal" ? { view: "failed" } : decide(route, session.status);
   useEffect(() => {
     if (!decision.redirect) return;
     // A page of the app opened signed out is opened after the sign-in.
@@ -288,7 +298,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     case "forgot":
       return <Forgot key={session.email ?? ""} api={api} signedIn={signedIn} email={session.email} />;
     case "reset":
-      return <ResetPassword api={api} />;
+      return <ResetPassword api={api} signedIn={signedIn} done={reset} onDone={setReset} onSignIn={() => setReset(null)} />;
     case "failed":
       return (
         <LoadFailed

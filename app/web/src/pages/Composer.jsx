@@ -12,13 +12,13 @@ import { useStageFiles } from "./useSendFiles.js";
 import { ANSWER_TEXT_ONLY, NOTHING_ASKED, QUESTION_ENDED, REPLY_TEXT_ONLY, askedNext, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
 import { copyAction, quoteWords, replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
-import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
+import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, rewritten, settleEdits, sharedName, tagEndingAt, tagStartingAt, typedAt, typedNames, withoutAddressed, withoutStale } from "../data/mentions.js";
 import { formatSize } from "../data/viewmodel.js";
 import { retryHopeless } from "../data/uploadErrors.js";
 import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useOnScreenKeyboard } from "../ui/pointer.js";
 import { usePictureLoad } from "../ui/usePictureLoad.js";
-import { useComposerKeyboard } from "../ui/composerKeyboard.js";
+import { keepsFocus, useComposerKeyboard } from "../ui/composerKeyboard.js";
 import { useAbove } from "../ui/abovePlacement.js";
 import { kbdMode, useKbdMode } from "../ui/kbdFlags.js";
 
@@ -45,6 +45,8 @@ export const MENTIONS_FULL_TEXT = `一条消息最多 @ ${MENTION_LIMIT} 个。`
 const staleText = (texts) => `${texts.join("、")} 已不在这个群，已改成普通文字。`;
 /** …when a tag came to sit in an address (fix round 2, M-1). */
 const addressedText = (texts) => `${texts.join("、")} 在网址里，已改成普通文字。`;
+/** What the @ list says when 发送 found a name that several here are called. */
+const sharedText = (n, name) => `这里有 ${n} 个“${name}”，选一个`;
 /** …when more tags than a message may hold came back (改一下, an undo; fix round 2, M-7). */
 const OVER_TEXT = `一条消息最多 @ ${MENTION_LIMIT} 个，多出的已改成普通文字。`;
 
@@ -76,7 +78,9 @@ const draftOf = (kept) => ({
  * left, it was taken out) turns into plain text without its `@`, and a line says so (`withoutStale`). A screen reader
  * is told the box's mentions (`提到 …`, the box's description) and each change of them. Picking from the list writes
  * `@` and the name the list shows — a person's name or an Agent's — at most MENTION_LIMIT of them; what is sent with the
- * text is the tags (`mentions`); an `@` typed and not picked is plain text, which the service reads once. A message the
+ * text is the tags (`mentions`); a member's name typed in full is that member, too, and my 备注名 for one goes out as the name everyone
+ * reads. Each name that several here are called is asked about once, by 发送: the @ list opens with those alone, and the next 发送 goes on, whether
+ * one was chosen or not. Any other `@` typed and not picked is plain text, which the service reads once. A message the
  * service refused for a stale mention can be put back here, text and tags (`state.refills`, Messages.jsx 改一下).
  *
  * Files (design 2026-12-01 §5) wait as chips above the box until 发送 (`StagedChips`), each uploading at once; they and the quote
@@ -115,6 +119,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const [category, setCategory] = useState("表情");
   const [mention, setMention] = useState(null);
   const [active, setActive] = useState(0);
+  /** The least height of the box, in px: it grows with its words and is back here without them. The box's upper edge, dragged, sets it. */
   const [height, setHeight] = useState(64);
   // What the live region says now; each line a new node (`n`), so the same words said twice are heard twice (fix round 1, F5).
   const [told, setToldState] = useState({ n: 0, text: "" });
@@ -148,6 +153,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const current = useRef(draft);
   /** A tag being inserted by a pick: added once the text holds it. */
   const picking = useRef(null);
+  /** The names in this draft of which 发送 has asked which of several is meant: pressed again it passes over them, chosen or not. */
+  const asked = useRef(new Set());
   /** Whether an IME composition is under way (nothing is rewritten meanwhile). */
   const composition = useRef(false);
   /** Where the caret goes once the text set by the composer itself is shown. */
@@ -171,11 +178,16 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if (names.includes(typed) || entity(state,id)?.handle?.toLowerCase() === `@${typed}`) return 2;
     return names.some(name => name.startsWith(typed)) ? 1 : 0;
   };
-  const named = mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)) : [];
+  const named = mention?.among ? people.filter(id => mention.among.includes(id)) : mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)) : [];
   const matches = byShownName(state, named).sort((a,b) => fits(b) - fits(a));
+  // (-1: none, until a key or a press chooses. Of several of one name none is the likelier.)
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));
+  /** The box's upper edge as it is taken hold of: where it is drawn, which its words may have pushed above the least height. */
+  const edge = () => ({ drawn: inputRef.current?.getBoundingClientRect().height || height, least: height });
+  /** …and moved `up` px from there (down: less than 0). What the words alone hold up is not left behind as the least height. */
+  const moveEdge = ({ drawn, least }, up) => setHeight(clampHeight(up > 0 ? drawn + up : Math.min(least, drawn + up)));
   const tagsId = `composer-mentions-${conv.id}`;
   const memberKey = conv.members.join(",");
   const refill = state.refills?.[conv.id] ?? null;
@@ -217,6 +229,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     publishedEmpty.current = next.text === "";
     setDraftState(next);
     picking.current = null;
+    asked.current.clear();
     setTold("");
     setStaleNote("");
     // (The quote and the chips stay with their conversation, as its words do: design 2026-12-01 §5.)
@@ -340,10 +353,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       const to = caretOutside(current.current.tags, el.selectionStart, from);
       if (to !== null) el.setSelectionRange(to, to);
     }
-    detect(el.value, el.selectionStart, el.selectionEnd);
+    // (While whom a name means is asked, the list stays, wherever the caret goes.)
+    if (mention?.among) selection.current = { start: el.selectionStart, end: el.selectionEnd };
+    else detect(el.value, el.selectionStart, el.selectionEnd);
   };
   // Design 3 is iOS Safari's keyboard mode (ui/kbdFlags.js); in "old" and "plain" the composer is as before it: another field, its pickers absolute above
-  // the footer, 发送 `disabled`.
+  // the footer.
   const design3 = useKbdMode() === "design3";
   // With design 3, the on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the
   // shell keeps its top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is
@@ -363,6 +378,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const after = afterEdit(before, value, { hint: selection.current, composing: composition.current, history, picking: picking.current });
     if (after.picked) picking.current = null;
     if (after.caret !== null) caretAfter.current = after.caret;
+    if (after.text === "") asked.current.clear();
     setDraft(after);
     if (after.added.length > 0) setTold(`已提到 ${after.added.join("、")}`);
     else if (after.removed.length > 0) setTold(`已去掉提到 ${after.removed.join("、")}`);
@@ -402,14 +418,28 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     insert(snippet, range);
     setMention(null); setEmojiOpen(false);
   };
+  // What a mention's text says: their own name, never my 备注名 for them: the text is what everyone else reads (and an Agent, and the search).
+  // Who it means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx). One held without its own name: by its
+  // account name (never `name`, which may be my 备注名); one with neither is not picked.
+  const ownName = id => entity(state, id)?.displayName || String(entity(state, id)?.handle ?? "").replace(/^@/, "");
   const chooseMention = id => {
     if (disabled || !mention || full) return;
-    // The text says their own name, never my 备注名 for them: the text is what everyone else reads (and an Agent, and the search). Who it
-    // means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx). One held without its own name: by its
-    // account name (never `name`, which may be my 备注名); one with neither is not picked.
-    const who = entity(state, id);
-    const name = who?.displayName || String(who?.handle ?? "").replace(/^@/, "");
+    const name = ownName(id);
     if (!name) return;
+    if (mention.among) {
+      // The name is written already: it becomes that one's tag where it stands, and the caret stays where the words go on.
+      const tag = { id, start: mention.start, length: mention.end - mention.start };
+      const { text: was, tags: held, removals } = current.current;
+      const next = rewritten(was, [...held, tag], t => t === tag ? `@${name}` : was.slice(t.start, t.start + t.length));
+      const { end } = selection.current;
+      if (next.text !== was) caretAfter.current = end >= mention.end ? end + next.text.length - was.length : end;
+      // (The same name once more in the text is another question; the other names asked about stay asked about.)
+      asked.current.delete(mention.query);
+      setDraft({ ...next, removals });
+      setTold(`已提到 ${name}`);
+      setMention(null);
+      return;
+    }
     picking.current = { id, start: mention.start, length: name.length + 1, text: `@${name}` };
     replace(`@${name} `, mention);
   };
@@ -422,6 +452,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     detect(current.current.text,cursor); setEmojiOpen(false);
     requestAnimationFrame(()=>{focusField(inputRef.current);inputRef.current?.setSelectionRange(cursor,cursor);});
   };
+  /** A press on a button of the footer leaves the focus in the box I write in: several go off or away as they are pressed (发送, an ×), and the focus
+      with them. (In design 3 ui/composerKeyboard.js holds a press anywhere on the footer.) */
+  const holdFocus = e => {
+    if (e.target.closest?.("button") && keepsFocus(e, inputRef.current)) e.preventDefault();
+  };
   const send = () => {
     if(!canSend) return;
     // With an IME composition still open (a tap on 发送): what is left of a tag it cut into goes first (fix round 2, M-3).
@@ -429,15 +464,30 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // The words, their picked mentions, the quote and the chips: one message (the chips and the quote clear at once, in the data layer).
     // (The card chosen for it, while it is open; else an ordinary message — and a card that has ended lets go of the composer.)
     const errandReplyOf = chipOn ? question.replyTo : null;
-    // (A member's name typed in full is that member, as one picked from the list is.)
+    // (A member's name typed in full is that member, as one picked from the list is: also my 备注名 for them, which goes out as their own name.)
     const picked = ready.tags.filter(t => !t.broken);
-    const typed = typedNames(ready.text, picked, people.map(id => ({ id, name: entity(state, id)?.displayName })));
-    const mentions = [...picked, ...typed].sort((a, b) => a.start - b.start);
-    const sending = actions.sendStaged(conv.id, ready.text, { mentions, ...(errandReplyOf ? { errandReplyOf } : {}) });
+    const names = people.filter(ownName).flatMap(id => [{ id, name: entity(state, id).displayName }, { id, name: entity(state, id).remark }]);
+    const shared = picked.length >= MENTION_LIMIT ? null : sharedName(ready.text, picked, names, asked.current);
+    if (shared) {
+      const { ids, start, length } = shared;
+      const name = ready.text.slice(start + 1, start + length);
+      asked.current.add(name);
+      if (ready.caret !== null) caretAfter.current = ready.caret;
+      setDraft(ready);
+      setActive(-1);
+      setEmojiOpen(false);
+      setMention({ start, end: start + length, query: name, among: ids });
+      setTold(sharedText(ids.length, name));
+      return;
+    }
+    const typed = typedNames(ready.text, picked, names);
+    const { text: going, tags: mentions } = rewritten(ready.text, [...picked, ...typed], t => typed.includes(t) ? `@${ownName(t.id)}` : ready.text.slice(t.start, t.start + t.length));
+    const sending = actions.sendStaged(conv.id, going, { mentions, ...(errandReplyOf ? { errandReplyOf } : {}) });
     if (replyEnded) actions.setReplyTo(conv.id, null);
     const from = conv.id;
     if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok && shown.current === from) setTold("已发送"); });
     picking.current = null;
+    asked.current.clear();
     // (The box is empty now: whatever composition was open is over, whether or not the browser says so. m-9.)
     composition.current = false;
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
@@ -456,10 +506,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)) keyFrom.current = e.currentTarget.selectionStart;
     if(isEscape(e)) {setMention(null);setEmojiOpen(false);return;}
     if(mention && !e.shiftKey && ((isEnter(e) && matches[selected]) || ["ArrowDown","ArrowUp","Tab"].includes(e.key))) {
-      if(e.key==="Tab" && !matches.length) {setMention(null);return;}
+      if(e.key==="Tab" && !matches[selected]) {setMention(null);return;}
       e.preventDefault();
       if(e.key==="ArrowDown") setActive((selected+1)%Math.max(1,matches.length));
-      else if(e.key==="ArrowUp") setActive((selected-1+matches.length)%Math.max(1,matches.length));
+      else if(e.key==="ArrowUp") setActive((Math.max(selected,0)-1+matches.length)%Math.max(1,matches.length));
       else if(matches[selected]) chooseMention(matches[selected]);
       return;
     }
@@ -527,7 +577,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     setReplyTo(null);
     openNext();
   };
-  return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
+  return <footer className="composer" ref={rootRef} onMouseDown={holdFocus} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
     {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span>{!answerOnly && <IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn>}</div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
@@ -552,31 +602,30 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     {(!disabled || words) && <div className="composer-row">
       <div className="composer-input" ref={inputBox}>
         {!disabled && <div className="composer-resize" role="separator" aria-label="拖拽输入框上边框调整高度" aria-orientation="horizontal" aria-valuemin={56} aria-valuemax={maxHeight()} aria-valuenow={height} tabIndex={0} title="拖拽输入框上边框调整高度；双击恢复"
-          onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();setMention(null);setEmojiOpen(false);e.currentTarget.setPointerCapture(e.pointerId);drag.current={y:e.clientY,height:inputRef.current?.getBoundingClientRect().height || height};}}
-          onPointerMove={e=>{if(drag.current)setHeight(clampHeight(drag.current.height+drag.current.y-e.clientY));}}
+          onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();setMention(null);setEmojiOpen(false);e.currentTarget.setPointerCapture(e.pointerId);drag.current={y:e.clientY,from:edge()};}}
+          onPointerMove={e=>{if(drag.current)moveEdge(drag.current.from,drag.current.y-e.clientY);}}
           onPointerUp={e=>{drag.current=null;if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}
           onPointerCancel={()=>{drag.current=null;}}
           onDoubleClick={()=>setHeight(64)}
-          onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />}
+          onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();if(e.key==="Home")setHeight(56);else if(e.key==="End")setHeight(maxHeight());else moveEdge(edge(),e.key==="ArrowUp"?20:-20);}}} />}
         {mention && !disabled && <div className="mention-picker" ref={mentionPicker} id="mention-picker" role="listbox" aria-label="选择要提及的成员">
-          <div className="mention-heading">提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</div>
+          <div className="mention-heading">{mention.among ? sharedText(matches.length, mention.query) : <>提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>
             <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id)?.handle}</small></span>
           </button>)}
         </div>}
-        <div className={`composer-field${disabled ? " composer-field-off" : ""}`}>
-          {/* The tags, drawn behind the box's own text: the same text, transparent, with each tag's range as a tag. */}
+        <div className={`composer-field${disabled ? " composer-field-off" : ""}`} style={{"--least":`${height}px`}}>
+          {/* The tags, drawn behind the box's own text: the same text, transparent, with each tag's range as a tag. The box is as high as this
+              layer's words are (styles.css `.composer-field`), so it grows and shrinks with them, in every browser and without being measured. */}
           <div className="composer-mirror" ref={mirrorRef} aria-hidden="true">
-            {tags.length > 0 && mentionSegments(text, tags).map((part, i) => part.mention ? <span key={i} className="mention-chip">{part.text}</span> : <React.Fragment key={i}>{part.text}</React.Fragment>)}
+            {mentionSegments(text, tags).map((part, i) => part.mention ? <span key={i} className="mention-chip">{part.text}</span> : <React.Fragment key={i}>{part.text}</React.Fragment>)}
             {/* A textarea keeps a line for its caret after a final line break and a div does not: that line, and only then
                 (after a final space that hangs past the edge, the character would start a line the textarea does not have). */}
             {text.endsWith("\n") && "\u200b"}
           </div>
-          {/* On a phone the chosen height is the minimum. Size to the contents up to the existing CSS limit. For web views
-              without field-sizing, one row per explicit line also counts the empty line after Return, before the next key. */}
-          <textarea ref={inputRef} rows={onScreen ? text.split("\n").length : 1} enterKeyHint={onScreen ? "enter" : undefined}
-            value={text} style={onScreen ? {minHeight:height,fieldSizing:"content"} : {height}} readOnly={disabled} placeholder={conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label={disabled?"没有发出去的话":"消息内容"} aria-autocomplete="list" aria-controls={mention&&!disabled?"mention-picker":undefined} aria-expanded={Boolean(mention)&&!disabled} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
+          <textarea ref={inputRef} rows={1} enterKeyHint={onScreen ? "enter" : undefined}
+            value={text} readOnly={disabled} placeholder={conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label={disabled?"没有发出去的话":"消息内容"} aria-autocomplete="list" aria-controls={mention&&!disabled?"mention-picker":undefined} aria-expanded={Boolean(mention)&&!disabled} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
             onChange={e=>{const kept=changed(e.target.value,e.nativeEvent?.inputType);const caret=kept===e.target.value?e.target.selectionStart:caretAfter.current;const end=kept===e.target.value?e.target.selectionEnd:caret;detect(kept,caret,end,current.current.tags);}}
             onSelect={e=>{selection.current={start:e.target.selectionStart,end:e.target.selectionEnd};}}
             onMouseUp={e=>settleCaret(e.currentTarget)}
@@ -590,12 +639,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
         <ul className="sr-only" id={tagsId}>{tags.map(t=><li key={`${t.start}:${t.id}`}>{`提到 ${mentionName(text.slice(t.start,t.start+t.length))}`}</li>)}</ul>
         <p className="sr-only" aria-live="polite"><span key={told.n}>{told.text}</span></p>
       </div>
-      {/* With design 3 unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press
-          on it blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`.
-          In the other modes (ui/kbdFlags.js) `disabled`, as before design 3. */}
-      {!disabled && (design3
-        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>
-        : <Btn variant="primary" className="send" disabled={!canSend} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>)}
+      {/* Unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown to hold, and a press on it took the
+          focus from the box and closed a phone's keyboard; its click is refused by `send`. Pressed by a key, the focus was on it: the next words are for the box. */}
+      {!disabled && <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}
+        onKeyDown={e=>{if(isEnter(e)||e.key===" "){e.preventDefault();if(!e.repeat){send();focusField(inputRef.current);}}}}>发送</Btn>}
     </div>}
     {disabled ? <div className="errand-foot">
       <p className="errand-foot-state" role="status">{unsentText({ ended: replyEnded, words, files: chips.length > 0, goesOn: next !== null })}</p>
