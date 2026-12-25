@@ -567,8 +567,10 @@ come from the session, never from the request.
 - **Session**: their sessions are deleted (after commit each is announced: socket tickets revoked, sockets closed), and
   `requirePrincipal` deletes any made since at its first use and answers **401 `account_disabled`** — the web's sign-in says
   「这个账号已被停用。如有疑问，请写信到 support@haiyo.org。」; every other tab falls back to signed out.
-- **Visibility**: to everyone but them their Agents are `gone` (`reachSql` step 1, discovery, the look); messages already in
-  shared conversations stay.
+- **Visibility**: to everyone but them their Agents are `gone` (`reachSql` step 1, discovery, the look), and a direct chat with
+  them takes no message, which nobody would read: `canSend` `{ok: false, reason: "account_unavailable"}`, a send 403 the same (the
+  web: 「对方的账号目前无法使用，不能发送新消息。」, not by whom). In a group nothing changes for the others; messages already in
+  shared conversations stay. (An account being deleted reads `account_closed`, also when it is stopped besides.)
 - **Admission**: no call of theirs is admitted (`admitRun`: `AccountDisabled`) — a reply of any lane ends as an ended access
   before any call; a persona draft or a memory call is not started.
 - **Worker**: every lane stops (`stopPersonWork`) — each Agent's queued replies cancelled and running ones marked, as its
@@ -1601,7 +1603,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
-| 403 | `cannot_send` | With `reason`: `not_friends`, `blocked` (you blocked them) or `refused` (they blocked you; nothing said so before) in a direct chat, `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
+| 403 | `cannot_send` | With `reason`: `not_friends`, `blocked` (you blocked them) or `refused` (they blocked you; nothing said so before) in a direct chat, `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account) or `account_unavailable` (their account is stopped now: 停用账号, Back office; until it is restored), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
@@ -5507,7 +5509,8 @@ Nobody else is ever told it — not the one it names, not anyone you share a con
 A friendship is mutual and made by a request the other side accepts. Accepting creates the pair's direct
 chat (or reuses it, with a `friendship_restored` notice). Ending the friendship or a block in either
 direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends`, or
-`blocked` for the one who blocked). Social changes push `social` to both people; changes to their direct chat
+`blocked` for the one who blocked; `account_closed` or `account_unavailable` while the other person's account is deleted or
+stopped, whatever else holds). Social changes push `social` to both people; changes to their direct chat
 also push `conversation` and the notice as `message`.
 
 Being blocked is not announced, as between people in WeChat. Nothing tells the one who was blocked before they
@@ -5807,7 +5810,7 @@ owner also removes their Agent.
   and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
   A refused send stored nothing: its key is free for a corrected request.
 - Errors: 404 `not_found` (not a current member, closed, unknown), 403 `cannot_send` with `reason`
-  `blocked`, `refused` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
+  `blocked`, `refused`, `not_friends`, `account_closed` or `account_unavailable` (direct chats), 400 `invalid_request` (empty text without attachment, a
   `replyToSeq` you cannot see, an attachment that is not your unsent upload here), 400 `bad_mentions` (above).
 - In your Agent's conversation, a message (not a repeat) may start the Agent's reply in the same transaction, be
   folded into one not begun yet, or wait for the one in progress and get its own reply after it (see Agents and runs). In a
@@ -7242,7 +7245,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same); a direct chat says blocked only to the one whose block it is, and nothing to the other (their send is refused: `refused`)
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "account_unavailable" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same); a direct chat says blocked only to the one whose block it is, and nothing to the other (their send is refused: `refused`)
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)

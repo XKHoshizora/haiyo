@@ -1,5 +1,5 @@
 import type { Queryable } from "../db.ts";
-import { leavingSql } from "../principals/active.ts";
+import { leavingSql, operatorDisabledSql } from "../principals/active.ts";
 import { orderedPair } from "./pair.ts";
 
 // Read-only questions about a pair. A leaf module, so conversations can ask them without importing
@@ -42,10 +42,11 @@ export async function areFriends(t: Queryable, a: string, b: string): Promise<bo
 }
 
 /**
- * Why a direct message of `a`'s is refused: no friendship, a block of their own (`blocked`), a block of the other's (`refused`), or the
- * other person has deleted their account (`account_closed`: their 14 days, or erased since — accounts/deletion.ts; nobody can write to them).
+ * Why a direct message of `a`'s is refused: no friendship, a block of their own (`blocked`), a block of the other's (`refused`), or nobody
+ * would read it — the other person has deleted their account (`account_closed`: their 14 days, or erased since — accounts/deletion.ts), or
+ * it is stopped (`account_unavailable`: 停用账号, until it is restored). By whom it was stopped is not told: only that it cannot be used now.
  */
-export type DirectRefusal = "not_friends" | "blocked" | "refused" | "account_closed";
+export type DirectRefusal = "not_friends" | "blocked" | "refused" | "account_closed" | "account_unavailable";
 
 /**
  * What `a` is told before they send anything: a block by the other is not announced (as between people, one learns of it from the message
@@ -77,6 +78,7 @@ export async function canDirectSendMany(t: Queryable, a: string, others: string[
 /** What a direct chat between two people hangs on: the columns `directStandingSql` reads, and the answer they give (`directRefusal`). */
 export interface DirectStanding {
   leaving: boolean;
+  stopped: boolean;
   /** `a`'s own block, and the other's. */
   blocked: boolean;
   refused: boolean;
@@ -86,10 +88,11 @@ export interface DirectStanding {
 /** SQL columns: how `other` stands to `a` (both SQL expressions of ids). For `canDirectSendMany`, and for the sync, which reads them with each chat. */
 export const directStandingSql = (a: string, other: string): string =>
   `coalesce((select ${leavingSql("lp")} from principals lp where lp.id = ${other}), false) as leaving,
+            coalesce((select ${operatorDisabledSql("lp")} from principals lp where lp.id = ${other}), false) as stopped,
             exists (select 1 from blocks mine where mine.blocker_id = ${a} and mine.blocked_id = ${other}) as blocked,
             exists (select 1 from blocks theirs where theirs.blocker_id = ${other} and theirs.blocked_id = ${a}) as refused,
             exists (select 1 from friendships f
                      where f.a_id = least(${a}, ${other}) and f.b_id = greatest(${a}, ${other})) as friends`;
 
-export const directRefusal = (r: DirectStanding): null | DirectRefusal => 
-  r.leaving ? "account_closed" : r.blocked ? "blocked" : !r.friends ? "not_friends" : r.refused ? "refused" : null;
+export const directRefusal = (r: DirectStanding): null | DirectRefusal =>
+  r.leaving ? "account_closed" : r.stopped ? "account_unavailable" : r.blocked ? "blocked" : !r.friends ? "not_friends" : r.refused ? "refused" : null;

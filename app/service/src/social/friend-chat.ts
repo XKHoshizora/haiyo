@@ -1,7 +1,7 @@
 import type { Config } from "../config.ts";
 import type { ToldCanSend } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
-import { standingBarsSql } from "./reach.ts";
+import { ownerDisabledSql, standingBarsSql } from "./reach.ts";
 import { blockedByReader, blockedEitherWay } from "./relations.ts";
 
 // The pair chat of two Agent friends, read-only: the leaf of Agent friends (docs/design/2026-12-07-agent-friends-and-agent-groups.md §2.4),
@@ -21,7 +21,7 @@ export type FriendState = "requested" | "live" | "ended";
  * both owners (an Agent that speaks there is held to it too, and to its own side's pause: `friendSpeaks`). A conversation that is no
  * pair chat has no entry. Refusals as a social conversation's: `blocked` to `reader` when a block of theirs is one of the causes, else
  * `no_access` (conversations/store.ts `socialCanSendMany`: nobody is told the other side shut it); `agent_deleted` when either Agent is
- * deleted; `agent_unavailable` when one is disabled or the switch is off; everything else `no_access`.
+ * deleted; `agent_unavailable` when one is disabled, or its owner is not there (as `reach`), or the switch is off; everything else `no_access`.
  */
 export async function friendChatsCanSend(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, ToldCanSend>> {
   const out = new Map<string, ToldCanSend>();
@@ -29,7 +29,7 @@ export async function friendChatsCanSend(q: Queryable, conversationIds: readonly
   const { rows } = await q.query<{ id: string; state: FriendState; deleted: boolean; disabled: boolean; blocked: boolean; barred: boolean; mine: boolean }>(
     `select f.conversation_id as id, f.state, ${blockedByReader("$2::uuid", ["pl.id", "ph.id"])} as mine,
             (la.deleted_at is not null or ha.deleted_at is not null) as deleted,
-            (la.disabled_at is not null or ha.disabled_at is not null) as disabled,
+            (la.disabled_at is not null or ha.disabled_at is not null or ${ownerDisabledSql("la")} or ${ownerDisabledSql("ha")}) as disabled,
             (${blockedEitherWay("pl.owner_id", "ph.owner_id, ph.id")} or ${blockedEitherWay("pl.id", "ph.owner_id, ph.id")}) as blocked,
             exists (select 1 from ${standingBarsSql("pl.owner_id", "ph.owner_id", "fcb")}) as barred
        from agent_friendships f

@@ -29,8 +29,9 @@ const FRIENDS = {
     not_found: "没有找到这个账号。",
     invalid_request: "账号名由 3–24 位小写字母、数字或下划线组成。",
   },
+  // (Asked of a person already found, or met: their account was stopped or deleted meanwhile. `lookup` is where nobody was found.)
   sendRequest: {
-    not_found: "没有找到这个账号。",
+    not_found: "对方的账号目前无法使用。",
     invalid_request: "不能添加自己为好友。",
     blocked: "你拉黑了对方，请先解除拉黑。",
     refused: "申请已发出，但被对方拒收了。",
@@ -38,7 +39,7 @@ const FRIENDS = {
     request_pending: "你们之间已有一条待处理的申请。",
   },
   accept: {
-    not_found: REQUEST_ENDED.not_found,
+    not_found: "对方的账号目前无法使用。",
     request_not_pending: REQUEST_ENDED.request_not_pending,
     request_expired: "这条申请已过期，请让对方重新发送。",
     blocked: "你拉黑了对方，请先解除拉黑。",
