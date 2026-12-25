@@ -119,7 +119,7 @@ const rows: Row[] = [
   ["arranged composed NOW_HEADING", "以上说明一直有效", noCache, noCache, noCache, noCache, noCache],
   ["PERSONA_HEADING persona", persona, Y, Y, Y, Y, Y],
   ["CARE withCare carePassage HELP_PAGE_NAME HELP_PAGE_OPEN", CARE, Y, Y, Y, Y, Y],
-  ["today siteDate zoneFormat", "今天是", Y, Y, Y, Y, Y],
+  ["today siteDate zoneFormat weeksAround siteDateTime", c => /今天是[^\n]+\n这周：周一/.test(c.system), Y, Y, Y, Y, Y],
   ["replyLanguageLine REPLY_LANGUAGE REPLY_LANGUAGE_FOR", REPLY_LANGUAGE_FOR.en, Y, Y, Y, P, Y],
   ["lookStretch withLook", lookPassage(look), Y, Y, Y, "no: pair", Y],
   ["shownAppellation appellation ownerAddress", nickname, Y, Y, O, "no: pair", Y],
@@ -311,7 +311,7 @@ it("explains why there are no tools when the definitions do not fit", async () =
   const fast = app.deps.config.siteModels.find(m => m.id === "fast")!;
   const original = fast.contextTokens;
   try {
-    fast.contextTokens = fast.maxOutputTokens + 2000;
+    fast.contextTokens = fast.maxOutputTokens + 2200;
     const call = await run();
     expect(call.tools?.length ?? 0).toBe(0);
     expect(call.system.includes(noTools("removed_for_room"))).toBe(true);

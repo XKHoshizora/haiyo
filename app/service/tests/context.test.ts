@@ -55,7 +55,7 @@ const ENV = {
     model("blind", { vision: false, pdf: false, reasoning: [] }),
     model("tiny", { contextTokens: 2000, maxOutputTokens: 200 }),
     // As small as still holds a group's fixed sentences with a full roster, and a short line beside them.
-    model("snug", { contextTokens: 2300, maxOutputTokens: 200 }),
+    model("snug", { contextTokens: 2500, maxOutputTokens: 200 }),
     model("mid", { contextTokens: 8000, maxOutputTokens: 500 }),
   ]),
 };
@@ -1089,7 +1089,7 @@ describe("the context budget", () => {
   // An 8 000-token context with 500 for the output: about 6 800 tokens for the conversation; an image counts 1 500.
   it("an older message's attachment goes, leaving its name, before older messages do", async () => {
     const { owner, agent, conv } = await owned("midold", "mid");
-    const early = `早${"文".repeat(5599)}`;
+    const early = `早${"文".repeat(5399)}`;
     expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
     await say(owner, conv, early);
     await sendFile(owner, conv, "old.png", PNG, "旧图");
@@ -1153,7 +1153,7 @@ describe("the context budget", () => {
     expect(call.system).toContain("\n……群里还有别的人，这里没有一一列出。\n");
     const [newest] = textsOf(call);
     expect(textsOf(call)).toEqual([`〔${markOf(call)} rostermia｜群成员〕@roster_bot 你好`]);
-    const left = 2300 - 200 - estimateTokens(call.system);
+    const left = 2500 - 200 - estimateTokens(call.system);
     expect(estimateTokens(newest!)).toBeLessThan(left);
 
     // A persona longer by all but 10 of the tokens left: the system text, roster and all, leaves too little.

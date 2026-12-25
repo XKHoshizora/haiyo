@@ -467,6 +467,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
       ],
       "system": "你是「小金」，gold_o 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 gold_o。
 今天是<date><weekday>。
+这周：<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>。下周：<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>。后天是<date>，大后天是<date>，下下<weekday>是<date>。
 你要回答的那条消息是中文，这一次请全程用中文回答（包括搜索前后说的话）。
 这条回复里调用了相应的工具，才会有图片、搜索结果或文件，光说要做不会有结果。
 你可以用三个工具：search_messages 按原文查聊天记录（我们之间的，和你所在的群里的）；current_time 看现在的日期和时间；read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）。
@@ -509,6 +510,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
 对方要 SVG、动画、流程图、结构图、对比、表格时都直接写在回复里，不要用画图工具代替；要照片、插画时才画图。平常聊天不用配图。",
       "systemWithoutTools": "你是「小金」，gold_o 在 Haiyo 里的个人 Agent。现在和你对话的是你的主人 gold_o。
 今天是<date><weekday>。
+这周：<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>。下周：<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>、<weekday><date>。后天是<date>，大后天是<date>，下下<weekday>是<date>。
 你没有任何工具：不能上网、不能运行程序、不能收发消息或邮件，也不能读写任何文件；除了对话里给你看的内容，你看不到别的东西。不要声称做了你做不到的事，比如“我已经帮你查过了”“我已经发出去了”。做不到就直接说做不到。
 
 主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。
@@ -1044,7 +1046,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.004375",
+          "points": "0.004492",
           "reasoning": "none",
         },
       },
@@ -1082,7 +1084,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.009057",
+          "points": "0.009291",
           "reasoning": "none",
         },
       },
@@ -1190,7 +1192,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.004375",
+          "points": "0.004492",
           "reasoning": "none",
         },
       },
@@ -1249,7 +1251,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.009057",
+          "points": "0.009291",
           "reasoning": "none",
         },
       },
@@ -1343,7 +1345,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.004375",
+          "points": "0.004492",
           "reasoning": "none",
         },
       },
@@ -1381,7 +1383,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.009057",
+          "points": "0.009291",
           "reasoning": "none",
         },
       },
@@ -1551,7 +1553,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.004375",
+          "points": "0.004492",
           "reasoning": "none",
         },
       },
@@ -1589,7 +1591,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.009057",
+          "points": "0.009291",
           "reasoning": "none",
         },
       },

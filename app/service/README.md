@@ -8339,7 +8339,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 `runtime/context.ts`; spec 6.5):
 
 - The system text (`runtime/prompt.ts`), the site's fixed part always first: who the Agent is and whose, the owner's
-  name, today's date in `SITE_TIMEZONE`, for a reply offered tools the language it replies in — every sentence in that of
+  name, today's date in the zone of the person it answers, with the dates of this week's and the next's weekdays (`weeksAround`:
+  a model given the date alone counts 下周六 wrong), for a reply offered tools the language it replies in — every sentence in that of
   the message it answers, the instructions being Chinese no hint to reply in Chinese (`REPLY_LANGUAGE`, made concrete by `detectLanguage`
   (`runtime/language.ts`, by script, without the names in it that the reply knows: a name in kana makes a Chinese line no Japanese one)
   from the message the run answers — its owner's that triggered it, in a group the mention —: `REPLY_LANGUAGE_FOR`, one sentence naming zh / ja / en, only the code crossing into the text; a message with no
@@ -10263,7 +10264,9 @@ an instant (`resetsAt`), which the web writes in the viewer's own clock.
 **The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 090; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
 The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GET /api/sync` keep it on the account
 (`accounts.time_zone`) — validated (a real IANA name, canonical form; anything else is ignored), written only when it changed,
-never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line, `current_time`, the dates its search tools show and
+never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line and the weeks around it (`weeksAround`; in every text an
+Agent talks from, not in a report to its owner, nor where an errand's words are of an earlier day: `tests/weeks-around.test.ts`),
+`current_time`, the dates its search tools show and
 take — is the zone of the person it is answering: in its own conversation the owner, in a stranger's conversation and in a group
 the person whose message it answers, a proactive reply and what it is told the owner, an errand's opening, steps and extensions
 the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner. (On
