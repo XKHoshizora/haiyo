@@ -4,7 +4,7 @@ import { ME } from "../data/identities.js";
 import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
-import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
+import { accountHold, PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { remarkOf, shownName } from "../data/remarks.js";
@@ -325,7 +325,7 @@ function socialBlock(state, conv) {
     : mine && watching ? `你拉黑了${nameOf(state, mine)}，${nameOf(state, agentId)}也就不能和${mine === otherId ? "对方" : nameOf(state, otherId)}聊天了。`
     : mine && mine === agentId ? `你拉黑了${nameOf(state, mine)}。解除拉黑后才能再聊。`
     : mine ? `你拉黑了${nameOf(state, mine)}，也就不能和${nameOf(state, agentId)}聊天了。`
-    : watching ? WATCHED_OVER
+    : watching ? accountHold(reason)?.text ?? WATCHED_OVER
     : `你现在不能和${nameOf(state, agentId)}聊天了。`;
   // That a question or an errand is over is said once, where it is looked for: to P on the card itself, to an owner who watches in the banner.
   const over = watching && errandBanner(state, conv)?.end === false;

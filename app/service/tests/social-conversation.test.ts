@@ -227,6 +227,14 @@ describe("the write rule", () => {
     const { canSend } = await import("../src/conversations/store.ts");
     expect(await canSend(db, conv, v.id, on)).toEqual({ ok: true });
     expect(await canSend(db, conv, owner.id, on)).toEqual({ ok: true });
+    // Nobody would read the owner's words: the visitor's account is stopped, or being deleted (the lasting reason is the one said).
+    await db.query("update principals set disabled_at = now() where id = $1", [v.id]);
+    expect(await canSend(db, conv, owner.id, on)).toEqual({ ok: false, reason: "account_unavailable" });
+    expect(await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "在吗", clientTxn: "cs-stopped" })).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "account_unavailable" } });
+    await db.query("update principals set deletion_requested_at = now() where id = $1", [v.id]);
+    expect(await canSend(db, conv, owner.id, on)).toEqual({ ok: false, reason: "account_closed" });
+    await db.query("update principals set deletion_requested_at = null, disabled_at = null where id = $1", [v.id]);
+    expect(await canSend(db, conv, owner.id, on)).toEqual({ ok: true });
     await endRow(agent.id, v.id, "narrowed");
     expect(await canSend(db, conv, v.id, on)).toEqual({ ok: false, reason: "no_access" });
     expect(await canSend(db, conv, owner.id, on)).toEqual({ ok: false, reason: "no_access" });

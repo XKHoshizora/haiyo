@@ -59,7 +59,8 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
   const { state } = useStore();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
-  // What a tap here came to on a card of several answers: the row tapped, what was mine then, and the version of the card it was tapped on.
+  // What a tap here came to on a card of several answers: the row tapped, whether it was to be mine, what was mine then, and the version of
+  // the card it was tapped on.
   const [answer, setAnswer] = useState(null);
   const [expired, setExpired] = useState(() => Date.parse(card.closesAt) <= Date.now());
   const selected = card.selected ?? null;
@@ -76,7 +77,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     const chosen = card.mode && !card.picks.includes(index);
     const result = card.mode ? await onPick(index, chosen) : await onPick(index);
     if (result?.ok && card.mode) {
-      setAnswer({ index, picks: result.picks, version: card.version });
+      setAnswer({ index, chosen, picks: result.picks, version: card.version });
       setNotice("");
     } else if (result?.ok) setNotice(`已选：${options[index]}`);
     else if (result?.code === "closed") {
@@ -97,7 +98,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     if (answer) {
       const picks = answer.version === card.version ? answer.picks : card.picks;
       const names = (which) => options.filter((_, i) => which.includes(i)).join("、");
-      if (!picks.includes(answer.index) && String(picks) === String(answer.picks)) said = `已撤回：${names([answer.index])}`;
+      if (!answer.chosen && !picks.includes(answer.index) && String(picks) === String(answer.picks)) said = `已撤回：${names([answer.index])}`;
       else if (picks.length > 0) said = `${signup ? "已认领" : "已投"}：${names(picks)}`;
     }
     const closed = Boolean(ended || expired);

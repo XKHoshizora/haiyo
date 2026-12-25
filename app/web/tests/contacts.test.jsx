@@ -302,14 +302,14 @@ describe("adding a friend", () => {
     expect(inMain().getByRole("button", { name: "发消息" }).disabled).toBe(true);
   });
 
-  it("a request to somebody whose account cannot be used now says that, not that they were not found", async () => {
+  it("a request to somebody found a moment ago whom the service no longer finds: their handle changed, or their account cannot be used", async () => {
     await openApp({ sync: baseSync, api: { lookupPrincipal: vi.fn(async () => PEOPLE[DORA]), sendFriendRequest: vi.fn(async () => Promise.reject(apiError(404, "not_found"))) } });
     await goContacts();
     await openAdd();
     await lookup("dora");
     await click(dialogButton("发送好友申请"));
     await flush();
-    expect(toastText()).toBe("对方的账号目前无法使用。");
+    expect(toastText()).toBe("现在加不了对方：账号名可能改了，或者账号目前无法使用。");
   });
 
   it("the chat with a former friend offers 添加好友 where it says why nothing can be sent, then says where the request stands", async () => {

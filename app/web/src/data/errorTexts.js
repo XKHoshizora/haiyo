@@ -29,9 +29,10 @@ const FRIENDS = {
     not_found: "没有找到这个账号。",
     invalid_request: "账号名由 3–24 位小写字母、数字或下划线组成。",
   },
-  // (Asked of a person already found, or met: their account was stopped or deleted meanwhile. `lookup` is where nobody was found.)
+  // (Asked of a person already found, or met: by their handle, which they may have changed since, or their account was stopped or deleted
+  // meanwhile. The service says only that nobody has it now.)
   sendRequest: {
-    not_found: "对方的账号目前无法使用。",
+    not_found: "现在加不了对方：账号名可能改了，或者账号目前无法使用。",
     invalid_request: "不能添加自己为好友。",
     blocked: "你拉黑了对方，请先解除拉黑。",
     refused: "申请已发出，但被对方拒收了。",

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MessageItem } from "../src/pages/Messages.jsx";
 import { canReport, replyTarget } from "../src/pages/messageActions.js";
 import { StoreProvider } from "../src/data/store.jsx";
@@ -318,6 +318,17 @@ it.each([["vote", "已投"], ["signup", "已认领"]])("%s: what was answered he
   expect(line()).toBe("已撤回：周日");
   rerender(draw([0], 9));
   expect(line()).toBe(`${did}：周六`);
+});
+
+it("a vote changed on another device before this one's answer came is said as it stands, not as taken back", async () => {
+  let answered;
+  const pick = vi.fn(() => new Promise(resolve => { answered = resolve; }));
+  const draw = (picks, version) => inStore(<ChoiceCard card={{ ...poll, picks, version }} maker="向导" onPick={pick} onNames={vi.fn()} />);
+  const { rerender } = render(draw([], 2));
+  fireEvent.click(screen.getByRole("button", { name: /^周六/ }));
+  rerender(draw([1], 4));
+  await act(async () => answered({ ok: true, picks: [1] }));
+  expect(document.querySelector("[aria-live]").textContent).toBe("已投：周日");
 });
 
 it("those an errand may be for are told apart on their buttons, and one no longer found keeps the words it was shown with", async () => {

@@ -1400,6 +1400,16 @@ function pendingBaseView(p, { held, alias, now }) {
   };
 }
 
+/**
+ * Nobody can write to the other person: they deleted their account (accounts/deletion.ts), or it is stopped until it is restored (by whom is
+ * not said). The history stays. `account`: the same in a few words, for their card (state/social.js `accountLine`). Null for any other reason.
+ */
+export function accountHold(reason) {
+  if (reason !== "account_closed" && reason !== "account_unavailable") return null;
+  const [account, sending] = reason === "account_closed" ? ["对方已注销账号", "不能再发送新消息"] : ["对方的账号目前无法使用", "不能发送新消息"];
+  return { account: `${account}。`, text: `${account}，${sending}。已有历史仍可查看。` };
+}
+
 /** "Cannot send here" with the service's reason, in the shape `publishBlock` returns. */
 function holdOf(conv, social, people) {
   if (conv.canSend?.ok !== false) return null;
@@ -1408,12 +1418,8 @@ function holdOf(conv, social, people) {
   if (reason === "agent_deleted") {
     return { kind: "agentDeleted", reason, text: "这个 Agent 已删除，会话只能查看，不能再发送消息。", pending: [], canRestore: false };
   }
-  // Nobody can write to the other person: they deleted their account (accounts/deletion.ts), or it is stopped until it is restored (by whom is
-  // not said). The history stays. `account`: the same in a few words, for their card (state/social.js `accountLine`).
-  if (reason === "account_closed" || reason === "account_unavailable") {
-    const [account, sending] = reason === "account_closed" ? ["对方已注销账号", "不能再发送新消息"] : ["对方的账号目前无法使用", "不能发送新消息"];
-    return { kind: "account", reason, account: `${account}。`, text: `${account}，${sending}。已有历史仍可查看。`, pending: [], canRestore: false };
-  }
+  const account = accountHold(reason);
+  if (account) return { kind: "account", reason, ...account, pending: [], canRestore: false };
   // (My own block: one by the other person is told by the message they turn away alone.)
   if (reason === "blocked") {
     const name = people[conv.peerId]?.name ?? "对方";

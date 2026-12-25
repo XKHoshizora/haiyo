@@ -285,6 +285,7 @@ describe("the composer's reason, by the service's code", () => {
     expect(blockOf("agent_deleted")).toBe("这个 Agent 已删除，聊天记录仍可查看。");
     expect(blockOf("no_access", watched(2))).toBe("这段对话已结束，不能再发送消息。");
     expect(blockOf("blocked", watched(2))).toBe("这段对话已结束，不能再发送消息。");
+    expect(blockOf("account_unavailable", watched(2))).toBe("对方的账号目前无法使用，不能发送新消息。已有历史仍可查看。");
     const open = view([visiting(1)]);
     expect(publishBlock(open, open.convs[sid(1)])).toBeNull();
   });

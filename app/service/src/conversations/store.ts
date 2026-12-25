@@ -8,7 +8,7 @@ import { handleOf } from "../principals/store.ts";
 import { friendChatsCanSend, lockFriendChatAgents } from "../social/friend-chat.ts";
 import { lockPair, orderedPair } from "../social/pair.ts";
 import { reachSql, type Reach, type ReachWhere } from "../social/reach.ts";
-import { blockedByReader, canDirectSend } from "../social/relations.ts";
+import { accountRefusal, accountStandingSql, blockedByReader, canDirectSend } from "../social/relations.ts";
 import { appendSystem } from "./system.ts";
 
 /**
@@ -320,7 +320,8 @@ async function socialPermission(q: Queryable, conversationId: string, principalI
  * is told to `reader` only when a block of theirs is one of the causes (they set it, on someone of the pair or an owner of theirs) —
  * everybody else reads `no_access`, as the page and an errand's own line (errands/deliver.ts `shownLine`) say only that it cannot go
  * on, never who shut it; `gone` is `agent_deleted` when the Agent asked is deleted, else `agent_unavailable`; `barred` and
- * `no_access` are `no_access`. A conversation that is no social conversation has no entry. `reader` null (a check that reads only
+ * `no_access` are `no_access`. An open one whose person's account is stopped or deleted takes no message either, as their direct chats
+ * (`accountRefusal`): the owner who watches would write to nobody. A conversation that is no social conversation has no entry. `reader` null (a check that reads only
  * whether it is open): nobody's.
  */
 export async function socialCanSendMany(q: Queryable, conversationIds: readonly string[], config: Pick<Config, "social">, reader: string | null): Promise<Map<string, ToldCanSend>> {
@@ -334,8 +335,9 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
   // Two Agents of different owners (an errand's conversation across owners): a write needs a LIVE grant between them as well, either
   // way (review #3 of lane friends-default): the grant an unfriending ends `left` — no refusal in a group's sense — shuts the thread
   // for both Agents and both observing owners; what they already read stays theirs (membership is untouched).
-  const { rows } = await q.query<{ id: string; with_person: boolean; r1: Reach; d1: boolean; r2: Reach; d2: boolean; ungranted: boolean; mine: boolean }>(
+  const { rows } = await q.query<{ id: string; with_person: boolean; r1: Reach; d1: boolean; r2: Reach; d2: boolean; ungranted: boolean; mine: boolean; leaving: boolean; stopped: boolean }>(
     `select x.id, x.with_person, ${blockedByReader("$2::uuid", ["x.who", "x.asked"])} as mine,
+            ${accountStandingSql("case when x.with_person then x.who end")},
             case when x.with_person then ${rule("x.who", "x.asked", "social")}
                  when not (${socialOn}) then 'gone'
                  else ${rule("x.who", "x.asked", "group")} end as r1,
@@ -368,10 +370,11 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
   for (const r of rows) {
     // Agent to Agent with the switch off is `gone` from the first side whichever Agent is deleted.
     const [why, deleted] = r.r1 !== "ok" ? ([r.r1, r.d1 || (!r.with_person && r.d2)] as const) : r.r2 !== "ok" ? ([r.r2, r.d2] as const) : ([r.ungranted ? "no_access" : "ok", false] as const);
+    const account = why === "ok" ? accountRefusal(r) : null;
     out.set(
       r.id,
       why === "ok"
-        ? { ok: true }
+        ? account ? { ok: false, reason: account } : { ok: true }
         : why === "blocked"
           ? { ok: false, reason: r.mine ? "blocked" : "no_access" }
           : why === "gone"

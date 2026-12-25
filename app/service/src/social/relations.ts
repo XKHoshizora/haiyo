@@ -85,14 +85,20 @@ export interface DirectStanding {
   friends: boolean;
 }
 
+/** SQL columns: whether anybody would read what is written to `person` (a SQL expression of an id; null: neither), and the refusal they give. */
+export const accountStandingSql = (person: string): string =>
+  `coalesce((select ${leavingSql("lp")} from principals lp where lp.id = ${person}), false) as leaving,
+            coalesce((select ${operatorDisabledSql("lp")} from principals lp where lp.id = ${person}), false) as stopped`;
+export const accountRefusal = (r: Pick<DirectStanding, "leaving" | "stopped">): null | "account_closed" | "account_unavailable" =>
+  r.leaving ? "account_closed" : r.stopped ? "account_unavailable" : null;
+
 /** SQL columns: how `other` stands to `a` (both SQL expressions of ids). For `canDirectSendMany`, and for the sync, which reads them with each chat. */
 export const directStandingSql = (a: string, other: string): string =>
-  `coalesce((select ${leavingSql("lp")} from principals lp where lp.id = ${other}), false) as leaving,
-            coalesce((select ${operatorDisabledSql("lp")} from principals lp where lp.id = ${other}), false) as stopped,
+  `${accountStandingSql(other)},
             exists (select 1 from blocks mine where mine.blocker_id = ${a} and mine.blocked_id = ${other}) as blocked,
             exists (select 1 from blocks theirs where theirs.blocker_id = ${other} and theirs.blocked_id = ${a}) as refused,
             exists (select 1 from friendships f
                      where f.a_id = least(${a}, ${other}) and f.b_id = greatest(${a}, ${other})) as friends`;
 
 export const directRefusal = (r: DirectStanding): null | DirectRefusal =>
-  r.leaving ? "account_closed" : r.stopped ? "account_unavailable" : r.blocked ? "blocked" : !r.friends ? "not_friends" : r.refused ? "refused" : null;
+  accountRefusal(r) ?? (r.blocked ? "blocked" : !r.friends ? "not_friends" : r.refused ? "refused" : null);
