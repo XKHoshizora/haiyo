@@ -227,11 +227,14 @@ function FormBody({ form, submitLabel, children }) {
 /** `verified`: the page a verification link ends at in a browser that did not register, with the address it was for (`email`) in the box. */
 export function SignIn({ api, onSignedIn, expired, deletion, verified = false, email: known = "" }) {
   const mailDelivered = useMailDelivered(api);
+  // 请重新登录 is for whoever has not tried yet: after that, what came of it is all there is to say (a stopped account cannot sign in again).
+  const [tried, setTried] = useState(false);
   const form = useAuthForm({
     noMail: mailDelivered === false,
     initial: { email: known, password: "" },
     rules: { email: rules.email, password: rules.currentPassword },
     submit: async ({ email, password }) => {
+      setTried(true);
       // callbackURL: where the verification mail resent after a correct password lands.
       const answer = await api.signIn({ email: email.trim(), password, callbackURL: "/verify" });
       const me = await api.getMe();
@@ -255,7 +258,7 @@ export function SignIn({ api, onSignedIn, expired, deletion, verified = false, e
         <Notice>已申请删除账号，所有设备都已退出登录。{undoDeletionText(deletion.finalAt)}</Notice>
       ) : verified ? (
         <Notice tone="ok">邮箱已验证，现在可以登录了。</Notice>
-      ) : expired && <Notice tone="pause">登录已失效，请重新登录。</Notice>}
+      ) : expired && !tried && <Notice tone="pause">登录已失效，请重新登录。</Notice>}
       <FormBody form={form} submitLabel="登录">
         <Field label="邮箱" error={form.errors.email}>
           <input type="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} {...form.bind("email")} />
