@@ -285,6 +285,32 @@ it("claiming one more says all that are mine now; one given back is said alone",
   await screen.findByText("已撤回：周日");
 });
 
+it.each([["vote", "已投"], ["signup", "已认领"]])("%s: what was answered here and then changed on another device is said as the card has it now", async (mode, did) => {
+  const pick = vi.fn().mockResolvedValueOnce({ ok: true, picks: [0] }).mockResolvedValueOnce({ ok: true, picks: [] });
+  const draw = (picks, version) => inStore(<ChoiceCard card={{ ...poll, mode, picks, version }} maker="向导" onPick={pick} onNames={vi.fn()} />);
+  const { rerender } = render(draw([], 2));
+  const line = () => document.querySelector("[aria-live]").textContent;
+  const asked = line();
+  fireEvent.click(screen.getByRole("button", { name: /^周六/ }));
+  await screen.findByText(`${did}：周六`);
+  // Somebody else's answer changes nothing of mine.
+  rerender(draw([0], 3));
+  rerender(draw([0], 4));
+  expect(line()).toBe(`${did}：周六`);
+  rerender(draw([1], 5));
+  expect(line()).toBe(`${did}：周日`);
+  rerender(draw([], 6));
+  expect(line()).toBe(asked);
+  // Taken back here, then answered elsewhere.
+  rerender(draw([1], 7));
+  fireEvent.click(screen.getByRole("button", { name: /^周日/ }));
+  await screen.findByText("已撤回：周日");
+  rerender(draw([], 8));
+  expect(line()).toBe("已撤回：周日");
+  rerender(draw([0], 9));
+  expect(line()).toBe(`${did}：周六`);
+});
+
 it("those an errand may be for are told apart on their buttons, and one no longer found keeps the words it was shown with", async () => {
   const pick = vi.fn().mockResolvedValue({ ok: true });
   const who = [
