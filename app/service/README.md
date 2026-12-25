@@ -9292,7 +9292,8 @@ acknowledgement: its text and reasoning kept as a reply's are (in a group withou
 read), `client_txn` `ack:<run id>` (`messages/read.ts` `acknowledgementTxn`), body `{"text", "reasoning"?, "ack":
 true}`; the wire says `"ack": true` to everyone who reads it. At most one per reply, the first; text a later round writes
 before its calls is part of the answer. Text with no tool call after it is the answer as ever; text that shows nothing
-posts nothing. The answer is the reply's message (`client_txn` the run's id), posted later with what was written after
+posts nothing, and what is said before a look into the guide alone (`app_guide`, which answers at once) is dropped, from the draft
+too. The answer is the reply's message (`client_txn` the run's id), posted later with what was written after
 the acknowledgement; when anyone but the Agent wrote a text or file message in the conversation after the
 acknowledgement, it quotes the question it answers (`replyToSeq`: the seq the run covers), else it is posted as ever.
 Everything else belongs to the one reply: one run, one hold, one settlement, its status, `正在回复…` (the web keeps the

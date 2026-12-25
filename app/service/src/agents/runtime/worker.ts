@@ -6,6 +6,7 @@ import { isCount } from "../../metering/prices.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weightWithin } from "../../metering/tokens.ts";
 import { InputTooLong, MAX_SENDS, mayThink, ModelError, RecordingRefused, type ModelCall, type SendBudget, type ModelEvent, type ModelGateway, type ModelUsage, type ToolCall, type ToolResult } from "../../models/gateway.ts";
 import { cleanModelText, hasVisibleText } from "../../schemas.ts";
+import { APP_GUIDE } from "../tools/guide.ts";
 import { GENERATE_IMAGE } from "../tools/image-words.ts";
 import { SEND_FILE } from "../tools/send-file-words.ts";
 import { creditAfterCut, cutResult, FINAL_LINES, finalLineTokens, fitsSchema, isRefusal, LEAST_RESULT, LEAST_RESULTS_SHARE, LONGEST_FINAL_LINE, LoopGuard, OVER_CAP, refusedInput, REPEATED, UNUSABLE, withFinalLine } from "./loop.ts";
@@ -983,7 +984,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * `AGENT_RUN_TIMEOUT_MS`) and the service closing are honoured between events, between tool calls and between rounds,
    * and end it as they end a reply of one call. Text and reasoning stream as they come, a later round's after a
    * paragraph break. A card alone with words finishes the reply there. Otherwise the first visible preface is posted at once — before
-   * its tools run — as the reply's acknowledgement (`acknowledge`; one per reply, the first; none when an earlier
+   * its tools run — as the reply's acknowledgement (`acknowledge`; one per reply, the first; none before a look into the guide alone, nor when an earlier
    * attempt's stands, `ToolRun.acknowledged`), and the answer is what the
    * reply says after it; a later round's text before its calls is part of the answer. A last round that finishes with no words adds
    * nothing to a preface after which the last thing done was a change: the preface is the answer (`conclude`, `ahead`). Any other is
@@ -1381,6 +1382,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           out.restart();
           port.emit(run, { reset: true });
         }
+      } else if (!acknowledged && hasVisibleText(out.words()) && finished.toolCalls.every((c) => c.name === APP_GUIDE)) {
+        // The guide answers at once, so nobody is told to wait for it: said all the same, it was a message of its own that announced
+        // nothing (「Let me check the app guide」 to a Chinese question, 4 of 8 on one model, 2026-12-25). What it thought stays the reply's.
+        const thought = out.reasoning;
+        out.restart();
+        port.emit(run, { reset: true });
+        if (thought !== "") out.add("reasoning", thought);
       } else if (!cardRound && !cardOffered && !acknowledged && hasVisibleText(out.words())) {
         ahead = await acknowledge(run, out, replayed ? {} : { replayed });
         acknowledged = ahead !== null;

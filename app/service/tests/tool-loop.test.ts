@@ -406,6 +406,28 @@ describe("a reply that offers tools", () => {
     expect(finishedAs(fake)).toEqual([{ status: "done" }]);
   });
 
+  it("what it says before it only looks into the guide, which answers at once, is posted nowhere and leaves the draft; its thinking stays with the answer, and a lookup after it is still announced", async () => {
+    const GUIDE: ToolSpec = { name: "app_guide", description: "The guide.", parameters: { type: "object", properties: {}, additionalProperties: false } };
+    const guide = { name: "app_guide", input: {} };
+    const alone = fakePort({ tools: [...TOOLS, GUIDE] });
+    await runOn(alone, scriptedGateway().callTools([guide], { text: "Let me check the app guide.", reasoning: "要看说明。" }).reply("点「新建」。", { reasoning: "有了。" }));
+    expect([alone.order, alone.acks]).toEqual([["tool", "post"], []]);
+    expect(alone.posted.map((p) => [p.text, p.reasoning])).toEqual([["点「新建」。", "要看说明。\n\n有了。"]]);
+    // Those who watched it being written are told to forget it, and are given its thinking again.
+    const from = alone.deltas.findIndex((d) => d.reset === true);
+    const after = alone.deltas.slice(from + 1);
+    expect([from >= 0, after.map((d) => d.text ?? "").join(""), after.map((d) => d.reasoning ?? "").join("")]).toEqual([true, "点「新建」。", "要看说明。\n\n有了。"]);
+
+    const both = fakePort({ tools: [...TOOLS, GUIDE] });
+    await runOn(both, scriptedGateway().callTools([guide], { text: "看看说明。" }).callTools([{ name: "search", input: { query: "a" } }], { text: "我再查一下记录。" }).reply("都有了。"));
+    expect([both.order, both.acks.map((a) => a.text), both.posted.map((p) => p.text)]).toEqual([["tool", "ack", "tool", "post"], ["我再查一下记录。"], ["都有了。"]]);
+
+    // With a lookup beside it there is something to wait for.
+    const beside = fakePort({ tools: [...TOOLS, GUIDE] });
+    await runOn(beside, scriptedGateway().callTools([guide, { name: "search", input: { query: "a" } }], { text: "我查一下。" }).reply("好。"));
+    expect([beside.acks.map((a) => a.text), beside.posted.map((p) => p.text)]).toEqual([["我查一下。"], ["好。"]]);
+  });
+
   it("no acknowledgement without a tool call, nor for text that shows nothing; at most one per reply, a later round's text before its call being part of the answer", async () => {
     const plain = scriptedGateway().reply("直接回答。");
     const none = fakePort();
