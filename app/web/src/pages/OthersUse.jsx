@@ -95,6 +95,7 @@ function LimitSentence({ limit, ownKeyPoints, resetsAt, onSave }) {
             inputMode="decimal"
             autoComplete="off"
             value={points}
+            data-saved={limit}
             onChange={(e) => {
               dirty.current = true;
               setPoints(e.target.value);

@@ -110,8 +110,9 @@ describe("a run", () => {
     expect(out).toMatch(/in groups of people, turn: repeats 0\/2, 0\/2;/);
     expect(out).toMatch(/asked to say it again, turn: repeats 2\/2, 0\/2;/);
     expect(out).toContain("12 chat calls, 1200 tokens in, 120 out; 18 decision calls; 0 lost");
-    // An Agent called in a group of people is offered nothing here, as its text says; one of a group of Agents has the clock.
-    expect(new Set(calls.map((c) => `${c.system.includes("这里是 Agent 群")} ${c.tools?.length ?? 0}`))).toEqual(new Set(["true 1", "false 0"]));
+    // An Agent called in a group of people is offered nothing here, as its text says; one of a group of Agents who answers a person
+    // has the clock and the app's guide.
+    expect(new Set(calls.map((c) => `${c.system.includes("这里是 Agent 群")} ${c.tools?.length ?? 0}`))).toEqual(new Set(["true 2", "false 0"]));
     for (const s of ["wake-zh", "fan-zh", "loan-zh"].map(scene)) expect(dumped).toContain(s.again);
     expect(out).not.toMatch(/起床|处理器|打个比方|not-real|example\.test/);
   });

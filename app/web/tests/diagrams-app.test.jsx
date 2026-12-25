@@ -4,7 +4,7 @@
 // picture). Mermaid is a stand-in (jsdom draws nothing; its real API: tests/diagrams-mermaid.test.js).
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { setMermaidImport } from "../src/ui/mermaidRender.js";
 import { ANN, D1, ME_ID, direct, syncOf, wire } from "./fixtures.js";
 import { click, dialog, flush, installBrowser, openApp, push } from "./harness.jsx";
@@ -67,6 +67,59 @@ describe("pictures made from source in a conversation", () => {
     expect(globalThis.fetch).toHaveBeenCalledWith(`/api/attachments/${FILE_ID}`, expect.objectContaining({ credentials: "same-origin" }));
     for (const blob of blobs) expect(blob.type).toBe("image/svg+xml");
     expect(document.querySelector("ol.messages svg:not(.lucide)")).toBeNull();
+  });
+
+  // (A phone in a lift: what a picture is drawn with, or the file it is, did not come. A photo is asked for again then: attachments.test.jsx.)
+  describe("what did not come while the line was gone is asked for again by itself when the connection is back", () => {
+    const lost = () => new TypeError("Failed to fetch dynamically imported module: https://haiyo.test/assets/flow.js");
+    const drawing = () => item(1).querySelector(".diagram-open img");
+    /** The chat open; then the line drops and is back. */
+    const openThenBack = async (between) => {
+      const { transport, timers } = await openApp({ sync: chat });
+      await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+      await flush();
+      between();
+      await act(async () => transport.socket.drop(1006));
+      await flush();
+      between();
+      await act(async () => timers.advance(60_000));
+      await flush();
+    };
+
+    it("Mermaid itself: the block is code meanwhile, and one load is enough for the page", async () => {
+      const load = vi.fn(async () => ({ default: mermaid })).mockRejectedValueOnce(lost());
+      setMermaidImport(load);
+      await openThenBack(() => {
+        expect(drawing()).toBeNull();
+        expect(item(1).querySelector(".diagram-note").textContent).toBe("这段图没画出来");
+        expect(load).toHaveBeenCalledTimes(1);
+      });
+      expect(drawing()).not.toBeNull();
+      expect(load).toHaveBeenCalledTimes(2);
+    });
+
+    it("the part of Mermaid for this kind of diagram", async () => {
+      mermaid.mermaidAPI.getDiagramFromText.mockRejectedValueOnce(lost());
+      await openThenBack(() => expect(drawing()).toBeNull());
+      expect(drawing()).not.toBeNull();
+    });
+
+    it("an .svg file: its file card meanwhile", async () => {
+      globalThis.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await openThenBack(() => {
+        expect(item(2).querySelector(".diagram-open")).toBeNull();
+        expect(item(2).querySelector(".file-card")).not.toBeNull();
+      });
+      expect(item(2).querySelector(".diagram-open img").getAttribute("alt")).toBe("草图.svg");
+    });
+
+    it("a diagram that Mermaid cannot read is not tried again, nor a picture that is there fetched again", async () => {
+      mermaid.mermaidAPI.getDiagramFromText.mockRejectedValue(new Error("Parse error on line 2"));
+      await openThenBack(() => {});
+      expect(drawing()).toBeNull();
+      expect(mermaid.mermaidAPI.getDiagramFromText).toHaveBeenCalledTimes(1);
+      expect(globalThis.fetch.mock.calls.filter(([url]) => url === `/api/attachments/${FILE_ID}`)).toHaveLength(1);
+    });
   });
 
   it("my cards are readable in history, only arriving bars grow and the list and quote have labels", async () => {

@@ -87,13 +87,17 @@ export function agentContactsOf(state) {
   return { mine: state.agentContacts.mine ?? [], waiting: state.agentContacts.waiting ?? [] };
 }
 
+/** How long a friend request nobody answered is listed after its deadline, read as 已过期 (service: social/friends.ts `LAPSED_SHOWN_DAYS`). */
+const LAPSED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
- * The requests held here whose deadline has passed at `now` (data/deadline.js `isPast`), each as a key naming the request and its deadline:
- * the requests waiting on my Agents, my own asks of someone's Agent. The service lists the open ones only, so such a one is held only until
- * the next fetch (which the shell asks for: AppShell `RefetchLapsed`). A friend request stays listed and reads 已过期: nothing to ask.
+ * The requests held here that the service lists no more at `now` (data/deadline.js `isPast`), each as a key naming the request and its
+ * deadline: a friend request `LAPSED_SHOWN_MS` after it; the requests waiting on my Agents and my own asks of someone's Agent, of which it
+ * lists the open ones only, once it has passed. Such a one is held only until the next fetch (which the shell asks for: AppShell
+ * `RefetchLapsed`).
  */
 export function lapsedRequests(state, now) {
-  const keys = [];
+  const keys = [...incomingRequests(state), ...outgoingRequests(state)].filter((r) => isPast(r.expiresAt, now - LAPSED_SHOWN_MS)).map((r) => `friend:${r.requestId}:${r.expiresAt}`);
   const { mine, waiting } = agentContactsOf(state);
   for (const w of waiting) if (isPast(w.until, now)) keys.push(`waiting:${w.agentId}:${w.subject?.id}:${w.until}`);
   for (const m of mine) {

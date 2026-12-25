@@ -177,15 +177,6 @@ function useOpenWhenPresent(state, dispatch) {
 const LAPSED_ASKS = 3;
 
 /**
- * A request held here that runs out on the page's one clock (state/social.js `lapsedRequests`) is asked about: the social fetch a `social` push
- * makes. The service lists the open requests of Agents only, so its answer takes the request off every page (its row, the number on 通讯录,
- * the Agent's 「别人」 tab, which loads again with it). Until that
- * answer, and while the service still lists it (this clock ahead of the service's), it reads 已过期 with nothing to press, and it is asked
- * about again on a later tick of the clock: at most LAPSED_ASKS times for one request and deadline in the shell's life, then never (a device
- * clock further off waits for the next ordinary fetch). One fetch per tick however many ran out; nothing while the first sync is not in or
- * the connection is not live (a reconnect fetches social anyway). Renders nothing: only it re-reads the clock each minute, not the shell.
- */
-/**
  * In the iOS shell the app icon shows the two tab numbers together (the service's `unreadTotal` is the same number): said once this
  * account has synced (`state.loaded`) — never before, so an empty page's number is not shown — and at every change, 0 included. Always
  * mounted (the rail is not: a phone inside a conversation shows no tab bar), so a read made there reaches the icon at once.
@@ -201,6 +192,16 @@ function IconNumber() {
   return null;
 }
 
+/**
+ * A request held here that the service lists no more by the page's one clock (state/social.js `lapsedRequests`: an Agent's once it runs out, a
+ * friend request a week later) is asked about: the social fetch a `social` push
+ * makes. Its answer takes the request off every page (its row, the number on 通讯录,
+ * the Agent's 「别人」 tab, which loads again with it). Until that
+ * answer, and while the service still lists it (this clock ahead of the service's), it reads 已过期 with nothing to press, and it is asked
+ * about again on a later tick of the clock: at most LAPSED_ASKS times for one request and deadline in the shell's life, then never (a device
+ * clock further off waits for the next ordinary fetch). One fetch per tick however many ran out; nothing while the first sync is not in or
+ * the connection is not live (a reconnect fetches social anyway). Renders nothing: only it re-reads the clock each minute, not the shell.
+ */
 function RefetchLapsed() {
   const { state, actions } = useStore();
   const now = useNow();

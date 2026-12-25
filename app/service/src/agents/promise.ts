@@ -9,6 +9,7 @@ import { CLAIM, CLAIM_AT, CLAIM_KNOWN, KNOWN_AT, TIMER } from "./timers/words.ts
  * The question measured on the three languages (docs/design/2026-12-15-said-it-would.md, unkept_b).
  * Keep the question, criteria, table and state together: a different rendering of an ability, or the
  * model's whole conversation in place of the last message, would no longer be what was measured.
+ * (So the app's guide, `app_guide`, which came later and is offered in every reply to a person, is not among them.)
  */
 const TOOL: Readonly<Record<string, string>> = { generate_image: "画图", search_web: "联网搜索", search_messages: "查聊天记录", send_file: "写文件并发送", read_file: "读文件", current_time: "看时间",
   ask_agent: "请其他 Agent 帮忙", consult_owner: "请示主人", my_activity: "查看自己的动态", search_own_words: "查自己说过的话",

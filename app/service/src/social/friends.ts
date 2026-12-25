@@ -254,21 +254,19 @@ export async function socialView(db: Queryable, me: string): Promise<SocialView>
       where f.a_id = $1 or f.b_id = $1 order by p.handle`,
     [me],
   );
-  const requests = (mine: "r.to_id" | "r.from_id", theirs: "r.from_id" | "r.to_id") =>
-    db.query<RRow>(
-      `select r.id as rid, r.created_at, r.expires_at, p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark}
-         from friend_requests r join principals p on p.id = ${theirs}
-        where ${mine} = $1 and (
-          (r.status = 'pending' and r.expires_at >= now())
-          or (r.status in ('pending', 'expired') and r.expires_at < now() and r.expires_at > now() - make_interval(days => $2)
-              and not exists (select 1 from friend_requests n where n.created_at > r.created_at
-                               and least(n.from_id, n.to_id) = least(r.from_id, r.to_id) and greatest(n.from_id, n.to_id) = greatest(r.from_id, r.to_id))
-              and not exists (select 1 from blocks b where b.blocker_id = $1 and b.blocked_id = p.id)))
-        order by r.created_at desc`,
-      [me, LAPSED_SHOWN_DAYS],
-    );
-  const incoming = await requests("r.to_id", "r.from_id");
-  const outgoing = await requests("r.from_id", "r.to_id");
+  // (Both ways in one statement: one that lapsed and the one asked in its place are never listed together.)
+  const requests = await db.query<RRow & { mine: boolean }>(
+    `select r.id as rid, r.from_id = $1 as mine, r.created_at, r.expires_at, p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark}
+       from friend_requests r join principals p on p.id = case when r.from_id = $1 then r.to_id else r.from_id end
+      where (r.from_id = $1 or r.to_id = $1) and (
+        (r.status = 'pending' and r.expires_at >= now())
+        or (r.status in ('pending', 'expired') and r.expires_at < now() and r.expires_at > now() - make_interval(days => $2)
+            and not exists (select 1 from friend_requests n where n.created_at > r.created_at
+                             and least(n.from_id, n.to_id) = least(r.from_id, r.to_id) and greatest(n.from_id, n.to_id) = greatest(r.from_id, r.to_id))
+            and not exists (select 1 from blocks b where b.blocker_id = $1 and b.blocked_id = p.id)))
+      order by r.created_at desc`,
+    [me, LAPSED_SHOWN_DAYS],
+  );
   // A deleted Agent is left out: its handle is free to name another Agent (048), and a row under it would point at the wrong one.
   const blocked = await db.query<PRow & { kind: "human" | "agent" }>(
     `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind${remark} from blocks b join principals p on p.id = b.blocked_id
@@ -277,8 +275,8 @@ export async function socialView(db: Queryable, me: string): Promise<SocialView>
   );
   return {
     friends: friends.rows.map(pub),
-    incoming: incoming.rows.map(entry),
-    outgoing: outgoing.rows.map(entry),
+    incoming: requests.rows.filter((r) => !r.mine).map(entry),
+    outgoing: requests.rows.filter((r) => r.mine).map(entry),
     blocked: blocked.rows.map((r) => ({ ...pub(r), kind: r.kind })),
     blockedBy: [],
   };

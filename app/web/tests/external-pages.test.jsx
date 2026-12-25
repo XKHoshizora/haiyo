@@ -428,6 +428,26 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Claude Code 背后的公司和模型服务商 处理和保存。");
   });
 
+  it("A's errand card with both Agents external (`card.external` a list): each company's line", async () => {
+    const card = {
+      state: "drafting",
+      reason: null,
+      target: { id: OAG, handle: "annbot", displayName: "安的助手", avatarVersion: 0, kind: "agent", ownerId: ANN, ownerName: "小安", intro: "", field: "", external: { product: "hermes" } },
+      external: [{ agentId: AG1, product: "claude_code", processor: "Anthropic" }, { agentId: OAG, product: "hermes", processor: "Nous Research" }],
+      opening: null,
+      holdUntil: null,
+      notes: [],
+      conversationId: null,
+      first: false,
+    };
+    await openOwnChat({ principals: [annbot], extraMessages: [notice(A1, 3, "托办：小助手 去找 安的助手", { event: "errand", actorId: AG1, errandId: "00000000-0000-4000-8000-00000000e004", card })] });
+    const li = timeline().querySelector('li[data-msg="m3"]');
+    expect(within(li).getByText(MARK, { selector: ".tag" })).toBeTruthy();
+    expect(li.querySelector(".errand-company")?.textContent).toBe(
+      "安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Nous Research 处理和保存。小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。",
+    );
+  });
+
   it("B's errand card whose `external` is my own Agent (Y), visited by an in-site Agent: no mark on the visitor, and the processor disclosure is attributed to Y (W1/W2 finishing, D / #2)", async () => {
     const insite = { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: ANN };
     const received = (seq, errandId, processor) =>

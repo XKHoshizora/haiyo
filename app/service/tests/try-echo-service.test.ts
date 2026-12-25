@@ -11,7 +11,7 @@ const bench = await import(new URL("../scripts/try-echo.mjs", import.meta.url).h
 const gateway = scriptedGateway();
 const { app } = useApp({ env: SITE_ENV, models: gateway, agentWorker: false });
 
-const plain = (text: string, mark: string) => text.replaceAll(mark, "MARK").replace(/今天是.*?。/, "今天。");
+const plain = (text: string, mark: string) => text.replaceAll(mark, "MARK").replace(/今天是.*?。(\n这周：[^\n]*)?/, "今天。");
 
 it("an Agent called after another has answered is sent what the bench sends; two called in one line are not shown each other's answers", async () => {
   const person = async (name: string) => ({ ...(await signUp(app, name)), name });

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Queryable } from "../src/db.ts";
+import { socialView } from "../src/social/friends.ts";
 import { canDirectSend } from "../src/social/relations.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -120,6 +122,23 @@ describe("friend requests", () => {
     // The last word between them was no: the older one does not come back with it.
     expect((await decide(a, again, "reject")).status).toBe(200);
     expect(await listed()).toEqual([[], []]);
+  });
+
+  it("asked again while the lists are being read: the lapsed one or the new one, never both", async () => {
+    const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+    const id = (await send(a, b)).json.id;
+    await db.query("update friend_requests set created_at = now() - interval '4 days', expires_at = now() - interval '1 day' where id = $1", [id]);
+    let again: string | null = null;
+    const query = async (...args: Parameters<Queryable["query"]>) => {
+      const answer = await db.query(...args);
+      if (again === null && String(args[0]).includes("from friend_requests")) again = (await send(b, a)).json.id;
+      return answer;
+    };
+    const view = await socialView({ query } as Queryable, b.id);
+    expect(again).toEqual(expect.any(String));
+    expect([...view.incoming, ...view.outgoing].map((r) => r.id)).toEqual([id]);
+    const after = await socialView(db, b.id);
+    expect([after.incoming, after.outgoing.map((r) => r.id)]).toEqual([[], [again]]);
   });
 
   it("one that lapsed goes from the list of whoever blocks the other, who sees nothing of the block", async () => {

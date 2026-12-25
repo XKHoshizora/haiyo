@@ -98,7 +98,7 @@ export type PushEvent =
   // running one: its message, when it is posted, has a seq above this one.
   | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | "gist" | null; gistAt?: number | null; progress?: number; after?: number }
   // A group: to the Agent's owner, and what every other current member is told of it.
-  | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null; progress?: number }
+  | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null; progress?: number; after?: number }
   | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; activity?: Activity | null; progress?: number }
   | ({ type: "delta"; conversationId: string; runId: string } & Delta)
   | { type: "read"; conversationId: string; principalId: string; seq: number }
@@ -987,8 +987,8 @@ export class Hub {
    * state from the next delivery or `GET …/run` / `…/runs`.
    * - An Agent's own conversation: `{type, conversationId, run}` to its owner, a running one with `after` and remembered (`writing`).
    * - A group, or a social conversation (its members are its participants and its supervising owners): `{…, agentId, run}` to the Agent's owner — also when they have just left the group with it, so its last
-   *   run there ends what their client showed —; `{…, agentId, state}` to every other current member, the Agent's state
-   *   there now (wire contract "Run state": never the run, its id, `error`, `retryable` or `resetsAt`); nobody else.
+   *   run there ends what their client showed —, a stopped one with `after` while they are in it; `{…, agentId, state}` to every other
+   *   current member, the Agent's state there now (wire contract "Run state": never the run, its id, `error`, `retryable` or `resetsAt`); nobody else.
    * - What a running reply's tool is doing (`pushActivity`): `activity` with each of those, the kind only; to the others
    *   only while the Agent's state there is `replying` (it is that reply's, then).
    */
@@ -1028,8 +1028,8 @@ export class Hub {
     }
     // Even the owner gets no activity or place in a group. Only the final reply may carry the private caption.
     if (task.gist) return;
-    const { agentId, state } = audience;
-    if (run) this.push(ownerId, { type: "run", conversationId, agentId, run, ...tool });
+    const { agentId, state, after } = audience;
+    if (run) this.push(ownerId, { type: "run", conversationId, agentId, run, ...tool, ...(run.status === "stopped" && after !== undefined ? { after } : {}) });
     // A told reply (`告诉他们`): its whisper as its owner reads it then — telling, told, or open again —, to them alone, on
     // their whispers' own queue (nothing is read for it here, before what the others are told).
     if (run && audience.whisperId !== null) this.pushWhisper({ id: audience.whisperId, ownerId });

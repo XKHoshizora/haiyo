@@ -36,7 +36,13 @@ let passes: string[] = [];
 let published: StoredMessage[] = [];
 let again: Array<{ conversationId: string; ownerId: string; seq: number }> = [];
 let received: Array<{ conversationId: string; ownerId: string; seq: number }> = [];
-const conversations = { publish: (e: { messages: StoredMessage[] }) => void published.push(...e.messages) };
+let changed: Array<{ conversationId: string; principalIds: string[] }> = [];
+const conversations = {
+  publish: (e: { messages: StoredMessage[]; conversations: Array<{ conversationId: string; principalIds: string[] }> }) => {
+    published.push(...e.messages);
+    changed.push(...e.conversations);
+  },
+};
 const deps = (c: Config = config(), q: Db = db): SweepDeps => ({
   db: q,
   config: c,
@@ -58,6 +64,7 @@ beforeEach(async () => {
   after = [];
   passes = [];
   published = [];
+  changed = [];
   again = [];
   received = [];
   clockMs = T0;
@@ -317,14 +324,20 @@ describe("the switches", () => {
 });
 
 describe("listening, the outbox, housekeeping", () => {
-  test("listening_until past → cleared; ahead → kept", async () => {
-    const past = await seedErrand(app, { a, b, state: "done" });
-    const ahead = await seedErrand(app, { a, state: "done" });
+  test("listening_until past → cleared, and the thread announced changed to its two owners, once; ahead → kept", async () => {
+    const past = await seedErrand(app, { a, b, state: "done", opened: true });
+    const ahead = await seedErrand(app, { a, state: "done", opened: true });
     await db.query("update errands set listening_until = $2 where id = $1", [past.errand.id, new Date(clockMs - 1000)]);
     await db.query("update errands set listening_until = $2 where id = $1", [ahead.errand.id, new Date(clockMs + 3_600_000)]);
+    changed = [];
     expect((await sweep(deps())).listening).toBe(1);
     expect((await row(past.errand.id)).listening_until).toBeNull();
     expect((await row(ahead.errand.id)).listening_until).not.toBeNull();
+    // (A page that has it open offers no box there any more: what is written there now is passed on to nobody.)
+    expect(changed).toEqual([{ conversationId: past.s, principalIds: [a.id, b.id] }]);
+    expect(again).toEqual([]);
+    expect((await sweep(deps())).listening).toBe(0);
+    expect(changed).toHaveLength(1);
   });
 
   test("pending deliveries are delivered; a delivery stored and never published (older than one sweep) is published, B's card to B's phones, the mark let go; a younger one waits", async () => {

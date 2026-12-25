@@ -275,6 +275,12 @@ export function ChatView({ conv, covered = false, shown = true }) {
     setQuery("");
     hitsTop.current = 0;
   };
+  /** Closed from inside its row, which goes: the focus goes back to what opened it. */
+  const searchButton = useRef(null);
+  const leaveSearch = () => {
+    closeSearch();
+    searchButton.current?.focus();
+  };
   /** Bumped when the person may have started looking (tab shown, window focused, scrolled to the newest). */
   const [attention, setAttention] = useState(0);
   const listRef = useRef(null);
@@ -1031,7 +1037,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
           )}
         </div>
         <div className="chat-head-actions">
-          <IconBtn label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (searching ? closeSearch() : setSearching(true))}><Search size={22} /></IconBtn>
+          <IconBtn ref={searchButton} label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (searching ? closeSearch() : setSearching(true))}><Search size={22} /></IconBtn>
           <IconBtn label={about.label} className="boxed" aria-pressed={about.open} onClick={() => (about.open ? up() : dispatch({ type: "nav", patch: about.patch }))}><Menu size={22} /></IconBtn>
         </div>
       </header>
@@ -1049,9 +1055,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
           {/* (Opened with words in it there is something to read: no keyboard comes up over it.) */}
-          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => isEscape(e) && closeSearch()} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
+          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => isEscape(e) && leaveSearch()} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
           <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
-          <IconBtn label="关闭会话搜索" onClick={closeSearch}><X size={16}/></IconBtn>
+          <IconBtn label="关闭会话搜索" onClick={leaveSearch}><X size={16}/></IconBtn>
         </div>
       )}
       {/* (While P's question card is open in a conversation closed to ordinary messages, nothing says a rule: the chip is simply the way.) */}

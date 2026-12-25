@@ -2785,6 +2785,32 @@ describe("Agents in a group (batch 2C)", () => {
     expect(line()).toBeNull();
   });
 
+  it("others wrote on before I stopped it, a person or an Agent of theirs: the line stands under what they wrote, now and after a reload", async () => {
+    const line = () => within(timeline()).queryByText("已停止，小助手没有回复");
+    for (const other of [ANN, OAG]) {
+      const said = [wire(G1, 1, ANN, "@小助手 几点？"), wire(G1, 2, other, "大概三点")];
+      const { transport } = await openGroup(said.slice(0, 1));
+      await push(transport, groupRun(AG1, { run: runOf(R1, "running") }));
+      await messagePush(transport, said[1]);
+      await push(transport, { ...groupRun(AG1, { run: runOf(R1, "stopped") }), after: 2 });
+      expect([other, Boolean(line())]).toEqual([other, true]);
+      await messagePush(transport, wire(G1, 3, ANN, "好"));
+      expect(line()).toBeNull();
+      cleanup();
+      const again = await openGroup(said, { handlers: { groupRuns: () => ({ runs: [{ agentId: AG1, run: runOf(R1, "stopped"), after: 2 }] }) } });
+      expect([other, Boolean(line())]).toEqual([other, true]);
+      await messagePush(again.transport, wire(G1, 3, ANN, "好"));
+      expect(line()).toBeNull();
+      cleanup();
+    }
+    // What was called back takes its reply along: the service names no place, and nothing is said.
+    const { transport } = await openGroup([wire(G1, 1, ANN, "@小助手 几点？")]);
+    await push(transport, groupRun(AG1, { run: runOf(R1, "running") }));
+    await messagePush(transport, wire(G1, 2, ANN, "大概三点"));
+    await push(transport, groupRun(AG1, { run: runOf(R1, "stopped") }));
+    expect(line()).toBeNull();
+  });
+
   it("a stopped or cut reply of an Agent still says so in a group (my own Agent's with its thinking)", async () => {
     await openGroup([wire(G1, 1, OAG, "说到一半", { stopped: true }), wire(G1, 2, AG1, "很长的回答", { truncated: true, reasoning: "我的思考" })]);
     expect(within(storedLi(1)).getByText("已停止")).toBeTruthy();

@@ -352,6 +352,19 @@ export function heldToAnswer<M extends { contextTokens: number; reasoning?: Reas
   return thinkingAllowance === 0 ? [held(0)] : [held(thinkingAllowance), ...less.map((extra) => held(extra)), held(0)];
 }
 
+/**
+ * Whether a site model surely does not think at `none` (`ModelCall.quickAtNone`): it lists no level and takes no switch (`thinks` false),
+ * or its own lab takes off as it is said here — as a value of its effort (`offByEffort`), or by Anthropic's switch for a model of theirs
+ * that it can stop. Not by the common switch of Chat Completions, which an upstream may ignore without a word (`ModelCall.offByEffort`),
+ * and not for a name the catalogue only guesses at: such a model may be thinking, and is never judged by a clock.
+ */
+function quickAtNone(site: SiteModel, thinks: boolean, offByEffort: boolean): boolean {
+  if (!thinks) return site.reasoning.length === 0 && modelHints(site.model).alwaysThinks !== true;
+  if (site.protocol !== "anthropic") return offByEffort && site.protocol !== "gemini";
+  const { reasoningLevels, alwaysThinks, family } = modelHints(site.model);
+  return family === "anthropic" && reasoningLevels !== undefined && alwaysThinks !== true;
+}
+
 export interface ResolvedRun extends Resolved {
   /** The Chat address this recording left. A later edit cannot redirect an admitted turn. */
   keptChat?: string;
@@ -482,6 +495,9 @@ export async function resolveForRun(
     const reasoning = callLevel(reasoningAllowed, wanted);
     const contextTokens = siteWindow(site);
     const output = outputAtLevel(site.maxOutputTokens, contextTokens, reasoning, config.reasoningAllowanceTokens);
+    // It lists a level other than `none` (which is no thinking level), or takes the thinking switch.
+    const thinks = site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true;
+    const offByEffort = site.reasoning.length > 0 && modelHints(site.model).reasoningLevels?.includes("none") === true;
     return {
       source: "site",
       windowBasis: "site",
@@ -496,9 +512,9 @@ export async function resolveForRun(
         model: site.model,
         maxOutputTokens: output.maxOutputTokens,
         thinkingSwitch: site.thinkingSwitch === true,
-        // It lists a level other than `none` (which is no thinking level), or takes the thinking switch.
-        thinks: site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true,
-        ...(site.reasoning.length > 0 && modelHints(site.model).reasoningLevels?.includes("none") ? { offByEffort: true } : {}),
+        thinks,
+        ...(quickAtNone(site, thinks, offByEffort) ? { quickAtNone: true } : {}),
+        ...(offByEffort ? { offByEffort: true } : {}),
         upstreamId: siteUpstream(site.id),
       },
       contextTokens,

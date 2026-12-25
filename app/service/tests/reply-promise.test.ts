@@ -7,6 +7,7 @@ import { CLAIM, CLAIM_KNOWN } from "../src/agents/timers/words.ts";
 import { besideNote } from "../src/agents/runtime/beside.ts";
 import { afterClaim } from "../src/agents/runtime/deliveries.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
+import { APP_GUIDE } from "../src/agents/tools/index.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -161,7 +162,8 @@ describe("a reply that says it will act and ends without doing so", () => {
     const tools = gateway.calls[0]!.tools!;
     const state = JSON.parse(question.state);
     expect(state.person_said === asked && state.agent_reply === first).toBe(true);
-    expect(state.agent_can.length === tools.length && state.agent_can.every((s: string) => !/^[a-z_]+$/.test(s))).toBe(true);
+    // (Every tool by its measured name; the app's guide has none and is not told: what the question was measured on stays as it was.)
+    expect(state.agent_can.length === tools.filter((t) => t.name !== APP_GUIDE).length && state.agent_can.every((s: string) => !/^[a-z_]+$/.test(s))).toBe(true);
     expect(state.tools_used_in_this_reply.length).toBe(0);
     expect(gateway.calls.length).toBe(3);
     const again = gateway.calls[1]!;

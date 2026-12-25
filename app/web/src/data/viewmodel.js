@@ -1282,11 +1282,12 @@ function groupRunRows(conv, slots, offersAt, agentOf) {
 }
 
 /**
- * Whether a reply that was stopped left nothing where it would stand: it posted nothing (`place`: the run, or its group's slot, as model.js
- * places it), and the newest thing here (`last`) is still a person's message from before it — not one being sent or taken back.
+ * Whether a reply of `agentId` that was stopped left nothing where it would stand: it posted nothing (`place`: the run, or its group's slot,
+ * as model.js places it), and the newest thing here (`last`) is still a message from before that — not the Agent's own, nor one being sent
+ * or taken back.
  */
-const stoppedUnsaid = (model, run, place, last) =>
-  run?.status === "stopped" && !place.posted && typeof last?.seq === "number" && last.seq <= place.since && last.kind !== "system" && !last.removed && model.principals[last.from]?.kind !== "agent";
+const stoppedUnsaid = (agentId, run, place, last) =>
+  run?.status === "stopped" && !place.posted && typeof last?.seq === "number" && last.seq <= place.since && last.kind !== "system" && !last.removed && last.from !== agentId;
 
 /**
  * Whether Agents of the group are answering each other (not a reply a person asked for): the newest message is an
@@ -1650,9 +1651,9 @@ export function externalRunLine(agent, run) {
 
 /**
  * The external Agents a notice says the company of (`system.external`: `{agentId, product, processor}`, the Agent and its company as S8
- * stored them at that moment; a list where it is of several).
+ * stored them at that moment; a list where it is of several), or A's errand card (its own `external`, as they are now).
  */
-export const externalsOf = (system) => [system.external].flat().filter((x) => x && typeof x === "object" && typeof x.agentId === "string");
+export const externalsOf = (said) => [said.external].flat().filter((x) => x && typeof x === "object" && typeof x.agentId === "string");
 
 /** The company lines a notice carries (`externalsOf`), one after another, each Agent named as it is now (`n`); null when it carries none. */
 const companyLineOf = (system, n) => externalsOf(system).map((x) => companyLine(x, n(x.agentId))).filter(Boolean).join("") || null;
@@ -1996,7 +1997,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt, (id) => agents[id] ?? null) : [];
     const newest = messages.findLast((m) => !m.hidden);
     const slots = conv.type === "group" || socialChat ? Object.entries(model.groupRuns?.[conv.id] ?? {}) : [];
-    const stopped = agentChat ? (stoppedUnsaid(model, run, run, newest) ? [conv.agentId] : []) : slots.filter(([, slot]) => stoppedUnsaid(model, slot.run, slot, newest)).map(([id]) => alias(id));
+    const stopped = agentChat ? (stoppedUnsaid(conv.agentId, run, run, newest) ? [conv.agentId] : []) : slots.filter(([id, slot]) => stoppedUnsaid(alias(id), slot.run, slot, newest)).map(([id]) => alias(id));
     // My whispers here, where they sit (`placeWhispers` interleaves them with the messages shown); an open one past its
     // `openUntil` reads expired (`whisperAsOf`).
     const whispers = Object.values(model.whispers?.[conv.id] ?? {})

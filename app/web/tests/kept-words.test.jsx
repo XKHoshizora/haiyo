@@ -50,7 +50,7 @@ describe("an answer still being written when its question ends", () => {
     expect(kept().value).toBe("周六可以，\n几点？");
     expect(kept().readOnly).toBe(true);
     expect(line()).toBe(ENDED);
-    expect(buttons()).toEqual(["发给阿波"]);
+    expect(buttons()).toEqual(["删除", "发给阿波"]);
     await click(within(composer()).getByRole("button", { name: "发给阿波" }));
     expect(document.querySelector(".chat-title").textContent).toContain("阿波");
     expect(box().value).toBe("晚上吃什么\n周六可以，\n几点？");
@@ -72,7 +72,7 @@ describe("an answer still being written when its question ends", () => {
     await ends(app);
     expect(kept().value).toBe("来得及吗");
     expect(line()).toBe(ENDED);
-    expect(buttons()).toEqual(["发给阿波"]);
+    expect(buttons()).toEqual(["删除", "发给阿波"]);
   });
 
   it("sent just too late: the words refused come back to read and to take along; the same after the page is loaded again", async () => {
@@ -95,7 +95,7 @@ describe("an answer still being written when its question ends", () => {
     await openAsP(over());
     expect(kept().value).toBe("周六可以");
     expect(line()).toBe(ENDED);
-    expect(buttons()).toEqual(["发给阿波"]);
+    expect(buttons()).toEqual(["删除", "发给阿波"]);
   });
 
   it.each([
@@ -109,7 +109,7 @@ describe("an answer still being written when its question ends", () => {
     await becomes(app, over());
     expect(kept().value).toBe("周六可以");
     expect(line()).toBe(ENDED);
-    expect(buttons()).toEqual(["复制"]);
+    expect(buttons()).toEqual(["删除", "复制"]);
     await click(within(composer()).getByRole("button", { name: "复制" }));
     expect(writeText).toHaveBeenCalledWith("周六可以");
     expect(toastText()).toBe("已复制");
@@ -201,6 +201,6 @@ describe("any other chat that shuts over words", () => {
     await flush();
     expect(kept().value).toBe("在的");
     expect(line()).toBe("这段话没有发出去。");
-    expect(buttons()).toEqual(["复制"]);
+    expect(buttons()).toEqual(["删除", "复制"]);
   });
 });

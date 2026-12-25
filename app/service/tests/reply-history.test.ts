@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
-import { CARE, groupSystemText, HOW_TOLD, NEVER_KEPT, NO_NOTES, REPLY_LANGUAGE, REPLY_LANGUAGE_FOR, systemText } from "../src/agents/runtime/prompt.ts";
+import { CARE, groupSystemText, HOW_TOLD, NEVER_KEPT, NO_NOTES, OLD_MATTER, REPLY_LANGUAGE, REPLY_LANGUAGE_FOR, systemText, weeksAround } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
@@ -288,7 +288,8 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
   // with 关于你 apart, the card never bare (eee4a70's were 1025 / 27733cd7… and 577 / c3f37d22…). The group texts are eee4a70's.
   // The passage for somebody who wants to die (CARE, care-prompt.test.ts) came into every one of them on 2026-12-23: it is taken out
   // before the text is measured, so that these pins go on saying that nothing else has moved. So are the memory passage's words of
-  // 2026-12-24 on what is never kept (NEVER_KEPT).
+  // 2026-12-24 on what is never kept (NEVER_KEPT), and those of 2026-12-25: the weeks around today's date (`weeksAround`), and that an
+  // older open matter is let be (OLD_MATTER). The set-up's own words were changed that day: its question is asked once (it was 937 / 0b3812f1…).
   const pinned: Record<string, [string, number, string]> = {
     ownNormal: [
       systemText({ name: "小帮手", persona: "你说话简短。", ownerAppellation: "老板", memory: true }, { displayName: "主人甲" }, NOW, "normal", TZ, notes, false).text,
@@ -297,8 +298,8 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
     ],
     ownOnboarding: [
       systemText({ name: "小帮手", persona: "", ownerAppellation: null, memory: true }, { displayName: "主人甲" }, NOW, "onboarding", TZ, NO_NOTES, false).text,
-      937,
-      "0b3812f1410b425aed22f79067abe75cfd5ae679c25793b334fd1ea8e33c331f",
+      1005,
+      "ba9d4b2276510baa7922ff31bfcca662038531b6ff62c70701442d94d2886ca3",
     ],
     groupAsked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, false).text, 1458, "ce7d6da0743914772c5ebc5e63662d48f3b5f5fb02cef349605847190e4a6a91"],
     groupUnasked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", true, notes, false).text, 1476, "f21fa416d2383b5cd7db68cd3055fc78a18a0361dd06204cea744210f87aeba6"],
@@ -308,7 +309,10 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
     it(`${name}: byte for byte`, () => {
       expect(whole.split(`\n\n${CARE}`)).toHaveLength(2);
       expect(whole.split(NEVER_KEPT)).toHaveLength(name.startsWith("own") ? 2 : 1);
-      const text = whole.replace(`\n\n${CARE}`, "").replace(NEVER_KEPT, "");
+      const weeks = `${weeksAround(NOW, TZ)}\n`;
+      expect(whole.split(weeks)).toHaveLength(2);
+      expect(whole.split(`${OLD_MATTER}\n`)).toHaveLength(name.startsWith("own") ? 2 : 1);
+      const text = whole.replace(`\n\n${CARE}`, "").replace(NEVER_KEPT, "").replace(weeks, "").replace(`${OLD_MATTER}\n`, "");
       expect([name, text.length, createHash("sha256").update(text).digest("hex")]).toEqual([name, length, sha]);
     });
   }

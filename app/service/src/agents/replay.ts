@@ -16,6 +16,7 @@ import { cleanText, TOOL_MATERIAL } from "./runtime/prompt.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { CURRENT_TIME } from "./tools/clock.ts";
 import { GENERATE_IMAGE, PROMPT_MAX, type DrawingInput } from "./tools/image-words.ts";
+import { APP_GUIDE } from "./tools/guide.ts";
 import { fileNumber, takeCites, tokensIn, type RunRefs } from "./tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./tools/search-words.ts";
 import { CONTENT_PLACEHOLDER, SEND_FILE } from "./tools/send-file-words.ts";
@@ -65,7 +66,7 @@ export const EXCERPT_SNIPPET_MAX_WEIGHT = 40;
  */
 // Kept here as a literal like the wire name: replay must not load the activity reader (it imports message reads).
 const MY_ACTIVITY = "my_activity";
-export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY, GENERATE_IMAGE, OFFER_CHOICES, START_POLL];
+export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE, MY_ACTIVITY, APP_GUIDE, GENERATE_IMAGE, OFFER_CHOICES, START_POLL];
 
 /**
  * Errands (B11; v2 §3.5): what a replayed `ask_agent` result holds. Of the thread's latest call in the 2 newest replies that hold one
@@ -120,6 +121,8 @@ export const WEB_NOTE = "那次回答是根据这些结果写的；原文没有�
 export const MESSAGES_NOTE = "回答以外的细节要重新查找";
 export const EXCERPT_NOTE = "这里只留了摘录，那次回答是根据完整结果写的；回答以外的细节要重新搜索";
 export const TIME_NOTE = "当时给过你那时的时间。";
+/** (The guide is not kept: a later question about the app looks into it again, as the call in its history shows.) */
+export const GUIDE_NOTE = "那次回答是看了使用说明写的；再问到应用里的事，要重新看。";
 export const REFUSAL_NOTE = "只限那次回复";
 
 /**
@@ -185,12 +188,13 @@ const INPUT_KEYS: Readonly<Record<string, readonly string[]>> = {
   [CURRENT_TIME]: [],
   [MY_ACTIVITY]: ["kind", "from", "until"],
   [ASK_AGENT]: [],
+  [APP_GUIDE]: [],
 };
 /** Of a list of calls, how many are `ask_agent`'s and how many count against the step-1 caps. */
 const asksIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === ASK_AGENT).length;
-/** The history lookup, like a sent file, consumes the common cap only. A clock or search beside it
+/** The history lookup and the app's guide, like a sent file, consume the common cap only. A clock or search beside it
  * still gets its own trace even if all the configured search and clock calls were made. */
-const lookupsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === MY_ACTIVITY).length;
+const lookupsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === MY_ACTIVITY || c.name === APP_GUIDE).length;
 
 const drawingsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === GENERATE_IMAGE).length;
 /** Deliveries, cards and activity take no search or clock slot. The common limit still applies. */
@@ -483,6 +487,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
   // (Without the day a search came back to, "0 found" would read as "there is none".)
   if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, ...(c.lookedTo === undefined ? {} : { looked_back_to: c.lookedTo }), text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
   if (c.name === MY_ACTIVITY) return { text_kept_here: false, note: "当时查过自己做过的事，详情需要重新查。", date: facts.day };
+  if (c.name === APP_GUIDE) return { text_kept_here: false, note: GUIDE_NOTE, date: facts.day };
   if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
   if (isCard(c.name)) return { state: "offered", date: facts.day };
   if (c.name === GENERATE_IMAGE) return { date: facts.day }; // The number and the owner's words come from the post (withDeliveries).

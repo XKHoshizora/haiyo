@@ -3,7 +3,6 @@ import { namedIn } from "../../../shared/plain-name.mjs";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
 import { accountNames, agentPaused, quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
-import { writingHeld } from "../state/question.js";
 import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
@@ -87,8 +86,8 @@ export function ChatList({ shown = true }) {
   const q = query.trim().toLowerCase();
   // The words of the chat that is open beside the list are in its box: its row keeps the last message.
   const oneColumn = useOneColumn();
-  // (Not where nothing can be written: what stands there, to read and to take along, goes nowhere from there. It is here again once it can.)
-  const drafts = useMemo(() => Object.fromEntries(Object.entries(draftLines(state)).filter(([id]) => state.convs[id] && !writingHeld(state, state.convs[id]))), [state]);
+  // (Also where nothing can be written any more: this is how what stands there, to take along or to delete, is found again.)
+  const drafts = useMemo(() => draftLines(state), [state]);
   const draftOn = (c) => (!oneColumn && state.nav.convId === c.id ? undefined : drafts[c.id]);
 
   // Groups stay in this list even when I only watch. The social kind distinguishes a group of Agents

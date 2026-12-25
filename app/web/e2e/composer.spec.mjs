@@ -78,7 +78,8 @@ for (const [where, options] of devices) {
   test(`${where} a chat read further up does not move while the box grows and shrinks`, async ({ people }) => {
     const { page, box, chat } = await inGroup(people, options, { count: 24 });
     await box.focus();
-    await messageList(chat).evaluate((el) => (el.scrollTop -= 200));
+    // (Until the page has heard of it: nobody writes in the frame they scroll in.)
+    await messageList(chat).evaluate((el) => new Promise((heard) => { el.addEventListener("scroll", () => requestAnimationFrame(heard), { once: true }); el.scrollTop -= 200; }));
     await expect.poll(async () => (await standing(page)).toEnd).toBeGreaterThan(150);
     const before = await standing(page);
     await page.keyboard.insertText("一\n二\n三\n四\n五\n六");

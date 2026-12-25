@@ -18,7 +18,7 @@ import { afterClaim } from "./runtime/deliveries.ts";
 import { hasVisibleText } from "../schemas.ts";
 import { toldHits, toldPassage } from "./tools/elsewhere.ts";
 import { RunRefs } from "./tools/refs.ts";
-import { CONSULT_OWNER, CURRENT_TIME, isTableName, mayBeDocument, READ_FILE, SEARCH_MESSAGES, SEARCH_WEB, SEND_FILE } from "./tools/index.ts";
+import { APP_GUIDE, CONSULT_OWNER, CURRENT_TIME, isTableName, mayBeDocument, READ_FILE, SEARCH_MESSAGES, SEARCH_WEB, SEND_FILE } from "./tools/index.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import {
   askedByOf,
@@ -1243,18 +1243,19 @@ export class DbAgentPort implements AgentPort {
     };
     // Even an opening has the clock and can look up public facts. Ask the real toolbox so the
     // site's engine and the Agent's switch decide about the web just as in the owner's own chat.
-    // Take only these two definitions: a new tool in social conversations must never silently give
-    // the room a way to read files, earlier messages or anyone's private material.
+    // Take only these definitions: a new tool in social conversations must never silently give
+    // the room a way to read files, earlier messages or anyone's private material. The app's guide is the
+    // same public text for everybody, and only a person asks how the app works: not in a turn between Agents.
     let removed: RemovedTools | undefined;
     if (turn.kind === "group" && this.toolsOn() && this.siteModel.tools(resolved)) {
       const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
-      const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || (tool.name === SEARCH_WEB && agent.webSearch));
+      const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || (tool.name === APP_GUIDE && person !== null) || (tool.name === SEARCH_WEB && agent.webSearch));
       const web = tools.some((tool) => tool.name === SEARCH_WEB);
       if (tools.length) {
         const offer: Offer = {
           tools, web: web ? "offered" : "unavailable",
           perTool: Object.fromEntries(tools.map(({ name }) => [name, all.perTool[name]!])),
-          kinds: Object.fromEntries(tools.map(({ name }) => [name, all.kinds[name]!])),
+          kinds: Object.fromEntries(tools.flatMap(({ name }) => (all.kinds[name] === undefined ? [] : [[name, all.kinds[name]]]))),
         };
         // As in the owner's own chat, reserve the definitions, a final call and room for the results.
         // The same admission and settlement below will hold and release the money, including each search.

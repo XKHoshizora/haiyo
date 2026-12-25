@@ -4,20 +4,23 @@ import { AppError, notFound } from "../errors.ts";
 import { notDesk } from "./model.ts";
 import { forgetRemovedContext, removeAttachments } from "./removed.ts";
 
+/** How long after sending it a person can take a message back (the web shows 撤回 as long: messageActions.js). */
+export const RECALL_MINUTES = 2;
+
 /** The conversation lock orders recalls with sends, membership changes and summary writes.
  * Use the transaction start on the same clock as created_at so waiting on the lock costs the sender no time. */
 export async function recallMessage(t: Tx, senderId: string, conversationId: string, seq: number) {
   if (!(await lockConversation(t, conversationId))) throw notFound();
   const { rows } = await t.query<{ id: string; recalled: boolean; expired: boolean }>(
     `select m.id, m.body -> 'recalled' = 'true'::jsonb as recalled,
-            now() >= m.created_at + interval '2 minutes' as expired
+            now() >= m.created_at + make_interval(mins => $4) as expired
        from messages m ${VISIBLE_JOIN}
        join principals p on p.id = m.sender_id and p.kind = 'human'
       where m.conversation_id = $2 and m.seq = $3 and m.sender_id = $1 and m.kind in ('text', 'file')
         and ${notDesk("m")}
         and (m.removed_at is null or m.body -> 'recalled' = 'true'::jsonb)
         and not exists (select 1 from message_cards c where c.message_id = m.id)`,
-    [senderId, conversationId, seq],
+    [senderId, conversationId, seq, RECALL_MINUTES],
   );
   const row = rows[0];
   if (!row) throw notFound();

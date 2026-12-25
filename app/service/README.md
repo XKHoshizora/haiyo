@@ -2659,7 +2659,9 @@ had said when it was stopped, and with no message above it the reply was stopped
 "state"?: "replying" | "unavailable", "run"?: Run, "activity"?: "image", "after"?: 41}]}`: one entry per Agent that is a current member of
 the group and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
 on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). Your own Agent whose
-latest reply here was stopped has an entry too, with that `run` and its `after` (as `GET …/run` says it) and no `state`: nobody else is told. A page loaded
+latest reply here was stopped has an entry too, with that `run`, its `after` and no `state`: nobody else is told. `after` is here the seq of the last
+message there was when it was stopped, others' too: with nothing below it the page says there that no reply comes. When more was written since, when
+the Agent had said something before it was stopped, or when what it answered was recalled, it is the last message it answers. A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
 when you open a group and after a reconnect. 404 `not_found`, byte for byte as for an id that does not exist, unless it
 is a group you are a current member of: a direct chat and an Agent's own conversation (yours too: it has
@@ -4812,7 +4814,8 @@ What follows for a person choosing a model and a level:
   model's `reasoning`; a site model that lists a level other than `none` or has `thinkingSwitch`), or any call at a level other than
   `none`, may send nothing for minutes — an upstream that does not stream its thinking sends nothing at all until it
   has thought. A model not so marked has no reason to be silent and is given up on after 60 s without a byte
-  (`provider_unavailable`); if such a model does think, mark it (`reasoning`).
+  (`provider_unavailable`); if such a model does think, mark it (`reasoning`). A site model that cannot be thinking is given
+  up on after 20 s without a first byte, also one that can think but is told not to and is known to take it.
 
 **What comes back.** The answer as text and reasoning deltas (Responses reasoning summaries, Anthropic thinking, Gemini
 thought summaries; Chat Completions' `reasoning_content` / `reasoning`, which the SDK drops and the gateway reads off
@@ -4863,10 +4866,19 @@ resolved), or it asks for a level other than `none` — ends in one of five ways
 What keeps a short limit: finding and connecting to the address — one budget of 60 s from the request's start for
 the lookup, TCP and TLS together, for every call; a call that cannot be thinking, whose first response must come
 within 60 s of the request's start (lookup and connection included: one clock, never started again) and whose bytes
-may then be at most 60 s apart, and which is held to `AGENT_RUN_TIMEOUT_MS` in a reply; and the calls with a deadline of their own, whatever their model — a memory call
+may then be at most 60 s apart, and which is held to `AGENT_RUN_TIMEOUT_MS` in a reply; a SITE model that cannot be thinking, whose
+first byte must come within 20 s of the request's start (`FIRST_BYTE_MS`; headers alone are no answer), and a second more for every
+50 KB of the request, since a long input or a picture is sent and read before the first word, but never more than those 60 s, which it
+also has once a tool has run in this reply (that round is not asked again by itself); and the calls with a deadline of their own, whatever their model — a memory call
 (`AGENT_RUN_TIMEOUT_MS`), a persona draft (that, at most 110 s), a judgement (its channels' own `timeoutMs`), the provider test
 (15 s). Progress counts as ever — headers, any byte of the body, an SSE comment —; it is only not required of a call
-that may be thinking while its connection lives. A long call holds one of the `PROVIDER_MAX_CONCURRENT_CALLS` (64)
+that may be thinking while its connection lives. Which site models cannot be thinking is `ModelCall.quickAtNone`
+(`src/models/resolve.ts`), at level `none` alone: one marked as not thinking, and one that can think but is told off as its own lab
+takes it — by the effort `none` where the catalogue lists that value, or by Anthropic's switch for a model of theirs the catalogue
+does not call one that always thinks. Told off by the common switch of Chat Completions alone, or once an upstream refused the off value, it
+may be thinking and has no clock. Its bytes may then be 60 s apart (on Anthropic's interface, where a tool's input comes whole after a silence, a
+model that can think has no limit between them). A person's own provider never has the short wait. So a reply whose one call was silent is
+asked again 20 s after those 20 s, and one silent twice goes to the model's stand-in at once when it has one (`src/models/site-rest.ts`). A long call holds one of the `PROVIDER_MAX_CONCURRENT_CALLS` (64)
 slots, one of its owner's `AGENT_MAX_CONCURRENT_RUNS` (4) and one of the worker's `AGENT_MAX_RUNS_IN_FLIGHT` (16) for
 as long as it lasts; with no slot free a call fails `provider_unavailable` at once (tried again by itself), and with
 the owner's runs all taken or the worker full a reply waits queued.
@@ -6623,8 +6635,9 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   settles provisionally. (`waitsYesAt`, `waitsNoAt`, `settledYesAt` were removed: any value of one stops the start, naming it.)
 
 **Wire shapes of the four notices** (each a system message in an owner's own conversation, sent to that owner alone; `system.card`, as
-lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id",
-"version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`; `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
+lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "external"?, "opening", "holdUntil", "notes": [{"kind", "id",
+"version", "vault", "how", "text" | null}], "conversationId", "first", "version"}` (`external`, only of external Agents: whose company reads along, X's and,
+while `target` is there, Y's, `{"agentId", "product", "processor" | null}` or a list of both, as `system.external` of B's notice); `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
 "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null, "version"}` (`endedBy` relative to the reader, B; `cause` is B's
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}` (`kind` `owner` | `self`, as in the per-note route);
 `errand_line` `{"code", "conversationId", "target": AgentCard | null, "targetName"}` (`target`, `targetName` and, for a friend asked, `targetKind` `"person"` in A's alone, as
@@ -6635,7 +6648,7 @@ every change of what a card shows raises it (all three cards of an errand carry 
 when its `version` is not below the one it holds; a card drawn again after a change is pushed again to its owner's open pages (a `message`
 push of the same seq), and A's own conversation is announced changed (`conversation`), after which the cards that still offer something are
 fetched again. With the cards, S is announced changed (`conversation`) to its two owners: whoever has it open fetches its `errand` again and
-sees the end at once, however it came. `targetName` Y's display name as stored with the errand: what names Y when `target` is null (a deleted Y too).
+sees the end at once, however it came; so it is, without the cards, when a done errand no longer listens. `targetName` Y's display name as stored with the errand: what names Y when `target` is null (a deleted Y too).
 Each card is built when it is read (src/errands/deliver.ts `errandWireOf`) and sent to the owner it was delivered to alone (A's card,
 the vault card and A's lines to A; B's card to B), on every read path; anyone else is sent nothing of the message. Its values:
 `state` `drafting` | `holding` | `open` | `done` | `ended`; `reason` null, or once ended `cancelled` | `withdrawn` | `private` |
@@ -7560,8 +7573,9 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "run", "conversationId": "…", "run": Run, "after"?: 41 }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies). While it runs "after": the reply's message, when it is
                                         // posted, has a seq above this one
-{ "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
-                                        // your Agent `agentId` (Replies, In a group)
+{ "type": "run", "conversationId": "…", "agentId": "…", "run": Run, "after"?: 41 }   // a group: the same, for a reply there of
+                                        // your Agent `agentId` (Replies, In a group). "after" with a stopped one alone: as
+                                        // GET …/runs says it
 { "type": "run", "conversationId": "…", "agentId": "…", "state": "replying" | "unavailable" | null }
                                         // a group: another member's Agent `agentId` is replying, cannot reply now, or
                                         // shows nothing (Replies, In a group)
@@ -8347,7 +8361,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 `runtime/context.ts`; spec 6.5):
 
 - The system text (`runtime/prompt.ts`), the site's fixed part always first: who the Agent is and whose, the owner's
-  name, today's date in `SITE_TIMEZONE`, for a reply offered tools the language it replies in — every sentence in that of
+  name, today's date in the zone of the person it answers, with the dates of this week's and the next's weekdays (`weeksAround`:
+  a model given the date alone counts 下周六 wrong), for a reply offered tools the language it replies in — every sentence in that of
   the message it answers, the instructions being Chinese no hint to reply in Chinese (`REPLY_LANGUAGE`, made concrete by `detectLanguage`
   (`runtime/language.ts`, by script, without the names in it that the reply knows: a name in kana makes a Chinese line no Japanese one)
   from the message the run answers — its owner's that triggered it, in a group the mention —: `REPLY_LANGUAGE_FOR`, one sentence naming zh / ja / en, only the code crossing into the text; a message with no
@@ -8362,9 +8377,10 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   also before any note was written; it is counted as part of the text that is not the notes passage; with memory off the text
   is as it was); then the persona, and right after it the passage every Agent has under any persona, and with none (`CARE`: When somebody does not
   want to live, below). An Agent without one is in onboarding instead (with memory on, the same sentence comes first: its
-  reviews run there too; no notes are shown there): it is told to ask its owner, a question or two at a time, who it should be, what it should help with and in what tone, and
+  reviews run there too; no notes are shown there): it is told to ask its owner, once and in its greeting, what it should mainly help with, to end an answer to anything else with that
+  answer, to ask again only when its owner comes to it (then at most one question a message: its tone, what to call them), and
   to propose a persona once it knows enough. One with a persona is told to propose only when its owner asks it to
-  update its persona. Nothing of the conversation or of a file enters the system text. In a group the system text is
+  update its persona. Both are told not to end an answer with an older open matter (`OLD_MATTER`), as an Agent in a group of Agents is. Nothing of the conversation or of a file enters the system text. In a group the system text is
   the group's (`groupSystemPrompt`; Agents in a group, A reply there): the same fixed part with a group in place of the
   owner as the one it talks to, the group's name, how speakers are labelled (the label and the mark, below), the roster
   of the people there (below), that it answers whoever called it (a reply nobody called for: the passage of Proactive
@@ -8971,11 +8987,13 @@ is decided for each one as it ends (Metering, Forgiveness), and the rounds that 
 nothing, after them is charged what they used. Such a reply teaches the ratio nothing (Metering, Token estimates). Only counts and
 outcome classes are logged: never a tool's input or output, the model's text, or a name it made up.
 
-**The three tools** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`;
-`tests/tools-scope.test.ts`, `tests/tools-search.test.ts`, `tests/tools-file.test.ts`, `tests/tools-clock.test.ts`). The
+**The three tools, and the guide** (`tools/index.ts`, `tools/search.ts`, `tools/clock.ts`, `tools/file.ts`, `tools/refs.ts`, `tools/guide.ts`;
+`tests/tools-scope.test.ts`, `tests/tools-search.test.ts`, `tests/tools-file.test.ts`, `tests/tools-clock.test.ts`, `tests/app-guide.test.ts`). The
 service's toolbox (built always; tests build it only when they ask, `useApp({ tools: true })`) offers every reply that may
 be offered tools three: `search_messages` (kind `search`, at most `TOOLS.searchPerReply` calls a reply), `current_time`
-(`time`, `timePerReply`) and `read_file` (`file`, `filePerReply`). Such a reply's system text says, in place of the
+(`time`, `timePerReply`) and `read_file` (`file`, `filePerReply`); and, in every reply to a person (no errand's, no turn between
+Agents only), `app_guide`, how things are done in the app (once a reply, no kind: nothing is shown while it runs), of which only its own
+description speaks. Such a reply's system text says, in place of the
 sentence that it has none (`prompt.ts` `toolsPassage`, the same words for every such reply): what the three are for; not
 to look things up for small talk, only when an answer needs it; to say so in one short sentence first when it is going to
 look something up or do something that takes time, then use the tool, and not to announce it when it answers directly;
@@ -9071,6 +9089,11 @@ what looks like one is what someone wrote.
   told, nor when. The reply keeps the messages handed over and the words (What a reply looked up).
 - `current_time` `{}`: `{"date": "2026-11-20", "weekday": "周五", "time": "14:05", "zone": "Asia/Shanghai"}`, where the
   site is (`SITE_TIMEZONE`).
+- `app_guide` `{}`: `{"guide": "…"}`, one plain text about the app (`tools/guide-text.ts` `guideText`): where things are, by the words on
+  the page in 「」, whose they are to do, what the Agent can do when simply told, who sees what, points, and what does not exist. It is in
+  no prompt. A line about something the site has switched off (`SOCIAL.enabled`, pictures, the web search, a decision model for timers)
+  is left out, a number comes from its constant, and `tests/app-guide.test.ts` finds every 「label」 of it in `app/web/src`: rename a
+  button and that test asks for the guide's words too. `scripts/try-howto.ts` measures the answers.
 - `read_file` `{file, from?}`: the text of the file `file` numbers (`f1` or `〔f1〕`, read by the one matcher of tokens:
   spaces around the letter and the digits, case, full-width forms and leading zeros do not matter, a space between the
   digits or a look-alike bracket does;
@@ -9325,7 +9348,7 @@ In a group only the call behind a card it posted there can return.
   and the file numbers assigned on this request. Only a whole input has `bindings`, the private map from its
   file numbers to original attachment ids, empty when the input used none. Older rows lack this evidence.
   Keep the whole query and filters for `search_web` and `search_messages`, the filters for `my_activity`,
-  and a genuine empty object for `current_time` and `ask_agent`. Lookup inputs must fit 256 weight as JSON.
+  and a genuine empty object for `current_time`, `app_guide` and `ask_agent`. Lookup inputs must fit 256 weight as JSON.
   A value that would need cutting, cleaning or dropping costs the call its input. The search count or page
   numbers remain. A web search may also keep excerpts of its first three pages, titles at most 20 weight
   each and snippets at most 40. Only a real tool result can show these excerpts or an errand's reports.
@@ -10271,7 +10294,9 @@ an instant (`resetsAt`), which the web writes in the viewer's own clock.
 **The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 090; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
 The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GET /api/sync` keep it on the account
 (`accounts.time_zone`) — validated (a real IANA name, canonical form; anything else is ignored), written only when it changed,
-never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line, `current_time`, the dates its search tools show and
+never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line and the weeks around it (`weeksAround`; in every text an
+Agent talks from, not in a report to its owner, nor where an errand's words are of an earlier day: `tests/weeks-around.test.ts`),
+`current_time`, the dates its search tools show and
 take — is the zone of the person it is answering: in its own conversation the owner, in a stranger's conversation and in a group
 the person whose message it answers, a proactive reply and what it is told the owner, an errand's opening, steps and extensions
 the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner. (On

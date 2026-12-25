@@ -85,7 +85,7 @@ describe("[草稿]", () => {
     expect(preview("小安")).toBe("早上说的");
   });
 
-  it("not shown while nothing can be written there, nor found by; there again once it can", async () => {
+  it("also where nothing can be written any more, and found by; 删除 there takes it off the row, 撤销 puts it back, and it is in the box again once one may write", async () => {
     const { conversations, sync } = world();
     const { transport } = await openApp({ sync });
     const canWrite = async (canSend) => {
@@ -96,14 +96,30 @@ describe("[草稿]", () => {
     await open("小安");
     await type("明天早上八点");
     await open("阿波");
-    expect(preview("小安")).toBe("[草稿] 明天早上八点");
     await canWrite({ ok: false, reason: "not_friends" });
-    expect(preview("小安")).toBe("早上说的");
-    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "早上八点" } });
-    expect(rowNames()).toEqual([]);
-    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "" } });
-    await canWrite({ ok: true });
     expect(preview("小安")).toBe("[草稿] 明天早上八点");
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "早上八点" } });
+    expect(rowNames()).toEqual(["小安"]);
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "" } });
+
+    await open("小安");
+    const words = () => screen.queryByRole("textbox", { name: "没有发出去的话" });
+    expect(words().value).toBe("明天早上八点");
+    await click(button("删除"));
+    expect(words()).toBeNull();
+    await open("阿波");
+    expect(preview("小安")).toBe("早上说的");
+    expect(toastText()).toBe("已删除撤销");
+    await click(button("撤销"));
+    expect(preview("小安")).toBe("[草稿] 明天早上八点");
+    await open("小安");
+    expect(words().value).toBe("明天早上八点");
+    // (Pressed while its chat is still the one shown, the same.)
+    await click(button("删除"));
+    await click(button("撤销"));
+    expect(words().value).toBe("明天早上八点");
+    await canWrite({ ok: true });
+    expect(screen.getByLabelText("消息内容").value).toBe("明天早上八点");
   });
 
   it("only spaces are no draft, and nothing is sent to the service", async () => {

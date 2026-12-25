@@ -10,6 +10,7 @@ import { IMAGE_UNREADABLE, LOOK_SIDE, PICK_ACCEPT } from "../ui/avatarCrop.js";
 import { shrinkLook } from "../ui/avatarImage.js";
 import { AgentLook } from "./LookPicture.jsx";
 import { usePhotoPicker } from "./usePhotoPicker.js";
+import { reloadWaitsFor } from "../reloadGuard.js";
 import { refusalText, settled, useAction } from "./useAction.js";
 
 /** What the field and the box say (design §3), in the Agent's name. */
@@ -307,6 +308,7 @@ export function LookField({ agent, disabled = false, onOwnChange, canDraw = true
   const look = agent.look;
   const picture = Boolean(look?.picture);
   const picker = usePhotoPicker({ maxPixel: LOOK_SIDE, onFile: (file) => send(file) });
+  useEffect(() => reloadWaitsFor(() => sending !== null), [sending]);
 
   /** The picture picked: shrunk as a courtesy (nothing to adjust), then sent at once. */
   const send = async (file) => {

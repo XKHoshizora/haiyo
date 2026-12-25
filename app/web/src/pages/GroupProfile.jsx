@@ -160,7 +160,7 @@ function Rename({ conv }) {
   return (
     <form className="apply-box" onSubmit={save} noValidate>
       <Field label="群名称" hint="只有创建者可以修改，1–60 个字" error={error}>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
+        <input value={title} data-saved={current} onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
       </Field>
       <Btn type="submit" variant="primary" disabled={busy !== null || unchanged} reason={unchanged ? "名称没有变化" : undefined}>
         {busy !== null ? "保存中…" : "保存"}

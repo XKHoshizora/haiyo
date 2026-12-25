@@ -201,6 +201,12 @@ export interface GuardOptions {
    */
   connectTimeoutMs?: number;
   /**
+   * One budget, from the request's start, for everything up to the first byte of the answer's body: the lookup, the connection and the
+   * headers, which are no progress here (an upstream can send them and then nothing). `timeoutMs` then runs between bytes, as ever. In
+   * place of `connectTimeoutMs`. Absent: as `timeoutMs` says.
+   */
+  firstByteMs?: number;
+  /**
    * Where calls in flight are counted, one slot each from before the name lookup until the call is over (body read,
    * cancelled, failed, aborted or timed out); a call that finds no slot is `provider_unavailable` at once (`GuardGaveUp` `busy`). In the app:
    * one count for the whole service (one process), `createSlots(PROVIDER_MAX_CONCURRENT_CALLS)`, which `buildApp` makes
@@ -347,7 +353,7 @@ const NULL_BODY_STATUS = new Set([204, 205]);
  * connection is made to exactly those addresses (the name stays the Host and TLS SNI); redirects are never followed
  * (any 3xx is `provider_unavailable`); the request is aborted after `timeoutMs` without progress (re-armed when the
  * headers arrive and at every body chunk; until the address is found and connected to, after `connectTimeoutMs` when
- * that is given) and when the body passes `maxResponseBytes` (`provider_unavailable`, as `GuardGaveUp` saying which).
+ * that is given; until the first byte of the body, after `firstByteMs` when that is) and when the body passes `maxResponseBytes` (`provider_unavailable`, as `GuardGaveUp` saying which).
  * Refusals are `AppError(400, "address_not_allowed")` and happen before any connection. Errors never carry the
  * upstream's body or headers, nor the request's. An abort by the caller's own `signal` passes through as that abort
  * and closes the connection at once, whether or not the body is being read.
@@ -356,8 +362,8 @@ export function guardedFetch(opts: GuardOptions): typeof fetch {
   const resolve: Resolve = opts.resolve ?? ((hostname, options) => dns.lookup(hostname, options));
   const local = opts.allowInsecureLocal === true;
   const { calls } = opts;
-  /** The lookup's and the connection's budget, in all: its own (`connectTimeoutMs`), else the one clock to the first response. */
-  const connectTimeoutMs = opts.connectTimeoutMs ?? opts.timeoutMs;
+  /** The lookup's and the connection's budget, in all: its own (`connectTimeoutMs`), else the one clock to the first byte or response. */
+  const connectTimeoutMs = opts.firstByteMs ?? opts.connectTimeoutMs ?? opts.timeoutMs;
 
   async function guarded(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
     if (typeof input !== "string" && !(input instanceof URL)) throw new TypeError("guardedFetch takes a URL or a string, not a Request");
@@ -458,13 +464,13 @@ export function guardedFetch(opts: GuardOptions): typeof fetch {
         bodyTimeout: 0,
         connect: (options, callback) =>
           connector(options, (err, socket) => {
-            if (err === null && opts.connectTimeoutMs !== undefined) arm();
+            if (err === null && opts.connectTimeoutMs !== undefined && opts.firstByteMs === undefined) arm();
             // (undici's two overloads of the callback, one call.)
             (callback as (e: Error | null, s: typeof socket) => void)(err, socket);
           }),
       });
       const res = await undiciFetch(url.href, { ...(init as UndiciRequestInit), signal, redirect: "manual", dispatcher: agent });
-      arm(); // the headers are progress: the first body chunk gets a full `timeoutMs`
+      if (opts.firstByteMs === undefined) arm(); // the headers are progress: the first body chunk gets a full `timeoutMs`
       if (res.status >= 300 && res.status < 400) throw providerUnavailable();
       const declared = res.headers.get("content-length");
       if (declared !== null && Number(declared) > opts.maxResponseBytes) throw new GuardGaveUp("oversize");
