@@ -101,17 +101,17 @@ async function proposed(over: Record<string, unknown> = {}, text = proposal()) {
 }
 
 describe("the set-up instruction (what the scripted model is told)", () => {
-  it("one question a message, the most useful first (what it should mainly help with), at most a few more each in its own message, a stop as soon as it has enough; the 称呼 asked while none is set, never first; never 他 or 她 for the owner", async () => {
+  it("the one question (what it should mainly help with) belongs to the greeting and is let go, once more only when the owner comes to it; then one question a message at most, a stop as soon as it has enough; the 称呼 asked while none is set; never 他 or 她 for the owner", async () => {
     const { owner, conv, agent } = await owned();
     await answered(owner, conv, "你好！你主要想让我帮你做什么？");
     const [call] = callsHere();
     const system = call!.system;
     for (const piece of [
-      "每条消息只问一个问题。",
-      "第一个问题问最有用的那件事：主人主要想让你帮忙做什么。",
-      "之后最多再问几个问题",
-      "每条消息还是只问一个。",
-      "其中要问一次主人希望你怎么称呼，但不要第一个问。",
+      "打招呼时只问主人一个问题：主要想让你帮忙做什么。",
+      "主人说别的、问别的，就好好回答那件事，答完就停，不要在后面再加上这个问题，换个说法也不要。",
+      "只有主人自己聊到想让你做什么、你该是什么样时，才可以再问一次。",
+      "还不清楚的地方每条消息最多问一个",
+      "其中要问一次主人希望你怎么称呼。",
       "了解得够写设定了就停下来，不要再问",
       OWNER_NO_PRONOUN,
       "<af-call>",

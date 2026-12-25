@@ -8355,9 +8355,10 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   also before any note was written; it is counted as part of the text that is not the notes passage; with memory off the text
   is as it was); then the persona, and right after it the passage every Agent has under any persona, and with none (`CARE`: When somebody does not
   want to live, below). An Agent without one is in onboarding instead (with memory on, the same sentence comes first: its
-  reviews run there too; no notes are shown there): it is told to ask its owner, a question or two at a time, who it should be, what it should help with and in what tone, and
+  reviews run there too; no notes are shown there): it is told to ask its owner, once and in its greeting, what it should mainly help with, to end an answer to anything else with that
+  answer, to ask again only when its owner comes to it (then at most one question a message: its tone, what to call them), and
   to propose a persona once it knows enough. One with a persona is told to propose only when its owner asks it to
-  update its persona. Nothing of the conversation or of a file enters the system text. In a group the system text is
+  update its persona. Both are told not to end an answer with an older open matter (`OLD_MATTER`), as an Agent in a group of Agents is. Nothing of the conversation or of a file enters the system text. In a group the system text is
   the group's (`groupSystemPrompt`; Agents in a group, A reply there): the same fixed part with a group in place of the
   owner as the one it talks to, the group's name, how speakers are labelled (the label and the mark, below), the roster
   of the people there (below), that it answers whoever called it (a reply nobody called for: the passage of Proactive

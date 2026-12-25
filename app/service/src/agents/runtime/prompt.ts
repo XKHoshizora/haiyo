@@ -483,19 +483,28 @@ const OWNER_NO_GENDER = "提到主人时，只用主人的称呼或者「你」�
 export const OWNER_NO_PRONOUN = `${OWNER_NO_GENDER}写设定提议时也一样。`;
 
 /**
- * The set-up conversation (user test of 2026-12-04): one question per message, the most useful first (what it should mainly help with),
- * at most a few more, each in its own message, and a stop as soon as it has enough. The 称呼 is one of them — never the first — while the
- * owner has none (`asksCall`); set, it is used and not asked.
+ * The set-up conversation (user test of 2026-12-04; lane howto): the one question — what it should mainly help with — belongs to the
+ * greeting and is then let go. It was asked again under every answer, six in a row, whatever its owner had asked. Once more only when
+ * the owner comes to it; while they talk of it at most one question per message, and a stop as soon as it has enough. The 称呼 is asked
+ * there while the owner has none (`asksCall`); set, it is used and not asked.
  */
 function onboarding(asksCall: boolean): string {
   return [
-    "你还没有人格设定，现在要和主人一起把它定下来。",
-    "每条消息只问一个问题。第一个问题问最有用的那件事：主人主要想让你帮忙做什么。",
-    "之后最多再问几个问题（比如希望你用什么语气说话），每条消息还是只问一个。" +
-      (asksCall ? "其中要问一次主人希望你怎么称呼，但不要第一个问。" : "主人已经说过希望你怎么称呼（见上面），直接这样称呼，不要再问。"),
+    "你还没有人格设定，要在平时的聊天里和主人一起把它定下来。",
+    "打招呼时只问主人一个问题：主要想让你帮忙做什么。问过就放下：主人说别的、问别的，就好好回答那件事，答完就停，不要在后面再加上这个问题，换个说法也不要。只有主人自己聊到想让你做什么、你该是什么样时，才可以再问一次。",
+    "主人聊到这些时，还不清楚的地方每条消息最多问一个（比如希望你用什么语气说话）。" +
+      (asksCall ? "其中要问一次主人希望你怎么称呼。" : "主人已经说过希望你怎么称呼（见上面），直接这样称呼，不要再问。"),
     "了解得够写设定了就停下来，不要再问，直接整理成一份完整的人格设定，写成设定提议。",
   ].join("\n");
 }
+
+/**
+ * In its owner's chat an answer is not ended with a reminder of something else left open (it was, answer after answer, on 2026-12-25).
+ * The words measured in groups of Agents (`agentGroupSystemText`), held to an ANSWER: what the Agent is there to bring up comes by
+ * another way and stays — a report (`reportSystemText`), a timer's turn, `CONFIRMED_REMINDER` and `offerLookLine`, which ask for it
+ * outright and stand after this.
+ */
+export const OLD_MATTER = "回答主人的话时，之前没办完的事不要顺带提醒，等主人再提起时再说。";
 
 const NORMAL = "主人让你根据对话更新或修改人格设定时，整理一份完整的新设定，写成设定提议。主人没有这样要求时，不要写设定提议。";
 
@@ -550,7 +559,7 @@ export const CARD_AGAIN_TURN =
  * A new Agent's first reply (agents/conversation.ts `createAgent`, `agent_runs.greets`): its system text ends with this, so
  * that it greets its owner in its own words — the service never says a fixed sentence as the Agent (principle P2).
  */
-export const GREETING_LINE = "这是你和主人的第一次对话：用你自己的口吻，简短地向主人打个招呼，再问第一个问题。这一条消息不要写设定提议。";
+export const GREETING_LINE = "这是你和主人的第一次对话：用你自己的口吻，简短地向主人打个招呼，再问上面说的那一个问题。这一条消息不要写设定提议。";
 /**
  * And, when its owner has not written yet, the one turn it is shown (a call needs one): what is so, in the system's voice,
  * never anything anyone wrote.
@@ -718,13 +727,13 @@ export function systemText(
   const call = appellation === null;
   const format = proposalFormat(call, agent.memory === true, agent.sharedNotes !== false);
   if (mode === "onboarding") {
-    return arranged([...preamble, `${memory}${onboarding(call)}\n${proposals ? `${OWNER_NO_PRONOUN}\n\n${format}` : OWNER_NO_GENDER}\n\n${CARE}`, lookStretch(look)], forCache);
+    return arranged([...preamble, `${memory}${onboarding(call)}\n${proposals ? `${OLD_MATTER}\n${OWNER_NO_PRONOUN}\n\n${format}` : OWNER_NO_GENDER}\n\n${CARE}`, lookStretch(look)], forCache);
   }
   // How the owner likes to be spoken to is no part of it: `mannersNote`, beside the message being answered.
   const passage = notesPassage({ ...notes, manners: [] }, "own", timeZone, labelSafe(owner.displayName));
   // The hello of an Agent created with a persona, and any reply that may carry no card: the persona and its notes, and no word of
   // proposals.
-  const rules = mode === "hello" || !proposals ? OWNER_NO_GENDER : `${NORMAL}\n${OWNER_NO_PRONOUN}\n\n${format}`;
+  const rules = mode === "hello" || !proposals ? OWNER_NO_GENDER : `${OLD_MATTER}\n${NORMAL}\n${OWNER_NO_PRONOUN}\n\n${format}`;
   return arranged([
     ...preamble, `${rules}\n\n${memory}${withCare(agent.persona)}`, lookStretch(look), selfPassage(self), { now: passage === "" ? "" : "\n\n" }, { notes: passage },
   ], forCache);

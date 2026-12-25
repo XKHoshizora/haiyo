@@ -8,7 +8,7 @@ import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
   ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD, MAY_TELL_LINE,
   SUMMARY_FILES, SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
-  lookPassage, NEVER_KEPT, NO_TOOLS, noTools, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
+  lookPassage, NEVER_KEPT, NO_TOOLS, noTools, OLD_MATTER, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -152,6 +152,7 @@ const rows: Row[] = [
   ["withHistory FROM_BEFORE", "有些较早的消息没有展示", "no: no gap", "no: no gap", "no: no gap", S, S],
   ["OWNER_NO_GENDER OWNER_NO_PRONOUN", OWNER_NO_PRONOUN, Y, O, O, O, O],
   ["NORMAL rules", "修改人格设定", Y, O, O, O, O],
+  ["OLD_MATTER", OLD_MATTER, Y, O, O, O, O],
   ["proposalFormat format call PROPOSAL_HEAD PROPOSAL_INTRO PROPOSAL_FIELD PROPOSAL_PERSONA PROPOSAL_CALL PROPOSAL_ABOUT PERSONA_ONLY_AGENT ABOUT_WHERE ABOUT_WHERE_OWN ABOUT_NONE PROPOSAL_SAY", "<af-persona>", Y, O, O, O, O],
   ["onboarding", "你还没有人格设定", "no: configured", O, O, O, O],
   ["toolsPassage offered ACTIONS webOf askOf drawOf noFileOf consultOf", "光说要做不会有结果", Y, Y, Y, P, Y],

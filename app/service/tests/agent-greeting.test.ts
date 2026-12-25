@@ -72,7 +72,7 @@ describe("a new Agent's greeting", () => {
     // Nothing of the set-up or of proposals: no question to ask, no block to write.
     expect(call.system).not.toContain("<af-");
     expect(call.system).not.toContain("设定提议的写法");
-    expect(call.system).not.toContain("每条消息只问一个问题");
+    expect(call.system).not.toContain("打招呼时只问主人一个问题");
     expect(call.tools ?? []).toEqual([]);
     expect(call.messages.map((m) => m.parts.map((p) => (p.type === "text" ? p.text : "")).join(""))).toEqual([GREETING_TURN]);
     const messages = await messagesOf(owner, agent.conversationId);
@@ -144,7 +144,7 @@ describe("a new Agent's greeting", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     const call = gateway.calls.at(-1)!;
     expect(call.system).not.toContain(GREETING_LINE);
-    expect(call.system).toContain("每条消息只问一个问题");
+    expect(call.system).toContain("打招呼时只问主人一个问题");
   });
 
   it("a set-up greeting refused at admission (no points for a paid model: no_quota) is shown so too; a hello refused so ends quietly", async () => {
@@ -276,7 +276,7 @@ describe("a set-up greeting carries no card", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(gateway.calls.length - before).toBe(1);
     const call = gateway.calls.at(-1)!;
-    expect(call.system).toContain("每条消息只问一个问题");
+    expect(call.system).toContain("打招呼时只问主人一个问题");
     expect(call.system).not.toContain("设定提议的写法");
     expect(call.system).not.toContain("<af-");
     expect(call.system.endsWith(GREETING_LINE)).toBe(true);
