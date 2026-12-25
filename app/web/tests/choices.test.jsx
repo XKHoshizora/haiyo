@@ -125,10 +125,24 @@ it("a poll shows names, counts and at most five faces, announces a vote and expl
   rerender(draw({ closed: "replaced", picks: [0] }));
   expect(screen.getByText("已被新的投票代替")).toBeTruthy();
   expect(screen.getByRole("button", { pressed: true }).disabled).toBe(true);
+  rerender(draw({ closed: "time", picks: [0] }));
+  expect(screen.getByText("已结束")).toBeTruthy();
   rerender(draw({ mode: "signup", picks: [0,1] }));
   expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(2);
   // A row that is mine says so; what a tap on any other does is another word, so that who brings what is read at a glance.
   expect(screen.getAllByText(/ · (我带|认领)$/).map((el) => el.textContent.split(" · ")[1])).toEqual(["我带", "我带", ...Array(poll.options.length - 2).fill("认领")]);
+});
+
+it("a vote that ended because everybody has voted says so, also to one whose change of mind came just after the last vote", async () => {
+  const pick = vi.fn().mockResolvedValue({ ok: false, code: "closed" });
+  const draw = (extras) => inStore(<ChoiceCard card={{ ...poll, picks: [0], ...extras }} maker="向导" onPick={pick} onNames={vi.fn()} />);
+  const { rerender } = render(draw({}));
+  fireEvent.click(screen.getByRole("button", { name: /^周日/ }));
+  await screen.findByText("刚刚结束了");
+  rerender(draw({ closed: "all_voted", counts: [7, 1], participants: 8, version: 3 }));
+  expect(screen.getByText("大家都投了，已结束").closest('[aria-live="polite"]')).toBeTruthy();
+  expect(screen.queryByText("刚刚结束了")).toBeNull();
+  expect(screen.getAllByRole("button", { name: /票/ }).every((b) => b.disabled)).toBe(true);
 });
 
 it("who voted is called what they are called now: a rename and a 备注名 of mine show on the card and in the open list, though it was read before; what stands behind a name stays", async () => {

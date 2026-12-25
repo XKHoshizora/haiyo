@@ -79,7 +79,9 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     const closed = Boolean(ended || expired);
     const voters = votersNow(state, card.voters);
     const deadline = new Date(card.closesAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    const status = card.closed === "replaced" ? "已被新的投票代替" : closed ? "已结束" : `${deadline} 截止`;
+    // (Everybody has voted: the vote ended by itself, before the time it named.)
+    const allVoted = card.closed === "all_voted";
+    const status = card.closed === "replaced" ? "已被新的投票代替" : allVoted ? "大家都投了，已结束" : closed ? "已结束" : `${deadline} 截止`;
     return (
       <div className="choice-card poll-card errand-face" role="group" aria-label={card.question}>
         <div className="errand-who-2">{signup ? "认领" : "投票"} · {maker}发起 · Agent</div>
@@ -120,7 +122,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
           {!closed && <span>{status}</span>}
         </div>
         <div className="errand-who-2" aria-live="polite">
-          {closed ? notice === "刚刚结束了" ? notice : status : retry ? "没能提交，请再试一次" : notice || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
+          {closed ? notice === "刚刚结束了" && !allVoted ? notice : status : retry ? "没能提交，请再试一次" : notice || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
         </div>
       </div>
     );
