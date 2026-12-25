@@ -3,17 +3,13 @@
 // opens, no mention chip), so that nothing Y wrote can act or pass for X's own words. The activity line is AgentChatBits.jsx's `activityLine`.
 import React from "react";
 import { useStore } from "../data/store.jsx";
-import { LINE_CODES, endReportLabel, lineText, personClosedText, reportLabel } from "../data/errandCopy.js";
-import { isPersonCard } from "../data/personErrand.js";
-import { ThreadLink, cardNames, endingOnCard, errandCardOf, toldByLine } from "./ErrandCard.jsx";
-import { receivedEnding, receivedNames } from "./ErrandReceivedCard.jsx";
+import { LINE_CODES, endReportLabel, reportLabel } from "../data/errandCopy.js";
+import { cardNames, errandCardOf, namesY, noticeWords, receivedNames } from "../state/notices.js";
+import { ThreadLink, endingOnCard, toldByLine } from "./ErrandCard.jsx";
+import { receivedEnding } from "./ErrandReceivedCard.jsx";
 
 /** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
 const REPORT_WORD = "转述";
-/** A line that names nobody (its sentence needs no card). */
-const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired", "ended_operator"]);
-/** Whether the errand's card held here can name Y: Y's card now, or Y's name as stored with the errand (`targetName`). */
-const namesY = (card) => Boolean(card?.target) || typeof card?.targetName === "string";
 
 /**
  * The 转述 label of a report: with Y's name from the errand's card held here, else the word alone; a link to S, the thread the report itself
@@ -51,16 +47,13 @@ const saidOnCard = (conv, msg) => {
 export const drawnLine = (conv, msg) => Boolean(msg.system.card) && LINE_CODES.includes(msg.system.card.code) && !saidOnCard(conv, msg);
 
 /**
- * An errand's line at `msg` in A's own conversation: its sentence with the names now, from the errand's card held here (the service's
- * own sentence, names of its moment, when the card is not held and the line names someone); 已办完 with 查看对话 to S.
+ * An errand's line at `msg` in its owner's own conversation with the Agent: its sentence with the names now (state/notices.js `noticeWords`);
+ * 已办完 with 查看对话 to S.
  */
 export function ErrandLine({ msg, conv }) {
   const { state } = useStore();
   const code = msg.system.card.code;
   const card = errandCardOf(conv, msg.system.errandId);
-  // (A friend asked is named wherever the card would name them: 「{P} 结束了这次提问。」 stands here once the card says only that it is over.)
-  const words = namesY(card) && isPersonCard(card) ? personClosedText : lineText;
-  const text = namesY(card) || NAMELESS.has(code) ? words(code, cardNames(state, conv, card)) : msg.text;
   // The question may be the only part of the errand on this page. Its own wire names the thread, even for a
   // same-owner visit where there is no received card at all. Older notices can still use the card held here.
   const thread = code === "asks_you" ? msg.system.card.conversationId ?? errandCardOf(conv, msg.system.errandId, "errand_received")?.conversationId
@@ -69,7 +62,7 @@ export function ErrandLine({ msg, conv }) {
   return (
     <li className="msg-system errand-line" data-msg={msg.id}>
       <span>
-        {text}
+        {noticeWords(state, conv, msg)}
         {s && (
           <>
             {" · "}

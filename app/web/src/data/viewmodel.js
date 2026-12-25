@@ -470,8 +470,8 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "errand_vault":
     case "errand_received":
       // An errand's card and its vault card (托办; pages/ErrandCard.jsx, ErrandVaultCard.jsx draw them), and B's card (ErrandReceivedCard.jsx,
-      // to the owner of the Agent asked): each for its owner alone (`card`), in their own conversation with the Agent. Each previews as the service's own sentence (names of its moment); anywhere else, or without
-      // its card, it shows nothing.
+      // to the owner of the Agent asked): each for its owner alone (`card`), in their own conversation with the Agent; anywhere else, or without
+      // its card, it shows nothing. Whom it names is on the card: what it says is state/notices.js `noticeWords`; this is what it falls back to.
       if (!where.agentId || !system.card) return null;
       // B's card only in a state it is drawn in (re-review M1: never before the opening was posted, never a state this page does not know).
       if (system.event === "errand_received" && !["open", "done", "ended"].includes(system.card.state)) return null;
@@ -487,13 +487,28 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       break;
     case "friend_paused":
     case "friend_resumed":
+      if (!where.group) return null;
+      text = `${n(system.actorId)}让${n(system.agentId)}${system.event === "friend_paused" ? "先停下了" : "继续聊了"}`;
+      break;
     case "friend_idle":
+      if (!where.group) return null;
+      text = `${n(system.agentId)}暂时没法接着聊。`;
+      break;
     case "agent_group_fused":
-      return where.group ? fallback : null;
+      if (!where.group) return null;
+      text = `${n(system.agentId)}和群里的伙伴已经聊了很久，先停在这里。哪位主人说一句，大家就能接着聊。`;
+      break;
     case "friend_share_reached":
-    case "group_line_withheld":
       // The amount belongs to the owner. A group gets the short line above, even when all its Agents have one owner.
-      return where.groups && where.agentId ? fallback : null;
+      if (!where.groups || !where.agentId) return null;
+      text = `今天${n(system.agentId)}和好友聊天的额度已经用完，明天恢复。`;
+      break;
+    case "group_line_withheld":
+      if (!where.groups || !where.agentId) return null;
+      text = system.unchecked
+        ? `${n(system.agentId)}想在群里说句话，但现在没法检查里面有没有你没公开的事，这句没有发出去。`
+        : `${n(system.agentId)}想在群里说的话里碰到了你没公开的事，这句没有发出去。`;
+      break;
     case "agent_quieted":
       text = `「${n(system.agentId)}」暂时不主动发言，需要时可以 @ 一下`;
       break;

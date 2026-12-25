@@ -9,6 +9,7 @@ import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver,
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { remarkOf } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
+import { noticeWords } from "./notices.js";
 
 export const entity = (state, id) => state.people[id] || state.agents[id] || null;
 /** Any Agent: mine, or someone else's in a group I am in. */
@@ -205,8 +206,8 @@ export function lastPreview(state, conv) {
   const last = conv.rowMessage;
   if (!last) return "暂无消息";
   if (last.recalled) return last.text;
-  // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too.)
-  const drawn = last.kind !== "system" && typeof last.text === "string" ? drawnTextOf(state, last) : last.text;
+  // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too. A notice: what the chat says of it.)
+  const drawn = last.kind === "system" ? noticeWords(state, conv, last) : typeof last.text === "string" ? drawnTextOf(state, last) : last.text;
   let body = last.kind !== "system" && isAgent(state, last.from) && typeof drawn === "string" ? previewOfMarkdown(drawn) : drawn;
   if (last.kind === "image") body = "[图片]";
   if (last.kind === "file") body = "[文件]";

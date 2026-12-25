@@ -44,49 +44,13 @@ import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { isPersonCard, personTargetOf, supplementOf } from "../data/personErrand.js";
 import { personIsOpen } from "../state/questionOpen.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
-import { isMyAgent, nameOf, ownerNameOf, shownNameOf } from "../state/selectors.js";
+import { cardNames, errandCardOf, heldCard } from "../state/notices.js";
+import { isMyAgent } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
 import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
 import { VAULTED } from "./ShownNotes.jsx";
 import { Dots, useDecision } from "./AgentChatBits.jsx";
-
-/**
- * The names a sentence of an errand takes, from its card (`card.target` is Y's AgentCard while A may still find Y; else `targetName`, Y's
- * name as stored with the errand) and the conversation's Agent X.
- */
-export const cardNames = (state, conv, card) => {
-  // An errand to a person: Y is the friend asked (`target` `{kind: "person", id, name, handle}`, data/personErrand.js), whose owner B is none.
-  const person = personTargetOf(card);
-  if (person) return { x: nameOf(state, conv.agentId) ?? "", y: shownNameOf(state, { id: person.id, displayName: person.name }), b: "", yHandle: person.handle };
-  return {
-    x: nameOf(state, conv.agentId) ?? "",
-    y: card?.target ? shownNameOf(state, card.target) : typeof card?.targetName === "string" ? card.targetName : "",
-    b: card?.target ? ownerNameOf(state, card.target) : "",
-    yHandle: card?.target?.handle ?? "",
-  };
-};
-
-/**
- * The card of errand `errandId` in `conv` as held now (the newest copy), or null when it is not held here. It is the one source of Y's name
- * for a line, the vault card and a report: their frozen shapes carry no name (`errand_line` `{code}`, `errand_vault` `{notes, open}`, a
- * report's `errand` `{id, conversationId}`), so with the card paged out they say the service's own sentence or no name at all.
- */
-export function errandCardOf(conv, errandId, event = "errand") {
-  if (typeof errandId !== "string") return null;
-  return findHeldCard(conv, errandId, event, (card) => Boolean(card));
-}
-
-function findHeldCard(conv, errandId, event, matches) {
-  const lists = [conv.window?.messages, conv.messages].filter(Array.isArray);
-  for (const list of lists) {
-    for (let i = list.length - 1; i >= 0; i -= 1) {
-      const m = list[i];
-      if (m.kind === "system" && m.system?.event === event && m.system.errandId === errandId && matches(m.system.card)) return m.system.card;
-    }
-  }
-  return null;
-}
 
 /** The line codes that end an errand (every one but `done`, after which the thread still listens, and the M2 lines that end nothing). */
 const ENDING_LINES = new Set([
@@ -276,7 +240,7 @@ function useFirstHint(who, errandId, holding) {
 
 /** The latest ending line held for errand `errandId` in `conv` (its code), or null. */
 function endingCodeOf(conv, errandId) {
-  const card = findHeldCard(conv, errandId, "errand_line", (item) => ENDING_LINES.has(item?.code));
+  const card = heldCard(conv, errandId, "errand_line", (item) => ENDING_LINES.has(item?.code));
   return card?.code ?? null;
 }
 

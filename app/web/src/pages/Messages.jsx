@@ -7,6 +7,7 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { isAgent, isMyAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
 import { isPairChat, socialOn, supervisorLabel } from "../state/social.js";
+import { noticeWords } from "../state/notices.js";
 import { EXTERNAL_COPY, REMOVED_TEXT, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
@@ -620,7 +621,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
     if (msg.system?.event === "others_limit_reached") return <OthersReachedNotice msg={msg} />;
     return (
       <li className="msg-system" data-msg={msg.id}>
-        <span>{msg.text}</span>
+        <span>{noticeWords(state, conv, msg)}</span>
       </li>
     );
   }
