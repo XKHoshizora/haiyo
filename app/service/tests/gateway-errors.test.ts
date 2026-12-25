@@ -3,7 +3,7 @@ import { answering } from "../src/site-takeovers.ts";
 import type { SiteModel } from "../src/config.ts";
 import type http from "node:http";
 import { inspect } from "node:util";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOLS, type Protocol } from "../src/config.ts";
 import { createModelGateway, InputTooLong, ModelError, type ModelCall, type ModelErrorCode, type ModelEvent } from "../src/models/gateway.ts";
 import { createSlots } from "../src/slots.ts";
@@ -392,6 +392,140 @@ describe("upstream refusals and failures become ModelError codes", () => {
     });
   });
 
+  describe("a site model that cannot be thinking has 20 s for the first byte of its answer (on 2026-12-25 one said nothing for three minutes, and a person looked on)", () => {
+    // The real limits, on a clock the test turns; the sockets are real.
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+    afterEach(() => void vi.useRealTimers());
+    /** As models/resolve.ts makes them: a model told off by its effort, and one told so by Anthropic's own switch. */
+    const LUNA = { upstreamId: "site:luna", thinks: true, thinkingSwitch: true, offByEffort: true, quickAtNone: true } as const;
+    const HAIKU = { upstreamId: "site:haiku", thinks: true, quickAtNone: true } as const;
+    const settle = async () => {
+      for (let i = 0; i < 50; i++) await new Promise((next) => setImmediate(next));
+    };
+    /** A call its vendor has been given and says nothing to: what it comes to, whether it has ended, and the vendor's side. */
+    async function held(made: ModelCall) {
+      let res: http.ServerResponse | undefined;
+      stub.answer((_req, r) => void (res = r));
+      const state = { ended: false };
+      const end = run(createModelGateway({ calls: createSlots(4), allowInsecureLocal: true }).stream(made)).finally(() => (state.ended = true));
+      while (res === undefined) await new Promise((next) => setImmediate(next));
+      return { end, res, state };
+    }
+    /** Lets `ms` pass, and what it brings about happen. */
+    const pass = async (ms: number) => {
+      await settle();
+      await vi.advanceTimersByTimeAsync(ms);
+      await settle();
+    };
+    const said = (events: ModelEvent[]) => events.flatMap((e) => (e.type === "text" ? [e.delta] : [])).join("");
+    const WHOLE = CANNED_TEXT_DELTAS.join("");
+
+    it.each([["openai_chat", LUNA], ["openai_responses", LUNA], ["anthropic", HAIKU], ["openai_chat", { upstreamId: "site:plain", quickAtNone: true }]] as const)(
+      "%s: a vendor that takes the connection and says nothing is given up on after 20 s, asked once, with nothing to pay",
+      async (protocol, model) => {
+        const { end, state } = await held(call(protocol, model));
+        await pass(19_999);
+        expect(state.ended).toBe(false);
+        await pass(1);
+        const { events, error } = await end;
+        expectModelError(error, "provider_unavailable");
+        expect([events, (error as ModelError).usage, stub.requests.length]).toEqual([[], undefined, 1]);
+      },
+    );
+
+    it("one that answers at 19 s is heard whole", async () => {
+      const { end, res } = await held(call("openai_chat", LUNA));
+      await pass(19_000);
+      answerCanned(stub.requests[0]!, res);
+      const { events, error } = await end;
+      expect([error, said(events)]).toEqual([null, WHOLE]);
+    });
+
+    it("headers are no answer: one that sends them and then nothing is given up on at the same 20 s", async () => {
+      const { end, res, state } = await held(call("openai_chat", LUNA));
+      await pass(5_000);
+      res.writeHead(200, { "content-type": "text/event-stream" }).flushHeaders();
+      await pass(14_999);
+      expect(state.ended).toBe(false);
+      await pass(1);
+      expectModelError((await end).error, "provider_unavailable");
+    });
+
+    it("once it has begun its bytes may be 60 s apart, as ever; Anthropic's, whose tool inputs come whole after a silence, longer", async () => {
+      for (const [protocol, model, silence] of [["openai_chat", LUNA, 59_000], ["anthropic", HAIKU, 300_000]] as const) {
+        stub.reset();
+        const { end, res } = await held(call(protocol, model));
+        const body = cannedStream(protocol, "text");
+        const cut = body.indexOf("\n\n") + 2;
+        await pass(19_000);
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(body.slice(0, cut));
+        await pass(silence);
+        res.end(body.slice(cut));
+        const { events, error } = await end;
+        expect([protocol, error, said(events)]).toEqual([protocol, null, WHOLE]);
+      }
+      const { end, res, state } = await held(call("openai_chat", LUNA));
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": here\n\n");
+      await pass(59_999);
+      expect(state.ended).toBe(false);
+      await pass(1);
+      expectModelError((await end).error, "provider_unavailable");
+    });
+
+    it("a person's own provider has its 60 s: one that answers at 40 s is heard whole", async () => {
+      const { end, res } = await held(call("openai_chat", { upstreamId: "provider:p1:openai_chat@http://home.test/v1", thinks: false }));
+      await pass(40_000);
+      answerCanned(stub.requests[0]!, res);
+      const { events, error } = await end;
+      expect([error, said(events)]).toEqual([null, WHOLE]);
+    });
+
+    it("no clock where it may be thinking: at a level, or once its upstream refused to be told off", async () => {
+      const { end, res } = await held(call("openai_chat", { ...LUNA, reasoning: "low" }));
+      await pass(600_000);
+      answerCanned(stub.requests[0]!, res);
+      expect(said((await end).events)).toBe(WHOLE);
+
+      stub.reset();
+      const waiting: http.ServerResponse[] = [];
+      stub.answer((req, r) => (req.body.reasoning_effort === "none" ? respond(400, '{"error":{"message":"Unsupported value: reasoning_effort none"}}')(req, r) : void waiting.push(r)));
+      const refused = run(createModelGateway({ calls: createSlots(4), allowInsecureLocal: true }).stream(call("openai_chat", LUNA)));
+      while (waiting.length === 0) await new Promise((next) => setImmediate(next));
+      await pass(600_000);
+      answerCanned(stub.requests[1]!, waiting[0]!);
+      expect(said((await refused).events)).toBe(WHOLE);
+    });
+
+    it("a long input is waited for longer: a second more for every 50 KB of the request", async () => {
+      const long = { messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "长".repeat(100_000) }] }] };
+      const { end, state } = await held(call("openai_chat", { ...LUNA, ...long }));
+      await pass(25_999);
+      expect(state.ended).toBe(false);
+      await pass(1);
+      expectModelError((await end).error, "provider_unavailable");
+    });
+
+    it("a stop by the person ends it at once in every phase: before the headers, after them, and between its words", async () => {
+      const first = cannedStream("openai_chat", "text").split("\n\n").slice(0, 2).join("\n\n") + "\n\n";
+      for (const phase of ["silent", "headers", "words"] as const) {
+        stub.reset();
+        const stop = new AbortController();
+        const { end, res } = await held(call("openai_chat", { ...LUNA, signal: stop.signal }));
+        const closed = new Promise((gone) => res.on("close", gone));
+        await pass(3_000);
+        if (phase !== "silent") res.writeHead(200, { "content-type": "text/event-stream" }).flushHeaders();
+        if (phase === "words") res.write(first);
+        await settle();
+        const reason = new Error("stopped by its owner");
+        stop.abort(reason);
+        expect([phase, (await end).error]).toEqual([phase, reason]);
+        await closed;
+      }
+    });
+  });
+
   it("the guard's refusal is address_not_allowed, and nothing is sent", async () => {
     const strict = createModelGateway({ calls: createSlots(64) });
     for (const baseUrl of [stub.baseUrl, "https://10.0.0.7/v1", "https://169.254.169.254/v1", "ftp://example.com/v1"]) {
@@ -612,6 +746,24 @@ describe("stopping a call", () => {
     expect(error).toBe(controller.signal.reason);
     expect(stub.requests).toEqual([]);
   });
+});
+it("a site model silent twice running is not asked a third time: its stand-in is", async () => {
+  const a: SiteModel = {
+    id: "a", label: "甲", baseUrl: stub.baseUrl, model: STUB_MODEL, apiKeyEnv: "ST_A", protocol: "openai_chat",
+    contextTokens: 10000, maxOutputTokens: 256, tools: false, vision: false, pdf: false, reasoning: [],
+    tier: "free", inputMicroPerToken: 1, outputMicroPerToken: 2, standIn: "b",
+  };
+  const base = { siteModels: [a, { ...a, id: "b", standIn: undefined }], siteKeys: { siteKey: () => KEY } };
+  const siteRest = new SiteRest(base);
+  const watched = siteRest.watch(createModelGateway({ calls: createSlots(4), allowInsecureLocal: true, firstByteMs: 100 }));
+  const next = () => answering({ ...base, siteRest }, "a")!.id;
+  stub.answer(() => {}); // takes the connection and says nothing
+  const asked: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    asked.push(next());
+    expectModelError((await run(watched.stream(call("openai_chat", { upstreamId: `site:${next()}`, quickAtNone: true })))).error, "provider_unavailable");
+  }
+  expect([...asked, next()]).toEqual(["a", "a", "b"]);
 });
 it("a site's stand-in answers during Retry-After, with dates and seconds measured on the same clock", async () => {
   const a: SiteModel = {

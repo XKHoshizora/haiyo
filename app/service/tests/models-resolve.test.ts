@@ -813,6 +813,40 @@ describe("off, by the catalogue's word", () => {
   });
 });
 
+describe("a site model that cannot be thinking at `none` (`ModelCall.quickAtNone`: its first byte is waited for 20 s)", () => {
+  it("one that never thinks, or is told off as its own lab takes it: a value of its effort, or Anthropic's switch; never one that may think all the same", async () => {
+    const quick = async (over: Partial<SiteModel>) => {
+      const siteModels = config().siteModels.map((m) => (m.id === "fast" ? { ...m, reasoning: ["low", "high"] as ReasoningLevel[], ...over } : m));
+      return (await resolveModel(db, { ...config(), siteModels }, { ownerId: "", model: { source: "site", id: "fast" } }))?.call.quickAtNone === true;
+    };
+    expect(await quick({ reasoning: [] })).toBe(true);
+    for (const protocol of ["openai_chat", "openai_responses"] as const) expect([protocol, await quick({ protocol, model: "gpt-6-luna", thinkingSwitch: true })]).toEqual([protocol, true]);
+    expect(await quick({ protocol: "anthropic", model: "claude-haiku-5-5" })).toBe(true);
+    for (const over of [
+      // The common switch of Chat Completions may be ignored without a word; Gemini has none; a model the catalogue does not know itself.
+      { model: "claude-haiku-5-5", thinkingSwitch: true },
+      { protocol: "gemini", model: "gemini-3.8-flash" },
+      { protocol: "gemini", model: "gpt-6-luna" },
+      { protocol: "anthropic", model: "claude-sonnet-5-5" },
+      { protocol: "anthropic", model: "claude-haiku-5-5-thinking" },
+      { protocol: "anthropic", model: "gpt-6-luna" },
+      { model: "some-relay-model" },
+      { thinkingSwitch: true, reasoning: [] },
+      // Listing no level, it is told off by that switch alone.
+      { model: "gpt-6-luna", thinkingSwitch: true, reasoning: [] },
+    ] satisfies Array<Partial<SiteModel>>) expect([over, await quick(over)]).toEqual([over, false]);
+  });
+
+  it("never a person's own provider", async () => {
+    const owner = await signUp(app, "athome");
+    const made = await api(app, owner, "POST", "/api/providers", providerBody({ protocol: "openai_chat", models: [{ name: "gpt-6-luna" }, { name: "home-model", reasoning: false }] }));
+    for (const model of ["gpt-6-luna", "home-model"]) {
+      const resolved = await resolveModel(db, config(), { ownerId: owner.id, model: { source: "provider", providerId: made.json.id, model } });
+      expect([model, resolved?.call.model, resolved?.call.quickAtNone]).toEqual([model, model, undefined]);
+    }
+  });
+});
+
 describe("a provider model's room", () => {
   it("refuses a window that no longer has room for the reply at the time of use", async () => {
     const owner = await signUp(app, "window");
