@@ -6630,7 +6630,7 @@ every change of what a card shows raises it (all three cards of an errand carry 
 when its `version` is not below the one it holds; a card drawn again after a change is pushed again to its owner's open pages (a `message`
 push of the same seq), and A's own conversation is announced changed (`conversation`), after which the cards that still offer something are
 fetched again. With the cards, S is announced changed (`conversation`) to its two owners: whoever has it open fetches its `errand` again and
-sees the end at once, however it came. `targetName` Y's display name as stored with the errand: what names Y when `target` is null (a deleted Y too).
+sees the end at once, however it came; so it is, without the cards, when a done errand no longer listens. `targetName` Y's display name as stored with the errand: what names Y when `target` is null (a deleted Y too).
 Each card is built when it is read (src/errands/deliver.ts `errandWireOf`) and sent to the owner it was delivered to alone (A's card,
 the vault card and A's lines to A; B's card to B), on every read path; anyone else is sent nothing of the message. Its values:
 `state` `drafting` | `holding` | `open` | `done` | `ended`; `reason` null, or once ended `cancelled` | `withdrawn` | `private` |

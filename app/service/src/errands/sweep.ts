@@ -747,14 +747,17 @@ async function recoverDueTurns(deps: SweepDeps, swept: Swept): Promise<void> {
  * re-derives B's words past its endpoint against the cutoff they were written under (`listening_until`, engine.ts `deriveLate`), so that
  * cutoff stays until then (a past one admits no new words: every arrival reads `listening_until > now()`). R2S (D3): not while anything
  * whose discharge derives stands (engine.ts `DERIVES_LATER`: a late one refused but not yet told, a final written but not yet in A's chat
- * too).
+ * too). No card changes by it, but what S says of its errand does (`listening`): S is announced to its two owners, who may have it open.
  */
 async function stopListening(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
-  const { rowCount } = await deps.db.query(
-        `update errands e set listening_until = null where e.listening_until is not null and e.listening_until <= $1 and not ${DERIVES_LATER}`,
-        [now],
+  const { rows } = await deps.db.query<{ s: string | null; a: string; b: string }>(
+    `update errands e set listening_until = null where e.listening_until is not null and e.listening_until <= $1 and not ${DERIVES_LATER}
+     returning e.conversation_id as s, e.owner_id as a, e.target_owner_id as b`,
+    [now],
   );
-  swept.listening += rowCount ?? 0;
+  swept.listening += rows.length;
+  const changed = rows.flatMap((r) => (r.s === null ? [] : [{ conversationId: r.s, principalIds: [...new Set([r.a, r.b])] }]));
+  if (changed.length > 0) deps.conversations?.publish({ messages: [], conversations: changed }, deps.log);
 }
 
 /**
