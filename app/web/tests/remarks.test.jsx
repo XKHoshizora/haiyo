@@ -318,6 +318,35 @@ describe("wherever a name is drawn", () => {
     expect(api.sendMessage.mock.calls.at(-1)?.[1]).toEqual({ clientTxn: "tx-1", text: "@小安", mentions: [{ id: ANN, start: 0, length: 3 }] });
   });
 
+  it("a page that names her without saying a 备注名 (who used my Agents, my Agent's friends) takes none away, whether I set it here or on another device", async () => {
+    const mine = "00000000-0000-4000-8000-0000000000b1";
+    const [ann, theirs] = [{ id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 }, { id: OTHERS_AGENT, handle: "bo.cook", displayName: "厨师", avatarVersion: 0 }];
+    const getOthersUse = vi.fn(async () => ({ limit: "300", used: "1", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [{ person: ann, points: "1" }], stopped: [], notice: false }));
+    const friend = { ...theirs, ownerId: BO, ownerName: "阿波" };
+    const getAgentFriends = vi.fn(async () => ({ spent: false, resetsAt: "2099-01-01T00:00:00.000Z", friends: [{ id: "f1", agentId: mine, friend, conversationId: G1, since: "", paused: { mine: false, theirs: false }, lastAt: null, spentTodayMicro: "0" }], sent: [], received: [] }));
+    const setRemark = remarkRoute();
+    const people = [...PRINCIPALS, { ...friend, kind: "agent" }, { ...theirs, id: mine, handle: "me_one.helper", displayName: "小助手", kind: "agent", ownerId: ME_ID }];
+    const visit = group(G1, { title: null, members: [{ id: ME_ID, role: "speaker", isCreator: false }, { id: OTHERS_AGENT, role: "speaker", isCreator: false }], lastSeq: 1, readSeq: 1 });
+    const { transport, layer } = await openApp({
+      sync: () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), visit], [wire(D1, 1, ANN, "早"), wire(G1, 1, OTHERS_AGENT, "开饭")], people),
+      social: { ...emptySocial(), friends: [PEOPLE[ANN]] },
+      api: { setRemark, getOthersUse, getAgentFriends },
+    });
+    await act(() => layer.actions.setRemark(ANN, "阿安"));
+    await push(transport, { type: "remark", id: OTHERS_AGENT, remark: "做饭的" });
+    const line = () => screen.getByText(/开饭/, { selector: ".row-preview" }).textContent;
+    expect(rowNames()).toContain("阿安");
+    expect(line()).toBe("做饭的：开饭");
+    await act(() => layer.actions.getOthersUse());
+    await act(() => layer.actions.getAgentFriends(mine));
+    expect([getOthersUse.mock.calls.length, getAgentFriends.mock.calls.length]).toEqual([1, 1]);
+    expect(rowNames()).toContain("阿安");
+    expect(line()).toBe("做饭的：开饭");
+    // A removal is a change of mine: it is taken as before.
+    await act(() => layer.actions.setRemark(ANN, ""));
+    expect(rowNames()).toContain("小安");
+  });
+
   it("a change on another device of mine (the `remark` push) is shown at once, and taken back", async () => {
     const { transport } = await openApp({ sync: groupSync("阿安") });
     await push(transport, { type: "remark", id: ANN, remark: "安安" });
