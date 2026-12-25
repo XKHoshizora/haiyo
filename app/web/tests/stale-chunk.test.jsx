@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { StoreProvider, createDataLayer } from "../src/data/store.jsx";
 import { ChunkBoundary } from "../src/ui/ChunkBoundary.jsx";
 import { ASK_AGAIN_MS, LEAVING_MS, RELOAD_GUARD_MS, installStaleChunkReload, reloadForNewer } from "../src/staleChunk.js";
+import { reloadWaitsFor } from "../src/reloadGuard.js";
+import { reloadForBuild } from "../src/staleBuild.js";
 import { ANN, D1, ME_ID, apiError, deferred, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, range, syncOf, wire } from "./fixtures.js";
 
 afterEach(() => {
@@ -72,6 +74,60 @@ describe("ChunkBoundary", () => {
 const page = (entry) => `<!doctype html><div id="root"></div><script src="/theme.js"></script><script type="module" crossorigin src="${entry}"></script>`;
 const [MINE, NEWER] = ["/assets/index-aaaa.js", "/assets/index-bbbb.js"];
 const serves = (answer) => vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+
+const storageOf = () => {
+  const held = new Map();
+  return { getItem: (k) => held.get(k) ?? null, setItem: (k, v) => void held.set(k, String(v)) };
+};
+
+// (A build the site takes no more, as its answer says: tests/stale-build.test.js.)
+describe("reloadForBuild", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  });
+
+  it("reloads once, then not again within the guard (a page that stays old cannot loop), and again after it", async () => {
+    const storage = storageOf();
+    const reload = vi.fn();
+    let now = 1_000_000;
+    const o = { storage, now: () => now, reload };
+    await reloadForBuild(o);
+    await reloadForBuild(o);
+    expect(reload).toHaveBeenCalledTimes(1);
+    now += RELOAD_GUARD_MS + 1;
+    await reloadForBuild(o);
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing when it cannot remember that it reloaded", async () => {
+    const reload = vi.fn();
+    const storage = { getItem: () => null, setItem: () => { throw new Error("no storage"); } };
+    await reloadForBuild({ storage, now: () => 1, reload });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("waits while something not sent would be lost by it, and while somebody writes; one that waits already is enough", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const reload = vi.fn();
+    const o = { storage: storageOf(), now: () => 1_000_000, reload };
+    let goingUp = true;
+    const off = reloadWaitsFor(() => goingUp);
+    void reloadForBuild(o);
+    void reloadForBuild({ ...o, storage: storageOf() });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    goingUp = false;
+    document.body.innerHTML = '<div class="composer"><textarea>写到一半</textarea></div>';
+    document.querySelector("textarea").focus();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    document.activeElement.blur();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    off();
+  });
+});
 
 describe("installStaleChunkReload", () => {
   beforeEach(() => {

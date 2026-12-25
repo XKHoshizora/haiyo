@@ -1,11 +1,12 @@
 // What the owner is told when their Agent remembered something (the `memory_changed` notice, only ever in their own
-// conversation with that Agent): a small closed chip (one sentence with the Agent's name, `memorySentence`) that opens to the lines of the change with 撤销; and the
+// conversation with that Agent): a small closed chip (one sentence with the Agent's name, state/notices.js) that opens to the lines of the change with 撤销; and the
 // two confirmation cards (记住 / 不用 for new notes, 取出 / 不用 for a note to take out of the vault). Following
 // TopicDivider (a notice) and ProposalCard (decisions, one at a time, a refusal said on the card).
 import React, { useContext, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ChevronDown, Lock } from "../icons.js";
-import { isMergedSource, memorySentence, notKeptLine, notKeptWay } from "../data/memoryPhrases.js";
+import { isMergedSource, notKeptLine, notKeptWay } from "../data/memoryPhrases.js";
+import { noticeWords } from "../state/notices.js";
 import { entity, publishBlock } from "../state/selectors.js";
 import { GrowContext } from "../ui/ImageViewer.jsx";
 import { Btn, Tag } from "../ui/primitives.jsx";
@@ -145,12 +146,11 @@ export function MemoryNotice({ msg, conv }) {
 
   // The Agent's name as the conversation shows it; one that cannot be named is 「Agent」 (never 「它」: design §8).
   const name = entity(state, system.actorId)?.name || "Agent";
-  const sentence = memorySentence({ ...system, name });
   const notKept = system.notKept ?? [];
   return (
     <li className="msg-memory" data-msg={msg.id}>
       <button type="button" ref={chip} className="memory-chip" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {sentence}
+        {noticeWords(state, conv, msg)}
         <ChevronDown size={13} aria-hidden="true" />
       </button>
       {open && (

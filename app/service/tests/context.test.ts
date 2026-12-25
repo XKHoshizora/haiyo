@@ -305,7 +305,7 @@ describe("a new topic", () => {
 
     const calls = gateway.calls.length;
     const failed = await latestRunId(db, conv);
-    expect(await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: failed })).toEqual({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: failed })).toEqual({ status: 409, json: { error: "nothing_to_retry", reason: "new_topic" } });
     expect(await latestRunId(db, conv)).toBe(failed);
     expect(await app.agentWorker.runOnce()).toBe(false);
     expect(gateway.calls.length).toBe(calls);

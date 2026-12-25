@@ -1608,7 +1608,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `agent_paused` | Retrying the reply of a paused Agent, or tapping one of its choices |
 | 409 | `account_changed` | Any route with *Session: required*, when the request names another account (`X-Account`) than its session's |
 | 409 | `busy_run` | Retrying while a reply of that Agent is already queued or running |
-| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, a later reply took it on, or its owner began a new topic after them (the web closes the failure quietly) |
+| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, a later reply took it on, or its owner began a new topic after them (`reason: "new_topic"`). The web closes the failure, and says why for a new topic only: the page had not heard of it |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
 | 409 | `content_refused` | Retrying a reply whose message the model's provider would not take, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not accept the content it was sent (Calling a model, Failures) |
@@ -2526,7 +2526,8 @@ model —, content its provider refused, `content_refused` or `answer_refused`, 
 group, whoever called it (an Agent's relayed call included), and a timer's reply, which answers no call: its retry keeps the
 fact it was made from (`agent_runs.timed`; An Agent's timers, At the hour) — never a reply nobody asked for (lane `proactive`), a
 told reply (`告诉他们`: its owner has just pressed it; its whisper reads open again and offers 重试; a member's call that
-waited behind it gets its own reply as it ends), a new Agent's greeting (what its owner wrote while it ran always gets an
+waited behind it gets its own reply as it ends), one whose owner began a new topic while it was made (the failure stands, with no
+重试: another try would find nothing left to answer), a new Agent's greeting (what its owner wrote while it ran always gets an
 ordinary reply, however the greeting ends — answered, failed, stopped, lost at a restart, released at shutdown or by
 the stale-run sweep: every ending takes what waited behind it, Agents and runs, One identity per reply), or a run queued by the owner's own 重试
 (`owner_retry`: the owner is there). At most once per wait of `AGENTS.autoRetryDelaysMs` per original call (default
@@ -2596,7 +2597,8 @@ or everyone whose call it answered has had a block with you, either way, since t
 such a person is dropped and the others are still answered; with none left nothing was called or charged).
 `retryable`: it failed and may be tried again — also after what its owner has to put right first, which nothing says was done:
 a key, an address, an account without money, a persona too long for the model (`provider_rejected`, `address_not_allowed`, `provider_unpaid`,
-`context_too_small`) (false for a follow-up to an announcement, while the Agent's model is not there to call —
+`context_too_small`) (false for a follow-up to an announcement, once a new topic began after all it was to answer (it failed after its
+owner began one: `withStartedOver`), while the Agent's model is not there to call —
 `modelUsable` false (Agent): a `model_gone` failure is retryable again once it is, as read now by `GET …/run` and
 `GET …/runs` —, after `model_refused` and `content_refused` while the Agent's model is still called the same way, and for every run that did
 not fail; true
@@ -2647,9 +2649,10 @@ had said when it was stopped, and with no message above it the reply was stopped
 #### `GET /api/conversations/:id/runs`
 
 *Session: required.* A group's Agent replies as you may see them (In a group, above) → 200 `{"runs": [{"agentId",
-"state": "replying" | "unavailable", "run"?: Run, "activity"?: "image"}]}`: one entry per Agent that is a current member of the group
-and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
-on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). A page loaded
+"state"?: "replying" | "unavailable", "run"?: Run, "activity"?: "image", "after"?: 41}]}`: one entry per Agent that is a current member of
+the group and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
+on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). Your own Agent whose
+latest reply here was stopped has an entry too, with that `run` and its `after` (as `GET …/run` says it) and no `state`: nobody else is told. A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
 when you open a group and after a reconnect. 404 `not_found`, byte for byte as for an id that does not exist, unless it
 is a group you are a current member of: a direct chat and an Agent's own conversation (yours too: it has
@@ -2707,7 +2710,8 @@ current member of that of a conversation that does not exist); 409 `busy_run` wh
 `invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
 retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since), or, in an Agent's own
-conversation, a new topic began after all it was to answer (it would end `cancelled` without a word): the web closes that failure quietly;
+conversation, a new topic began after all it was to answer (it would end `cancelled` without a word; `reason: "new_topic"`): the web closes that
+failure, quietly but for a new topic, which it says in a line;
 409 `model_refused` for a run its model's interface refused, and `content_refused` for one whose message its provider refused, while the
 Agent's model is still called the same way (The route
 a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and these two.
@@ -6615,7 +6619,8 @@ lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": Agen
 "version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`; `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
 "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null, "version"}` (`endedBy` relative to the reader, B; `cause` is B's
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}` (`kind` `owner` | `self`, as in the per-note route);
-`errand_line` `{"code"}`, `code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`.
+`errand_line` `{"code", "conversationId", "target": AgentCard | null, "targetName"}` (`target`, `targetName` and, for a friend asked, `targetKind` `"person"` in A's alone, as
+A's card has them: the card may be far up, or not on the page), `code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`.
 The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as stored with the errand (the four display
 names the errand was asked with, also of an Agent deleted since), never the names now. `version` the errand's card version, a whole number that only rises:
 every change of what a card shows raises it (all three cards of an errand carry the same one), and a client applies a copy of a card only
@@ -9762,7 +9767,7 @@ pictures on, in this order:
 2. **Measure the price** (below) and decide the three numbers: `model.pointsMicro`, `model.costMicroUsd`, `siteUsdPerDay`.
 3. Set `IMAGES='{"enabled":true,"model":{"baseUrl":"<the gateway's, as in SITE_MODELS>","apiKeyEnv":"<its key variable>","pointsMicro":…,"costMicroUsd":…,"priceVersion":"…"},"siteUsdPerDay":…}'`
    and restart. The restart closes every socket; every signed-in tab reconnects, re-reads `/api/site` (`minWebBuild: 2`) and an
-   older tab reloads itself. Check the start-up log for `images_off` (it must not be there) and `GET /api/models` for
+   older tab reloads itself (once nobody is writing in it and no file of it is going up). Check the start-up log for `images_off` (it must not be there) and `GET /api/models` for
    `picturesAvailable`.
 4. Draw one picture as an owner on the acceptance site; check the reply, its 画图 line, 用量, and the log's `image_request` line.
 5. **From now on the rollback floor holds: never run code older than this release.** Older code shows a picture reply's words

@@ -79,7 +79,8 @@ export function holdAgentLook(order, state, agentId, look, ticket) {
  * What the people and Agents an answer of `ticket` names are called: the newest word on each, wherever this page holds them. `next` is
  * `state` with the rest of the answer applied. The answer's word (`people`: a list, or a map by id) counts, unless a later one is held — a
  * push of a rename since the request was sent, a later answer —: then theirs stays as `state` has it. (My own Agents are called as their
- * records say, which have an order of their own: `holdAgent`.)
+ * records say, which have an order of their own: `holdAgent`.) My 备注名 for them is set by an answer that says one; one that says none takes
+ * none away: several leave them out (a friend of my Agent, who used it). It goes by my own change, or by the push of one.
  */
 export function holdNames(order, state, next, people, ticket) {
   for (const p of Object.values(people ?? {})) {
@@ -89,7 +90,8 @@ export function holdNames(order, state, next, people, ticket) {
     const word = later ? heldEntryOf(state, p.id) : p;
     if (!word) continue;
     next = setPrincipalName(setPrincipalHandle(next, p.id, word.handle), p.id, word.displayName);
-    if (later) next = applyRemark(next, p.id, remarkOf(word));
+    const remark = remarkOf(word);
+    if (later || remark !== null) next = applyRemark(next, p.id, remark);
   }
   return next;
 }

@@ -130,6 +130,11 @@ export function createUnsentStore(storage) {
         return NOTHING;
       }
     },
+    /** Whether anything of `owner`'s is kept. */
+    holds(owner) {
+      const { pending, drafts } = this.load(owner);
+      return pending.length > 0 || Object.keys(drafts).length > 0;
+    },
     save(model) {
       const written = writtenOf(model);
       if (!storage || (last.owner === model.owner && last.written === written)) return;

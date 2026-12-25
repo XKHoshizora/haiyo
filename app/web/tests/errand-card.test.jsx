@@ -448,6 +448,16 @@ describe("立即发送 (send now; the owner's request of 2026-11-30)", () => {
     expect(controls()).toEqual([]);
   });
 
+  it("it waits for an owner who can no longer be found: the card says what its line was stored as, never a gap; without the line, that nothing went out", async () => {
+    const stored = "没有发出：已向阿波申请，同意后再让小助手说一次。";
+    const ended = (errandId, seq) => errand(seq, cardOf({ state: "ended", reason: "needs_approval", target: null, targetName: "小米", holdUntil: null }), errandId);
+    const line = notice(A1, 4, stored, { event: "errand_line", actorId: AG1, errandId: E1, code: "needs_approval", n: 0, card: { code: "needs_approval", conversationId: null, target: null, targetName: "小米" } });
+    await openChat([...BASE, ended(E1, 3), line, ended(E2, 5)]);
+    expect(li(3).querySelector(".errand-ending").textContent).toBe(stored);
+    expect(li(4)).toBeNull();
+    expect(li(5).querySelector(".errand-ending").textContent).toBe("没有发出。");
+  });
+
   it("an answer without a card fetches the card's true state", async () => {
     const sendErrandNow = vi.fn(async () => ({ outcome: "posted", card: null }));
     const getMessage = vi.fn(async () => ({ message: errand(3, cardOf({ state: "open", conversationId: S1, holdUntil: null, version: V + 1 })), principals: [] }));

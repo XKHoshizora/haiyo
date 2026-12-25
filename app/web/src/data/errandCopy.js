@@ -95,6 +95,8 @@ export const LINE_OTHER = "托办有了新进展";
 export const lineText = (code, names) => (Object.hasOwn(LINES, code) ? LINES[code](names) : LINE_OTHER);
 
 // ── A's own conversation
+/** The errand in one line, where its card is not drawn (the chat list's row): as the service stores it. */
+export const errandLead = (n) => `托办：${n.x}去找${n.y}`;
 /** The activity line while X is working on an errand (`activity` `ask`). */
 export const ACTIVITY_ASK = "正在准备托办…";
 /** The card's title. */

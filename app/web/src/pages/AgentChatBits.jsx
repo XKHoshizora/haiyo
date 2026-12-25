@@ -638,8 +638,8 @@ const ITS_PROVIDERS_OWN = new Set(["provider_rejected", "provider_unpaid", "addr
 /**
  * A failed reply, at the end of the list: not a message (no seq, no avatar, no time, nothing to quote or find). Its
  * sentence, 重试 when trying again may work, where to fix it (its provider's page, another model, usage and balance, the Agent's edit page), and a close
- * control. A retry refused because a reply is already going says nothing (that reply shows as it comes); any other
- * refusal says why here. It speaks of the model that was asked: once the Agent has another, or points again, what stopped the reply is over
+ * control. A retry refused because a reply is already going says nothing (that reply shows as it comes); refused because a new topic began
+ * that this page had not heard of, the line goes and a toast says why; any other refusal says why here. It speaks of the model that was asked: once the Agent has another, or points again, what stopped the reply is over
  * and the line only offers to try again. In a group (`agentId`: which of my Agents) the line names the Agent, and also tells of a reply
  * a member halted or whose Agent was taken out of the group — neither can be retried.
  */
@@ -677,7 +677,6 @@ export function RunStatusLine({ conv, run, agentId = null }) {
     setBusy(null);
     if (!res.ok && !quiet(res.error)) setNote(res.text);
   };
-  // The failure this line rendered, by its id; refused because a reply is going, or because nothing of it is left to answer: quiet.
   const offered = retryOffered(conv, state.agents[agent], run) && !ENDED_IN_GROUP.has(run.error) && payable;
   const another = askedAnother(run, model);
   const over = quota ? offered : OVER_ONCE_RETRYABLE.has(run.error) ? run.retryable || another : ANOTHER_MODEL_HELPS.has(run.error) && another;
@@ -685,8 +684,16 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   const mine = !over && state.agents[agent]?.mine && !state.agents[agent].external;
   // (Refused before a call of it was admitted, the run does not say which provider it was, and the Agent may have another by now: my list of them.)
   const itsProvider = askedSource(run, model) === "provider" ? { ...PROVIDERS_PAGE, providerId: run.asked?.providerId ?? null } : null;
-  const retry = () =>
-    act("retry", () => actions.retryRun(conv.id, agentId, run.id), (error) => error?.code === "busy_run" || error?.code === "nothing_to_retry");
+  // The failure this line rendered, by its id; refused because a reply is going, or because nothing of it is left to answer: quiet, but for a
+  // new topic begun elsewhere, which nothing on this page says (the line is gone by then: a toast).
+  const retry = async () => {
+    const pressed = async () => {
+      const res = await actions.retryRun(conv.id, agentId, run.id);
+      if (res.error?.reason === "new_topic") dispatch({ type: "toast", text: res.text });
+      return res;
+    };
+    await act("retry", pressed, (error) => error?.code === "busy_run" || error?.code === "nothing_to_retry");
+  };
   const dismiss = () => act("dismiss", () => (agentId ? actions.dismissRun(conv.id, agentId) : actions.dismissRun(conv.id)));
   return (
     <li className="msg-system run-status">

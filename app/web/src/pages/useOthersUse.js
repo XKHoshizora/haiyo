@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { readOthersUse, settleOthersUse, storeOf } from "../data/othersUseCache.js";
+import { useReadAgainAfter } from "./useAction.js";
 
 /**
  * One read of `GET /api/me/others-use` shared by everything on the screen that shows it (the list of my Agents and an Agent's page, which are
  * both drawn on a wide screen), per data layer: its answer as it came (`use`), `failed` when it could not be read. Nothing is kept in the
- * store and nothing outlives the layer. Reads that overlap are one request; `reload()` asks again. Nothing of it is computed here: the
- * numbers, the three states and the notice are the service's.
+ * store and nothing outlives the layer. Reads that overlap are one request; `reload()` asks again, as does the end of its day. Nothing of it is
+ * computed here: the numbers, the three states and the notice are the service's.
  */
 /**
  * `maxAge`: on mount, an answer read less than that many milliseconds ago is used as it is (the list of my Agents and an Agent's page, drawn together
@@ -28,6 +29,7 @@ export function useOthersUse({ maxAge = 0 } = {}) {
     };
   }, [actions, store, maxAge]);
   const reload = useCallback((options) => readOthersUse(actions, store, options), [actions, store]);
+  useReadAgainAfter(store.use?.resetsAt, reload);
   /** A newer answer of the same shape (a save's, a dismissed notice). */
   const settle = useCallback((next) => settleOthersUse(store, next), [store]);
   return { use: store.use, failed: store.failed, reload, settle };

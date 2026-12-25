@@ -208,6 +208,19 @@ describe("after the reply produced something, nothing is passing (round 2 R-2)",
   });
 });
 
+describe("a new topic begun while the reply was made", () => {
+  it("nothing is tried again to end without a word: the failure stands, without 重试", async () => {
+    const { owner, conv } = await own("ar_topic");
+    const { port } = instance();
+    await say(owner, conv, "旧问题");
+    const lost = await port.claimNext();
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/topic`)).status).toBe(201);
+    expect(await port.releaseRun(lost!.id)).toBe(true);
+    expect((await runsOf(conv)).map((r) => [r.status, r.auto_attempt])).toEqual([["failed", 0]]);
+    expect(await slot(owner, conv)).toMatchObject({ id: lost!.id, status: "failed", retryable: false });
+  });
+});
+
 describe("a run lost after its reply produced something is not passing: the row records it, and a release passes on what the worker knows (round 3 S-1)", () => {
   const progressedOf = async (conv: string) => (await db.query<{ progressed: boolean }>("select progressed from agent_runs where conversation_id = $1 order by created_at", [conv])).rows.map((r) => r.progressed);
 

@@ -41,7 +41,7 @@ import { rowsByName } from "../state/nameOrder.js";
 import { myAgents, nameOf, ownerNameOf, shownNameOf } from "../state/selectors.js";
 import { friendChatOf, groupFull, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
-import { socialAction, useAction, useNow } from "./useAction.js";
+import { socialAction, useAction, useNow, useReadAgainAfter } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
 
 /** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal. (Opened in 群资料: GroupProfile.jsx.) */
@@ -271,8 +271,9 @@ export function AgentFriends({ agent }) {
   const now = useNow();
   const [held, reload, , failed] = useFriends(agent.id);
   const [making, setMaking] = useState(false);
-  if (failed) return <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>;
-  if (held === null) return null;
+  // (Not while a group is being made here: nothing on the page moves behind the dialog.)
+  useReadAgainAfter(making ? null : held?.resetsAt, reload);
+  if (held === null) return failed ? <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure> : null;
   const act = socialAction(run, dispatch, reload);
   const face = (f) => (
     <>
@@ -284,6 +285,7 @@ export function AgentFriends({ agent }) {
   return (
     <section className="agent-friends" aria-label={friendsHeading(agent.name)}>
       <h3>{friendsHeading(agent.name)}</h3>
+      {failed && <ReadFailure retry={reload}>没能读取最新的好友，下面是上次读到的。</ReadFailure>}
       {state.social?.groups && !agent.external && !agent.deleted && (
         <Btn small onClick={() => setMaking(true)}>建一个 Agent 群</Btn>
       )}

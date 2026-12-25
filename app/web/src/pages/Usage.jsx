@@ -8,6 +8,7 @@ import { othersStateText } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { Btn, KV, Reason, Switch, TextLink } from "../ui/primitives.jsx";
 import { hasBalance, siteModelOf } from "./ModelPicker.jsx";
+import { useReadAgainAfter } from "./useAction.js";
 import { useOthersUse } from "./useOthersUse.js";
 
 /** A reply has ended (its usage is settled): `run` statuses after which nothing more is charged. */
@@ -27,7 +28,7 @@ const negative = (balance) => typeof balance === "string" && /^-\d*\.?\d*[1-9]/.
 
 /**
  * Reads my usage when it is shown, and again after each reply of my Agents that ends while it is shown (the `run`
- * pushes reach the store; nothing is polled). Requests never overlap: one that ends asks again if needed.
+ * pushes reach the store; nothing is polled) and once its day is over. Requests never overlap: one that ends asks again if needed.
  */
 function useUsage() {
   const { state, actions } = useStore();
@@ -55,6 +56,7 @@ function useUsage() {
   useEffect(() => {
     reload();
   }, [reload]);
+  useReadAgainAfter(state.usage?.free?.resetsAt, reload);
 
   // The replies that have ended, as the store holds them: a run id with its end that was not there before is a new one.
   const ended = Object.values(state.convs)

@@ -828,7 +828,8 @@ export interface ReceivedCardWire {
 
 /** The note version is the one displayed when consent was requested. */
 export type VaultCardWire = FrozenVaultCardWire;
-export interface LineCardWire {
+/** A line. One to A says whom it is about as A's card does (the card may be far up, or not on the page): B's never does. */
+export interface LineCardWire extends Partial<Pick<ErrandCardWire, "target" | "targetName" | "targetKind">> {
   code: string;
   conversationId: string | null;
 }
@@ -1007,6 +1008,13 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
   const errands = new Map(facts.rows.map((r) => [r.id, r]));
   const notes = await cardNotesOf(q, ids);
   const vault = await vaultNotesOf(q, notices.filter((m) => m.body.event === "errand_vault"));
+  /** Whom an errand is for, as its owner A is told it (its card, its lines). */
+  const targetOf = (e: ErrandFacts & { card: AgentCardRow | null; person: PersonCard | null }) => ({
+    target: e.person ?? (e.card ? agentCardOf(e.card) : null),
+    // Y's name as stored with the errand (seam 5): what names Y where `target` is null, a deleted Y too.
+    targetName: e.asked_y ?? e.y_name,
+    ...(e.target_id === e.target_owner_id ? { targetKind: "person" as const } : {}),
+  });
   for (const m of notices) {
     const e = errands.get(String(m.body.errandId));
     if (!e) continue;
@@ -1019,9 +1027,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
         const card: ErrandCardWire = {
           state: e.state,
           reason: shownReason(e),
-          target: e.person ?? (e.card ? agentCardOf(e.card) : null),
-          // Y's name as stored with the errand (seam 5): what names Y where `target` is null, a deleted Y too.
-          targetName: e.asked_y ?? e.y_name,
+          ...targetOf(e),
           opening: e.opening_text,
           holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
           notes: notes.get(e.id) ?? [],
@@ -1031,7 +1037,6 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           // (The integrated fix round, C: a PERSON card only — X's held supplement while its hold runs, else null.)
           ...(isPersonCard
             ? {
-                targetKind: "person" as const,
                 supplement: live && e.supplement !== null ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null,
                 // Until when P can answer. One life (097, R-deadline): the card's last update (`person_last_at`, else the opening's post;
                 // selected as `opened_at`) + the lifetime; null before the post.
@@ -1068,7 +1073,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
       case "errand_line": {
         const owner = actor === e.initiator_id ? e.owner_id : actor === e.target_id ? e.target_owner_id : null;
         if (owner === null) continue;
-        out.set(m.id, { ownerId: owner, card: { code: String(m.body.code), conversationId: e.conversation_id } });
+        out.set(m.id, { ownerId: owner, card: { code: String(m.body.code), conversationId: e.conversation_id, ...(actor === e.initiator_id ? targetOf(e) : {}) } });
         break;
       }
     }

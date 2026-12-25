@@ -11,9 +11,10 @@ import { hitText, searchHitView, toView } from "../src/data/viewmodel.js";
 import { createActions } from "../src/data/actions.js";
 import * as M from "../src/data/model.js";
 import { lastPreview } from "../src/state/selectors.js";
-import { A1, A2, AG1, ANN, G1, ME_ID, agentConv, agentPrincipal, group, syncOf, wire } from "./fixtures.js";
+import { click, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { A1, A2, AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentPrincipal, group, principal, syncOf, wire } from "./fixtures.js";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("the response alone closes the held question, and removal takes the answer and its quotes along", async () => {
   const offer = wire(G1, 1, ANN, "请选", { card: { ...card, askedId: ME_ID } });
@@ -35,9 +36,10 @@ it("the response alone closes the held question, and removal takes the answer an
   expect(stripped[2].replyTo).toEqual({ seq: 2, visible: false });
 });
 const card = { question: "哪一天？", options: ["周六", "周日"], closesAt: new Date(Date.now()+86400000).toISOString(), closed: null };
+const inStore = (card) => <StoreProvider initialState={{ people: {}, agents: {} }}>{card}</StoreProvider>;
 it("only the person asked can use the labelled buttons and a choice stays checked", async () => {
   const pick = vi.fn().mockResolvedValue({ ok: true });
-  const draw = (mine, selected = null) => <ChoiceCard card={{ ...card, selected }} mine={mine} maker="甲" asked="乙" onPick={pick} />;
+  const draw = (mine, selected = null) => inStore(<ChoiceCard card={{ ...card, selected }} mine={mine} maker="甲" asked="乙" onPick={pick} />);
   const { rerender } = render(draw(false));
   expect(screen.getByRole("group", { name: card.question })).toBeTruthy();
   expect(screen.getByText(/问的是乙/)).toBeTruthy();
@@ -51,7 +53,7 @@ it("only the person asked can use the labelled buttons and a choice stays checke
 });
 it("a tap that a paused Agent did not take says so and leaves the buttons to be tapped again", async () => {
   const pick = vi.fn().mockResolvedValueOnce({ ok: false, code: "agent_paused" }).mockResolvedValue({ ok: true });
-  render(<ChoiceCard card={{ ...card, selected: null }} mine maker="小记" onPick={pick} />);
+  render(inStore(<ChoiceCard card={{ ...card, selected: null }} mine maker="小记" onPick={pick} />));
   fireEvent.click(screen.getByRole("button", { name: "周日" }));
   await screen.findByText("小记已暂停，恢复后再点");
   fireEvent.click(screen.getByRole("button", { name: "周日" }));
@@ -59,7 +61,7 @@ it("a tap that a paused Agent did not take says so and leaves the buttons to be 
 });
 it("once the card is over, the line no longer asks to tap when the Agent is back", async () => {
   const pick = vi.fn().mockResolvedValue({ ok: false, code: "agent_paused" });
-  const draw = (closed) => <ChoiceCard card={{ ...card, closed, selected: null }} mine maker="小记" onPick={pick} />;
+  const draw = (closed) => inStore(<ChoiceCard card={{ ...card, closed, selected: null }} mine maker="小记" onPick={pick} />);
   const { rerender } = render(draw(null));
   fireEvent.click(screen.getByRole("button", { name: "周日" }));
   await screen.findByText("小记已暂停，恢复后再点");
@@ -127,6 +129,74 @@ it("a poll shows names, counts and at most five faces, announces a vote and expl
   expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(2);
   // A row that is mine says so; what a tap on any other does is another word, so that who brings what is read at a glance.
   expect(screen.getAllByText(/ · (我带|认领)$/).map((el) => el.textContent.split(" · ")[1])).toEqual(["我带", "我带", ...Array(poll.options.length - 2).fill("认领")]);
+});
+
+it("who voted is called what they are called now: a rename and a 备注名 of mine show on the card and in the open list, though it was read before; what stands behind a name stays", async () => {
+  installBrowser();
+  const [CY, ZED] = ["00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2"];
+  const voter = (id, name) => ({ id, name, options: [0] });
+  // (Two are called alike, and one of them has left; one who left before this page knew anybody is held nowhere.)
+  const voters = [voter(ME_ID, "Mei"), voter(ANN, "小安"), voter(BO, "阿波 @bo"), voter(CY, "阿波 @cy（已退群）"), voter(ZED, "阿泽（已退群）")];
+  const offer = wire(G1, 1, AG1, "投票", { card: { ...poll, askedId: ANN, asked: "小安", maker: "小助手", voters } });
+  const members = [...group().members, { id: AG1, role: "speaker", isCreator: false }];
+  const sync = () => syncOf([group(G1, { members, lastSeq: 1, readSeq: 1 })], [offer], [...PRINCIPALS, principal(CY, "cy", "阿波"), agentPrincipal()]);
+  const getMessage = vi.fn(async () => ({ message: offer }));
+  const { transport } = await openApp({ sync, api: { getMessage } });
+  await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+  const names = () => screen.getByRole("button", { name: /^周六/ }).getAttribute("aria-label").split("，").at(-1);
+  const all = () => document.querySelector(".poll-names").lastChild.textContent;
+  expect(names()).toBe("Mei、小安、阿波 @bo、阿波 @cy（已退群）、阿泽（已退群）");
+  await click("查看全部 6 人");
+  fireEvent(document.querySelector(".poll-names"), new Event("toggle"));
+  await flush();
+  expect(all()).toBe(names());
+  for (const [id, handle, displayName] of [[ANN, "ann", "安安"], [ME_ID, "me_one", "小梅"]]) await push(transport, { type: "principal", id, avatarVersion: 0, handle, displayName });
+  await push(transport, { type: "remark", id: BO, remark: "老波" });
+  const now = "小梅、安安、老波、阿波 @cy（已退群）、阿泽（已退群）";
+  expect([names(), all()]).toEqual([now, now]);
+  expect(getMessage).toHaveBeenCalledTimes(1);
+  // Two I call alike now are told apart.
+  await push(transport, { type: "remark", id: ANN, remark: "老波" });
+  expect(names()).toBe("小梅、老波 @ann、老波 @bo、阿波 @cy（已退群）、阿泽（已退群）");
+});
+
+it("an erased account keeps no old name, whether the card knows of it and this page still holds it from before, or the other way round", () => {
+  const CY = "00000000-0000-4000-8000-0000000000c1";
+  const voters = [{ id: ANN, name: "已注销用户", options: [0] }, { id: BO, name: "阿波", options: [0] }, { id: CY, name: "阿成（已退群）", options: [0] }];
+  const asked = { askedId: ANN, asked: "已注销用户", maker: "小助手" };
+  const members = [...group().members, { id: AG1, role: "speaker", isCreator: false }];
+  const offers = [wire(G1, 1, AG1, "投票", { card: { ...poll, ...asked, counts: [3, 0], voters } }), wire(G1, 2, AG1, "请选", { card: { ...card, ...asked, selected: null } })];
+  const state = toView(M.applySync(M.initial(), syncOf([group(G1, { members, lastSeq: 2, readSeq: 2 })], offers, [...PRINCIPALS, { ...principal(CY, "gone_1", "已注销用户"), erased: true }, agentPrincipal()])), { now: Date.now() });
+  expect(state.people[ANN].name).toBe("小安");
+  const conv = state.convs[G1];
+  render(<StoreProvider initialState={state}>{conv.messages.map((m) => <MessageItem key={m.id} msg={m} conv={conv} />)}</StoreProvider>);
+  expect(document.querySelector(".poll-who").textContent).toBe("已注销用户、阿波、已注销用户");
+  expect(screen.getByText(/^问的是/).textContent).toBe("问的是已注销用户");
+});
+
+it("whom an errand may be for, and whom a question was for, are called what they are called now", () => {
+  const who = [{ id: ANN, name: "小安", handle: "@ann", type: "好友" }];
+  const offer = wire(G1, 1, AG1, "请选", { card: { ...card, askedId: ANN, asked: "小安", maker: "小助手", selected: null } });
+  const forWhom = { ...card, question: "哪一个？", options: ["小安（好友） @ann"], who, selected: null };
+  const members = [...group().members, { id: AG1, role: "speaker", isCreator: false }];
+  const model = M.applyRemark(M.applySync(M.initial(), syncOf([group(G1, { members, lastSeq: 1, readSeq: 1 })], [offer], [...PRINCIPALS, agentPrincipal()])), ANN, "阿安");
+  const state = toView(model, { now: Date.now() });
+  const conv = state.convs[G1];
+  render(<StoreProvider initialState={state}>
+    <MessageItem msg={conv.messages[0]} conv={conv} />
+    <ChoiceCard card={forWhom} mine maker="小助手" onPick={vi.fn()} />
+  </StoreProvider>);
+  expect(screen.getByText(/^问的是/).textContent).toBe("问的是阿安");
+  expect(document.querySelector(".choice-who .errand-who-1").textContent).toBe("阿安");
+  // Read out, and once it is chosen, they are the same.
+  expect(screen.getByRole("button", { name: "阿安（好友） @ann" })).toBeTruthy();
+  cleanup();
+  const theirs = { id: "g1", name: "小明", handle: "@ann.ming", type: "Agent", owner: "小安" };
+  render(<StoreProvider initialState={{ ...state, agents: { ...state.agents, g1: { id: "g1", name: "小明", displayName: "小明", handle: "@ann.ming", ownerId: ANN } } }}>
+    <ChoiceCard card={{ ...forWhom, options: ["小安（好友） @ann", "小明（小安的 Agent） @ann.ming"], who: [who[0], theirs], selected: 1 }} mine maker="小助手" onPick={vi.fn()} />
+  </StoreProvider>);
+  expect(screen.getByRole("button", { name: "小明（阿安的 Agent） @ann.ming" })).toBeTruthy();
+  expect(screen.getByText("已选：小明（阿安的 Agent） @ann.ming")).toBeTruthy();
 });
 
 it.each([true, false])("clears the retry only when a refresh confirms the requested selection (%s)", async chosen => {

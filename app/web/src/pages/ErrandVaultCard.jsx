@@ -23,7 +23,8 @@ import { Lock } from "../icons.js";
 import { socialOn } from "../state/social.js";
 import { Btn } from "../ui/primitives.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
-import { ErrandHead, cardNames, errandCardOf, errandEnded } from "./ErrandCard.jsx";
+import { cardNames, errandCardOf } from "../state/notices.js";
+import { ErrandHead, errandEnded } from "./ErrandCard.jsx";
 
 const NOTE_KINDS = new Set(["owner", "self"]);
 /**

@@ -70,9 +70,10 @@ describe("the one helper", () => {
     // Someone held only by a request of the contacts.
     model = applyRemark(model, BO, "老波");
     expect(model.social.incoming[0].principal.remark).toBe("老波");
-    // The same again, or someone held nowhere: nothing changes.
+    // The same again: nothing changes. Someone held nowhere: remembered, for a page that shows an answer from before.
     expect(applyRemark(model, ANN, "阿安")).toBe(model);
-    expect(applyRemark(model, "00000000-0000-4000-8000-0000000000ff", "谁")).toBe(model);
+    const nowhere = "00000000-0000-4000-8000-0000000000ff";
+    expect(applyRemark(model, nowhere, "谁")).toEqual({ ...model, remarks: { ...model.remarks, [nowhere]: "谁" } });
     model = applyRemark(model, ANN, null);
     // An Agent I only asked for is held by its row of the contacts list alone: my name for it changes there too.
     const asked = { ...model, agentContacts: { mine: [{ agentId: "00000000-0000-4000-8000-0000000000fe", agent: { handle: "x.y", displayName: "旅伴", ownerName: "阿波" } }], waiting: [] } };
@@ -172,6 +173,45 @@ describe("the card", () => {
     expect(card().getByText("小帮手", { selector: "strong" })).toBeTruthy();
     expect(card().queryByText(/^昵称：/)).toBeNull();
     expect(card().getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名未设置");
+  });
+
+  it("a stranger found by the exact search, and an Agent of theirs: what I save on the profile and the card stays in the results and is there when they are opened again; so is a change on another device", async () => {
+    const [ZED, AGZ] = ["00000000-0000-4000-8000-0000000000e1", "00000000-0000-4000-8000-0000000000e2"];
+    const person = { id: ZED, handle: "zed", displayName: "阿泽", avatarVersion: 0 };
+    const helper = { id: AGZ, handle: "zed.helper", displayName: "泽助手", avatarVersion: 0, kind: "agent", ownerId: ZED, ownerName: "阿泽", intro: "", field: "" };
+    const searchPrincipals = vi.fn(async (q, options = {}) => (options.exact ? { circle: [], exact: { person, agents: [helper] } } : { circle: [] }));
+    const { transport } = await openApp({ sync: () => ({ ...syncOf([], [], PRINCIPALS), social: { enabled: true } }), api: { searchPrincipals, setRemark: remarkRoute() }, handlers: { agentContacts: () => ({ mine: [], waiting: [] }) } });
+    await goContacts();
+    await click(button("添加好友"));
+    fireEvent.change(screen.getByLabelText("昵称或账号名"), { target: { value: "zed" } });
+    await click(button("查找"));
+    const top = () => within([...document.querySelectorAll('[role="dialog"]')].at(-1));
+    const found = () => within(screen.getByRole("list", { name: "查找结果" })).getByRole("button", { name: /zed/ });
+    const name = async (value) => {
+      await click(top().getByRole("button", { name: /^备注名/ }));
+      fireEvent.change(top().getByLabelText("备注名"), { target: { value } });
+      await click(top().getByRole("button", { name: "保存" }));
+    };
+    await click(found());
+    await name("泽哥");
+    expect(top().getByRole("heading", { level: 2 }).textContent).toBe("泽哥");
+    await click(top().getAllByRole("button", { name: "关闭" }).at(-1));
+    expect(found().textContent).toContain("泽哥");
+    expect(found().textContent).not.toContain("阿泽");
+    await click(found());
+    expect(top().getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名泽哥");
+    expect(top().getByText("昵称：阿泽")).toBeTruthy();
+
+    // (The Agent of a person's list: the same row, and its owner by my 备注名 too.)
+    const theirs = () => within(top().getByRole("list", { name: "泽哥的 Agent" })).getByRole("button");
+    expect(theirs().textContent).toContain("主人：泽哥");
+    await click(theirs());
+    await name("小泽");
+    await click(top().getAllByRole("button", { name: "关闭" }).at(-1));
+    expect(theirs().textContent).toContain("小泽");
+
+    await push(transport, { type: "remark", id: ZED, remark: null });
+    expect(top().getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名未设置");
   });
 
   it("never for me nor one of my own Agents", async () => {
@@ -276,6 +316,35 @@ describe("wherever a name is drawn", () => {
     fireEvent.keyDown(input(), { key: "Enter" });
     await flush();
     expect(api.sendMessage.mock.calls.at(-1)?.[1]).toEqual({ clientTxn: "tx-1", text: "@小安", mentions: [{ id: ANN, start: 0, length: 3 }] });
+  });
+
+  it("a page that names her without saying a 备注名 (who used my Agents, my Agent's friends) takes none away, whether I set it here or on another device", async () => {
+    const mine = "00000000-0000-4000-8000-0000000000b1";
+    const [ann, theirs] = [{ id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 }, { id: OTHERS_AGENT, handle: "bo.cook", displayName: "厨师", avatarVersion: 0 }];
+    const getOthersUse = vi.fn(async () => ({ limit: "300", used: "1", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [{ person: ann, points: "1" }], stopped: [], notice: false }));
+    const friend = { ...theirs, ownerId: BO, ownerName: "阿波" };
+    const getAgentFriends = vi.fn(async () => ({ spent: false, resetsAt: "2099-01-01T00:00:00.000Z", friends: [{ id: "f1", agentId: mine, friend, conversationId: G1, since: "", paused: { mine: false, theirs: false }, lastAt: null, spentTodayMicro: "0" }], sent: [], received: [] }));
+    const setRemark = remarkRoute();
+    const people = [...PRINCIPALS, { ...friend, kind: "agent" }, { ...theirs, id: mine, handle: "me_one.helper", displayName: "小助手", kind: "agent", ownerId: ME_ID }];
+    const visit = group(G1, { title: null, members: [{ id: ME_ID, role: "speaker", isCreator: false }, { id: OTHERS_AGENT, role: "speaker", isCreator: false }], lastSeq: 1, readSeq: 1 });
+    const { transport, layer } = await openApp({
+      sync: () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), visit], [wire(D1, 1, ANN, "早"), wire(G1, 1, OTHERS_AGENT, "开饭")], people),
+      social: { ...emptySocial(), friends: [PEOPLE[ANN]] },
+      api: { setRemark, getOthersUse, getAgentFriends },
+    });
+    await act(() => layer.actions.setRemark(ANN, "阿安"));
+    await push(transport, { type: "remark", id: OTHERS_AGENT, remark: "做饭的" });
+    const line = () => screen.getByText(/开饭/, { selector: ".row-preview" }).textContent;
+    expect(rowNames()).toContain("阿安");
+    expect(line()).toBe("做饭的：开饭");
+    await act(() => layer.actions.getOthersUse());
+    await act(() => layer.actions.getAgentFriends(mine));
+    expect([getOthersUse.mock.calls.length, getAgentFriends.mock.calls.length]).toEqual([1, 1]);
+    expect(rowNames()).toContain("阿安");
+    expect(line()).toBe("做饭的：开饭");
+    // A removal is a change of mine: it is taken as before.
+    await act(() => layer.actions.setRemark(ANN, ""));
+    expect(rowNames()).toContain("小安");
   });
 
   it("a change on another device of mine (the `remark` push) is shown at once, and taken back", async () => {

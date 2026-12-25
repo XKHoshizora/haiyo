@@ -26,6 +26,7 @@ import {
   scheduleAutoRetry,
   takeDeferred,
   transientFailure,
+  withStartedOver,
   withTellable,
   toWireRun,
   type Announced,
@@ -429,6 +430,7 @@ export const settlementMethods = {
         const current = await t.query<RunRow>(`select ${RUN_COLUMNS} from agent_runs r where r.id = $1`, [run.id]);
         if (!current.rows[0]) return null;
         await withTellable(t, current.rows, config.whispers.elsewhereTtlHours);
+        if (run.conversationId === agent.conversationId) await withStartedOver(t, current.rows);
         const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(current.rows[0], undefined, { social: state.rows[0]?.social === true, external }) };
         return { ended, next: nextOf(null), interrupted: false, reply: null, reminder: null, retried: null, errand: null, retire: [] };
 
@@ -504,6 +506,7 @@ export const settlementMethods = {
       );
       const owedHere = owes || updated.rows[0]?.owes_here === true;
       await withTellable(t, updated.rows, config.whispers.elsewhereTtlHours);
+      if (run.conversationId === agent.conversationId) await withStartedOver(t, updated.rows);
       const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(updated.rows[0]!, undefined, { social: s.social, external }) };
       // Failed for a passing reason: the system tries it again by itself (runs.ts `scheduleAutoRetry`), the retry keeping its
       // assignment and taking the slot BEFORE anything that waits behind it (never one its owner asked to stop). Otherwise, THE

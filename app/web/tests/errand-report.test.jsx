@@ -116,10 +116,10 @@ describe("the live region (fix round 1, finding 9)", () => {
 });
 
 /**
- * The lines delivered to B alone (milestone 2, plan revision 3 §4: `_b`, and `peer_stopped`): never in A's own conversation, drawn in B's
- * with Y (W2's page and tests). Every other code reaches A.
+ * The lines delivered in Y's own conversation alone (milestone 2, plan revision 3 §4: `asks_you`, `_b`, and `peer_stopped`): never in X's,
+ * drawn where the Agent asked is (W2's page and tests). Every other code reaches A there.
  */
-const TO_B_ONLY = new Set(["provisional_b", "unsettled_b", "done_b", "ended_b", "peer_stopped", "stopped_b", "no_summary_b"]);
+const TO_B_ONLY = new Set(["asks_you", "provisional_b", "unsettled_b", "done_b", "ended_b", "peer_stopped", "stopped_b", "no_summary_b"]);
 /** (`withdrawn` stands on the card alone while the card is here: errand-card.test.jsx.) */
 const TO_A = LINE_CODES.filter((code) => !TO_B_ONLY.has(code) && code !== "withdrawn");
 
@@ -158,13 +158,14 @@ describe("the errand's lines", () => {
   });
 });
 
-describe("whose errand's card is paged out (the frozen wire: a line carries `code` alone, a report `{id, conversationId}`)", () => {
-  it("a line names nobody from fields the frozen shape does not have: a proposed `target` on its card is not read", async () => {
-    // (fix round 1 read `card.target` and `card.conversationId` on a line, a wire proposed to lane A; the frozen `errand_line` is `{code}`.)
-    const withExtra = (seq, code, text) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E2, code, n: 0, card: { code, target, conversationId: S1 } });
-    await openChat([wire(A1, 1, ME_ID, "在吗"), withExtra(2, "unavailable_other", "（旧名字） 现在回复不了，这次已结束。"), withExtra(3, "done", "已办完")]);
-    expect(li(2).textContent).toBe("（旧名字） 现在回复不了，这次已结束。");
+describe("whose errand's card is paged out (a line of A's says itself whom it is about, a report `{id, conversationId}`)", () => {
+  const saying = (seq, code, about) => notice(A1, seq, "（旧名字）", { event: "errand_line", actorId: AG1, errandId: E2, code, n: 0, card: { code, conversationId: S1, ...about } });
+
+  it("the line names Y as Y is called now, or as asked when Y cannot be found any more", async () => {
+    await openChat([wire(A1, 1, ME_ID, "在吗"), saying(2, "unavailable_other", { target, targetName: "旧米" }), saying(3, "done", { target, targetName: "旧米" }), saying(4, "unavailable_other", { target: null, targetName: "旧米" })]);
+    expect(li(2).textContent).toBe("小米现在回复不了，这次已结束。");
     expect(li(3).textContent).toBe("已办完");
+    expect(li(4).textContent).toBe("旧米现在回复不了，这次已结束。");
   });
 
   it("a report keeps its link to S from its own `errand.conversationId`, without a name", async () => {

@@ -1919,8 +1919,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * Tries the failed reply again (in a group: of my Agent `agentId`) — the failure shown, named by its id (`runId`: the one the
      * line rendered; else the one held), so a later failure pushed meanwhile is never the one answered: the new run replaces the
      * failed one (unless a newer one was pushed meanwhile). Nothing left of it to answer (409 `nothing_to_retry`: its calls refused
-     * since, a later reply took it on, or a new topic began that this page had not heard of) ends quietly: that failure is closed here, as a dismissal closes it, and the reply's state
-     * fetched again.
+     * since, a later reply took it on, or, its `reason` `new_topic`, a new topic began that this page had not heard of): that failure is closed here,
+     * as a dismissal closes it, and the reply's state fetched again.
      */
     retryRun: (conversationId, agentId = null, runId = null) => {
       const failed = runId ?? heldRun(conversationId, agentId)?.id ?? null;
@@ -2262,7 +2262,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** Uploads my new avatar; on success every URL of it gets a new version. */
     uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), uuid()))),
     // social
-    lookupPrincipal: (handle) => call(() => api.lookupPrincipal(handle)),
+    lookupPrincipal: (handle) => callNaming(() => api.lookupPrincipal(handle)),
     sendFriendRequest: (handle) => call(() => api.sendFriendRequest(handle), () => request({ social: true }), staleSocial),
     acceptFriendRequest: (requestId) =>
       call(

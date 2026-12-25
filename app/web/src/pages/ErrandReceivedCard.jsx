@@ -16,23 +16,9 @@ import {
   receivedWhy,
   waitsText,
 } from "../data/errandCopy.js";
-import { nameOf } from "../state/selectors.js";
-import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
+import { receivedCompany, receivedNames } from "../state/notices.js";
+import { externalOf } from "../data/viewmodel.js";
 import { ErrandHead, ThreadLink, toldByLine } from "./ErrandCard.jsx";
-
-/** A name of `askedBy` as the service sends it: the display name itself, or a principal-like object with one. */
-const nameIn = (value) =>
-  typeof value === "string" ? value : value && typeof value === "object" ? (typeof value.displayName === "string" ? value.displayName : typeof value.name === "string" ? value.name : "") : "";
-
-/**
- * The names B's card takes: A and X from `askedBy`, Y the Agent of this conversation. A name the service did not send reads as the word for
- * one it cannot name (「某人」, 「Agent」, as the contacts page's rows do), never an empty gap in the sentence.
- */
-export const receivedNames = (state, conv, card) => ({
-  a: nameIn(card?.askedBy?.owner) || "某人",
-  x: nameIn(card?.askedBy?.agent) || "Agent",
-  y: nameOf(state, conv.agentId) || "Agent",
-});
 
 /** The states B's card is drawn in: the service writes it only once the opening is posted (design §3.6); anything else draws nothing. */
 const DRAWN = new Set(["open", "done", "ended"]);
@@ -76,16 +62,11 @@ export function ErrandReceivedCard({ msg, conv }) {
   const ending = receivedState(card, names, toldByLine(conv, msg.system.errandId, receivedEnding(card)));
   const open = card.state === "open";
   const link = s && (ending ? ending.link : true);
-  // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): X's mark stands beside X only when the visitor X is external; the
-  // card's supplied `external` ({agentId, product, processor}) is attributed to X when it names X, or to Y (this conversation's own Agent)
-  // when it names Y — never attributed to an in-site visitor and never dropped when Y is external.
+  // External disclosure (§3.5): X's mark stands beside X only when the visitor X is external; whose company the line names is `receivedCompany`'s.
   const visitor = card.askedBy?.agent && typeof card.askedBy.agent === "object" ? card.askedBy.agent : null;
   const visitorId = typeof visitor?.id === "string" ? visitor.id : null;
-  const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
-  const xExternal = cardExternalFor(card.external, visitorId, ownId);
-  const ownExternal = !xExternal && ownId !== null ? cardExternalFor(card.external, ownId) : null;
+  const { x: xExternal, company } = receivedCompany(conv, msg.system, names);
   const x = externalOf(state, visitorId ?? xExternal?.agentId ?? null, visitor?.external ?? xExternal);
-  const company = xExternal ? companyLine(xExternal, names.x) : ownExternal ? companyLine(ownExternal, names.y) : null;
   return (
     <li className="msg-memory errand-row" data-msg={msg.id}>
       <div className="errand-face errand-received-card">

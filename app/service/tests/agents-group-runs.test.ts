@@ -598,6 +598,22 @@ describe("GET /api/conversations/:id/runs", () => {
     expect((await api(app, w.third, "GET", `/api/conversations/${w.g.toUpperCase()}/runs`)).json.runs).toEqual(forThird);
   });
 
+  it("a stopped reply is told to its Agent's owner alone, with the last message it answers, in the read of one group and of all", async () => {
+    const w = await world();
+    const asked = await say(w.member, w.g, "几点？");
+    const run = await seedRun(w.anna, w.owner, w.g, { status: "stopped" });
+    await say(w.member, w.g, "我自己看吧");
+    await seedRun(w.bob, w.member, w.g, { status: "done" });
+    const runsOf = async (who: Actor) => (await api(app, who, "GET", `/api/conversations/${w.g}/runs`)).json;
+    const told = { runs: [{ agentId: w.anna.id, run: { id: run.id, status: "stopped", retryable: false }, after: asked }] };
+    expect(await runsOf(w.owner)).toEqual(told);
+    expect((await api(app, w.owner, "GET", "/api/runs/latest")).json.conversations[w.g]).toEqual(told);
+    for (const who of [w.member, w.third]) expect(await runsOf(who)).toEqual({ runs: [] });
+    // Its next reply is its latest.
+    await seedRun(w.anna, w.owner, w.g, { status: "done" });
+    expect(await runsOf(w.owner)).toEqual({ runs: [] });
+  });
+
   it("a dismissed failure, an Agent that has left, and a failure from before an Agent's latest stay are not shown", async () => {
     const w = await world();
     const annas = await seedRun(w.anna, w.owner, w.g, { status: "failed", error: "provider_unavailable" });

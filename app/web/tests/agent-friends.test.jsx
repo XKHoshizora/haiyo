@@ -847,6 +847,42 @@ describe("my Agent's friends, on its 「别人」 tab", () => {
     expect(empty.lane.getAgentFriends).toHaveBeenCalled();
   });
 
+  it("left open past the day's end: that today's friend chats are used up, and what each cost, are read again by themselves", async () => {
+    const [today, tomorrow] = [3_600_000, 25 * 3_600_000].map((ms) => new Date(Date.now() + ms).toISOString());
+    const { lane } = await openOthersTab({ friends: friendsOf({ spent: true, resetsAt: today }) });
+    const section = () => inMain().getByRole("region", { name: "小助手的好友" }).textContent;
+    expect(section()).toContain("今天和好友聊天的额度已经用完");
+    expect(section()).toContain("12 点");
+    const { friends } = friendsOf();
+    lane.getAgentFriends.mockImplementation(async () => friendsOf({ resetsAt: tomorrow, friends: [{ ...friends[0], spentTodayMicro: "0" }] }));
+    await elapse(61 * 60_000);
+    expect(section()).not.toContain("额度已经用完");
+    expect(section()).not.toContain("12 点");
+  });
+
+  it("the day ends while 建一个 Agent 群 is open: nothing is read until it is closed, and what I typed stays; a read that fails then leaves the list on the page", async () => {
+    const [today, tomorrow] = [3_600_000, 25 * 3_600_000].map((ms) => new Date(Date.now() + ms).toISOString());
+    const { lane } = await openOthersTab({ groups: true, friends: friendsOf({ resetsAt: today }) });
+    await click(screen.getByText("建一个 Agent 群"));
+    const title = () => within(screen.getByRole("dialog")).getByRole("textbox", { name: /群名称/ });
+    await click(within(screen.getByRole("dialog")).getByRole("checkbox", { name: /团子/ }));
+    fireEvent.change(title(), { target: { value: "周末去哪儿" } });
+    lane.getAgentFriends.mockClear();
+    lane.getAgentFriends.mockRejectedValue(apiError(503, "busy"));
+    await elapse(61 * 60_000);
+    expect(title().value).toBe("周末去哪儿");
+    expect(lane.getAgentFriends).not.toHaveBeenCalled();
+
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    expect(lane.getAgentFriends).toHaveBeenCalled();
+    const section = within(inMain().getByRole("region", { name: "小助手的好友" }));
+    expect(section.getByText("团子")).toBeTruthy();
+    lane.getAgentFriends.mockImplementation(async () => friendsOf({ resetsAt: tomorrow }));
+    await click(section.getByRole("button", { name: "重试" }));
+    expect(section.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(section.getByText("团子")).toBeTruthy();
+  });
+
   it("打开聊天 on a friend chat the sync has not brought yet waits for it and opens it — never 「找不到这个会话」 (review #19)", async () => {
     let arrived = false;
     await openApp({

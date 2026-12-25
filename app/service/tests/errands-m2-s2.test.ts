@@ -8,9 +8,9 @@ import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
 import { syncConversation, syncView } from "../src/sync/read.ts";
 import { conversationEntrySchema } from "../src/sync/routes.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { postFinal, refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
@@ -185,6 +185,21 @@ describe("B's lines (D8: only once opened) and asks_you (D4: n = the S message s
     expect(wire).toEqual({ ownerId: b.id, card: { code: "ended_b", conversationId: s.s } });
     // Nothing for A in A's own conversation.
     expect((await rawMessages(s.own)).filter((m) => m.body.event === "errand_line")).toEqual([]);
+  });
+
+  test("A's line says whom it is about, as A's card does: the card may not be on the page", async () => {
+    await befriend(app, a, b);
+    const s = await delivered();
+    await db.query("update errands set owner_name = 'Alice', target_owner_name = 'Bob', initiator_name = '小记', target_name = '阿默' where id = $1", [s.errand.id]);
+    await db.tx((t) => endErrand(t, s.errand.id, "expired"));
+    await postFinal(db, s.errand.id);
+    await deliver(deps(), s.errand.id);
+    const [line, card] = [await noticeIn(s.own, "errand_line"), await noticeIn(s.own, "errand")];
+    const wire = await errandWireOf(db, [line, card], { errandsOn: true, socialOn: true });
+    const { target, targetName } = wire.get(card.id)!.card as { target: { id: string } | null; targetName: string };
+    expect(target?.id ?? null).toBe(s.y);
+    expect(targetName).toBe("阿默");
+    expect(wire.get(line.id)).toEqual({ ownerId: a.id, card: { code: "expired", conversationId: s.s, target, targetName } });
   });
 
   test("a same-owner thread has no B lines (A reads A's own)", async () => {

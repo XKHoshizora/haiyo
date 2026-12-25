@@ -7,8 +7,9 @@ import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
-import { remarkOf } from "../data/remarks.js";
+import { remarkOf, shownName } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
+import { noticeWords } from "./notices.js";
 
 export const entity = (state, id) => state.people[id] || state.agents[id] || null;
 /** Any Agent: mine, or someone else's in a group I am in. */
@@ -49,14 +50,44 @@ export const nameOf = (state, id) => entity(state, id)?.name || "未知";
 export const ownNameOf = (state, p) => entity(state, p?.id)?.displayName || p?.displayName || entity(state, p?.id)?.name || "";
 /** The account name of such a `p`, with its @, the newest word on it too. */
 export const accountOf = (state, p) => entity(state, p.id)?.handle || `@${p.handle}`;
-/** The name I am shown for such a `p` (`remark?`): my 备注名 for them, held or as it says when the store does not hold them, else their own (`ownNameOf`). */
-export const shownNameOf = (state, p) => {
-  if (!p) return "";
-  const held = entity(state, p.id);
-  return (held ? remarkOf(held) : remarkOf(p)) ?? ownNameOf(state, p);
+/** My 备注名 for such a `p` (`remark?`), the newest word on it too: as the store holds them, else as I set it since `p` was answered, else as `p` says; null: none. */
+export const remarkFor = (state, p) => {
+  const held = entity(state, p?.id);
+  if (held) return remarkOf(held);
+  const set = state.remarks?.[p?.id];
+  return set === undefined ? remarkOf(p) : set;
 };
+/** The name I am shown for such a `p`: my 备注名 for them (`remarkFor`), else their own (`ownNameOf`). */
+export const shownNameOf = (state, p) => (p ? (remarkFor(state, p) ?? ownNameOf(state, p)) : "");
 /** The name I am shown for the owner of `agent`, an Agent's card or row as the service answered it (`ownerId`, `ownerName`); "" when nothing says one. */
 export const ownerNameOf = (state, agent) => shownNameOf(state, { id: agent.ownerId ?? state.agents[agent.id]?.ownerId, displayName: agent.ownerName });
+/** What stands for an erased account, and after the name of somebody who has left, in what a card says (app/service/src/messages/polls.ts). */
+const ERASED = "已注销用户", LEFT = "（已退群）";
+/** Whom a card names by `id`, as this page holds them; and whether their account is erased, as the card (`said`) or this page knows: either may be the older. */
+const heldBy = (state, id) => entity(state, id === state.account?.id ? ME : id);
+const isErased = (p, said) => said === ERASED || p?.erased === true;
+/** The name I am shown now for principal `id`, whom a card called `said` as it was read. */
+export function calledNow(state, id, said) {
+  const p = heldBy(state, id);
+  return isErased(p, said) ? ERASED : p?.name ?? said;
+}
+/**
+ * A poll's `voters` ({id, name}: `name` what they were called as the card was read, never by my 备注名) with the name I am shown for each now. What the
+ * card says behind a name stays: who left the group, and the account name where two are called alike — also two whom I am shown alike only
+ * now. One this page does not hold stays as the card says; an erased account has no name left.
+ */
+export function votersNow(state, voters) {
+  const held = voters.map((v) => heldBy(state, v.id));
+  const erased = voters.map((v, i) => isErased(held[i], v.name));
+  const names = held.map((p, i) => (p && !erased[i] ? shownName(p) : null));
+  return voters.map((v, i) => {
+    if (erased[i]) return { ...v, name: ERASED };
+    if (names[i] === null) return v;
+    const { handle } = held[i];
+    const alike = names.filter((name) => name === names[i]).length > 1 || (!remarkOf(held[i]) && v.name.includes(` ${handle}`));
+    return { ...v, name: `${names[i]}${alike ? ` ${handle}` : ""}${v.name.endsWith(LEFT) ? LEFT : ""}` };
+  });
+}
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.
 export const senderName = (state, id) => entity(state, id)?.name || "已退出的成员";
 export const TYPE_LABEL = { human: "私聊", agent: "私聊", group: "群聊", social: "Agent 对话" };
@@ -205,8 +236,8 @@ export function lastPreview(state, conv) {
   const last = conv.rowMessage;
   if (!last) return "暂无消息";
   if (last.recalled) return last.text;
-  // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too.)
-  const drawn = last.kind !== "system" && typeof last.text === "string" ? drawnTextOf(state, last) : last.text;
+  // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too. A notice: what the chat says of it.)
+  const drawn = last.kind === "system" ? noticeWords(state, conv, last) : typeof last.text === "string" ? drawnTextOf(state, last) : last.text;
   let body = last.kind !== "system" && isAgent(state, last.from) && typeof drawn === "string" ? previewOfMarkdown(drawn) : drawn;
   if (last.kind === "image") body = "[图片]";
   if (last.kind === "file") body = "[文件]";

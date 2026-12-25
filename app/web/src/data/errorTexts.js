@@ -583,6 +583,8 @@ const REPLY = {
     agent_deleted: AGENT_DELETED,
     invalid_request: "现在没有可以重试的回复，或这个 Agent 还没有选择模型。",
     not_found: NOT_FOUND,
+    // (Said only where a new topic is why, `reason: "new_topic"`; any other shows by itself what became of it: `RunStatusLine`.)
+    nothing_to_retry: "已经开始了新话题，之前的回复不能再重试。想接着问，就再发一次。",
     // A told reply (告诉他们) whose whisper no longer reads open: said as the whisper itself says it.
     ...REPLY_ERRORS,
   },

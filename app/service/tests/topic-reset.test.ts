@@ -98,11 +98,35 @@ describe("a new topic", () => {
     const old = await fail("旧问题", "old");
     expect((await topic(owner, conv)).status).toBe(201);
     const runs = await runCount();
-    expect(await retry(old)).toEqual({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await retry(old)).toEqual({ status: 409, json: { error: "nothing_to_retry", reason: "new_topic" } });
     expect(await runCount()).toBe(runs);
     expect((await retry(await fail("新问题", "new"))).status).toBe(201);
     gateway.reply("新回答");
     expect(await app.agentWorker.runOnce()).toBe(true);
+  });
+
+  it("a reply that fails only after it began is told without 重试, in the push and when read again; one of the new topic is offered it", async () => {
+    const owner = await signUp(app, "tamsin");
+    const conv = (await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" })).conversationId;
+    const socket = await connect(app, owner);
+    const read = async () => (await api(app, owner, "GET", `/api/conversations/${conv}/run`)).json.run;
+    const hold = gateway.hang();
+    await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "旧问题", clientTxn: "old" });
+    const running = app.agentWorker.runOnce();
+    await hold.reached;
+    expect((await topic(owner, conv)).status).toBe(201);
+    // (The model's answer has nothing in it: the reply failed.)
+    hold.release("");
+    await running;
+    const failed = await read();
+    expect(failed).toMatchObject({ status: "failed", error: "provider_unavailable", retryable: false });
+    expect((await socket.next((e) => e.type === "run" && e.run?.status === "failed")).run).toEqual(failed);
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: failed.id })).json).toEqual({ error: "nothing_to_retry", reason: "new_topic" });
+
+    gateway.fail("provider_unavailable", { afterText: "嗯" });
+    await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "新问题", clientTxn: "new" });
+    await app.agentWorker.runOnce();
+    expect(await read()).toMatchObject({ status: "failed", retryable: true });
   });
 
   it("is allowed while the Agent is paused and refused once it is deleted", async () => {

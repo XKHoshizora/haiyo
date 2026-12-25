@@ -4,7 +4,7 @@ import * as routes from "../api/routes.js";
 import { navAtStart } from "../state/location.js";
 import { reducer } from "../state/reducer.js";
 import { hasUnsentFiles } from "../state/selectors.js";
-import { reloadWaitsFor } from "../staleChunk.js";
+import { reloadWaitsFor } from "../reloadGuard.js";
 import { createActions } from "./actions.js";
 import { createOrder } from "./order.js";
 import { forgetOthersUse } from "./othersUseCache.js";
@@ -294,6 +294,11 @@ export function createDataLayer({
       keeping = false;
       unsent.forget();
     },
+    /**
+     * Whether something `owner` wrote and did not send is held for a page that has not had its first sync yet (after a reload, and while the
+     * terms are asked): a sign-out loses it too. From that sync on it is in the view (selectors.js `hasUnsent`).
+     */
+    unsentKept: (owner) => !model.synced && unsent.holds(owner),
     /** Whether it was retired: such a layer is never started again (the sign-in gate makes a fresh one: T2 fix 4, U1). */
     isRetired: () => dead,
     /** The iOS shell's `haiyo:pause` / `haiyo:resume` (shell/useShell.js): the socket is let go, and comes back by the ordinary reconnect. */

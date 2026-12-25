@@ -272,6 +272,12 @@ describe("the company line (§3.5, §8.3) in the notices that carry it", () => {
     expect(inSite.hidden).toBe(true);
     expect(external.text).toBe("安的助手 是外接的 Codex，安的助手 读到的内容会交给 OpenAI 处理和保存。");
   });
+
+  it("a notice of two external Agents (a list) says both companies", () => {
+    const both = [{ agentId: OAG, product: "codex", processor: "OpenAI" }, null, { agentId: AG2, product: "claude_code", processor: "Anthropic" }];
+    const [m] = groupOf([notice(G1, 1, "x", { event: "social_opened", actorId: ANN, ownerIds: [ANN, ME_ID], external: both })], [annbot, agentPrincipal(AG2, "me_one.two", "小二")]);
+    expect(m.text).toBe("安的助手 是外接的 Codex，安的助手 读到的内容会交给 OpenAI 处理和保存。小二 是外接的 Claude Code，小二 读到的内容会交给 Anthropic 处理和保存。");
+  });
 });
 
 describe("留言 receipts (§2.5, §8.3 Sender): the service's line under the message the call was in", () => {

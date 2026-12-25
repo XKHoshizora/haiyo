@@ -1,62 +1,11 @@
-import { recentlyReloaded } from "./reloadGuard.js";
+import { ASK_AT_MOST_MS, nextChance, reloadWhenFree } from "./reloadGuard.js";
 import { sessionStorageForTab } from "./sessionStorage.js";
-import { FIELDS } from "./ui/focusRules.js";
 export { RELOAD_GUARD_MS } from "./reloadGuard.js";
 
 const KEY = "stale-chunk-reload";
 
-/**
- * Reloads the page to get the newest build's files — unless that was done just now already, or could not be remembered: no loop. False when
- * it is only too soon.
- */
-function reloadOnce({ storage = sessionStorageForTab(), now = () => Date.now(), reload = () => window.location.reload() } = {}) {
-  if (recentlyReloaded(storage, KEY, now)) return false;
-  try {
-    storage.setItem(KEY, String(now()));
-  } catch {
-    return true; // cannot remember it: do not risk a loop
-  }
-  reload();
-  return true;
-}
-
 /** The server is asked again after this long, then after twice as long each time, up to ASK_AT_MOST_MS. */
 export const ASK_AGAIN_MS = 5000;
-const ASK_AT_MOST_MS = 60 * 1000;
-/** Resolves after `ms`, or as soon as the browser says it is online or the page is put away or looked at again. */
-const nextChance = (ms) =>
-  new Promise((resolve) => {
-    const now = () => {
-      clearTimeout(timer);
-      window.removeEventListener("online", now);
-      document.removeEventListener("visibilitychange", now);
-      resolve();
-    };
-    const timer = setTimeout(now, ms);
-    window.addEventListener("online", now);
-    document.addEventListener("visibilitychange", now);
-  });
-
-/** The app's own answers whether something is going on that a reload would lose, wherever in it that is (data/store.jsx: files not sent). */
-const goingOn = new Set();
-/** A page that reloads itself waits while `going()` says so. Returns what takes that back. */
-export function reloadWaitsFor(going) {
-  goingOn.add(going);
-  return () => void goingOn.delete(going);
-}
-/** Somebody is writing in `el` now: it has the cursor, and the page is in sight. */
-const writingIn = (el) => el === document.activeElement && document.visibilityState === "visible";
-/**
- * What a reload would lose (`goingOn`, and the words in any field but a chat's box, whose words are kept: data/unsent.js), or whom it would
- * take the cursor from: somebody writing in a chat's box.
- */
-const atWork = () =>
-  [...goingOn].some((going) => going()) || [...document.querySelectorAll(FIELDS)].some((el) => el.value !== "" && (!el.closest(".composer") || writingIn(el)));
-/** `reloadOnce`, once nothing would be lost by it and nobody be interrupted. */
-async function reloadWhenFree(deps) {
-  while (atWork()) await nextChance(ASK_AT_MOST_MS);
-  return reloadOnce(deps);
-}
 
 /** The file a page of ours starts from, by its address, which names its content: another build has another. */
 const ENTRY = /<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/;
@@ -96,7 +45,7 @@ async function reloadIfItHelps(deps) {
     if (there === null) away = true;
     else {
       if (there === "same") await new Promise((resolve) => setTimeout(resolve, LEAVING_MS));
-      if ((await reloadWhenFree(deps)) || !away) return;
+      if ((await reloadWhenFree(KEY, deps)) || !away) return;
     }
     await nextChance(wait);
   }
@@ -104,7 +53,7 @@ async function reloadIfItHelps(deps) {
 
 /** For a file that is asked for anew each time and did not come (the Markdown worker's): only a newer build's page would find it. */
 export async function reloadForNewer(deps) {
-  if ((await buildThere()) === "newer") await reloadWhenFree(deps);
+  if ((await buildThere()) === "newer") await reloadWhenFree(KEY, deps);
 }
 
 let optional = 0;
@@ -126,7 +75,7 @@ export async function optionalChunk(load, deps) {
     optional--;
   }
   const there = await buildThere();
-  if (there === "newer" || (there === "same" && lostBefore)) void reloadWhenFree(deps);
+  if (there === "newer" || (there === "same" && lostBefore)) void reloadWhenFree(KEY, deps);
   lostBefore = true;
   throw failure;
 }
