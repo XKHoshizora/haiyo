@@ -4,7 +4,7 @@ import * as routes from "../api/routes.js";
 import { navAtStart } from "../state/location.js";
 import { reducer } from "../state/reducer.js";
 import { hasUnsentFiles } from "../state/selectors.js";
-import { reloadWaitsFor } from "../staleChunk.js";
+import { reloadWaitsFor } from "../reloadGuard.js";
 import { createActions } from "./actions.js";
 import { createOrder } from "./order.js";
 import { forgetOthersUse } from "./othersUseCache.js";

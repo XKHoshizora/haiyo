@@ -9765,7 +9765,7 @@ pictures on, in this order:
 2. **Measure the price** (below) and decide the three numbers: `model.pointsMicro`, `model.costMicroUsd`, `siteUsdPerDay`.
 3. Set `IMAGES='{"enabled":true,"model":{"baseUrl":"<the gateway's, as in SITE_MODELS>","apiKeyEnv":"<its key variable>","pointsMicro":…,"costMicroUsd":…,"priceVersion":"…"},"siteUsdPerDay":…}'`
    and restart. The restart closes every socket; every signed-in tab reconnects, re-reads `/api/site` (`minWebBuild: 2`) and an
-   older tab reloads itself. Check the start-up log for `images_off` (it must not be there) and `GET /api/models` for
+   older tab reloads itself (once nobody is writing in it and no file of it is going up). Check the start-up log for `images_off` (it must not be there) and `GET /api/models` for
    `picturesAvailable`.
 4. Draw one picture as an owner on the acceptance site; check the reply, its 画图 line, 用量, and the log's `image_request` line.
 5. **From now on the rollback floor holds: never run code older than this release.** Older code shows a picture reply's words
