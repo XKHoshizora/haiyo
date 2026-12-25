@@ -41,7 +41,7 @@ import { rowsByName } from "../state/nameOrder.js";
 import { myAgents, nameOf, ownerNameOf, shownNameOf } from "../state/selectors.js";
 import { friendChatOf, groupFull, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
-import { socialAction, useAction, useNow } from "./useAction.js";
+import { socialAction, useAction, useNow, useReadAgainAfter } from "./useAction.js";
 import { daysLeft, untilText } from "./untilText.js";
 
 /** Pulling into an existing Agent group still has its own, narrower list. Creation belongs to NewGroupModal. (Opened in 群资料: GroupProfile.jsx.) */
@@ -270,6 +270,7 @@ export function AgentFriends({ agent }) {
   const { busy, run } = useAction();
   const now = useNow();
   const [held, reload, , failed] = useFriends(agent.id);
+  useReadAgainAfter(held?.resetsAt, reload);
   const [making, setMaking] = useState(false);
   if (failed) return <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>;
   if (held === null) return null;

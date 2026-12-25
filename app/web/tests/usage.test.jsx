@@ -6,7 +6,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, AG2, A2, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, runOf, syncOf, usageOf } from "./fixtures.js";
-import { click, flush, inMain, installBrowser, mainText, openApp, push } from "./harness.jsx";
+import { NOW, click, elapse, flush, inMain, installBrowser, mainText, openApp, push } from "./harness.jsx";
 import { REPLY_POINTS_KEY, setShowReplyPoints, showReplyPoints } from "../src/data/prefs.js";
 
 beforeEach(() => installBrowser());
@@ -30,10 +30,10 @@ const recentRows = () =>
 const AGENTS = [agentOf(AG1), agentOf(AG2, { handle: "cook", name: "厨师", conversationId: A2, deleted: true })];
 
 /** The app with my two Agents (one deleted) and their conversations, on Settings › 用量与余额. */
-async function openUsage({ getUsage = vi.fn(async () => usageOf()), open = true, models = MODELS } = {}) {
+async function openUsage({ getUsage = vi.fn(async () => usageOf()), open = true, models = MODELS, api = {} } = {}) {
   const principals = [...PRINCIPALS, agentPrincipal(AG1), agentPrincipal(AG2, "cook", "厨师")];
   const sync = () => syncOf([agentConv(A1, AG1), agentConv(A2, AG2, { agent: { paused: false, deleted: true } })], [], principals);
-  const app = await openApp({ sync, api: { getUsage }, handlers: { agents: () => ({ agents: AGENTS }), models: () => models } });
+  const app = await openApp({ sync, api: { getUsage, ...api }, handlers: { agents: () => ({ agents: AGENTS }), models: () => models } });
   fireEvent.click(rail(/^设置/));
   await flush();
   if (open) await click(settingsRow("用量与余额"));
@@ -276,6 +276,32 @@ describe("reading it again", () => {
     expect(app.getUsage).toHaveBeenCalledTimes(5);
     await click(settingsRow("用量与余额"));
     expect(app.getUsage).toHaveBeenCalledTimes(6);
+  });
+
+  it("left open past the reset: today's allowance and others' use are read again by themselves, once a minute until the answer is of the new day", async () => {
+    const day = (offset) => new Date(NOW + offset * 3_600_000).toISOString();
+    const others = (used, resetsAt) => ({ limit: "300", used, proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false, resetsAt });
+    const getUsage = vi.fn(async () => usageOf({ free: { allowance: "10", used: "9.5", resetsAt: day(1) } }));
+    const getOthersUse = vi.fn(async () => others("280", day(1)));
+    await openUsage({ getUsage, api: { getOthersUse } });
+    const othersLine = () => document.querySelector(".others-usage").textContent;
+    expect(kv("已用 / 每日额度")).toBe("9.5 / 10 点");
+    expect(othersLine()).toContain("今天已用额度 280 点");
+    await elapse(59 * 60_000);
+    expect([getUsage.mock.calls.length, getOthersUse.mock.calls.length]).toEqual([1, 1]);
+    // (The first read of the new day is lost on the way.)
+    getUsage.mockImplementationOnce(async () => Promise.reject(apiError(0, "network_error"))).mockImplementation(async () => usageOf({ free: { allowance: "10", used: "0", resetsAt: day(25) } }));
+    getOthersUse.mockImplementation(async () => others("0", day(25)));
+    await elapse(60_000);
+    expect(kv("已用 / 每日额度")).toBe("9.5 / 10 点");
+    await elapse(60_000);
+    expect(kv("已用 / 每日额度")).toBe("0 / 10 点");
+    expect(kv("下次重置")).toBe("11月17日 13:00（本地时间）");
+    expect(othersLine()).toContain("今天已用额度 0 点");
+    const read = [getUsage.mock.calls.length, getOthersUse.mock.calls.length];
+    expect(read).toEqual([3, 2]);
+    await elapse(3 * 3_600_000);
+    expect([getUsage.mock.calls.length, getOthersUse.mock.calls.length]).toEqual(read);
   });
 
   it("the newest answer is shown", async () => {

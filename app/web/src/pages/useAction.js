@@ -2,6 +2,8 @@ import { useMounted } from "../ui/lifecycle.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText, socialErrorText } from "../data/errorTexts.js";
+import { isPast } from "../data/deadline.js";
+import { serverNow } from "../api/serverClock.js";
 
 /** An action's answer (`{ok, value}` or `{ok: false, error, text}`) as a value, or the refusal thrown (for `run`). */
 export async function settled(pending) {
@@ -136,6 +138,18 @@ export function useNow() {
   const [now, setNow] = useState(() => (clock.shown.size > 0 ? clock.now : Date.now()));
   useEffect(() => showClock(setNow), []);
   return now;
+}
+
+/**
+ * Numbers of a day are read again (`reload()`) once that day is over: `resetsAt`, the end the service gave with them. A page left open does not
+ * show yesterday's as today's. Asked at each step of the page's clock until an answer is of a day still going on (a read can fail).
+ */
+export function useReadAgainAfter(resetsAt, reload) {
+  const now = useNow();
+  const over = isPast(resetsAt, serverNow()) ? now : null;
+  useEffect(() => {
+    if (over !== null) void reload();
+  }, [over, reload]);
 }
 
 /** Social actions can update a local list after the server accepts the change. */

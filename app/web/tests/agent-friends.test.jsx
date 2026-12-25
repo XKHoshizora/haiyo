@@ -847,6 +847,19 @@ describe("my Agent's friends, on its 「别人」 tab", () => {
     expect(empty.lane.getAgentFriends).toHaveBeenCalled();
   });
 
+  it("left open past the day's end: that today's friend chats are used up, and what each cost, are read again by themselves", async () => {
+    const [today, tomorrow] = [3_600_000, 25 * 3_600_000].map((ms) => new Date(Date.now() + ms).toISOString());
+    const { lane } = await openOthersTab({ friends: friendsOf({ spent: true, resetsAt: today }) });
+    const section = () => inMain().getByRole("region", { name: "小助手的好友" }).textContent;
+    expect(section()).toContain("今天和好友聊天的额度已经用完");
+    expect(section()).toContain("12 点");
+    const { friends } = friendsOf();
+    lane.getAgentFriends.mockImplementation(async () => friendsOf({ resetsAt: tomorrow, friends: [{ ...friends[0], spentTodayMicro: "0" }] }));
+    await elapse(61 * 60_000);
+    expect(section()).not.toContain("额度已经用完");
+    expect(section()).not.toContain("12 点");
+  });
+
   it("打开聊天 on a friend chat the sync has not brought yet waits for it and opens it — never 「找不到这个会话」 (review #19)", async () => {
     let arrived = false;
     await openApp({
