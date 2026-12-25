@@ -1,4 +1,4 @@
-import { ASK_AT_MOST_MS, nextChance, reloadWhenFree } from "./reloadGuard.js";
+import { ASK_AT_MOST_MS, nextChance, ownBuild, reloadWhenFree } from "./reloadGuard.js";
 import { sessionStorageForTab } from "./sessionStorage.js";
 export { RELOAD_GUARD_MS } from "./reloadGuard.js";
 
@@ -14,7 +14,7 @@ const ENTRY = /<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"/;
  * (a hotel's sign-in). Undefined where this page has no build to compare.
  */
 async function buildThere() {
-  const own = document.querySelector('script[type="module"][src]')?.getAttribute("src");
+  const own = ownBuild();
   if (!own) return undefined;
   try {
     const res = await fetch("/", { cache: "no-store", signal: AbortSignal.timeout(ANSWER_MS) });
@@ -35,7 +35,8 @@ export const LEAVING_MS = 2000;
  * reload then took the place of where the person was going; so only a page still here a little later reloads. No answer: a reload would bring
  * nothing, and the page that is there stays; the server is asked again until it answers, and then a reload helps (Chrome keeps the failure of
  * an `import()` for as long as the page lives: asking for the chunk again would not). One that came just before is waited out, then: the line
- * that dropped again is news, a file that is missing on a server that answers is not.
+ * that dropped again is news, a file that is missing on a server that answers is not. (A file may be missing AND the line come and go: the
+ * reloads are counted, `reloadWhenFree`.)
  */
 async function reloadIfItHelps(deps) {
   let away = false;

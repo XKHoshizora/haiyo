@@ -35,16 +35,16 @@
 //     the moment the person goes elsewhere, and a reload would take the place of that) and without a word, then after longer and with the line in
 //     index.html, which has a button; three times in a row, no more.
 //   - it is not: the line says so, and the server is asked again, less and less often, and at once when the browser says it is online or the page
-//     is looked at again. Once it answers the page loads itself again.
+//     is looked at again. Once it answers the page loads itself again, at once; that is one of the three as well (a file that is missing for good,
+//     on a line that comes and goes, would have no end). A row is over when the page has opened, or the person has pressed the button.
 // `data-opening` on <html>: "" from here on, "failed" when a file did not come (the app is then not drawn without its styles: src/ui/whenStyled.js),
 // "said" when the person is told. Written for browsers too old for the app as well: those are told what to do (their script stops as it is read).
 (function () {
   var root = document.documentElement;
   root.setAttribute("data-opening", "");
   var KEY = "haiyo.opened-again";
-  /** How long before the page loads itself again, by how often it has in this row; a row is over after ROW_MS. */
+  /** How long before the page loads itself again, by how often it has in this row. */
   var WAITS = [2000, 10000, 30000];
-  var ROW_MS = 600000;
   /** How long an answer is waited for. */
   var ANSWER_MS = 10000;
   var ask = 5000;
@@ -65,11 +65,7 @@
     line.querySelector("a").onclick = function (e) {
       // (The link alone would lose what follows a # in the address. A person's own try begins a new row.)
       e.preventDefault();
-      try {
-        window.sessionStorage.removeItem(KEY);
-      } catch (err) {
-        // (Nothing is kept, then.)
-      }
+      rowOver();
       again();
     };
     root.setAttribute("data-opening", "said");
@@ -78,13 +74,23 @@
   /** How often the page has loaded itself again in this row; as many times as it may where that cannot be kept. */
   function count(add) {
     try {
-      var kept = (window.sessionStorage.getItem(KEY) || "0 0").split(" ");
-      var n = Date.now() - Number(kept[1]) < ROW_MS ? Number(kept[0]) || 0 : 0;
-      if (add) window.sessionStorage.setItem(KEY, n + 1 + " " + Date.now());
+      var n = Number(window.sessionStorage.getItem(KEY)) || 0;
+      if (add) window.sessionStorage.setItem(KEY, String(n + 1));
       return n;
     } catch (err) {
       return WAITS.length;
     }
+  }
+  function rowOver() {
+    try {
+      window.sessionStorage.removeItem(KEY);
+    } catch (err) {
+      // (Nothing is kept, then.)
+    }
+  }
+  function onceMore() {
+    if (count(true) < WAITS.length) again();
+    else say(); // (The tab's storage can be read and takes nothing more: it cannot count, and a row could have no end.)
   }
 
   function answered(there) {
@@ -92,15 +98,12 @@
     asking = false;
     clearTimeout(timer);
     if (there) {
-      // (Back after it was away: that is news, and no part of a row.)
-      if (away) return again();
       var n = count(false);
       if (n > 0) say();
-      if (n < WAITS.length)
-        timer = setTimeout(function () {
-          if (count(true) < WAITS.length) again();
-          else say(); // (The tab's storage can be read and takes nothing more: it cannot count, and a row could have no end.)
-        }, WAITS[n]);
+      if (n >= WAITS.length) return;
+      // (Back after it was away: that is news, and nothing to wait for.)
+      if (away) onceMore();
+      else timer = setTimeout(onceMore, WAITS[n]);
       return;
     }
     if (there === false) away = true;
@@ -152,6 +155,10 @@
     },
     true,
   );
+  // (Loaded with all its files: it has opened.)
+  window.addEventListener("load", function () {
+    if (root.getAttribute("data-opening") === "") rowOver();
+  });
   window.addEventListener("online", function () {
     if (root.getAttribute("data-opening") === "" || !opening()) return;
     away = true;

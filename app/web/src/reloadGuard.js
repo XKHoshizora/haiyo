@@ -6,25 +6,35 @@ import { FIELDS } from "./ui/focusRules.js";
 
 /** Limit each reload reason independently so a page that stays stale cannot loop. */
 export const RELOAD_GUARD_MS = 30 * 1000;
+/**
+ * So often at the most for one reason, in one tab, while the page stays the same build: with a file that is missing for good a line that comes
+ * and goes would have it reload for ever. After that the reload is the person's (the button of ui/ChunkBoundary.jsx).
+ */
+const RELOADS = 3;
 
-function recentlyReloaded(storage, key, now) {
-  let last;
+/** The file this page starts from, by its address, which names its content: another build has another. */
+export const ownBuild = () => document.querySelector('script[type="module"][src]')?.getAttribute("src");
+
+/** What this tab remembers of the reloads for one reason: when the last was, and how many this build has had. */
+function reloadsSoFar(storage, key) {
   try {
-    last = Number(storage?.getItem(key));
+    const [at, times, build] = (storage?.getItem(key) ?? "").split(" ");
+    return { at: Number(at), times: build === `${ownBuild()}` ? Number(times) : 0 };
   } catch {
-    return false;
+    return { at: 0, times: 0 };
   }
-  return Boolean(last) && now() - last < RELOAD_GUARD_MS;
 }
 
 /**
- * Reloads the page to get the newest build's files — unless that was done for this reason (`key`) just now already, or could not be
- * remembered: no loop. False when it is only too soon.
+ * Reloads the page to get the newest build's files — unless that was done for this reason (`key`) just now already or as often as it may be,
+ * or could not be remembered: no loop. False when it is only too soon.
  */
 function reloadOnce(key, { storage = sessionStorageForTab(), now = () => Date.now(), reload = () => window.location.reload() } = {}) {
-  if (recentlyReloaded(storage, key, now)) return false;
+  const { at, times } = reloadsSoFar(storage, key);
+  if (times >= RELOADS) return true;
+  if (at && now() - at < RELOAD_GUARD_MS) return false;
   try {
-    storage.setItem(key, String(now()));
+    storage.setItem(key, `${now()} ${times + 1} ${ownBuild()}`);
   } catch {
     return true; // cannot remember it: do not risk a loop
   }

@@ -225,6 +225,34 @@ describe("installStaleChunkReload", () => {
   }
   const write = (field, value) => act(() => (field.focus(), fireEvent.change(field, { target: { value } })));
 
+  // (The server is there and the file is not, and the line comes and goes: each time it was back the page loaded itself again, with no end.)
+  it("a file that never comes: the page loads itself again three times in one tab and then leaves it to the button, however often the line is back; another build of the page begins anew", async () => {
+    const storage = storageOf();
+    const reload = vi.fn();
+    let clock = 1_000_000;
+    let off = () => {};
+    /** The page is loaded in this tab, the file does not come as the line drops, and the line is back an hour later. */
+    const load = async (entry) => {
+      off();
+      document.body.innerHTML = page(entry);
+      const target = new EventTarget();
+      const ask = serves(offline);
+      off = installStaleChunkReload({ target, storage, reload, now: () => clock });
+      target.dispatchEvent(new Event("vite:preloadError"));
+      await heard();
+      clock += 60 * 60_000;
+      ask.mockImplementation(async () => new Response(page(entry)));
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      return reload.mock.calls.length;
+    };
+    const times = [];
+    for (let i = 0; i < 5; i += 1) times.push(await load(MINE));
+    expect(times).toEqual([1, 2, 3, 3, 3]);
+    expect(await load(NEWER)).toBe(4);
+    off();
+  });
+
   it("words in a form would be lost by a reload: not while they are there; the words in a chat's box are kept, and hold nothing up", async () => {
     const { target, reload } = setup();
     document.body.insertAdjacentHTML("beforeend", '<div class="composer"><textarea>在写</textarea></div>');
