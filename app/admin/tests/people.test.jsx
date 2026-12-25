@@ -108,6 +108,23 @@ describe("找人", () => {
     expect(screen.getByRole("button", { name: "收回点数" })).toBeTruthy();
   });
 
+  it("one box takes an e-mail, an account name (with or without its @) or an id, and nothing asks which it is", async () => {
+    const server = peopleServer();
+    renderApp(server, "/people");
+    const asked = ["mika@example.test", "mika", " @mika ", MIKA.toUpperCase()];
+    for (const [i, value] of asked.entries()) {
+      await lookFor(value);
+      await waitFor(() => expect(server.to("GET", "/api/admin/people")).toHaveLength(i + 1));
+      await waitFor(() => expect(screen.getByRole("button", { name: "查找" }).disabled).toBe(false));
+    }
+    expect(server.to("GET", "/api/admin/people").map((c) => c.url.split("?")[1])).toEqual(["email=mika%40example.test", "handle=mika", "handle=mika", `id=${MIKA}`]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    // An @ alone names nobody: nothing is asked.
+    await lookFor("@");
+    expect(await screen.findByText("请输入要找的内容")).toBeTruthy();
+    expect(server.to("GET", "/api/admin/people")).toHaveLength(asked.length);
+  });
+
   it("nobody found is said plainly", async () => {
     const server = peopleServer();
     renderApp(server, "/people");
