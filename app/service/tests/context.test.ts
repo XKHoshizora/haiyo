@@ -295,23 +295,20 @@ describe("a new topic", () => {
     expect(lastCall().messages).toEqual([{ role: "user", parts: [{ type: "text", text: "新话题" }] }]);
   });
 
-  it("so is a retry of a failed reply after a new topic", async () => {
+  it("a retry of a reply that failed before a new topic is refused, with nothing left to answer: no reply is made to end without a word", async () => {
     const { owner, conv } = await owned("retryover");
     gateway.fail("provider_unavailable");
-    const hello = await say(owner, conv, "你好");
+    await say(owner, conv, "你好");
     await app.agentWorker.runOnce();
     expect((await latestRun(owner, conv)).error).toBe("provider_unavailable");
     expect((await api(app, owner, "POST", `/api/conversations/${conv}/topic`)).status).toBe(201);
 
     const calls = gateway.calls.length;
-    const retried = await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: await latestRunId(db, conv) });
-    expect(retried.status).toBe(201);
-    // A retry answers up to the owner's last message; the notice, though written by the owner, is not one.
-    const covers = await db.query("select covers_seq::int as c from agent_runs where id = $1", [retried.json.run.id]);
-    expect(covers.rows).toEqual([{ c: hello.seq }]);
-    expect(await app.agentWorker.runOnce()).toBe(true);
+    const failed = await latestRunId(db, conv);
+    expect(await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: failed })).toEqual({ status: 409, json: { error: "nothing_to_retry" } });
+    expect(await latestRunId(db, conv)).toBe(failed);
+    expect(await app.agentWorker.runOnce()).toBe(false);
     expect(gateway.calls.length).toBe(calls);
-    expect(await latestRun(owner, conv)).toEqual({ id: retried.json.run.id, status: "cancelled", retryable: false });
   });
 
   it("a reply with nothing to answer and no new topic to explain it fails busy, retryable, without a model call", async () => {
@@ -327,6 +324,9 @@ describe("a new topic", () => {
     expect(gateway.calls.length).toBe(calls);
     const run = await latestRun(owner, conv);
     expect(run).toEqual({ id: run.id, status: "failed", error: "busy", retryable: true });
+    // Its 重试 is taken: with no new topic, nothing it covers (0) is from before one.
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: run.id })).status).toBe(201);
+    expect(await app.agentWorker.runOnce()).toBe(true);
   });
 });
 

@@ -3190,10 +3190,13 @@ export async function tellFromWhisper(
 
 /**
  * Whether all that a reply covering `upTo` would answer in the Agent's own conversation is from before a new topic its owner began since: the
- * Agent is shown none of it any more, so the reply would end as it begins, with no word to anybody (port/state.ts `STARTED_OVER`).
+ * Agent is shown none of it any more, so the reply would end as it begins, with no word to anybody (port/state.ts `STARTED_OVER`). Never so with
+ * no new topic, whatever it covers: a reply made before anything was written covers 0.
  */
-const startedOver = async (t: Tx, place: Place, agentId: string, conversationId: string, upTo: number): Promise<boolean> =>
-  place === "own" && upTo <= ((await stayOf(t, agentId, conversationId))?.topic ?? 0);
+const startedOver = async (t: Tx, place: Place, agentId: string, conversationId: string, upTo: number): Promise<boolean> => {
+  const topic = place === "own" ? ((await stayOf(t, agentId, conversationId))?.topic ?? 0) : 0;
+  return topic > 0 && upTo <= topic;
+};
 
 /** The failed run a 重试 names (`retryRun`), read under its pair's locks. */
 interface FailedRun {
