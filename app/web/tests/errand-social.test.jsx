@@ -6,7 +6,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, emptySocial, syncOf, usageOf, wire } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
 import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
 
@@ -69,9 +69,10 @@ const plain = () => {
   return rest;
 };
 
-async function openS(convs, messages, { pick = "小米", api = {} } = {}) {
+async function openS(convs, messages, { pick = "小米", api = {}, blocked = [] } = {}) {
   const env = { convs };
   const app = await openApp({
+    social: { ...emptySocial(), blocked },
     sync: () => ({ ...syncOf([agentConv(A1, AG1), ...env.convs], messages, PEOPLE), social: { enabled: true } }),
     api: {
       getModels: vi.fn(async () => MODELS),
@@ -262,6 +263,90 @@ describe("the banner", () => {
     expect(banner().textContent).toContain("这次已结束。");
     expect(within(banner()).queryByRole("button", { name: "结束" })).toBeNull();
     expect(within(banner()).queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("an owner's words once the errand is over", () => {
+  const box = () => screen.queryByRole("textbox", { name: "消息内容" });
+  const foot = () => document.querySelector(".composer");
+  const title = () => document.querySelector(".chat-title").textContent;
+  const over = (fields = {}) => errandOf({ state: "ended", nextSide: null, ...fields });
+
+  it.each([
+    ["ended", {}],
+    ["done, and listening no more", { errand: over({ state: "done" }) }],
+    ["ended, and the two may not talk any more", { canSend: { ok: false, reason: "no_access" } }],
+    ["done, and the two may not talk any more", { errand: over({ state: "done", listening: true }), canSend: { ok: false, reason: "no_access" } }],
+  ])("%s: nobody would act on them, so there is no box but one line and the way to my own Agent", async (_how, fields) => {
+    await openS([twoOwners({ errand: over(), ...fields })], [wire(S1, 1, AG1, "你好")]);
+    expect(banner().textContent).toMatch(/^(这次已结束|已办完)。$/);
+    expect(box()).toBeNull();
+    expect(foot().textContent).toBe("想接着聊，可以直接找小助手。发消息");
+    expect(note()).toBe("这是小助手和阿波的小米的对话，阿波也能看到。");
+    // (Said once: by the banner.)
+    expect(document.body.textContent).not.toContain("不能再发送消息");
+    await click(within(foot()).getByRole("button", { name: "发消息" }));
+    expect(title()).toContain("小助手");
+    expect(box()).toBeTruthy();
+  });
+
+  it("open, or done while they are passed on: the box is there", async () => {
+    await openS([twoOwners()], [wire(S1, 1, AG1, "你好")]);
+    expect(box()).toBeTruthy();
+    cleanup();
+    await openS([twoOwners({ errand: over({ state: "done", listening: true }) })], [wire(S1, 1, AG1, "你好")]);
+    expect(box()).toBeTruthy();
+  });
+
+  it("both Agents mine: done, there is no other owner to pass anything on to; the way leads to the Agent whose errand it was", async () => {
+    const A2 = "00000000-0000-4000-8000-0000000031a2";
+    await openS([bothMine({ errand: over({ id: E2, state: "done", listening: true, initiatorId: AG2, targetId: AG1 }) }), agentConv(A2, AG2)], [wire(S2, 1, AG2, "你好")], { pick: "小二" });
+    expect(banner().textContent).toBe("已办完。");
+    expect(box()).toBeNull();
+    expect(foot().textContent).toBe("想接着聊，可以直接找小二。发消息");
+    await click(within(foot()).getByRole("button", { name: "发消息" }));
+    expect(title()).toContain("小二");
+  });
+
+  // I blocked the other Agent's owner: that ends the errand, and the notice above says why, with the way to take it back.
+  const BLOCKED = { canSend: { ok: false, reason: "blocked" } };
+  const blocked = [{ id: BO, handle: "bo", displayName: "阿波", kind: "human" }];
+  const lift = () => within(document.querySelector(".chat > .notice")).getByRole("button", { name: "解除拉黑" });
+
+  it.each([
+    ["ended", over()],
+    ["done", over({ state: "done", listening: true })],
+  ])("%s, and shut by my own block: 解除拉黑 stays above, the line and the way to my own Agent stand below", async (_how, errand) => {
+    await openS([twoOwners({ errand, ...BLOCKED })], [wire(S1, 1, AG1, "你好")], { blocked });
+    expect(lift()).toBeTruthy();
+    expect(box()).toBeNull();
+    expect(foot().textContent).toBe("想接着聊，可以直接找小助手。发消息");
+    await click(within(foot()).getByRole("button", { name: "发消息" }));
+    expect(title()).toContain("小助手");
+  });
+
+  it("shut by my own block with the errand not over: the notice alone, as before", async () => {
+    await openS([twoOwners(BLOCKED)], [wire(S1, 1, AG1, "你好")], { blocked });
+    expect(lift()).toBeTruthy();
+    expect(foot()).toBeNull();
+  });
+
+  it.each([
+    ["it ends", {}],
+    ["my own block ends it", BLOCKED],
+  ])("words still in the box as %s stay to read, and go on to my Agent, not sent", async (_how, fields) => {
+    const sendMessage = vi.fn();
+    const { env, transport } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")], { api: { sendMessage }, blocked });
+    fireEvent.change(box(), { target: { value: "再问问周日" } });
+    env.convs = [twoOwners({ errand: over(), ...fields })];
+    await push(transport, { type: "conversation", id: S1 });
+    await flush();
+    expect(screen.getByRole("textbox", { name: "没有发出去的话" }).value).toBe("再问问周日");
+    expect(within(foot()).getByRole("status").textContent).toBe("这段话没有发出去。");
+    await click(within(foot()).getByRole("button", { name: "发给小助手" }));
+    expect(title()).toContain("小助手");
+    expect(box().value).toBe("再问问周日");
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 });
 

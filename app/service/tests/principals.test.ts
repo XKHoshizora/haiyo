@@ -73,7 +73,7 @@ describe("display name", () => {
     const bob = await signUp(app, "bobby");
     const res = await api(app, alice, "PATCH", "/api/me", { displayName: "  Alice A.  ", id: bob.id });
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ id: alice.id, handle: "alice", displayName: "Alice A.", avatarVersion: 0 });
+    expect(res.json).toEqual({ id: alice.id, handle: "alice", displayName: "Alice A.", avatarVersion: 1 });
     expect((await api(app, alice, "GET", "/api/me")).json.displayName).toBe("Alice A.");
     expect((await api(app, bob, "GET", "/api/me")).json.displayName).toBe("bobby");
   });

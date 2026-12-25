@@ -10,7 +10,7 @@ import { socialErrorText } from "../data/errorTexts.js";
 import { DECLINE, DECLINED_HERE, QUESTION_ENDED, REPLY_THIS, UNDO_DECLINE, answerWithin, questionHead, questionHeadOwner, questionLead, questionSees } from "../data/errandCopy.js";
 import { serverNow } from "../api/serverClock.js";
 import { errandBanner, isObserved, socialOn } from "../state/social.js";
-import { personErrandOf, questionLeft, questionNames, questionStatusIn } from "../state/question.js";
+import { isQuestionCard, personErrandOf, questionLeft, questionNames, questionStatusIn } from "../state/question.js";
 import { Btn } from "../ui/primitives.jsx";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { messageActions } from "./messageActions.js";
@@ -93,8 +93,10 @@ export function ErrandQuestion({ msg, conv }) {
   };
   const head = owner ? questionHeadOwner(names) : questionHead(names);
   const [lead, sees] = owner ? [head, null] : [questionLead(names), questionSees(names)];
-  // (Where I watch, the banner under the chat says how S's question ended: the card does not say it a second time.)
-  const bannerSays = owner && !open && errand?.id === msg.question && errandBanner(state, conv) !== null;
+  // (Where I watch, the banner under the chat says how S's question ended: the only card here does not say it a second time. Among several each
+  // says that it is over, the last as the ones before it.)
+  const alone = () => (conv.window?.messages ?? conv.messages).filter((m) => isQuestionCard(conv, m)).length === 1;
+  const bannerSays = owner && !open && errand?.id === msg.question && errandBanner(state, conv) !== null && alone();
   const foot = open ? (left !== null ? answerWithin(left) : "") : status === "declining" ? DECLINED_HERE : status === "pending" ? "" : QUESTION_ENDED;
   return (
     <li className="msg-memory errand-row" data-msg={msg.id} {...menu.bind}>

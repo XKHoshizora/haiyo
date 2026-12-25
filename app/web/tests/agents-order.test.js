@@ -3,7 +3,9 @@
 // extagents finishing review's last line, LOOK-8). A push is the latest word at the moment it comes.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDataLayer } from "../src/data/store.jsx";
-import { A1, AG1, ANN, D1, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, fakeTimers, fakeTransport, settle, syncOf, wire } from "./fixtures.js";
+import { applyMyName, applySync, initial } from "../src/data/model.js";
+import { createOrder, holdNames, nameKey } from "../src/data/order.js";
+import { A1, AG1, ANN, BO, D1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, fakeTimers, fakeTransport, settle, syncOf, wire } from "./fixtures.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 // (Someone else's Agent.)
@@ -147,5 +149,176 @@ describe("LOOK-8: a late HTTP answer never replaces a newer word on a look", () 
     searchPrincipals.mockResolvedValueOnce({ circle: [annbot(8)], exact: null });
     await app.actions.searchPrincipals("ann");
     expect(app.model().lookRevisions[OAG]).toBe(8);
+  });
+});
+
+describe("what somebody is called: the newest word on it, whichever answer comes last", () => {
+  const before = () => syncOf([direct(D1, ANN, { lastSeq: 60, readSeq: 60 })], [wire(D1, 60, ANN, "好的")], PRINCIPALS);
+  const renamed = (id, displayName) => ({ type: "principal", id, avatarVersion: 0, handle: "ann", displayName });
+  // An answer made before the rename: 小安 as she was.
+  const was = Object.fromEntries(PRINCIPALS.map((p) => [p.id, p]));
+  const page = (from, to) => ({ messages: Array.from({ length: to - from + 1 }, (_, i) => wire(D1, from + i, ANN, "在")), principals: was, nextBefore: from });
+  const names = (app, id = ANN) => app.model().principals[id].displayName;
+  const open = async (options = {}) => {
+    const app = await loaded(options);
+    app.transport.handlers.sync = () => ({ ...before(), short: [D1] });
+    app.transport.socket.drop(1006);
+    app.timers.advance(60_000);
+    await settle();
+    expect(names(app)).toBe("小安");
+    return app;
+  };
+
+  it.each([
+    ["an older page of messages", "listMessages", (a) => a.loadOlder(D1), () => page(10, 59)],
+    ["the messages around one found", "listMessages", (a) => a.jumpToMessage(D1, 20), () => page(1, 40)],
+    ["one message found", "getMessage", (a) => a.foundMessage(D1, 5), () => ({ message: wire(D1, 5, ANN, "在"), principals: was })],
+    ["a message fetched again", "getMessage", (a) => a.refreshMessage(D1, 60), () => ({ message: wire(D1, 60, ANN, "好的"), principals: was })],
+    ["a search", "searchAll", (a) => a.searchAll({ q: "在" }), () => ({ messages: [wire(D1, 5, ANN, "在")], principals: was, nextBefore: null })],
+  ])("%s asked for before a rename and answered after it does not bring the former name back", async (_, route, act, answerOf) => {
+    const answer = deferred();
+    const asked = vi.fn(() => answer.promise);
+    const app = await open({ api: { [route]: asked } });
+    const first = act(app.actions);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+    app.transport.socket.emit(renamed(ANN, "安安"));
+    app.transport.socket.emit({ type: "remark", id: BO, remark: "老波" });
+    answer.resolve(answerOf());
+    await first;
+    expect(names(app)).toBe("安安");
+    // (So with a 备注名 I gave somebody meanwhile, on another device of mine.)
+    expect(app.model().principals[BO]).toMatchObject({ remark: "老波", displayName: "阿波" });
+  });
+
+  it("a page asked for after the rename says the newer name (a push that was missed)", async () => {
+    const app = await open({ api: { getMessage: vi.fn(async () => ({ message: wire(D1, 5, ANN, "在"), principals: { ...was, [ANN]: { ...was[ANN], displayName: "安小安" } } })) } });
+    app.transport.socket.emit(renamed(ANN, "安安"));
+    await app.actions.foundMessage(D1, 5);
+    expect(names(app)).toBe("安小安");
+  });
+
+  it("a rename during a break is told by the snapshot: an answer asked for before the break does not undo it", async () => {
+    const answer = deferred();
+    const app = await open({ api: { getMessage: vi.fn(() => answer.promise) } });
+    const asking = app.actions.foundMessage(D1, 5);
+    app.transport.handlers.sync = () => syncOf(before().conversations, before().messages, PRINCIPALS.map((p) => (p.id === ANN ? { ...p, displayName: "安安" } : p)));
+    app.transport.socket.drop(1006);
+    app.timers.advance(60_000);
+    await settle();
+    expect(names(app)).toBe("安安");
+    answer.resolve({ message: wire(D1, 5, ANN, "在"), principals: was });
+    await asking;
+    expect(names(app)).toBe("安安");
+  });
+
+  it("a friend I have no conversation with is held by the list of friends alone: renamed there at once, and still after a list that was on its way", async () => {
+    const DORA = "00000000-0000-4000-8000-0000000000d9";
+    const friend = { id: DORA, handle: "dora", displayName: "朵拉", avatarVersion: 0 };
+    const list = () => ({ friends: [friend], incoming: [], outgoing: [], blocked: [] });
+    const app = await open();
+    app.transport.handlers.social = list;
+    app.actions.refreshSocial();
+    await settle();
+    app.transport.socket.emit(renamed(DORA, "朵朵"));
+    expect(app.model().social.friends[0].displayName).toBe("朵朵");
+    const answer = deferred();
+    app.transport.handlers.social = () => answer.promise;
+    app.actions.refreshSocial();
+    await settle();
+    app.transport.socket.emit(renamed(DORA, "多多"));
+    answer.resolve(list());
+    await settle();
+    expect(app.model().social.friends[0].displayName).toBe("多多");
+  });
+
+  it("an answer a page keeps for itself tells the rest of the page: a search's person, an Agent friend's owner", async () => {
+    const found = { circle: [{ ...was[ANN], displayName: "安安" }] };
+    const card = { id: OAG, handle: "bo.chef", displayName: "厨师", ownerId: BO, ownerName: "波波" };
+    const app = await open({ api: { searchPrincipals: vi.fn(async () => found), listAgentFriends: vi.fn(async () => ({ friends: [{ id: "f", friend: card }], sent: [], received: [] })) } });
+    await app.actions.searchPrincipals("安");
+    expect(names(app)).toBe("安安");
+    await app.actions.listAgentFriends();
+    expect(names(app, BO)).toBe("波波");
+  });
+
+  const since = "2026-11-16T01:00:00.000Z";
+  /** BO's Agent as a request of my Agent AG1 names it — its id stands beside its name (`agentId`) —, and as one that waits on AG1 does. */
+  const asked = (displayName) => ({ mine: [{ agentId: OAG, subjectId: AG1, state: "requested", conversationId: null, since, until: null, ended: null, agent: { handle: "bo.chef", displayName, ownerName: "阿波" } }], waiting: [] });
+  const waits = (displayName) => ({ mine: [], waiting: [{ agentId: AG1, subject: { id: OAG, handle: "bo.chef", displayName, avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "阿波" }, since, until: "2026-11-19T01:00:00.000Z" }] });
+  /** The page with `requests` held (`principals`: who the snapshot names besides). */
+  const openAsking = async (requests, api = {}, principals = []) => {
+    const app = await open({ api });
+    app.transport.handlers.agentContacts = () => requests;
+    app.transport.handlers.sync = () => ({ ...before(), principals: [...PRINCIPALS, ...principals], social: { enabled: true } });
+    app.transport.socket.drop(1006);
+    app.timers.advance(60_000);
+    await settle();
+    expect(app.model().agentContacts).toEqual(requests);
+    return app;
+  };
+
+  it.each([
+    ["my own Agent's request", asked, (m) => m.agentContacts.mine[0].agent],
+    ["a request that waits on an Agent of mine", waits, (m) => m.agentContacts.waiting[0].subject],
+  ])("an Agent held by %s alone: renamed there at once, by a push and by whatever answer names it, and still after a list that was on its way", async (_what, requests, entry) => {
+    let found = "大厨";
+    const app = await openAsking(requests("厨师"), {
+      searchPrincipals: vi.fn(async () => ({ circle: [{ id: OAG, handle: "bo.chef", displayName: found, kind: "agent", ownerId: BO, ownerName: "阿波" }] })),
+      setRemark: vi.fn(async (id, remark) => ({ id, remark })),
+    });
+    app.transport.socket.emit({ type: "principal", id: OAG, avatarVersion: 0, handle: "bo.chef", displayName: "主厨" });
+    expect(entry(app.model()).displayName).toBe("主厨");
+    await app.actions.searchPrincipals("厨");
+    expect(entry(app.model()).displayName).toBe("大厨");
+    // Asked for before the next search, and before the 备注名 I give; answered after both.
+    const answer = deferred();
+    app.transport.handlers.agentContacts = () => answer.promise;
+    app.actions.refreshSocial();
+    await settle();
+    found = "掌勺";
+    await app.actions.searchPrincipals("厨");
+    await app.actions.setRemark(OAG, "阿波家的");
+    const older = requests("大厨");
+    answer.resolve(older);
+    await settle();
+    expect(app.model().agentContacts).not.toBe(older);
+    expect(entry(app.model())).toMatchObject({ displayName: "掌勺", remark: "阿波家的" });
+  });
+
+  it("such a request's row tells the rest of the page: its Agent is called so wherever it is held", async () => {
+    const app = await openAsking(asked("厨师"), {}, [agentPrincipal(OAG, "bo.chef", "厨师")]);
+    expect(names(app, OAG)).toBe("厨师");
+    app.transport.handlers.agentContacts = () => asked("大厨");
+    app.actions.refreshSocial();
+    await settle();
+    expect(names(app, OAG)).toBe("大厨");
+  });
+
+  it.each([
+    ["my name", "updateMe", async () => ({ displayName: "美美" }), (a) => a.updateDisplayName("美美"), ME_ID, { displayName: "美美" }],
+    ["my account name", "updateHandle", async () => ({ handle: "mei_new" }), (a) => a.changeHandle("mei_new"), ME_ID, { handle: "mei_new" }],
+    ["my 备注名 for somebody", "setRemark", async () => ({ id: ANN, remark: "安安" }), (a) => a.setRemark(ANN, "安安"), ANN, { displayName: "小安", remark: "安安" }],
+  ])("%s, just taken by the service: an answer asked for before does not bring the old one back, the push of it not here yet", async (_what, route, taken, change, id, now) => {
+    const answer = deferred();
+    const app = await open({ api: { [route]: vi.fn(taken), getMessage: vi.fn(() => answer.promise) } });
+    const asking = app.actions.foundMessage(D1, 5);
+    await settle();
+    await change(app.actions);
+    expect(app.model().principals[id]).toMatchObject(now);
+    answer.resolve({ message: wire(D1, 5, ANN, "在"), principals: was });
+    await asking;
+    expect(app.model().principals[id]).toMatchObject(now);
+    if (id === ME_ID) expect(app.model().me).toMatchObject(now);
+  });
+
+  it("so too where no conversation of mine names me yet: a snapshot that was on its way leaves me my new name", () => {
+    const order = createOrder();
+    const older = syncOf([], [], []);
+    const ticket = order.send();
+    const held = applyMyName(applySync(initial(), older), "美美");
+    order.word(nameKey(ME_ID));
+    expect(held.principals[ME_ID]).toBeUndefined();
+    expect(holdNames(order, held, applySync(held, older), [older.me], ticket).me.displayName).toBe("美美");
   });
 });

@@ -72,6 +72,18 @@ const openVisitor = async (conv = visiting(), messages = TALK, extra) => {
 };
 const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
 const messageList = () => document.querySelector("ol.messages");
+/** The first conversation of my Agent that I watch, opened from the Agent's own page. */
+async function goWatched() {
+  fireEvent.click(rail(/^Agent/));
+  await flush();
+  await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
+  await click(inMain().getByRole("tab", { name: "参与的会话" }));
+  await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getAllByRole("button")[0]);
+}
+const openWatched = async (conv, messages, extra) => {
+  await openApp2([conv], messages, extra);
+  await goWatched();
+};
 
 describe("the header", () => {
   it("a participant always reads the disclosure with the owner's name; the title is the Agent, and it is the page's one h2", async () => {
@@ -85,12 +97,7 @@ describe("the header", () => {
   });
 
   it("the owner who watches reads the supervision line and the composer is theirs to write as 主人", async () => {
-    await openApp2([watched()], [wire(SO, 1, ANN, "在吗"), wire(SO, 2, AG1, "在的")]);
-    fireEvent.click(rail(/^Agent/));
-    await flush();
-    await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
-    await click(inMain().getByRole("tab", { name: "参与的会话" }));
-    await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getAllByRole("button")[0]);
+    await openWatched(watched(), [wire(SO, 1, ANN, "在吗"), wire(SO, 2, AG1, "在的")]);
     expect(screen.getByTestId("social-note").textContent).toBe("你在旁观小助手和小安的对话。你发言时，对方会看到你是主人。");
     expect(screen.queryByText(/能看到你们的对话/)).toBeNull();
     // (Nobody to @ in a two-party conversation: the hint says in whose name the owner writes.)
@@ -129,11 +136,7 @@ describe("the 主人 label", () => {
       api: { listProviders: vi.fn(async () => ({ providers: [] })), getAgentContacts: vi.fn(async () => ({ policy: "ask", picked: false, picks: [], rows: [], conversations: [] })), getModels: vi.fn(async () => MODELS), getUsage: vi.fn(async () => usageOf()), listAgents: vi.fn(() => new Promise(() => {})) },
       handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS },
     });
-    fireEvent.click(rail(/^Agent/));
-    await flush();
-    await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
-    await click(inMain().getByRole("tab", { name: "参与的会话" }));
-    await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getAllByRole("button")[0]);
+    await goWatched();
     const metas = [...messageList().querySelectorAll(".msg-meta")];
     const tags = (m) => [...m.querySelectorAll(".tag")].map((t) => t.textContent);
     // The visitor, whose name is 「主人」, has no label; my Agent has its Agent tag; I, who watch, am marked 主人.
@@ -181,6 +184,28 @@ describe("the composer", () => {
     expect(over.textContent).toContain(text);
     await click(within(over).getByRole("button", { name: "解除拉黑" }));
     expect(screen.getByRole("dialog", { name: dialogName })).toBeTruthy();
+  });
+
+  const AGENTS = { participants: [AG1, AGB], agents: [{ id: AG1, ownerId: ME_ID }, { id: AGB, ownerId: BO }] };
+  it.each([
+    ["the person my Agent talks to", {}, { id: ANN, handle: "ann", displayName: "小安", kind: "human" }, "你拉黑了小安，小助手也就不能和对方聊天了。", "解除拉黑小安"],
+    ["the other Agent, whose errand it ended", { social: AGENTS, errand: { id: "00000000-0000-4000-8000-00000000e101", state: "ended", initiatorId: AG1, targetId: AGB, nextSide: null, idle: false, listening: false } }, PEOPLE.find((p) => p.id === AGB), "你拉黑了小帮手，小助手也就不能和对方聊天了。", "解除拉黑小帮手"],
+    ["the owner of my Agent's friend", { social: { kind: "friends", ...AGENTS, friendship: { id: "00000000-0000-4000-8000-000000004001", state: "ended", paused: [] } } }, { id: BO, handle: "bo", displayName: "阿波", kind: "human" }, "你拉黑了阿波，小助手也就不能和小帮手聊天了。", "解除拉黑阿波"],
+  ])("watched, and shut by my own block of %s: said once, with 解除拉黑 beside it", async (_whom, fields, blocked, text, dialogName) => {
+    await openWatched(watched({ canSend: { ok: false, reason: "blocked" }, ...fields }), [wire(SO, 1, AG1, "在吗"), wire(SO, 2, AG1, "在的")], { social: { ...emptySocial(), blocked: [blocked] } });
+    expect(screen.getAllByText(/拉黑了/)).toHaveLength(1);
+    const over = document.querySelector(".chat > .notice");
+    expect(over.textContent).toContain(text);
+    expect(screen.queryByRole("textbox", { name: "消息内容" })).toBeNull();
+    await click(within(over).getByRole("button", { name: "解除拉黑" }));
+    expect(screen.getByRole("dialog", { name: dialogName })).toBeTruthy();
+  });
+
+  it("watched, and shut by somebody else: it says only that it is over, and offers nothing", async () => {
+    await openWatched(watched({ canSend: { ok: false, reason: "no_access" } }), [wire(SO, 1, ANN, "在吗"), wire(SO, 2, AG1, "在的")]);
+    const over = document.querySelector(".chat > .notice");
+    expect(over.textContent).toBe("这段对话已结束，不能再发送消息。");
+    expect(within(over).queryByRole("button")).toBeNull();
   });
 
   it("ended, whoever ended it: 重新添加 beside it opens the Agent's card, where it is added; nothing to add of one that is not available", async () => {

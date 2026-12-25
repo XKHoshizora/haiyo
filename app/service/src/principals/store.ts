@@ -240,12 +240,18 @@ export async function findAvatarSubject(
   return r ? { id: r.id, displayName: r.display_name, avatarKey: r.avatar_key } : null;
 }
 
-export async function updateDisplayName(db: Queryable, id: string, displayName: string): Promise<void> {
-  // A new name is a name given now (`name_changed_at`, migration 080); saving the same name leaves it.
-  await db.query(
-    "update principals set display_name = $2, name_changed_at = case when display_name is distinct from $2 then now() else name_changed_at end where id = $1",
+/**
+ * Names a person or an Agent; resolves with the `avatar_version` they have now. A new name is a name given now (`name_changed_at`, migration
+ * 080: an errand's notes pass reads a rename since the instruction, errands/notes.ts), and a new picture of one who has none of their own:
+ * the letter drawn for them is of the name (avatar.ts). Saving the same name leaves both.
+ */
+export async function updateDisplayName(db: Queryable, id: string, displayName: string): Promise<number> {
+  const { rows } = await db.query<{ avatar_version: number }>(
+    `update principals set display_name = $2, name_changed_at = case when display_name is distinct from $2 then now() else name_changed_at end,
+       avatar_version = avatar_version + (avatar_key is null and display_name is distinct from $2)::int where id = $1 returning avatar_version`,
     [id, displayName],
   );
+  return rows[0]!.avatar_version;
 }
 
 /**

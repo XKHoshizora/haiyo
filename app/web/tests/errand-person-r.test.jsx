@@ -5,10 +5,10 @@
 // R3 — P is never told a relationship changed when one question ended; R6 — a fresh card reads 「3 天内可以回答」.
 // Fixtures stand in for the wire, as in errand-person.test.jsx; the canSend a person-card-only S really has is `no_access`.
 import "./markdown-ready.js";
-import { H, AGB, S, SA, E1, PEOPLE, personFixtures, opening, baseApi } from "./person-errand.js";
+import { H, AGB, S, SA, E0, E1, PEOPLE, personFixtures, opening, baseApi } from "./person-errand.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, emptySocial, syncOf, wire } from "./fixtures.js";
 import { NOW, click, flush, inMain, installBrowser, openApp } from "./harness.jsx";
 import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 import { answerWithin } from "../src/data/errandCopy.js";
@@ -61,9 +61,10 @@ const watchedS = (errand = {}, fields = {}) => ({
 });
 const openingA = () => wire(SA, 1, AG1, "小安你好，Mei 想问你周末去不去爬山？", { errand: { id: E1 }, errandReplyOf: E1 });
 
-async function openAsA(conv) {
+async function openAsA(conv, messages = [openingA(), wire(SA, 2, ANN, "去的", { errandReplyOf: E1 })], { blocked = [] } = {}) {
   const app = await openApp({
-    sync: () => ({ ...syncOf([agentConv(A1, AG1), conv], [openingA(), wire(SA, 2, ANN, "去的", { errandReplyOf: E1 })], PEOPLE_A), social: { enabled: true } }),
+    social: { ...emptySocial(), blocked },
+    sync: () => ({ ...syncOf([agentConv(A1, AG1), conv], messages, PEOPLE_A), social: { enabled: true } }),
     api: baseApi(),
     handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS },
   });
@@ -171,6 +172,18 @@ describe("R2: A's side of S while A's card is open there", () => {
     expect(questionCard().querySelector(".errand-foot")).toBeNull();
   });
 
+  it("several questions, all over: the last card says that it is over as the ones before it do; how, the banner alone", async () => {
+    const asked = (seq, id) => wire(SA, seq, AG1, "小安你好，Mei 想问你周日去不去？", { errand: { id }, errandReplyOf: id });
+    const feet = () => [...document.querySelectorAll(".errand-question")].map((card) => card.querySelector(".errand-foot")?.textContent ?? null);
+    await openAsA(watchedS({ state: "ended", close: "declined_by_person" }, { lastSeq: 3, readSeq: 3 }), [asked(1, E0), wire(SA, 2, ANN, "去的", { errandReplyOf: E0 }), asked(3, E1)]);
+    expect(feet()).toEqual(["这个问题已经结束", "这个问题已经结束"]);
+    expect(banner().textContent).toBe("小安没有回答。");
+    cleanup();
+    // (The last one still open: how long it can be answered, as before.)
+    await openAsA(watchedS({}, { lastSeq: 3, readSeq: 3 }), [asked(1, E0), wire(SA, 2, ANN, "去的", { errandReplyOf: E0 }), asked(3, E1)]);
+    expect(feet()).toEqual(["这个问题已经结束", "3 天内可以回答"]);
+  });
+
   it("the card closed (a legacy settled card, ended, expired before the sweep): no composer, and nothing invites A to write", async () => {
     // (One life §6: after a close A's composer follows the ordinary write rule — this fixture's says no.)
     const past = new Date(NOW - H).toISOString();
@@ -178,7 +191,17 @@ describe("R2: A's side of S while A's card is open there", () => {
       await openAsA(watchedS(errand));
       expect(box()).toBeNull();
       expect(banner().textContent).not.toContain("你可以直接在这里说");
+      expect(screen.getByTestId("social-note").textContent).not.toContain("你发言时");
+      // (Where to go on stands where the box was: the chat with my own Agent.)
+      expect(document.querySelector(".composer").textContent).toBe("想接着聊，可以直接找小助手。发消息");
       cleanup();
     }
+  });
+
+  it("the card closed as I blocked the friend: 解除拉黑 stays above, and where to go on stands below as well", async () => {
+    const blocked = [{ id: ANN, handle: "ann", displayName: "小安", kind: "human" }];
+    await openAsA(watchedS({ state: "ended", close: "ended_self" }, { canSend: { ok: false, reason: "blocked" } }), undefined, { blocked });
+    expect(within(document.querySelector(".chat > .notice")).getByRole("button", { name: "解除拉黑" })).toBeTruthy();
+    expect(document.querySelector(".composer").textContent).toBe("想接着聊，可以直接找小助手。发消息");
   });
 });

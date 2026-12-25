@@ -146,7 +146,8 @@ describe("contacts list", () => {
     await elapse(3 * 60 * 1000);
     expect(preview()).toBe("申请添加你为好友 · 59 分钟内有效");
     await elapse(60 * 60 * 1000);
-    expect(preview()).toBe("申请添加你为好友 · 已过期");
+    // (Its tag says it: `a request past its deadline`, below.)
+    expect(preview()).toBe("申请添加你为好友");
   });
 
   it("a social push refreshes the list", async () => {
@@ -413,7 +414,12 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
   const in90s = () => new Date(NOW + 90_000).toISOString();
   const relLine = () => document.querySelector(".main-col .rel-rows .member-body .muted").textContent;
   const relTag = () => document.querySelector(".main-col .rel-rows .tag").textContent;
-  const rowTag = (name) => screen.getByText(name, { selector: ".list-col .row-name" }).closest("button").querySelector(".tag").textContent;
+  const row = (name) => screen.getByText(name, { selector: ".list-col .row-name" }).closest("button");
+  const rowTag = (name) => row(name).querySelector(".tag").textContent;
+  // Said once in the row and once on the card: in the tag, never again in the line under it.
+  const saidOnce = (name) => {
+    for (const place of [row(name), document.querySelector(".main-col .rel-rows")]) expect(place.textContent.split("已过期")).toHaveLength(2);
+  };
 
   it("an incoming one: the card stops offering 同意 and 拒绝 at the minute it runs out and reads 已过期, and so does its row", async () => {
     await openApp({ sync: baseSync, social: socialWith({ incoming: [request("r1", PEOPLE[CY], { expiresAt: in90s() })] }) });
@@ -425,10 +431,11 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
     await elapse(2 * 60_000);
     expect(inMain().queryByRole("button", { name: "同意" })).toBeNull();
     expect(inMain().queryByRole("button", { name: "拒绝" })).toBeNull();
-    expect(relLine()).toMatch(/^[^·]+ · 已过期$/);
+    expect(relLine()).toMatch(/^[^·]+$/);
     expect(relTag()).toBe("已过期");
     expect(rowTag("小陈")).toBe("已过期");
-    expect(screen.getByText("小陈", { selector: ".row-name" }).closest("button").querySelector(".row-preview").textContent).toBe("申请添加你为好友 · 已过期");
+    expect(row("小陈").querySelector(".row-preview").textContent).toBe("申请添加你为好友");
+    saidOnce("小陈");
   });
 
   it("an outgoing one: no 撤回 once it has run out (the service would answer that it expired), and it reads 已过期", async () => {
@@ -438,7 +445,8 @@ describe("a request past its deadline (held until the next fetch drops it)", () 
     expect(inMain().getByRole("button", { name: "撤回" })).toBeTruthy();
     await elapse(2 * 60_000);
     expect(inMain().queryByRole("button", { name: "撤回" })).toBeNull();
-    expect(relLine()).toMatch(/^[^·]+ · 已过期$/);
+    expect(relLine()).toMatch(/^[^·]+$/);
+    saidOnce("朵拉");
     expect(document.querySelector(".main-col .rel-rows strong").textContent).toBe("你申请加朵拉为好友");
     expect(relTag()).toBe("已过期");
     expect(rowTag("朵拉")).toBe("已过期");

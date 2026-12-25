@@ -16,7 +16,7 @@ import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
-import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks } from "./order.js";
+import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks, holdNames, nameKey, everyoneIn } from "./order.js";
 import { ALBUMS_OFF_REFILL_TEXT, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
@@ -1066,11 +1066,34 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     return { ok: false, error: gone ? dropped("stale") : error };
   }
 
-  /** What was asked for and is on its way, by the page it is: a scroll and a jump that want the same one share it. */
+  /** `next`, the model with an answer of `ticket` applied: whom the answer names (`people`) is called by the newest word (order.js `holdNames`). */
+  const named = (next, people, ticket) => holdNames(order, getModel(), next, people, ticket);
+  /** `call` of what a page keeps for itself: everyone its answer names is called so wherever this layer holds them, unless a later word is held. */
+  function callNaming(run, after) {
+    const ticket = order.send();
+    return call(run, (answer) => {
+      setModel(named(getModel(), everyoneIn(answer), ticket));
+      after?.(answer, ticket);
+    });
+  }
+  /** `next`, the model with a name, an account name or a 备注名 of `id` as the service has just taken it from me: the newest word on it, as its push is (sync.js). */
+  function calledNow(id, next) {
+    order.word(nameKey(id));
+    setModel(next);
+  }
+
+  /**
+   * What was asked for and is on its way, by the page it is: a scroll and a jump that want the same one share it. Each page with the ticket
+   * of its request (`asked`): whom it names may have been renamed while it was on its way.
+   */
   const pagesInFlight = new Map();
   function pageBefore(conversationId, before, limit) {
     const key = `${conversationId}#${stayOf(getModel(), conversationId)}#${before}#${limit}`;
-    const asked = pagesInFlight.get(key) ?? api.listMessages(conversationId, { before, limit });
+    const send = async () => {
+      const ticket = order.send();
+      return { ...(await api.listMessages(conversationId, { before, limit })), asked: ticket };
+    };
+    const asked = pagesInFlight.get(key) ?? send();
     pagesInFlight.set(key, asked);
     const done = () => {
       if (pagesInFlight.get(key) === asked) pagesInFlight.delete(key);
@@ -1109,7 +1132,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
           if (!win && !getModel().windows[conversationId]) return loadOlder(conversationId, { limit });
           return { ok: false, error: dropped("stale") };
         }
-        setModel(applyWhispers(next, whispers));
+        setModel(named(applyWhispers(next, whispers), page.principals, page.asked));
         return { ok: true, loaded: page.messages.length, hasOlder: page.nextBefore !== null };
       } catch (err) {
         return historyFailure(err, token, conversationId, shownFrom(getModel(), conversationId) !== before);
@@ -1147,7 +1170,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         if (why) return { ok: false, error: dropped(why) };
         if (replaced()) return { ok: false, error: dropped("stale") };
         const had = getModel().windows[conversationId].messages.length;
-        setModel(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n, newest), whispers));
+        setModel(named(applyWhispers(applyNewerInWindow(getModel(), conversationId, page, win.n, newest), whispers), page.principals, page.asked));
         const now = getModel().windows[conversationId];
         return { ok: true, loaded: now ? now.messages.length - had : page.messages.length, attached: !now };
       } catch (err) {
@@ -1271,7 +1294,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       if (why) return { ok: false, error: dropped(why) };
       if (jumps.get(conversationId) !== n) return { ok: false, error: dropped("superseded") };
       if (!found) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
-      setModel(applyWhispers(openWindow(getModel(), conversationId, page, { focusSeq: seq, n }), whispers));
+      setModel(named(applyWhispers(openWindow(getModel(), conversationId, page, { focusSeq: seq, n }), whispers), page.principals, page.asked));
       return { ok: true };
     } catch (err) {
       return historyFailure(err, token, conversationId);
@@ -1285,10 +1308,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    */
   async function foundMessage(conversationId, seq) {
     const token = epoch();
+    const ticket = order.send();
     try {
       const res = await api.getMessage(conversationId, seq);
       if (token !== epoch()) return { ok: false, error: dropped("stopped") };
-      setModel(applyPrincipals(getModel(), res?.principals));
+      setModel(named(applyPrincipals(getModel(), res?.principals), res?.principals, ticket));
       return res?.message ? { ok: true, message: res.message } : { ok: false, error: dropped("not_found") };
     } catch (err) {
       const error = errorOf(err);
@@ -1304,10 +1328,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    */
   async function runSearch(run, conversationId = null) {
     const token = epoch();
+    const ticket = order.send();
     try {
       const page = await run();
       if (token !== epoch()) return { ok: false, error: dropped("stopped") };
-      setModel(applyPrincipals(getModel(), page.principals));
+      setModel(named(applyPrincipals(getModel(), page.principals), page.principals, ticket));
       return { ok: true, hits: page.messages ?? [], nextBefore: page.nextBefore ?? null, lookedTo: page.lookedTo ?? null };
     } catch (err) {
       const error = errorOf(err);
@@ -1796,8 +1821,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadAgentActivity: (agentId, before) =>
       attempt(() => api.getAgentActivity(agentId, before), { text: commonErrorText }),
 
-    loadMemoryRoom: (agentId) =>
-      attempt(() => (agentId ? api.getAgentMemory(agentId) : api.listMemoryNotes()), { map: memoryRoomOf, text: commonErrorText }),
+    loadMemoryRoom: (agentId) => {
+      const ticket = order.send();
+      return attempt(() => (agentId ? api.getAgentMemory(agentId) : api.listMemoryNotes()), {
+        map: memoryRoomOf,
+        after: (answer) => setModel(named(getModel(), everyoneIn(answer?.permits), ticket)),
+        text: commonErrorText,
+      });
+    },
     /** body: {text, vault?} → value: the note. 409 room_full, 422 note_refused. */
     addMemoryNote: (agentId, body) => attempt(() => (agentId ? api.addAgentMemoryNote(agentId, body) : api.addMemoryNote(body)), memoryWrite(agentId)),
     /**
@@ -1888,7 +1919,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * Tries the failed reply again (in a group: of my Agent `agentId`) — the failure shown, named by its id (`runId`: the one the
      * line rendered; else the one held), so a later failure pushed meanwhile is never the one answered: the new run replaces the
      * failed one (unless a newer one was pushed meanwhile). Nothing left of it to answer (409 `nothing_to_retry`: its calls refused
-     * since, or a later reply took it on) ends quietly: that failure is closed here, as a dismissal closes it, and the reply's state
+     * since, a later reply took it on, or a new topic began that this page had not heard of) ends quietly: that failure is closed here, as a dismissal closes it, and the reply's state
      * fetched again.
      */
     retryRun: (conversationId, agentId = null, runId = null) => {
@@ -2206,7 +2237,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // my profile
     /** Resolves the name as stored; throws the route's error (a 401 signs out). */
     updateDisplayName: (displayName) =>
-      call(() => api.updateMe(displayName), (res) => setModel(applyMyName(getModel(), res?.displayName ?? displayName))),
+      call(() => api.updateMe(displayName), (res) => calledNow(realId(ME), applyMyName(getModel(), res?.displayName ?? displayName))),
     /**
      * My handle, once a year: value the handle as stored; me, my entry and my Agents' full handles change at once. A
      * refusal's text is `profileErrorText("handle")`'s (`handle_taken`, `handle_change_too_soon` with its date).
@@ -2214,7 +2245,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     changeHandle: (handle) =>
       attempt(() => api.updateHandle(handle), {
         map: (res) => (typeof res?.handle === "string" ? res.handle : handle),
-        after: (stored) => setModel(applyMyHandle(getModel(), stored)),
+        after: (stored) => calledNow(realId(ME), applyMyHandle(getModel(), stored)),
         text: (error) => profileErrorText("handle", error),
       }),
     /** value: when my handle may change again (an ISO time), or null when it may now (`GET /api/me`). */
@@ -2252,24 +2283,19 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     setRemark: (principalId, remark) =>
       call(
         () => api.setRemark(realId(principalId), remark),
-        (res) => setModel(applyRemark(getModel(), realId(principalId), res && "remark" in res ? res.remark : null)),
+        (res) => calledNow(realId(principalId), applyRemark(getModel(), realId(principalId), res && "remark" in res ? res.remark : null)),
       ),
     // Agent social (lane A, lane B): thin on purpose: the route's answer, or its error as it came (a 401 signs out). What a page
     // keeps of it is the page's: nothing is held here, and none is called while the site's switch is off (state.social.enabled).
-    listAgentContacts: () => call(() => api.listAgentContacts()),
+    // (Whom an answer names is called so everywhere, `callNaming`: the page that keeps the answer reads their names from the store.)
+    listAgentContacts: () => callNaming(() => api.listAgentContacts()),
     /**
      * Finding people and Agents: my circle by a fragment; `exact: true` also the exact account name (routes.js `searchPrincipals`). The
      * looks of the Agents it names are kept (their cards show them).
      */
-    searchPrincipals: (q, options) => {
-      const ticket = order.send();
-      return call(() => api.searchPrincipals(q, options), (answer) => setModel(holdLooks(order, getModel(), searchedEntries(answer), ticket)));
-    },
+    searchPrincipals: (q, options) => callNaming(() => api.searchPrincipals(q, options), (answer, ticket) => setModel(holdLooks(order, getModel(), searchedEntries(answer), ticket))),
     /** An Agent's card by its id (a group's member, a share link): 404 when it is not to be found by me, whatever the reason. Its look is kept. */
-    agentCard: (agentId) => {
-      const ticket = order.send();
-      return call(() => api.agentCard(agentId), (card) => setModel(holdLooks(order, getModel(), [card], ticket)));
-    },
+    agentCard: (agentId) => callNaming(() => api.agentCard(agentId), (card, ticket) => setModel(holdLooks(order, getModel(), [card], ticket))),
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
     openAgentContact: (agentId) => call(() => api.openAgentContact(agentId), (answer) => {
       if (answer.state === "live") request({ social: true, sync: true });
@@ -2278,7 +2304,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     approveAgentContact: (agentId, subjectId) => call(() => api.approveAgentContact(agentId, subjectId), () => request({ social: true, sync: true })),
     declineAgentContact: (agentId, subjectId) => call(() => api.declineAgentContact(agentId, subjectId), () => request({ social: true })),
     removeAgentContact: (agentId, subjectId) => call(() => api.removeAgentContact(agentId, subjectId), () => request({ social: true, sync: true })),
-    getAgentContacts: (agentId) => call(() => api.getAgentContacts(agentId)),
+    getAgentContacts: (agentId) => callNaming(() => api.getAgentContacts(agentId)),
     putContactPolicy: (agentId, body) => call(() => api.putContactPolicy(agentId, body)),
     putBar: (personId) => call(() => api.putBar(realId(personId)), () => request({ social: true, sync: true })),
     deleteBar: (personId) => call(() => api.deleteBar(realId(personId)), () => request({ social: true })),
@@ -2298,8 +2324,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     pauseAgentFriend: (id) => call(() => friendRoute("pauseAgentFriend")(id), () => request({ sync: true })),
     resumeAgentFriend: (id) => call(() => friendRoute("resumeAgentFriend")(id), () => request({ sync: true })),
     removeAgentFriend: (id) => call(() => friendRoute("removeAgentFriend")(id), () => request({ social: true, sync: true })),
-    getAgentFriends: (agentId) => call(() => friendRoute("getAgentFriends")(agentId)),
-    listAgentFriends: () => call(() => friendRoute("listAgentFriends")()),
+    getAgentFriends: (agentId) => callNaming(() => friendRoute("getAgentFriends")(agentId)),
+    listAgentFriends: () => callNaming(() => friendRoute("listAgentFriends")()),
     reportAgent: (body) => call(() => api.reportAgent(body)),
     /** A person, a group or one message reported (pages/ReportModal.jsx): the service's answer; a refusal's code for its words. */
     reportContent: (body) => call(() => api.reportContent(body)),
@@ -2323,10 +2349,10 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // The people it names (who used my Agents today, whom I stopped) join the model: each is then a person the pages can draw by id,
     // a friend or not (the use page links to their profile, where 停止往来 lives).
     getOthersUse: () =>
-      call(
+      callNaming(
         () => api.getOthersUse(),
         (use) => {
-          // (Both lists hold people only; one the model already holds is left as the sync said it.)
+          // (Both lists hold people only; one the model already holds is left as the sync said it, but for the name.)
           const held = getModel().principals;
           const named = [...(Array.isArray(use?.byPerson) ? use.byPerson : []), ...(Array.isArray(use?.stopped) ? use.stopped : [])]
             .map((row) => row?.person)
@@ -2373,10 +2399,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     refreshMessage: async (conversationId, seq) => {
       const token = epoch();
+      const ticket = order.send();
       try {
         const res = await api.getMessage(conversationId, seq);
         if (token !== epoch() || res?.message?.conversationId !== conversationId) return false;
-        setModel(applyMessageUpdate(applyPrincipals(getModel(), res.principals), res.message));
+        setModel(named(applyMessageUpdate(applyPrincipals(getModel(), res.principals), res.message), res.principals, ticket));
         return true;
       } catch (err) {
         if (token === epoch() && err?.status === 401) signedOut();

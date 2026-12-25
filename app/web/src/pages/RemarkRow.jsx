@@ -9,7 +9,7 @@ import { ME } from "../data/identities.js";
 import { REMARK_LABEL, REMARK_MAX, REMARK_UNSET, realNameLine, remarkOf } from "../data/remarks.js";
 import { useStore } from "../data/store.jsx";
 import { ChevronRight } from "../icons.js";
-import { entity, isMyAgent } from "../state/selectors.js";
+import { entity, isMyAgent, ownNameOf } from "../state/selectors.js";
 import { Btn, Field, Modal, focusInvalid } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 
@@ -19,15 +19,14 @@ export const remarkable = (state, id) => typeof id === "string" && id !== ME && 
 /**
  * Mine for `id` and their own name, as this page knows them. Mine from their entry when the page holds them (it follows every change, mine
  * and my other devices'), else from `profile` — the card or row the service answered (a search's, a share link's), with what I saved here
- * since (`useSavedProfile`). Their own name from `profile` when there is one — the freshest word: a rename since the page last heard of
- * them shows —, else from their entry.
+ * since (`useSavedProfile`). Their own name: `ownNameOf`.
  */
 function useNames(id, profile) {
   const { state } = useStore();
   const held = entity(state, id);
   return {
     remark: held ? remarkOf(held) : remarkOf(profile),
-    own: profile?.displayName || held?.displayName || held?.name || "",
+    own: ownNameOf(state, { ...profile, id }),
   };
 }
 

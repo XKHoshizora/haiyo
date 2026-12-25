@@ -5,7 +5,7 @@ import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
-import { agentContactsOf, blockedHere, directConvWith, errandBanner, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
+import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { remarkOf } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
@@ -43,15 +43,20 @@ export function lookRevisionFor(state, agentId, said = 0) {
 
 export const nameOf = (state, id) => entity(state, id)?.name || "未知";
 /**
- * The name I am shown for `p` — a card or a row the service answered ({id, displayName, remark?}), the freshest word on their own name:
- * my 备注名 for them — as the page holds it when it holds them (it follows my changes, and my other devices'), else the answer's own —,
- * else the answer's `displayName`. Never a held entry's own name over the answer's: a rename since the page last heard of them shows.
+ * The own name of `p` — a card or a row the service answered ({id, displayName}) and a page keeps —, the newest word on it: as the store holds
+ * them when it does (a rename's push reaches it, and so does every answer that names them: data/order.js `holdNames`), else as `p` says.
  */
+export const ownNameOf = (state, p) => entity(state, p?.id)?.displayName || p?.displayName || entity(state, p?.id)?.name || "";
+/** The account name of such a `p`, with its @, the newest word on it too. */
+export const accountOf = (state, p) => entity(state, p.id)?.handle || `@${p.handle}`;
+/** The name I am shown for such a `p` (`remark?`): my 备注名 for them, held or as it says when the store does not hold them, else their own (`ownNameOf`). */
 export const shownNameOf = (state, p) => {
   if (!p) return "";
   const held = entity(state, p.id);
-  return (held ? remarkOf(held) : remarkOf(p)) ?? (p.displayName || held?.name || "");
+  return (held ? remarkOf(held) : remarkOf(p)) ?? ownNameOf(state, p);
 };
+/** The name I am shown for the owner of `agent`, an Agent's card or row as the service answered it (`ownerId`, `ownerName`); "" when nothing says one. */
+export const ownerNameOf = (state, agent) => shownNameOf(state, { id: agent.ownerId ?? state.agents[agent.id]?.ownerId, displayName: agent.ownerName });
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.
 export const senderName = (state, id) => entity(state, id)?.name || "已退出的成员";
 export const TYPE_LABEL = { human: "私聊", agent: "私聊", group: "群聊", social: "Agent 对话" };
@@ -143,9 +148,9 @@ export function publishBlock(state, conv) {
   return conv.hold ?? null;
 }
 
-/** My own chat with the person `id`, where I can write to them now; else null (no friend of mine any more, one I blocked, nobody). */
+/** My own chat with the person or the Agent of mine `id`, where I can write to them now; else null (no friend of mine any more, one I blocked, an Agent deleted, nobody). */
 export function openChatWith(state, id) {
-  const chat = id ? directConvWith(state, id) : null;
+  const chat = id ? directConvWith(state, id) ?? Object.values(state.convs).find((c) => c.type === "agent" && c.agentId === id) : null;
   return chat && publishBlock(state, chat) === null ? chat : null;
 }
 
@@ -257,9 +262,13 @@ export function waitingForMe(state, now = Date.now()) {
 export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && (!isObserved(c) || c.social?.kind === "group"));
 
 const WATCHED_OVER = "这段对话已结束，不能再发送消息。";
-/** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. `saidThere`: the page says so already. */
+/**
+ * Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. `saidThere`: the page
+ * says so already. `over`: I watched an errand here and it is over, whatever else shut the chat (my own block, which the notice names).
+ */
 function socialBlock(state, conv) {
-  if (conv.canSend?.ok !== false) return null;
+  // (The service takes an owner's words in an errand's thread that is over, and nobody is told of them: no box invites them.)
+  if (conv.canSend?.ok !== false) return errandOver(state, conv) ? { kind: "social", reason: "errand_over", text: WATCHED_OVER, saidThere: true, over: true, pending: [], canRestore: false, again: null } : null;
   const reason = conv.canSend.reason;
   const watching = conv.myRole === "observer";
   // An errand to a person in this conversation (S): the write rule above is the pair's (P and X), and a card is a ground of its own.
@@ -273,7 +282,8 @@ function socialBlock(state, conv) {
   const cardOnly = !watching && card && card.targetId === state.account?.id && (reason === "no_access" || reason === "not_friends");
   // A friend chat that is shut (Agent friends): the two Agents are no longer friends — said with their names, and how to go on.
   const friends = reason === "no_access" ? friendChatOf(state, conv) : null;
-  const mine = reason === "blocked" && !watching ? blockedHere(state, conv) : null;
+  const mine = reason === "blocked" ? blockedHere(state, conv) : null;
+  const { agentId, otherId } = socialEnds(state, conv);
   // What ended a visitor's chat is not told, so neither is whether adding the Agent again will be taken: `again` is offered whichever it was.
   const ended = !watching && !cardOnly && !friends && !mine && reason !== "agent_deleted" && reason !== "agent_unavailable";
   const text =
@@ -281,11 +291,13 @@ function socialBlock(state, conv) {
     : friends ? `${notFriendsText(nameOf(state, friends.mineId), nameOf(state, friends.theirsId))}${READD_HINT}`
     : reason === "agent_deleted" ? AGENT_DELETED_TEXT
     : reason === "agent_unavailable" ? "这个 Agent 现在不可用。"
-    : mine && mine === socialEnds(state, conv).agentId ? `你拉黑了${nameOf(state, mine)}。解除拉黑后才能再聊。`
-    : mine ? `你拉黑了${nameOf(state, mine)}，也就不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`
+    : mine && watching ? `你拉黑了${nameOf(state, mine)}，${nameOf(state, agentId)}也就不能和${mine === otherId ? "对方" : nameOf(state, otherId)}聊天了。`
+    : mine && mine === agentId ? `你拉黑了${nameOf(state, mine)}。解除拉黑后才能再聊。`
+    : mine ? `你拉黑了${nameOf(state, mine)}，也就不能和${nameOf(state, agentId)}聊天了。`
     : watching ? WATCHED_OVER
-    : `你现在不能和${nameOf(state, socialEnds(state, conv).agentId)}聊天了。`;
+    : `你现在不能和${nameOf(state, agentId)}聊天了。`;
   // That a question or an errand is over is said once, where it is looked for: to P on the card itself, to an owner who watches in the banner.
-  const saidThere = cardOnly || (text === WATCHED_OVER && errandBanner(state, conv)?.end === false);
-  return { kind: "social", reason, text, saidThere, pending: [], canRestore: false, again: ended ? socialEnds(state, conv).agentId : null };
+  const over = watching && errandBanner(state, conv)?.end === false;
+  const saidThere = cardOnly || (over && text === WATCHED_OVER);
+  return { kind: "social", reason, text, saidThere, over, pending: [], canRestore: false, again: ended ? agentId : null };
 }

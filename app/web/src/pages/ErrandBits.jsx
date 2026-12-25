@@ -3,8 +3,9 @@
 // opens, no mention chip), so that nothing Y wrote can act or pass for X's own words. The activity line is AgentChatBits.jsx's `activityLine`.
 import React from "react";
 import { useStore } from "../data/store.jsx";
-import { LINE_CODES, endReportLabel, lineText, reportLabel } from "../data/errandCopy.js";
-import { ThreadLink, cardNames, endingOnCard, errandCardOf } from "./ErrandCard.jsx";
+import { LINE_CODES, endReportLabel, lineText, personClosedText, reportLabel } from "../data/errandCopy.js";
+import { isPersonCard } from "../data/personErrand.js";
+import { ThreadLink, cardNames, endingOnCard, errandCardOf, toldByLine } from "./ErrandCard.jsx";
 import { receivedEnding, receivedNames } from "./ErrandReceivedCard.jsx";
 
 /** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
@@ -39,25 +40,11 @@ export function ErrandReportBody({ msg, conv }) {
   );
 }
 
-/** The endings I brought about myself, by a press on the card or in the thread: no news to me, wherever the card stands. */
-const OWN_ENDINGS = new Set(["withdrawn", "ended_self"]);
-const CARD_EVENTS = new Set(["errand", "errand_received"]);
-/** Whether nothing but what the same errand brought (a report, a line) stands between its card and its line `msg`, in a list that holds both. */
-const rightUnderCard = (conv, msg) =>
-  [conv.window?.messages, conv.messages].filter(Array.isArray).some((list) => {
-    const { errandId } = msg.system;
-    const at = list.findIndex((m) => m.id === msg.id);
-    const card = list.findLastIndex((m, i) => i < at && CARD_EVENTS.has(m.system?.event) && m.system.errandId === errandId);
-    return card >= 0 && list.slice(card, at).every((m) => m.system?.errandId === errandId || m.errand === errandId);
-  });
-/**
- * Whether the errand's card held here says already, at its foot, what line `msg` tells: it is not said a second time under it. An ending that
- * came by itself after other talk is news, and is said where the reader is, though the card above says it too.
- */
+/** Whether the errand's card held here says already, at its foot, what line `msg` tells: how an errand ended is said once (ErrandCard.jsx `toldByLine`). */
 const saidOnCard = (conv, msg) => {
   const { errandId, card } = msg.system;
   const said = endingOnCard(conv, errandId) ?? receivedEnding(errandCardOf(conv, errandId, "errand_received"));
-  return said === card.code && (OWN_ENDINGS.has(said) || rightUnderCard(conv, msg));
+  return said === card.code && !toldByLine(conv, errandId, said);
 };
 
 /** Whether `msg`, an `errand_line` event, is one this page draws in `conv`: a known code, sent with its card (to the owner alone), and not what the errand's own card already says. */
@@ -71,7 +58,9 @@ export function ErrandLine({ msg, conv }) {
   const { state } = useStore();
   const code = msg.system.card.code;
   const card = errandCardOf(conv, msg.system.errandId);
-  const text = namesY(card) || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
+  // (A friend asked is named wherever the card would name them: 「{P} 结束了这次提问。」 stands here once the card says only that it is over.)
+  const words = namesY(card) && isPersonCard(card) ? personClosedText : lineText;
+  const text = namesY(card) || NAMELESS.has(code) ? words(code, cardNames(state, conv, card)) : msg.text;
   // The question may be the only part of the errand on this page. Its own wire names the thread, even for a
   // same-owner visit where there is no received card at all. Older notices can still use the card held here.
   const thread = code === "asks_you" ? msg.system.card.conversationId ?? errandCardOf(conv, msg.system.errandId, "errand_received")?.conversationId

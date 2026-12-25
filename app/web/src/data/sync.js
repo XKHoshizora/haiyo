@@ -28,7 +28,7 @@ import { defaultTimers } from "../timers.js";
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
-import { createOrder, holdAgent, holdAgentGone, holdAgentList, failedAgentList, lookKey } from "./order.js";
+import { createOrder, holdAgent, holdAgentGone, holdAgentList, failedAgentList, holdNames, lookKey, nameKey, everyoneIn } from "./order.js";
 import {
   applyCatchup,
   applyConversation,
@@ -167,8 +167,8 @@ function safeClose(socket) {
  * `paused: true` in the options starts without connecting, for a page that loads in the background), `wake()` (the person did something in
  * the page: a wait for its turn is over), `drop()` (the browser says the network is gone) and `request({sync, social,
  * conversation, agents, agent, openRun, run, groupRuns})` (ask for fresh state after an action). `inFront()`: whether the page is on the
- * screen. `order`: the order of answers about records, shared with the actions (data/order.js): the Agents' records it reads are held only
- * when no later answer is, and a look push is the latest word.
+ * screen. `order`: the order of answers about records, shared with the actions (data/order.js): the Agents' records it reads, and what anybody
+ * is called, are held only when no later answer is, and a push of a look or a name is the latest word.
  *
  * @param transport {connect({onEvent, onClose}) → Promise<{close()}>, getSync(heldIds), catchUp(positions),
  *   getConversation(id), getSocial(), listAgents(), getAgent(id), getMessage(conversationId, seq),
@@ -402,17 +402,20 @@ export function start(
   }
 
   async function sync(my) {
+    let ticket = order.send();
     let res = await snapshot(my);
     const behind = res ? behindSync(getModel(), res) : [];
     if (behind.length > 0) {
       await catchUp(my, behind);
       if (my !== conn) return;
       // What was caught up is newer than that snapshot: its members, markers and numbers would undo some of it.
+      ticket = order.send();
       res = await snapshot(my);
     }
     if (!res) return;
     const before = getModel();
-    setModel(applySync(before, res));
+    // (A rename pushed while the snapshot was on its way is newer than it.)
+    setModel(holdNames(order, before, applySync(before, res), [res.me, ...res.principals], ticket));
     // Agent conversations: the run of each new one (of every one, the first time on this connection), the Agent of
     // one not known yet (made in another tab), and on a reconnect the cards still open.
     // (Only noted here; they are loaded once the connection is live, see `pumpAgents`.)
@@ -479,16 +482,18 @@ export function start(
 
   async function social(my) {
     need.social = false;
+    const ticket = order.send();
     const res = await transport.getSocial();
     if (my !== conn) return;
-    setModel(applySocial(getModel(), res));
+    setModel(holdNames(order, getModel(), applySocial(getModel(), res), everyoneIn(res), ticket));
     // Agent social: the people I let in or waited on, and the requests waiting on my Agents, change with the same push. Only while the
     // site's switch is on (no route of it is called otherwise); a failure leaves what is held, a 401 ends the session.
     if (getModel().socialOn && typeof transport.listAgentContacts === "function") {
+      const asked = order.send();
       try {
         const contacts = await transport.listAgentContacts();
         if (my !== conn) return;
-        setModel({ ...applyAgentContacts(getModel(), contacts), agentContactsFailed: false });
+        setModel({ ...holdNames(order, getModel(), applyAgentContacts(getModel(), contacts), everyoneIn(contacts), asked), agentContactsFailed: false });
       } catch (err) {
         if (isSignedOut(err)) throw err;
         // (Said, so that a list waiting on them can stop waiting and offer to read them again: `actions.refreshSocial`.)
@@ -687,6 +692,7 @@ export function start(
   async function refreshMessages(my, conversationId, seqs, polls = false) {
     for (const seq of seqs) {
       if (!getModel().conversations[conversationId]) return;
+      const ticket = order.send();
       let res;
       try {
         res = await transport.getMessage(conversationId, seq);
@@ -703,7 +709,9 @@ export function start(
       }
       if (my !== conn) return;
       if (polls) seqs.delete(seq);
-      if (res?.message?.conversationId === conversationId) setModel(applyMessageUpdate(applyPrincipals(getModel(), res.principals), res.message));
+      if (res?.message?.conversationId === conversationId) {
+        setModel(holdNames(order, getModel(), applyMessageUpdate(applyPrincipals(getModel(), res.principals), res.message), res.principals, ticket));
+      }
       if (needsCount(conversationId)) work();
     }
   }
@@ -863,6 +871,7 @@ export function start(
         // Its avatar, its name or its handle changed (an owner's new handle also changes their Agents' full ones), or an Agent's look (形象): the
         // revision this reader may see now, 0 for none (an open viewer of it closes).
         if (typeof event.id === "string") order.word(lookKey(event.id));
+        if (typeof event.id === "string" && typeof event.displayName === "string") order.word(nameKey(event.id));
         const called = setPrincipalName(setPrincipalHandle(model, event.id, event.handle), event.id, event.displayName);
         setModel(setLookRevision(setAvatarVersion(called, event.id, event.avatarVersion), event.id, event.lookRevision));
         return;
@@ -874,6 +883,7 @@ export function start(
       case "remark":
         // My own 备注名 for someone, changed on another device of mine (or this one): as it is now, wherever they are held. Only my own
         // sockets are ever told one (the service's `pushRemark`).
+        if (typeof event.id === "string") order.word(nameKey(event.id));
         setModel(applyRemark(model, event.id, event.remark));
         return;
       case "run": {

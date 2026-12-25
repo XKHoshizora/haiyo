@@ -1608,7 +1608,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `agent_paused` | Retrying the reply of a paused Agent, or tapping one of its choices |
 | 409 | `account_changed` | Any route with *Session: required*, when the request names another account (`X-Account`) than its session's |
 | 409 | `busy_run` | Retrying while a reply of that Agent is already queued or running |
-| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, or a later reply took it on (the web closes the failure quietly) |
+| 409 | `nothing_to_retry` | Retrying a failure nothing of which is left to answer: each of its calls refused since, a later reply took it on, or its owner began a new topic after them (the web closes the failure quietly) |
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
 | 409 | `content_refused` | Retrying a reply whose message the model's provider would not take, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not accept the content it was sent (Calling a model, Failures) |
@@ -2226,7 +2226,7 @@ listed in a group, it replies nothing there: it is deleted, and every step of a 
 *Session: required.* The rules and limits of `PUT /api/me/avatar`, for the Agent: it counts against the same 10 uploads a
 minute as your own avatar, and also against the 30 Agent writes. → 200 `{"ok": true}`; 400, 413 and 415 as there;
 409 `agent_deleted`; 404 `not_found` unless yours.
-Every avatar change (people's too) raises `principals.avatar_version`.
+Every avatar change (people's too) raises `principals.avatar_version`; so does a new name of one with no picture of their own, for whom a letter of the name is drawn.
 
 ### The Agent's look
 
@@ -2685,7 +2685,8 @@ Agent conversation, or a group you are a current member of with your Agent in it
 409 `busy_run` while the Agent has a reply queued or running there; 409 `agent_paused` / `agent_deleted`; 400
 `invalid_request` unless the reply's picture note is `not_made` or `unavailable` (a picture the provider refused is not
 redrawn) and the message it drew for is your own, written after the Agent joined; 409 `nothing_to_retry` when a later reply
-already shows a card for that message (a picture, or a failed card), or its latest record cannot be redrawn; 409 `pictures_off`,
+already shows a card for that message (a picture, or a failed card), its latest record cannot be redrawn, or a new topic began after
+that message (the Agent is shown it no more; the web offers no 重新生成 there); 409 `pictures_off`,
 `model_cannot_draw`, `pictures_unavailable` (pictures switched off or the tools off; the Agent's model takes no tools; the
 picture engine's breaker open) and 409 `model_gone` — refused BEFORE any reply is queued, so nothing is charged for a redraw that
 could not draw; 429 over your own minute (Rate limits).
@@ -2705,7 +2706,8 @@ current member of that of a conversation that does not exist); 409 `busy_run` wh
 409 `agent_paused` / `agent_deleted`; 409 `model_gone` while the Agent's model is not there to call (`modelUsable` false); 400
 `invalid_request` without `runId`, for a follow-up, when the run did not fail, or when the Agent has no model — in a group also when the Agent is
 not in the group now or the run is from an earlier stay; 409 `nothing_to_retry` when a later reply took it on since (it was
-retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since): the web closes that failure quietly;
+retried, or its calls answered) or no call of it still stands (each blocked, refused by a limit, or a relay from before a halt since), or, in an Agent's own
+conversation, a new topic began after all it was to answer (it would end `cancelled` without a word): the web closes that failure quietly;
 409 `model_refused` for a run its model's interface refused, and `content_refused` for one whose message its provider refused, while the
 Agent's model is still called the same way (The route
 a run was admitted on, above) — `nothing_to_retry` comes before `model_gone` and these two.
@@ -7220,7 +7222,7 @@ An Agent's `handle` is its full one, `<owner's handle>.<name part>` (Handles), h
 its owner's principal id, `intro` and `field` its public profile as its owner set it, strings, `""` when not set. They
 come to whoever the entry is listed for (its owner, and the members of a conversation it is in, see Agents); nothing
 else of the Agent ever does. The member list (`GET /api/conversations/:id/members`) carries the same three.
-`avatarVersion` counts the principal's avatar changes (0 until the first). A client puts it in the avatar URL, `GET /api/principals/:id/avatar?v=<avatarVersion>`, so a changed avatar is a new URL and is fetched again at once (the route ignores `v`, and still answers `Cache-Control: private, max-age=60`); on a `principal` push it updates the version it shows. The smaller shapes that name a principal (`me`, the lookup, `friends` and the other `/api/social` lists, members) carry `avatarVersion` too.
+`avatarVersion` counts the principal's avatar changes (0 until the first), a new name among them while a letter of it is drawn for want of a picture. A client puts it in the avatar URL, `GET /api/principals/:id/avatar?v=<avatarVersion>`, so a changed avatar is a new URL and is fetched again at once (the route ignores `v`, and still answers `Cache-Control: private, max-age=60`); on a `principal` push it updates the version it shows. The smaller shapes that name a principal (`me`, the lookup, `friends` and the other `/api/social` lists, members) carry `avatarVersion` too.
 
 **Conversation** (an element of `/api/sync`'s `conversations`, and `GET /api/conversations/:id`):
 
@@ -9385,7 +9387,7 @@ In a group only the call behind a card it posted there can return.
 | The owner had started `AGENT_RUNS_PER_MINUTE` replies in the last minute (recorded by the trigger; never queued) | none, no call made, no usage record | `failed`, `rate_limited`, retryable; charged nothing |
 | Its tools did what was asked, and the round after them finished with no words | what it said before them, which stands already, is the reply (nothing said: it is asked once more, with no tools) | `done` |
 | An empty answer (no visible text, no reasoning; in a group, no visible text) | none | `failed`, `provider_unavailable`; charged only what the upstream reported (a reply with tools: and what its rounds before it used) |
-| Everything it was to answer is before a new topic (started while it was queued, or a retry after one) | none, no call made | `cancelled` with no error, not retryable; charged nothing; what the owner wrote meanwhile gets its own reply |
+| Everything it was to answer is before a new topic (started while it was queued; a retry after one is refused, 409 `nothing_to_retry`) | none, no call made | `cancelled` with no error, not retryable; charged nothing; what the owner wrote meanwhile gets its own reply |
 | The model's context cannot hold the owner's newest message (or 200 tokens of it) after the system text | none, no call made | `failed`, `context_too_small`; charged nothing |
 | Nothing to answer otherwise, or its attachments could not be read (two reads failed before any succeeded, or reading took longer than `AGENT_RUN_TIMEOUT_MS`) | none, no call made | `failed`, `busy`, retryable; charged nothing |
 | `AGENT_RUN_TIMEOUT_MS` (2 minutes) passed, or for a reply with tools `TOOLS.runTimeoutMs` (5 minutes) in all; for a model that may think, `MODEL_CALL_CEILING_MS` (30 minutes) in all, or its tools took `TOOLS.runTimeoutMs` | what had been said, `truncated: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that — and ALWAYS when it was `MODEL_CALL_CEILING_MS` that passed, whatever had been said, which is then discarded: `failed`, `took_too_long`, retryable, never tried again by itself (Automatic retry); a reply of one call charged nothing, one with tools what its finished rounds reported and, only if text or thinking of the unfinished round had come, that round's input and what it had written) | `done` |

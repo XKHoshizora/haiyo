@@ -3,7 +3,7 @@ import type { ProactiveLevel, ReasoningLevel } from "../config.ts";
 import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
-import { handleOf } from "../principals/store.ts";
+import { handleOf, updateDisplayName } from "../principals/store.ts";
 import { providerAbilities, providerContext, providerRoute, siteLevels } from "../models/resolve.ts";
 import { processors } from "../site-takeovers.ts";
 import { offeredTo } from "../site-models.ts";
@@ -438,9 +438,8 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch, c
       newCall,
     ],
   );
-  // A new name is a name given now (`name_changed_at`, migration 080: an errand's notes pass reads a rename since the instruction, errands/notes.ts).
-  if (next.name !== current.name) await t.query("update principals set display_name = $2, name_changed_at = now() where id = $1", [current.id, next.name]);
-  return { ...next, personaVersion };
+  const avatarVersion = next.name !== current.name ? await updateDisplayName(t, current.id, next.name) : current.avatarVersion;
+  return { ...next, personaVersion, avatarVersion };
 }
 
 /**

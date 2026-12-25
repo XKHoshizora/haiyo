@@ -9,7 +9,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen } from "@testing-library/react";
-import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, runOf, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, notice, runOf, syncOf, wire } from "./fixtures.js";
 import { click, elapse, flush, goChats, goContacts, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { activityLine, forgetRevealed } from "../src/pages/AgentChatBits.jsx";
 import * as M from "../src/data/model.js";
@@ -544,6 +544,21 @@ describe("重新生成 on the failed card", () => {
     expect(card()).not.toBeNull();
     expect(loaders[0].options.onRetry).toBeUndefined();
     expect(loaders[0].press()).toBe(false);
+  });
+
+  it("a new topic begun after the message it was for: the card stays, with nothing to press; one of the new topic has it", async () => {
+    const began = notice(A1, 4, "开始了新话题", { event: "topic_reset", actorId: ME_ID });
+    const { transport } = await openChat(failedReply());
+    const [loader] = loaders;
+    expect(typeof loader.options.onRetry).toBe("function");
+    await push(transport, { type: "message", message: began });
+    expect(card()).not.toBeNull();
+    expect(card().querySelector(".picture-loader").hasAttribute("inert")).toBe(true);
+    cleanup();
+    await openChat([...failedReply(), began, wire(A1, 5, ME_ID, "再画一只"), wire(A1, 6, AG1, "这张图创作失败。", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: 5 })]);
+    const of = (seq) => loaders.findLast((l) => stored(seq).contains(l.root));
+    expect(of(3).options.onRetry).toBeUndefined();
+    expect(typeof of(6).options.onRetry).toBe("function");
   });
 
   it("a reply that was only its picture, drawn again since, leaves its quiet line alone: no card and no empty bubble", async () => {

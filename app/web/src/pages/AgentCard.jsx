@@ -6,7 +6,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { useStore } from "../data/store.jsx";
 import { OWN_AGENT, friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { searchedEntries } from "../data/model.js";
-import { isMyAgent, lookRevisionFor, nameOf, shownNameOf } from "../state/selectors.js";
+import { accountOf, isMyAgent, lookRevisionFor, nameOf, ownerNameOf, shownNameOf } from "../state/selectors.js";
 import { disclosureText, iBlocked, myOwnAgentRows, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
 import { EXTERNAL_COPY, externalOf } from "../data/viewmodel.js";
@@ -18,19 +18,12 @@ import { useVisitRequest } from "./useVisitRequest.js";
 import { daysLeft } from "./untilText.js";
 import { AgentLook } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
-import { remarkOf } from "../data/remarks.js";
 
 /**
  * An Agent's `external` as a card shows it (data/viewmodel.js `externalView`): the card answer's own (`external {product}`, its public
  * profile), else what this page knows of the Agent; null for an in-site Agent.
  */
 const externalOfCard = (state, agent) => externalOf(state, agent.id, agent.external);
-
-/**
- * An Agent's owner as I am shown them: my 备注名 for them (as the page holds them), else their own name as the card answer says it — the
- * freshest word (a rename since the page last heard of them shows) —, else as the page holds it; null when nothing says one.
- */
-const ownerNameOf = (state, agent) => remarkOf(state.people[agent.ownerId]) ?? (agent.ownerName || state.people[agent.ownerId]?.name || null);
 
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {
@@ -208,7 +201,7 @@ export function AgentCard({ agent: answer, onLive, onBusy, label, onRemarkSaved 
     <>
       <AgentFace id={agent.id} name={name} mark={external?.mark}>
         <RealNameLine id={agent.id} profile={agent} />
-        <p className="muted">@{agent.handle}</p>
+        <p className="muted">{accountOf(state, agent)}</p>
         <p className="muted">主人：{owner}</p>
         {/* An external Agent: who replies for it (§3.5, the card). */}
         {external && <p className="muted">{EXTERNAL_COPY.repliedBy(owner, external.productLabel)}</p>}

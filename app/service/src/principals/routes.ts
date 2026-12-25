@@ -99,6 +99,7 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       await renameLimit(req, me.id);
       const { displayName: name, handle, newNotes, memoryModel, dream, memoryLanguage, notificationDetail } = req.body;
+      let avatarVersion = me.avatarVersion;
       // All or nothing: a model or a handle that is refused changes nothing, the name and the setting included.
       const renamed = await db.tx(async (t): Promise<{ agents: Array<{ id: string; deleted: boolean }> } | null> => {
         // An owner's provider, as for an Agent's choice: lock its models before the person's row below.
@@ -108,7 +109,7 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
         // settings): no foreign key's check on that row — a send of theirs, a settlement, a run queued for them — waits for
         // it, so nothing waits in a circle whichever order those take the two rows in (final review m-7; round 2, N-2).
         const changed = handle !== undefined && (await changeHandle(t, me.id, handle));
-        if (name !== undefined) await updateDisplayName(t, me.id, name);
+        if (name !== undefined) avatarVersion = await updateDisplayName(t, me.id, name);
         if (newNotes !== undefined) {
           // An errand's guard reads this choice with the notes: moving it can change which vault items need judging
           // without changing a single note, so the change also waits for the owner's room (a post that checked its basis
@@ -155,7 +156,7 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
         if (!deleted) await announce(() => app.realtime.pushPrincipalChanged(id));
         await announce(() => app.realtime.pushAgentChanged(me.id, id));
       }
-      return { id: me.id, handle: renamed ? handle! : me.handle, displayName: name ?? me.displayName, avatarVersion: me.avatarVersion };
+      return { id: me.id, handle: renamed ? handle! : me.handle, displayName: name ?? me.displayName, avatarVersion };
     },
   );
 

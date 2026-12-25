@@ -18,7 +18,7 @@ import {
 } from "../data/errandCopy.js";
 import { nameOf } from "../state/selectors.js";
 import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
-import { ErrandHead, ThreadLink } from "./ErrandCard.jsx";
+import { ErrandHead, ThreadLink, toldByLine } from "./ErrandCard.jsx";
 
 /** A name of `askedBy` as the service sends it: the display name itself, or a principal-like object with one. */
 const nameIn = (value) =>
@@ -43,14 +43,15 @@ export const receivedCardDraws = (card) => DRAWN.has(card?.state);
  * What the card says of where the thread is: `{text, link}` (`link`: 查看对话 follows it). Open — who came; done — 已谈完; ended with a cause
  * the card names — that Y could not answer and why (B's own state, to B alone); any other end — 已结束。, or 对方结束了这次对话。 only when the
  * card says the other side ended it (`endedBy: "other"`, relative to B; `"you"` or null: the sentence that is true whoever ended it).
+ * `told`: its line further down says how it ended (ErrandCard.jsx `toldByLine`) — here only what that one leaves out, the cause.
  */
-export function receivedState(card, names) {
+export function receivedState(card, names, told = false) {
   if (card.asking && card.state !== "ended") return { text: waitsText(names), link: true };
   if (card.state === "done") return { text: RECEIVED_DONE, link: true };
   if (card.state === "ended") {
     const cause = typeof card.cause === "string" ? receivedCause(card.cause, names) : null;
-    if (cause) return { text: `${receivedStopped(names)}${cause}`, link: false };
-    return { text: card.endedBy === "other" ? RECEIVED_ENDED_OTHER : RECEIVED_ENDED_SELF, link: false };
+    if (cause) return { text: told ? cause : `${receivedStopped(names)}${cause}`, link: false };
+    return { text: card.endedBy === "other" && !told ? RECEIVED_ENDED_OTHER : RECEIVED_ENDED_SELF, link: false };
   }
   return null;
 }
@@ -72,7 +73,7 @@ export function ErrandReceivedCard({ msg, conv }) {
   if (!receivedCardDraws(card)) return null;
   const names = receivedNames(state, conv, card);
   const s = typeof card.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null;
-  const ending = receivedState(card, names);
+  const ending = receivedState(card, names, toldByLine(conv, msg.system.errandId, receivedEnding(card)));
   const open = card.state === "open";
   const link = s && (ending ? ending.link : true);
   // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): X's mark stands beside X only when the visitor X is external; the

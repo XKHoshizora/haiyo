@@ -477,5 +477,7 @@ describe("redrawErrorText (重新生成 refused)", () => {
     expect(redrawErrorText(err("model_cannot_draw", 409), "小助手")).toBe("小助手现在用的模型不能画图，换一个支持工具的模型后再试。");
     expect(redrawErrorText(err("pictures_unavailable", 409), "小助手")).toBe("画图暂时不可用，过一会儿再让小助手重新生成。");
     expect(redrawErrorText(err("agent_paused", 409), "小助手")).toBe("小助手已暂停，恢复后才能重新生成。");
+    // Drawn again since, or a new topic began: true of either, with what to do.
+    expect(redrawErrorText(err("nothing_to_retry", 409), "小助手")).toBe("这张图不能再重新生成了。还想要的话，跟小助手再说一次。");
   });
 });

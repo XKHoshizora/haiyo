@@ -491,6 +491,26 @@ describe("Agent groups", () => {
     expect(modal.getByRole("button", { name: "发起群聊" }).disabled).toBe(false);
   });
 
+  it("an Agent friend renamed, and its owner, while the dialog is open: the choice, who reads along and the suggested name say the new ones at once, though the list was read before", async () => {
+    const createGroup = vi.fn(async () => ({ id: CHAT }));
+    const listAgentFriends = vi.fn(async () => friendsOf());
+    const { transport } = await open({ groups: true, api: { createGroup, listAgentFriends }, social: { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [] } });
+    fireEvent.click(screen.getByRole("button", { name: "新建" }));
+    await click(screen.getByRole("button", { name: "发起群聊" }));
+    const modal = within(screen.getByRole("dialog", { name: "发起群聊" }));
+    expect(modal.getByRole("checkbox", { name: /团子/ })).toBeTruthy();
+    const reads = listAgentFriends.mock.calls.length;
+    await push(transport, { type: "principal", id: TUAN, avatarVersion: 0, handle: "azhe.tuan", displayName: "汤圆" });
+    await push(transport, { type: "principal", id: BO_OWNER, avatarVersion: 0, handle: "azhe", displayName: "哲哥" });
+    expect(modal.queryByRole("checkbox", { name: /团子/ })).toBeNull();
+    await click(modal.getByRole("checkbox", { name: /汤圆/ }));
+    await click(modal.getByRole("checkbox", { name: new RegExp(PEOPLE[ANN].displayName) }));
+    expect(modal.getByText("哲哥也能看到群里的消息。")).toBeTruthy();
+    expect(listAgentFriends).toHaveBeenCalledTimes(reads);
+    await click(modal.getByRole("button", { name: "发起群聊" }));
+    expect(createGroup).toHaveBeenCalledWith({ title: `汤圆、${PEOPLE[ANN].displayName}`, memberIds: [ANN], agentIds: [TUAN], clientTxn: expect.any(String) });
+  });
+
   it("a friend and an Agent friend go together without pulling in my own Agent", async () => {
     const createGroup = vi.fn(async () => ({ id: CHAT }));
     const row = friendsOf().friends[0];

@@ -150,11 +150,11 @@ describe("the errand's lines", () => {
     expect(li(3).textContent).toBe("已办完");
   });
 
-  it("a line pushed while the conversation is open is drawn at once, on the card and, after other talk, where I am", async () => {
+  it("a line pushed while the conversation is open is drawn at once: after other talk where I am, and the card says that it is over", async () => {
     const { transport } = await openChat([...BASE, wire(A1, 4, ME_ID, "晚上吃什么")]);
     await push(transport, { type: "message", message: line(5, "ended_other") });
     expect(li(5).textContent).toBe("对方结束了这次对话。");
-    expect(li(3).querySelector(".errand-foot-state").textContent).toBe("对方结束了这次对话。");
+    expect(li(3).querySelector(".errand-foot-state").textContent).toBe("已结束。");
   });
 });
 

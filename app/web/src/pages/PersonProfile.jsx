@@ -7,7 +7,7 @@ import { useStore } from "../data/store.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { friendErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
-import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
+import { accountOf, isAgent, nameOf, shownNameOf } from "../state/selectors.js";
 import { dealtWith, directConvWith, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
@@ -78,7 +78,7 @@ export function PersonRow({ person, onOpen, children }) {
         <Avatar id={person.id} size={40} name={name} />
         <span className="member-body">
           <strong>{name}</strong>
-          <span className="muted">@{person.handle}</span>
+          <span className="muted">{accountOf(state, person)}</span>
         </span>
       </button>
       {children}
@@ -160,7 +160,7 @@ export function PersonProfile({ person: given, agents = null, onClose, onLive, r
             <Avatar id={person.id} size={56} name={name} />
             <div className="member-body">
               <RealNameLine id={person.id} profile={person} />
-              <p className="muted">@{person.handle}</p>
+              <p className="muted">{accountOf(state, person)}</p>
             </div>
             <div className="member-actions">
               <PersonButton person={person} onOpen={live} />

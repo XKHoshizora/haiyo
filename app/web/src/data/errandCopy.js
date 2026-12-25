@@ -86,6 +86,9 @@ const LINES = Object.freeze({
   unsettled,
   unsettled_b: unsettled,
 });
+/** What a card says of its end where its line, further down, says how it ended: that it is over, or that its words never left. */
+export const ENDED_SHORT = LINES.ended_self();
+export const NOT_SENT = "没有发出。";
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";
 /** A line's sentence (`code`: a `LineCode`). */
@@ -168,7 +171,7 @@ export const endReportLabel = (n) => `转述 · ${n.a}的${n.x}来谈的事 ›`
 export const LIST_TAG = "托办";
 /** The header: both Agents mine, or two owners. */
 export const headerMine = (n) => `这是${n.x}和${n.y}的对话，只有你能看到。`;
-export const headerTwoOwners = (n) => `这是${n.x}和${n.b}的${n.y}的对话，${n.b}也能看到。你发言时，对方会看到你是${n.x}的主人。`;
+export const headerTwoOwners = (n, speaks = true) => `这是${n.x}和${n.b}的${n.y}的对话，${n.b}也能看到。${speaks ? `你发言时，对方会看到你是${n.x}的主人。` : ""}`;
 /** The banner: a turn due (the Agent whose turn it is), done (while it listens, then not), ended, idle (M2). */
 export const bannerTurn = (name) => `${name}正在回复…`;
 export const BANNER_DONE_LISTENING = "已办完。之后在这里说的话，会转告对方的主人。";
@@ -239,7 +242,8 @@ export const personWhose = (n) => (n.yHandle ? `@${n.yHandle} · ${PERSON_WHOSE}
 export const QUESTION_ENDED = "这个问题已经结束";
 /**
  * Where P's box was, once the question that was all P and X had is over (the card says that it is): what to do next where P and A have a chat
- * open to both (发消息 beside it opens it), else why there is nothing to write in.
+ * open to both (发消息 beside it opens it), else why there is nothing to write in. The same where an owner watched an errand that is over (the
+ * banner says so): `a` is their own Agent.
  */
 export const askedNext = (n) => `想接着聊，可以直接找${n.a}。`;
 export const NOTHING_ASKED = (n) => `${n.x}现在没有要问你的。`;

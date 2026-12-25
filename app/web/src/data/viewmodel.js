@@ -625,18 +625,27 @@ const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
  * (its picture, or its failed card), only the latest shows it; an earlier one whose picture did not come is said to have been drawn again
  * (`pictureRedrawn`: one quiet line in place of its card) — never a second failed card beside the new one. A later reply that drew nothing
  * (a description held back, points short: no card) leaves the card as it was, still to be pressed — the service's rule for a press
- * (agents/runs.ts `redrawPicture`: a later reply WITH a card leaves nothing to redraw). In place, on the views of `messages` (fresh
- * objects); returns them.
+ * (agents/runs.ts `redrawPicture`: a later reply WITH a card leaves nothing to redraw). Nor is one offered again that was drawn for a message
+ * from before a new topic: the Agent is shown that message no more. `newest`: the views of the conversation's newest messages, beside which
+ * the older ones of a window stand (a search's hit); what was drawn, or begun, there since counts too. In place, on the views of `messages`
+ * (fresh objects); returns them.
  */
-function latestAttempts(messages) {
+function latestAttempts(messages, newest = []) {
   const latest = new Map();
-  for (const m of messages) if (m.pictureFor !== undefined && (m.picture || m.pictureFailed)) latest.set(`${m.from}:${m.pictureFor}`, m);
+  const all = [...messages, ...newest];
+  for (const m of all) {
+    if (m.pictureFor === undefined || !(m.picture || m.pictureFailed)) continue;
+    const key = `${m.from}:${m.pictureFor}`;
+    latest.set(key, Math.max(latest.get(key) ?? 0, m.seq));
+  }
   for (const m of messages) {
-    if (!m.pictureFailed || m.pictureFor === undefined || latest.get(`${m.from}:${m.pictureFor}`) === m) continue;
+    if (!m.pictureFailed || m.pictureFor === undefined || latest.get(`${m.from}:${m.pictureFor}`) === m.seq) continue;
     delete m.pictureFailed;
     delete m.pictureRetry;
     m.pictureRedrawn = true;
   }
+  const topic = all.reduce((seq, m) => (m.system?.event === "topic_reset" ? Math.max(seq, m.seq) : seq), 0);
+  for (const m of messages) if (m.pictureFor < topic) delete m.pictureRetry;
   return messages;
 }
 
@@ -2017,7 +2026,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       /** Only its newest line or few came with the list: the others are read when it is opened. */
       tail: isTail(conv, held),
       /** A detached window around a search hit, shown instead of `messages` (the newest ones) while it exists: {n, messages, hasOlder, focusSeq} or null (`n`: its number, model.js). */
-      window: win ? { n: win.n, messages: win.messages.map(viewOf), hasOlder: win.hasOlder, focusSeq: win.focusSeq } : null,
+      window: win ? { n: win.n, messages: latestAttempts(win.messages.map(viewOf), messages), hasOlder: win.hasOlder, focusSeq: win.focusSeq } : null,
       detached: Boolean(win),
       rowMessage: last,
       at: formatAt(activity || null, now),

@@ -682,6 +682,44 @@ describe("persona proposal cards", () => {
   });
 });
 
+describe("a picture that was not made, in the window round a search's hit", () => {
+  const failed = (seq, pictureFor) => wire(A1, seq, AG1, "这张图创作失败。", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor });
+  const made = (seq, pictureFor) => wire(A1, seq, AG1, "画好了。", { attachment: { id: "00000000-0000-4000-8000-0000000d0001", name: "图片.webp", size: 900, inline: true, mime: "image/webp" }, pictureFor });
+  /** The reply of seq 3, drawn for my message 2, as the window shows it: with `newest` among the newest messages (31 and on), and `beside` in the window. */
+  function shown({ newest = [], beside = [] } = {}) {
+    const later = [...Array.from({ length: 10 }, (_, i) => wire(A1, 31 + i, i % 2 ? AG1 : ME_ID)), ...newest];
+    const s = M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 50, readSeq: 50 })], later, [...PRINCIPALS, agentPrincipal()])), [agentOf()]);
+    const messages = [wire(A1, 2, ME_ID, "画一只猫"), failed(3, 2), ...beside];
+    const { window } = view(M.openWindow(s, A1, { messages, nextBefore: null }, { focusSeq: 3, n: 1 })).convs[A1];
+    return window.messages.find((m) => m.seq === 3);
+  }
+
+  it("is offered again while nothing came of it since", () => {
+    expect(shown()).toMatchObject({ pictureFailed: true, pictureRetry: true });
+    expect(shown({ newest: [failed(41, 33)], beside: [made(5, 4)] })).toMatchObject({ pictureFailed: true, pictureRetry: true });
+  });
+
+  it.each([
+    ["among the newest messages, made", { newest: [made(41, 2)] }],
+    ["among the newest messages, not made either", { newest: [failed(41, 2)] }],
+    ["in the window itself", { beside: [made(5, 2)] }],
+  ])("drawn again %s: it says so, with nothing to press", (_where, since) => {
+    const msg = shown(since);
+    expect(msg.pictureRedrawn).toBe(true);
+    expect(msg).not.toHaveProperty("pictureFailed");
+    expect(msg).not.toHaveProperty("pictureRetry");
+  });
+
+  it.each([
+    ["among the newest messages", { newest: [notice(A1, 41, "开始了新话题", { event: "topic_reset", actorId: ME_ID })] }],
+    ["in the window itself", { beside: [notice(A1, 5, "开始了新话题", { event: "topic_reset", actorId: ME_ID })] }],
+  ])("a new topic begun %s: the card stays, with nothing to press", (_where, since) => {
+    const msg = shown(since);
+    expect(msg.pictureFailed).toBe(true);
+    expect(msg).not.toHaveProperty("pictureRetry");
+  });
+});
+
 describe("a message I made over HTTP (the new-topic notice)", () => {
   it("applyPosted adds it and advances when it is next, and keeps it beyond a gap", () => {
     const topic = notice(A1, 3, "Mei 开始了新话题", { event: "topic_reset", actorId: ME_ID });

@@ -6,7 +6,7 @@ import { formatPoints } from "../data/viewmodel.js";
 import { FRIEND_USE_HEADING, friendUseLine, groupUseLine } from "../data/friendCopy.js";
 import { othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
-import { shownNameOf } from "../state/selectors.js";
+import { accountOf, ownerNameOf, shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, HowCounted, Reason, TextLink } from "../ui/primitives.jsx";
 import { isEnter } from "../ui/keys.js";
@@ -208,7 +208,7 @@ export function OthersUsePage({ back }) {
                   <Avatar id={row.person.id} size={40} />
                   <div className="member-body">
                     <strong><PersonLink person={row.person} linked={social} /></strong>
-                    <p className="muted">@{row.person.handle} · 已用额度 {formatPoints(row.points)} 点</p>
+                    <p className="muted">{accountOf(state, row.person)} · 已用额度 {formatPoints(row.points)} 点</p>
                   </div>
                 </li>
               ))}
@@ -227,7 +227,7 @@ export function OthersUsePage({ back }) {
                   <div className="member-body">
                     <strong>{row.group
                       ? groupUseLine(shownNameOf(state, row.agent), row.group.title)
-                      : friendUseLine(shownNameOf(state, row.agent), shownNameOf(state, row.friend), row.friend.ownerName)}</strong>
+                      : friendUseLine(shownNameOf(state, row.agent), shownNameOf(state, row.friend), ownerNameOf(state, row.friend))}</strong>
                     <p className="muted">已用额度 {formatPoints(row.points)} 点</p>
                   </div>
                 </li>
@@ -251,7 +251,7 @@ export function OthersUsePage({ back }) {
                     <div className="member-body">
                       {/* Always a link: a stop I made can be lifted on that person's profile whatever the switch says (fix round 1, I4). */}
                       <strong><PersonLink person={row.person} linked /></strong>
-                      <p className="muted">@{row.person.handle} · {sinceText(row.since)}停止</p>
+                      <p className="muted">{accountOf(state, row.person)} · {sinceText(row.since)}停止</p>
                     </div>
                   </li>
                 ))}

@@ -143,6 +143,14 @@ describe("A's card, each state", () => {
     expect(inLi(3).queryByRole("button", { name: "撤回" })).toBeNull();
   });
 
+  it("the other Agent's owner renamed since the card was read: the card says the name now", async () => {
+    const { transport } = await openChat([...BASE, errand(3)]);
+    expect(card(3).getAttribute("aria-label")).toBe("托办 · 阿波的小米 @xiaomi");
+    await push(transport, { type: "principal", id: BO, avatarVersion: 0, handle: "bo", displayName: "波波" });
+    expect(card(3).getAttribute("aria-label")).toBe("托办 · 波波的小米 @xiaomi");
+    expect(head(3)).toEqual(["发给小米", "波波的 Agent"]);
+  });
+
   it("ended: no button but the chips; once it had been sent, 查看对话 stays; never sent, the words are quiet", async () => {
     await openChat([
       ...BASE,
@@ -171,11 +179,28 @@ describe("A's card, each state", () => {
     expect(li(4)).toBeNull();
   });
 
-  it("an ending that comes after other talk is news: said where the reader is too; after nothing but X's own report of it, or by my own 结束, on the card alone", async () => {
+  it.each([
+    ["declined", "发不出去：现在不能和小米往来。", "没有发出。", {}],
+    ["private", "没有发出：内容里有保险箱里的事。想让小米知道的话，再跟小助手说一次，写明哪些可以说。", "没有发出。", {}],
+    ["unavailable_other", "小米现在回复不了，这次已结束。", "已结束。", { state: "ended", conversationId: S1 }],
+    ["expired", "等了 3 天没有新的回复，这次已结束。", "已结束。", { state: "ended", conversationId: S1 }],
+  ])("how it ended (%s) is said once: under what X answered as it was asked, on the card; once I went on talking, where I am, and the card says only that it is over", async (code, text, short, fields) => {
+    const line = (seq) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E1, code, n: 0, card: { code } });
+    const times = () => [...document.querySelectorAll(".messages .errand-ending, .messages .errand-line")].map((x) => x.textContent);
+    await openChat([...BASE, errand(3, cardOf({ holdUntil: null, ...fields })), wire(A1, 4, AG1, "好，我去问问小米。"), line(5)]);
+    expect(times()).toEqual([text]);
+    expect(li(3).querySelector(".errand-ending").textContent).toBe(text);
+    cleanup();
+    await openChat([...BASE, errand(3, cardOf({ holdUntil: null, ...fields })), wire(A1, 4, AG1, "好，我去问问小米。"), wire(A1, 5, ME_ID, "晚上吃什么"), line(6)]);
+    expect(times()).toEqual([short, text]);
+    expect(li(6).textContent).toBe(text);
+  });
+
+  it("an ending that comes after other talk is news, said where the reader is; after nothing but X's own report of it, or by my own 结束, on the card alone", async () => {
     const line = (seq, code, text) => notice(A1, seq, text, { event: "errand_line", actorId: AG1, errandId: E1, code, n: 0, card: { code } });
     const gone = ["unavailable_other", "小米现在回复不了，这次已结束。"];
     await openChat([...BASE, errand(3), wire(A1, 4, ME_ID, "晚上吃什么"), line(5, ...gone)]);
-    expect(li(3).querySelector(".errand-ending").textContent).toBe(gone[1]);
+    expect(li(3).querySelector(".errand-ending").textContent).toBe("没有发出。");
     expect(li(5).textContent).toBe(gone[1]);
     cleanup();
     await openChat([...BASE, errand(3), wire(A1, 4, AG1, "小米没有回。", { report: true, errand: { id: E1, conversationId: S1 } }), line(5, ...gone)]);

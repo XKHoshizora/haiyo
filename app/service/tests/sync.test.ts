@@ -1011,14 +1011,20 @@ describe("avatar changes are announced with a version", () => {
 
     expect((await api(app, a, "PATCH", "/api/me", { displayName: "爱丽丝" })).status).toBe(200);
     for (const who of [a, b, e, f]) {
-      expect(await sockets.get(who)!.next(isPrincipal(a.id))).toEqual({ type: "principal", id: a.id, avatarVersion: 0, handle: a.handle, displayName: "爱丽丝" });
+      expect(await sockets.get(who)!.next(isPrincipal(a.id))).toEqual({ type: "principal", id: a.id, avatarVersion: 1, handle: a.handle, displayName: "爱丽丝" });
     }
+    // (The letter drawn for one with no picture is of the name: a new version, so the page asks for it again.)
+    expect((await app.inject({ method: "GET", url: `/api/principals/${a.id}/avatar`, headers: { cookie: b.cookie } })).body).toContain(">爱</text>");
     // An edit of the Agent that leaves its name is its owner's alone.
     expect((await api(app, a, "PATCH", `/api/agents/${agent.id}`, { intro: "管家" })).status).toBe(200);
     expect((await api(app, a, "PATCH", `/api/agents/${agent.id}`, { name: "福伯" })).status).toBe(200);
     for (const who of [a, b, f]) {
-      expect(await sockets.get(who)!.next(isPrincipal(agent.id))).toEqual({ type: "principal", id: agent.id, avatarVersion: 0, handle: agent.handle, displayName: "福伯" });
+      expect(await sockets.get(who)!.next(isPrincipal(agent.id))).toEqual({ type: "principal", id: agent.id, avatarVersion: 1, handle: agent.handle, displayName: "福伯" });
     }
+    // The same name again is no new picture, and a new name none for one with a picture of their own.
+    expect((await api(app, a, "PATCH", "/api/me", { displayName: "爱丽丝" })).json).toMatchObject({ avatarVersion: 1 });
+    expect((await putMine(a)).statusCode).toBe(200);
+    expect((await api(app, a, "PATCH", "/api/me", { displayName: "爱丽" })).json).toMatchObject({ displayName: "爱丽", avatarVersion: 2 });
     await api(app, c, "POST", "/api/friend-requests", { handle: d.handle });
     await sockets.get(c)!.next((ev) => ev.type === "social");
     await sockets.get(d)!.next((ev) => ev.type === "social");
