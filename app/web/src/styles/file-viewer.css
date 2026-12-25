@@ -20,6 +20,8 @@
 .file-view-paper > section > h3 { margin: 20px 0 6px; font-size: 13px; color: var(--ink-3); }
 .file-view-paper > section:first-child > h3 { margin-top: 0; }
 .file-view-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* (The first row of a Word file's table is not always its heading: a long one wraps as the others do.) */
+.file-view-text .md th { white-space: normal; }
 /* A table wider than the text scrolls sideways by itself. */
 .file-view-wide { margin: 8px 0; overflow-x: auto; }
 /* A table is as wide as its cells want, never squeezed to the screen (Chinese breaks after any character: a squeezed column stands

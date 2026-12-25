@@ -42,7 +42,7 @@ describe("a text file that is a table or Markdown", () => {
     expect(fileTextView({ kind: "text", text: "\n", end: true }, "markdown")).toStrictEqual({ blocks: [""] });
     expect(fileTextView({ kind: "xlsx", text: "## 表\n1\ta,b\n", end: true }, "csv")).toStrictEqual({ sheets: [{ name: "表", rows: [{ n: "1", cells: ["a,b"] }] }] });
     expect(fileTextView({ kind: "docx", text: "# 一\n", end: true }, "markdown")).toStrictEqual({ blocks: ["# 一"] });
-    // A Word document an Agent made here comes as the Markdown it was written from, whatever it is named.
+    // A Word document comes as Markdown, whatever it is named.
     expect(fileTextView({ kind: "markdown", text: "# 周报\n1. 一\n", end: true })).toStrictEqual({ markdown: "# 周报\n1. 一\n" });
   });
 });

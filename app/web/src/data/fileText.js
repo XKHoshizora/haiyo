@@ -109,7 +109,7 @@ function slidesOf(lines) {
  * `form`: what a text file is written as (ui/fileKind.js `textForm`); what the reader found inside goes first (a workbook named .csv is one).
  */
 export function fileTextView({ kind, text, end }, form = null) {
-  // (`markdown`: a Word document an Agent made here, as it was written.)
+  // (`markdown`: a Word document; one an Agent made here, as it was written.)
   const written = kind === "text" ? form : kind;
   // (A row of a table the part shown stopped in would show a wrong value, here as in every other kind.)
   if (written === "markdown" && text.trim() !== "") return { markdown: end ? text : text.replace(/\n[^\n]*\|[^\n]*$/, "\n") };

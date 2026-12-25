@@ -1,19 +1,20 @@
 // A file opened inside the app (design 2026-12-22, docs/design/2026-12-22-file-viewer.md): a layer over the whole screen, a bar with ←, the
 // file's name and 下载, and the content under it. A workbook, a Word file, slides and a text are the beginning of what the service's reader
 // says of them (data/fileText.js); a PDF is drawn page by page (ui/pdfDocument.js, loaded when a PDF is first opened). Whatever goes wrong, the
-// person is told one plain thing and can download. Nothing of a file is ever set as HTML: it is React text and table cells, and a Markdown
-// file is drawn by what draws an Agent's text (ui/AgentText.jsx), its links as their words and their hosts: nothing in a file opens anything.
+// person is told one plain thing and can download. Nothing of a file is ever set as HTML: it is React text and table cells, and a Markdown or
+// Word file is drawn by what draws an Agent's text (ui/AgentText.jsx), its links as their words and their hosts: nothing in a file opens anything.
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { attachmentText } from "../api/routes.js";
 import { fileTextView } from "../data/fileText.js";
 import { optionalChunk } from "../staleChunk.js";
 import { ChevronLeft, Download } from "../icons.js";
-import { AgentText } from "./AgentText.jsx";
+import { AgentText, loadMarkdown } from "./AgentText.jsx";
 import { CitesContext } from "./cites.jsx";
 import { FileName } from "./FileCard.jsx";
 import { isReadable, textForm } from "./fileKind.js";
 import { useLayer } from "./layers.js";
+import { markdownClient } from "./markdownClient.js";
 import { MarkdownView } from "./markdownView.jsx";
 import { Pills } from "./Pills.jsx";
 import { IconBtn } from "./primitives.jsx";
@@ -104,16 +105,37 @@ const Loading = () => (
 );
 
 const PLAIN_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true });
-/** A Markdown file, drawn as an Agent's text is. `scroller`: the view's own (the chat's list, under it, would never call this text near). */
-const MarkdownFile = ({ text, scroller }) => (
+/**
+ * A Markdown file, drawn as an Agent's text is. `scroller`: the view's own (the chat's list, under it, would never call this text near).
+ * `readable`: its source is a text to read until it is drawn, as a Word file's is not.
+ */
+const MarkdownFile = ({ text, scroller, readable }) => (
   <MarkdownView listRef={scroller}>
     <CitesContext.Provider value={PLAIN_LINKS}>
       <div className="file-view-text">
-        <AgentText text={text} />
+        <AgentText text={text} readable={readable} />
       </div>
     </CitesContext.Provider>
   </MarkdownView>
 );
+
+/** Whether this page can draw a Markdown: not one with a very large table, say, or where there is no worker. */
+const drawable = (markdown) =>
+  Promise.all([markdownClient().request(markdown), loadMarkdown()]).then(
+    ([answer]) => !answer.plain,
+    () => false,
+  );
+
+/** The file as the service's reader has it, as what is drawn of it. A Word file whose Markdown cannot be drawn is asked for again as its lines. */
+async function openText(file, signal) {
+  let got = await attachmentText(file.id, { signal });
+  let view = fileTextView(got, textForm(file.name));
+  if (got.kind === "markdown" && view.markdown !== undefined && !(await drawable(view.markdown))) {
+    got = await attachmentText(file.id, { signal, lines: true });
+    view = fileTextView(got);
+  }
+  return { ...view, readable: got.kind !== "markdown", goesOn: !got.end, pictures: got.pictures === true };
+}
 
 function TextFile({ file }) {
   const body = useRef(null);
@@ -122,9 +144,7 @@ function TextFile({ file }) {
   useEffect(() => {
     // Closing the view ends its request, and with it the read on the service.
     const leaving = new AbortController();
-    attachmentText(file.id, { signal: leaving.signal })
-      .then((got) => setShown({ ...fileTextView(got, textForm(file.name)), goesOn: !got.end, pictures: got.pictures === true }))
-      .catch((err) => leaving.signal.aborted || setFailed(whyNot(err)));
+    openText(file, leaving.signal).then(setShown, (err) => leaving.signal.aborted || setFailed(whyNot(err)));
     return () => leaving.abort();
   }, [file.id, file.name]);
   if (failed) return <Note file={file}>{failed}</Note>;
@@ -135,7 +155,7 @@ function TextFile({ file }) {
     <div className="file-view-body" tabIndex={0} role="region" aria-label="文件内容" ref={body}>
       <Hint says={[pictures]} />
       <div className="file-view-paper">
-        {shown.markdown !== undefined && <MarkdownFile text={shown.markdown} scroller={body} />}
+        {shown.markdown !== undefined && <MarkdownFile text={shown.markdown} scroller={body} readable={shown.readable} />}
         {shown.slides
           ? shown.slides.map(({ title, blocks }) => (
               <section key={title}>

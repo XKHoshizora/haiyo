@@ -42,7 +42,7 @@ export const TABLE_OUTPUT_MAX_BYTES = 32 * 1024 * 1024;
  * our own code (xlsx.ts), of which up to `TABLE_OUTPUT_MAX_BYTES` are read.
  */
 export type ChildJob =
-  | { kind: "office"; from: number; chars: number; raw?: true }
+  | { kind: "office"; from: number; chars: number; raw?: true; view?: true }
   | { kind: "text"; from: number; chars: number; complete: boolean; raw?: true }
   | { kind: "limits" }
   | { kind: "alloc"; upTo: number };
@@ -217,7 +217,8 @@ export function errorCode(err: unknown): string {
 
 /** Why a file was not read: the child's own reasons (zip.ts `ReadCode`), the deadline, or a failure of ours. */
 export type ReadFailure = ReadCode | "timeout" | "failed";
-export type ReadKind = "docx" | "xlsx" | "pptx" | "text";
+/** `markdown`: a Word document as Markdown, which only a person's view asks for (`view`). */
+export type ReadKind = "docx" | "xlsx" | "pptx" | "text" | "markdown";
 /** `pictures`: an Office file that holds pictures or charts, of which the text says nothing. */
 export type Extracted = { ok: true; kind: ReadKind; text: string; end: boolean; pictures?: true } | { ok: false; code: ReadFailure };
 export type ExtractedBytes = { ok: true; kind: ReadKind; body: Buffer; end: boolean; pictures?: true } | { ok: false; code: ReadFailure };
@@ -251,7 +252,7 @@ export async function extractBytes(launcher: Launcher, job: ChildJob, bytes: Uin
   if (header.ok === false) return typeof header.code === "string" && CHILD_CODES.has(header.code) ? { ok: false, code: header.code as ReadCode } : failed;
   if (header.ok !== true || typeof header.end !== "boolean") return failed;
   const kind = header.kind;
-  if (kind !== "docx" && kind !== "xlsx" && kind !== "pptx" && kind !== "text") return failed;
+  if (kind !== "docx" && kind !== "xlsx" && kind !== "pptx" && kind !== "text" && !(kind === "markdown" && "view" in job && job.view === true)) return failed;
   if (job.kind !== (kind === "text" ? "text" : "office")) return failed;
   return { ok: true, kind, body, end: header.end, ...(header.pictures === true ? { pictures: true } : {}) };
 }

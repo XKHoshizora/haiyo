@@ -1,0 +1,189 @@
+{
+  "styles": "<w:styles xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:style w:type='paragraph' w:styleId='a' w:default='1'><w:name w:val='Normal'/></w:style><w:style w:type='paragraph' w:styleId='1'><w:name w:val='heading 1'/><w:basedOn w:val='a'/><w:pPr><w:numPr><w:numId w:val='5'/></w:numPr><w:outlineLvl w:val='0'/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type='paragraph' w:styleId='2'><w:name w:val='heading 2'/><w:basedOn w:val='a'/><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='5'/></w:numPr></w:pPr></w:style><w:style w:type='paragraph' w:styleId='bt3'><w:name w:val='标题 3'/></w:style><w:style w:type='paragraph' w:styleId='T'><w:name w:val='Title'/></w:style><w:style w:type='paragraph' w:styleId='nameless'><w:pPr><w:outlineLvl w:val='1'/></w:pPr></w:style><w:style w:type='paragraph' w:styleId='own'><w:name w:val='小节'/><w:basedOn w:val='bt3'/></w:style><w:style w:type='paragraph' w:styleId='body'><w:name w:val='正文强调'/><w:basedOn w:val='bt3'/><w:pPr><w:outlineLvl w:val='9'/></w:pPr><w:rPr><w:b/></w:rPr></w:style><w:style w:type='paragraph' w:styleId='loop'><w:name w:val='圈'/><w:basedOn w:val='loop'/></w:style><w:style w:type='paragraph' w:styleId='LB'><w:name w:val='List Bullet'/><w:pPr><w:numPr><w:numId w:val='2'/></w:numPr></w:pPr></w:style><w:style w:type='paragraph' w:styleId='LB2'><w:name w:val='List Bullet 2'/><w:pPr><w:numPr><w:numId w:val='2'/></w:numPr></w:pPr></w:style><w:style w:type='character' w:styleId='strong'><w:name w:val='Strong'/><w:rPr><w:b/></w:rPr></w:style></w:styles>",
+  "numbering": "<w:numbering xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:abstractNum w:abstractNumId='0'><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:lvlText w:val='%1.'/></w:lvl><w:lvl w:ilvl='1'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:lvlText w:val='%1.%2'/></w:lvl><w:lvl w:ilvl='2'><w:start w:val='1'/><w:numFmt w:val='lowerLetter'/><w:lvlText w:val='%3)'/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId='1'><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='1'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='2'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='3'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='4'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='5'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='6'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='7'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl><w:lvl w:ilvl='8'><w:start w:val='1'/><w:numFmt w:val='bullet'/><w:lvlText w:val='&#xF0B7;'/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId='2'><w:lvl w:ilvl='0'><w:start w:val='1'/><w:numFmt w:val='chineseCountingThousand'/><w:lvlText w:val='%1、'/></w:lvl><w:lvl w:ilvl='1'><w:start w:val='1'/><w:numFmt w:val='chineseCounting'/><w:lvlText w:val='（%2）'/></w:lvl><w:lvl w:ilvl='2'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:lvlText w:val='%3.'/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId='3'><w:lvl w:ilvl='0'><w:start w:val='9'/><w:numFmt w:val='japaneseCounting'/><w:lvlText w:val='第%1章'/></w:lvl><w:lvl w:ilvl='1'><w:start w:val='1'/><w:numFmt w:val='decimal'/><w:isLgl/><w:lvlText w:val='%1.%2'/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId='4'><w:lvl w:ilvl='0'><w:start w:val='4'/><w:numFmt w:val='upperRoman'/><w:lvlText w:val='%1.'/></w:lvl><w:lvl w:ilvl='1'><w:start w:val='27'/><w:numFmt w:val='upperLetter'/><w:lvlText w:val='%2.'/></w:lvl><w:lvl w:ilvl='2'><w:start w:val='1'/><w:numFmt w:val='decimalZero'/><w:lvlText w:val='%3'/></w:lvl><w:lvl w:ilvl='3'><w:start w:val='1'/><w:numFmt w:val='decimalEnclosedCircle'/><w:lvlText w:val='%4'/></w:lvl><w:lvl w:ilvl='4'><w:start w:val='1'/><w:numFmt w:val='ideographTraditional'/><w:lvlText w:val='%5.'/></w:lvl><w:lvl w:ilvl='5'><w:start w:val='110'/><w:numFmt w:val='chineseLegalSimplified'/><w:lvlText w:val='%6'/></w:lvl><w:lvl w:ilvl='6'><w:start w:val='1'/><w:numFmt w:val='someDay'/><w:lvlText w:val='%7.'/></w:lvl><w:lvl w:ilvl='7'><w:start w:val='1'/><w:numFmt w:val='none'/><w:lvlText w:val='注'/></w:lvl><w:lvl w:ilvl='8'><w:start w:val='1'/><w:numFmt w:val='decimalFullWidth'/><w:lvlText w:val='%9．'/></w:lvl></w:abstractNum><w:num w:numId='1'><w:abstractNumId w:val='0'/></w:num><w:num w:numId='2'><w:abstractNumId w:val='1'/></w:num><w:num w:numId='3'><w:abstractNumId w:val='2'/></w:num><w:num w:numId='4'><w:abstractNumId w:val='0'/><w:lvlOverride w:ilvl='0'><w:startOverride w:val='1'/></w:lvlOverride></w:num><w:num w:numId='5'><w:abstractNumId w:val='3'/></w:num><w:num w:numId='6'><w:abstractNumId w:val='4'/></w:num></w:numbering>",
+  "rels": "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='web' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Target='https://example.com/a_(b)?x=1&amp;y=2' TargetMode='External'/><Relationship Id='js' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Target='javascript:alert(1)' TargetMode='External'/><Relationship Id='named' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Target='https://me:pw@example.com/' TargetMode='External'/><Relationship Id='mail' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink' Target='mailto:a@example.com' TargetMode='External'/></Relationships>",
+  "footnotes": "<w:footnotes xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:footnote w:id='-1' w:type='separator'><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space='preserve'>分隔线</w:t></w:r></w:p></w:footnote><w:footnote w:id='2'><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space='preserve'> 第一条脚注</w:t></w:r></w:p></w:footnote><w:footnote w:id='3'><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space='preserve'> 没有人引用的脚注</w:t></w:r></w:p></w:footnote><w:footnote w:id='4'><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space='preserve'> 第二条*脚注*</w:t></w:r></w:p></w:footnote></w:footnotes>",
+  "samples": [
+    {
+      "name": "headings: by a style's name (Word's, a Chinese one, one it is based on), by its outline level where the name says nothing, by the paragraph's own, by the id of a style the file does not hold; not body text, nor a style based on itself",
+      "body": "<w:p><w:pPr><w:pStyle w:val='T'/></w:pPr><w:r><w:t xml:space='preserve'>年度方案</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='bt3'/></w:pPr><w:r><w:t xml:space='preserve'>中文名</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='own'/></w:pPr><w:r><w:t xml:space='preserve'>基于它的</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='nameless'/></w:pPr><w:r><w:t xml:space='preserve'>没有名字</w:t></w:r></w:p><w:p><w:pPr><w:outlineLvl w:val='3'/></w:pPr><w:r><w:t xml:space='preserve'>自己的级别</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='Heading4'/></w:pPr><w:r><w:t xml:space='preserve'>只有编号</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='body'/></w:pPr><w:r><w:t xml:space='preserve'>正文</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='loop'/></w:pPr><w:r><w:t xml:space='preserve'>圈</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='T'/></w:pPr></w:p>",
+      "lines": "年度方案\n中文名\n基于它的\n没有名字\n自己的级别\n只有编号\n正文\n圈\n\n",
+      "markdown": "# 年度方案\n\n### 中文名\n\n### 基于它的\n\n## 没有名字\n\n#### 自己的级别\n\n#### 只有编号\n\n**正文**\n\n圈\n",
+      "shown": [
+        "<h1>年度方案</h1>",
+        "<h3>中文名</h3>",
+        "<h3>基于它的</h3>",
+        "<h2>没有名字</h2>",
+        "<h4>自己的级别</h4>",
+        "<h4>只有编号</h4>",
+        "<p><strong>正文</strong></p>",
+        "<p>圈</p>"
+      ]
+    },
+    {
+      "name": "numbers of headings, counted through the styles",
+      "body": "<w:p><w:pPr><w:pStyle w:val='1'/></w:pPr><w:r><w:t xml:space='preserve'>目标</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='2'/></w:pPr><w:r><w:t xml:space='preserve'>范围</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='2'/></w:pPr><w:r><w:t xml:space='preserve'>时间</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>正文</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='1'/></w:pPr><w:r><w:t xml:space='preserve'>验收</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='2'/></w:pPr><w:r><w:t xml:space='preserve'>标准</w:t></w:r></w:p>",
+      "lines": "目标\n范围\n时间\n正文\n验收\n标准\n",
+      "markdown": "# 第九章 目标\n\n## 9\\.1 范围\n\n## 9\\.2 时间\n\n正文\n\n# 第十章 验收\n\n## 10\\.1 标准\n",
+      "shown": [
+        "<h1>第九章 目标</h1>",
+        "<h2>9.1 范围</h2>",
+        "<h2>9.2 时间</h2>",
+        "<p>正文</p>",
+        "<h1>第十章 验收</h1>",
+        "<h2>10.1 标准</h2>"
+      ]
+    },
+    {
+      "name": "numbered lists: levels, a number Markdown has no list for, going on after a paragraph, beginning again where the file says so",
+      "body": "<w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>甲</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>乙</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>乙一</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>乙二</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='2'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>字母</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>丙</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>中间</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>丁</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>丁一</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='4'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>重来</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='4'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>重来二</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='4'/></w:numPr></w:pPr></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='4'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>空的也算一个</w:t></w:r></w:p>",
+      "lines": "甲\n乙\n乙一\n乙二\n字母\n丙\n中间\n丁\n丁一\n重来\n重来二\n\n空的也算一个\n",
+      "markdown": "1. 甲\n2. 乙\n\n   2\\.1 乙一\n\n   2\\.2 乙二\n\n   \u2003a\\) 字母\n3. 丙\n\n中间\n\n4. 丁\n\n   4\\.1 丁一\n\n1) 重来\n2) 重来二\n\n4. 空的也算一个\n",
+      "shown": [
+        "<ol><li><p>甲</p></li><li><p>乙</p><p>2.1 乙一</p><p>2.2 乙二</p><p>\u2003a) 字母</p></li><li><p>丙</p></li></ol>",
+        "<p>中间</p>",
+        "<ol start=4><li><p>丁</p><p>4.1 丁一</p></li></ol>",
+        "<ol><li>重来</li><li>重来二</li></ol>",
+        "<ol start=4><li>空的也算一个</li></ol>"
+      ]
+    },
+    {
+      "name": "bullets, also by Word's own list styles, and as deep as a list goes",
+      "body": "<w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>一层</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>二层</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='2'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>三层</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>一层</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='LB'/></w:pPr><w:r><w:t xml:space='preserve'>样式</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='LB2'/></w:pPr><w:r><w:t xml:space='preserve'>样式二</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深1</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深2</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='2'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深3</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='3'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深4</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='4'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深5</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='5'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深6</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='6'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深7</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='7'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深8</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='8'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>深9</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='40'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>更深</w:t></w:r></w:p>",
+      "lines": "一层\n二层\n三层\n一层\n样式\n样式二\n深1\n深2\n深3\n深4\n深5\n深6\n深7\n深8\n深9\n更深\n",
+      "markdown": "- 一层\n  - 二层\n    - 三层\n- 一层\n- 样式\n  - 样式二\n- 深1\n  - 深2\n    - 深3\n      - 深4\n        - 深5\n          - 深6\n            - 深7\n              - 深8\n                - 深9\n                - 更深\n",
+      "shown": [
+        "<ul><li>一层\n<ul><li>二层\n<ul><li>三层</li></ul></li></ul></li><li>一层</li><li>样式\n<ul><li>样式二</li></ul></li><li>深1\n<ul><li>深2\n<ul><li>深3\n<ul><li>深4\n<ul><li>深5\n<ul><li>深6\n<ul><li>深7\n<ul><li>深8\n<ul><li>深9</li><li>更深</li></ul></li></ul></li></ul></li></ul></li></ul></li></ul></li></ul></li></ul></li></ul>"
+      ]
+    },
+    {
+      "name": "Chinese numbers",
+      "body": "<w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='3'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>总则</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='3'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>目的</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='2'/><w:numId w:val='3'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>条</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='2'/><w:numId w:val='3'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>条</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='3'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>范围</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='3'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>附则</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='3'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>解释</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='99'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>没有这个列表</w:t></w:r></w:p>",
+      "lines": "总则\n目的\n条\n条\n范围\n附则\n解释\n没有这个列表\n",
+      "markdown": "一、总则\n\n\u2003（一）目的\n1. 条\n2. 条\n\n\u2003（二）范围\n\n二、附则\n\n\u2003（一）解释\n\n没有这个列表\n",
+      "shown": [
+        "<p>一、总则</p>",
+        "<p>\u2003（一）目的</p>",
+        "<ol><li>条</li><li>条</li></ol>",
+        "<p>\u2003（二）范围</p>",
+        "<p>二、附则</p>",
+        "<p>\u2003（一）解释</p>",
+        "<p>没有这个列表</p>"
+      ]
+    },
+    {
+      "name": "the other ways to write a number",
+      "body": "<w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='1'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='2'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='2'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='3'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='3'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='4'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='4'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='5'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='5'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='6'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='6'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='7'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='7'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='8'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='8'/><w:numId w:val='6'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>项</w:t></w:r></w:p>",
+      "lines": "项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n项\n",
+      "markdown": "IV\\. 项\n\nV\\. 项\n\n\u2003AA\\. 项\n\n\u2003BB\\. 项\n\n\u2003\u200301 项\n\n\u2003\u200302 项\n\n\u2003\u2003\u2003① 项\n\n\u2003\u2003\u2003② 项\n\n\u2003\u2003\u2003\u2003甲\\. 项\n\n\u2003\u2003\u2003\u2003乙\\. 项\n\n\u2003\u2003\u2003\u2003\u2003壹佰壹拾 项\n\n\u2003\u2003\u2003\u2003\u2003壹佰壹拾壹 项\n1. 项\n2. 项\n\n   \u2003\u2003\u2003\u2003\u2003\u2003注 项\n\n   \u2003\u2003\u2003\u2003\u2003\u2003注 项\n\n   \u2003\u2003\u2003\u2003\u2003\u2003\u2003１．项\n\n   \u2003\u2003\u2003\u2003\u2003\u2003\u2003２．项\n",
+      "shown": [
+        "<p>IV. 项</p>",
+        "<p>V. 项</p>",
+        "<p>\u2003AA. 项</p>",
+        "<p>\u2003BB. 项</p>",
+        "<p>\u2003\u200301 项</p>",
+        "<p>\u2003\u200302 项</p>",
+        "<p>\u2003\u2003\u2003① 项</p>",
+        "<p>\u2003\u2003\u2003② 项</p>",
+        "<p>\u2003\u2003\u2003\u2003甲. 项</p>",
+        "<p>\u2003\u2003\u2003\u2003乙. 项</p>",
+        "<p>\u2003\u2003\u2003\u2003\u2003壹佰壹拾 项</p>",
+        "<p>\u2003\u2003\u2003\u2003\u2003壹佰壹拾壹 项</p>",
+        "<ol><li><p>项</p></li><li><p>项</p><p>\u2003\u2003\u2003\u2003\u2003\u2003注 项</p><p>\u2003\u2003\u2003\u2003\u2003\u2003注 项</p><p>\u2003\u2003\u2003\u2003\u2003\u2003\u2003１．项</p><p>\u2003\u2003\u2003\u2003\u2003\u2003\u2003２．项</p></li></ol>"
+      ]
+    },
+    {
+      "name": "bold and italics: of a run, of its style, of the paragraph's, inside Chinese, with spaces and marks at their ends, side by side",
+      "body": "<w:p><w:r><w:t xml:space='preserve'>请</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>注意：</w:t></w:r><w:r><w:t xml:space='preserve'>明天</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'> 上午 </w:t></w:r><w:r><w:t xml:space='preserve'>开会</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>a</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t xml:space='preserve'>b</w:t></w:r><w:r><w:t xml:space='preserve'>c</w:t></w:r><w:r><w:rPr><w:b/><w:i/></w:rPr><w:t xml:space='preserve'>（重）</w:t></w:r><w:r><w:t xml:space='preserve'>d</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>e</w:t></w:r><w:r><w:rPr><w:b/><w:i/></w:rPr><w:t xml:space='preserve'>f</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t xml:space='preserve'>g</w:t></w:r><w:r><w:t xml:space='preserve'>h</w:t></w:r></w:p><w:p><w:r><w:rPr><w:rStyle w:val='strong'/></w:rPr><w:t xml:space='preserve'>强</w:t></w:r><w:r><w:rPr><w:rStyle w:val='strong'/><w:b w:val='0'/></w:rPr><w:t xml:space='preserve'>不强</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val='body'/></w:pPr><w:r><w:t xml:space='preserve'>整段</w:t></w:r><w:r><w:rPr><w:b w:val='false'/></w:rPr><w:t xml:space='preserve'>除外</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>一</w:t><w:br/><w:t xml:space='preserve'>二</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>  </w:t></w:r><w:r><w:t xml:space='preserve'>三</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>  </w:t></w:r></w:p>",
+      "lines": "请注意：明天 上午 开会\nabc（重）defgh\n强不强\n整段除外\n一\n二  三\n  \n",
+      "markdown": "&#35831;**注意：**&#26126;&#22825;**&#32;上午&#32;**&#24320;会\n\n&#97;_b_&#99;**_（重）_**&#100;**&#101;_f_**_g_&#104;\n\n**强**&#19981;强\n\n**整段**&#38500;外\n\n**一&#10;二 &#160;**&#19977;\n",
+      "shown": [
+        "<p>请<strong>注意：</strong>明天<strong> 上午 </strong>开会</p>",
+        "<p>a<em>b</em>c<strong><em>（重）</em></strong>d<strong>e<em>f</em></strong><em>g</em>h</p>",
+        "<p><strong>强</strong>不强</p>",
+        "<p><strong>整段</strong>除外</p>",
+        "<p><strong>一<br>二 \u00a0</strong>三</p>"
+      ]
+    },
+    {
+      "name": "what looks like Markdown stands as it is written",
+      "body": "<w:p><w:r><w:t xml:space='preserve'># 不是标题</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>- 不是列表</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>1. 也不是</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>&gt; *不* **是** _的_ `码` ~~删~~ [词](https://example.com/x) ![图](y)</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>&lt;img src=x onerror=alert(1)&gt; &amp;amp; &amp;#10; $$x$$ \\ | a | b |</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>---</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>===</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>```</w:t><w:br/><w:t xml:space='preserve'>~~~</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>    四个空格</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>甲方：</w:t><w:tab/><w:tab/><w:t xml:space='preserve'>乙方：   日期</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>网址 https://example.org/a_b 和 www.example.org</w:t></w:r></w:p>",
+      "lines": "# 不是标题\n- 不是列表\n1. 也不是\n> *不* **是** _的_ `码` ~~删~~ [词](https://example.com/x) ![图](y)\n<img src=x onerror=alert(1)> &amp; &#10; $$x$$ \\ | a | b |\n---\n===\n```\n~~~\n    四个空格\n甲方：\t\t乙方：   日期\n网址 https://example.org/a_b 和 www.example.org\n",
+      "markdown": "\\# 不是标题\n\n\\- 不是列表\n\n1\\. 也不是\n\n\\> \\*不\\* \\*\\*是\\*\\* \\_的\\_ \\`码\\` \\~\\~删\\~\\~ \\[词\\]\\(https\\:\\/\\/example\\.com\\/x\\) \\!\\[图\\]\\(y\\)\n\n\\<img src\\=x onerror\\=alert\\(1\\)\\> \\&amp\\; \\&\\#10\\; \\$\\$x\\$\\$ \\\\ \\| a \\| b \\|\n\n\\-\\-\\-\n\n\\=\\=\\=\n\n\\`\\`\\`&#10;\\~\\~\\~\n\n四个空格\n\n甲方：\u2003\u2003乙方： \u00a0 日期\n\n网址 https\\:\\/\\/example\\.org\\/a\\_b 和 www\\.example\\.org\n",
+      "shown": [
+        "<p># 不是标题</p>",
+        "<p>- 不是列表</p>",
+        "<p>1. 也不是</p>",
+        "<p>> *不* **是** _的_ `码` ~~删~~ [词](<a href=https://example.com/x>https://example.com/x</a>) ![图](y)</p>",
+        "<p><img src=x onerror=alert(1)> &amp; &#10; $$x$$ \\ | a | b |</p>",
+        "<p>---</p>",
+        "<p>===</p>",
+        "<p>```<br>~~~</p>",
+        "<p>四个空格</p>",
+        "<p>甲方：\u2003\u2003乙方： \u00a0 日期</p>",
+        "<p>网址 <a href=https://example.org/a_b>https://example.org/a_b</a> 和 <a href=http://www.example.org/>www.example.org</a></p>"
+      ]
+    },
+    {
+      "name": "links: a web page's address, also as a field; any other is its words",
+      "body": "<w:p><w:r><w:t xml:space='preserve'>看</w:t></w:r><w:hyperlink r:id='web'><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>这[里]</w:t></w:r></w:hyperlink><w:r><w:t xml:space='preserve'>。</w:t></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText xml:space='preserve'> HYPERLINK &quot;https://example.com/wps&quot; \\o &quot;提示&quot; </w:instrText></w:r><w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t xml:space='preserve'>域</w:t></w:r><w:r><w:fldChar w:fldCharType='end'/></w:r></w:p><w:p><w:fldSimple w:instr='HYPERLINK &quot;https://example.com/simple&quot;'><w:r><w:t xml:space='preserve'>简单域</w:t></w:r></w:fldSimple></w:p><w:p><w:hyperlink r:id='js'><w:r><w:t xml:space='preserve'>脚本</w:t></w:r></w:hyperlink><w:hyperlink r:id='named'><w:r><w:t xml:space='preserve'>带密码</w:t></w:r></w:hyperlink><w:hyperlink r:id='mail'><w:r><w:t xml:space='preserve'>邮件</w:t></w:r></w:hyperlink><w:hyperlink w:anchor='x'><w:r><w:t xml:space='preserve'>目录</w:t><w:tab/><w:t xml:space='preserve'>3</w:t></w:r></w:hyperlink><w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText xml:space='preserve'> HYPERLINK \\l &quot;x&quot; </w:instrText></w:r><w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t xml:space='preserve'>锚</w:t></w:r><w:r><w:fldChar w:fldCharType='end'/></w:r><w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText xml:space='preserve'> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t xml:space='preserve'>7</w:t></w:r><w:r><w:fldChar w:fldCharType='end'/></w:r></w:p>",
+      "lines": "看这[里]。\n域\n简单域\n脚本带密码邮件目录\t3锚7\n",
+      "markdown": "看[这\\[里\\]](https\\:\\/\\/example\\.com\\/a\\_\\(b\\)\\?x\\=1\\&y\\=2)。\n\n[域](https\\:\\/\\/example\\.com\\/wps)\n\n[简单域](https\\:\\/\\/example\\.com\\/simple)\n\n脚本带密码邮件目录\u20033锚7\n",
+      "shown": [
+        "<p>看<a href=https://example.com/a_(b)?x=1&y=2>这[里]</a>。</p>",
+        "<p><a href=https://example.com/wps>域</a></p>",
+        "<p><a href=https://example.com/simple>简单域</a></p>",
+        "<p>脚本带密码邮件目录\u20033锚7</p>"
+      ]
+    },
+    {
+      "name": "a table: its first row as the heading, merged cells, paragraphs, numbers and a table inside a cell, what Markdown would take for a mark",
+      "body": "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val='2'/></w:tcPr><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>季度</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space='preserve'>备注</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge w:val='restart'/></w:tcPr><w:p><w:r><w:t xml:space='preserve'>一季度</w:t></w:r></w:p></w:tc><w:tc><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>水</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>电</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>气</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space='preserve'>a|b\\|c</w:t><w:br/><w:t xml:space='preserve'>换行</w:t></w:r></w:p><w:p></w:p><w:p><w:r><w:t xml:space='preserve'>第二段</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p></w:p></w:tc><w:tc><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr></w:pPr></w:p></w:tc><w:tc><w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t xml:space='preserve'>内一</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space='preserve'>内二</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space='preserve'>内三</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p></w:p></w:tc></w:tr><w:tr><w:trPr><w:gridBefore w:val='1'/></w:trPr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space='preserve'>后面</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t xml:space='preserve'>另</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space='preserve'>一张</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+      "lines": "季度\t备注\n一季度\t水 电 气\ta|b\\|c 换行 第二段\n\t\t内一 内二  内三 \n\t\n后面\n另\t一张\n",
+      "markdown": "| **季度** |  | 备注 |\n| --- | --- | --- |\n| 一季度 | 1\\. 水&#10;2\\. 电&#10;• 气 | a\\|b\\\\\\|c&#10;换行&#10;第二段 |\n|  | 3\\.  | 内一\u2003内二&#10;内三 |\n|  |  |  |\n\n后面\n\n| 另 | 一张 |\n| --- | --- |\n",
+      "shown": [
+        "<table><thead><tr><th><strong>季度</strong></th><th></th><th>备注</th></tr></thead><tbody><tr><td>一季度</td><td>1. 水<br>2. 电<br>• 气</td><td>a|b\\|c<br>换行<br>第二段</td></tr><tr><td></td><td>3.</td><td>内一\u2003内二<br>内三</td></tr><tr><td></td><td></td><td></td></tr></tbody></table>",
+        "<p>后面</p>",
+        "<table><thead><tr><th>另</th><th>一张</th></tr></thead></table>"
+      ]
+    },
+    {
+      "name": "a table of one column is a frame: its paragraphs stand as they are",
+      "body": "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:pPr><w:pStyle w:val='bt3'/></w:pPr><w:r><w:t xml:space='preserve'>声明</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>第一</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='2'/></w:numPr></w:pPr><w:r><w:t xml:space='preserve'>第二</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space='preserve'>第二格</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space='preserve'>后</w:t></w:r></w:p>",
+      "lines": "声明 第一 第二\n第二格\n后\n",
+      "markdown": "### 声明\n\n- 第一\n- 第二\n\n第二格\n\n后\n",
+      "shown": [
+        "<h3>声明</h3>",
+        "<ul><li>第一</li><li>第二</li></ul>",
+        "<p>第二格</p>",
+        "<p>后</p>"
+      ]
+    },
+    {
+      "name": "a text box before its paragraph; the notes the text calls, after it; ticks and boxes",
+      "body": "<w:p><w:r><w:t xml:space='preserve'>前文</w:t></w:r><w:r><w:drawing><w:txbxContent><w:p><w:pPr><w:pStyle w:val='bt3'/></w:pPr><w:r><w:t xml:space='preserve'>框里的标题</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space='preserve'>框里的字</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r><w:r><w:t xml:space='preserve'>后文</w:t></w:r></w:p><w:p><w:r><w:t xml:space='preserve'>一句</w:t></w:r><w:r><w:footnoteReference w:id='4'/></w:r><w:r><w:t xml:space='preserve'>，两句</w:t></w:r><w:r><w:footnoteReference w:id='2'/></w:r></w:p><w:p><w:r><w:sym w:font='Wingdings' w:char='F0FE'/></w:r><w:r><w:t xml:space='preserve'>同意 </w:t></w:r><w:r><w:sym w:font='Wingdings 2' w:char='F0A3'/></w:r><w:r><w:t xml:space='preserve'>不同意 </w:t></w:r><w:r><w:sym w:font='MS Gothic' w:char='2610'/><w:sym w:font='Webdings' w:char='F021'/></w:r></w:p>",
+      "lines": "前文框里的标题\n框里的字\n后文\n一句，两句\n同意 不同意 \n",
+      "markdown": "### 框里的标题\n\n**框里的字**\n\n前文后文\n\n一句\\[1\\]，两句\\[2\\]\n\n☑同意 □不同意 ☐\\[符号\\]\n\n---\n\n\\[2\\] 第一条脚注\n\n\\[1\\] 第二条\\*脚注\\*\n",
+      "shown": [
+        "<h3>框里的标题</h3>",
+        "<p><strong>框里的字</strong></p>",
+        "<p>前文后文</p>",
+        "<p>一句[1]，两句[2]</p>",
+        "<p>☑同意 □不同意 ☐[符号]</p>",
+        "<hr></hr>",
+        "<p>[2] 第一条脚注</p>",
+        "<p>[1] 第二条*脚注*</p>"
+      ]
+    },
+    {
+      "name": "what is not on the page is not here",
+      "body": "<w:p><w:r><w:t xml:space='preserve'>留</w:t></w:r><w:del w:id='1'><w:r><w:delText>删</w:delText></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space='preserve'>藏</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id='3'/><w:sym w:font='Wingdings' w:char='F0FE'/></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t xml:space='preserve'>甲</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space='preserve'>乙</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:trPr><w:del w:id='2'/></w:trPr><w:tc><w:p><w:r><w:t xml:space='preserve'>删</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space='preserve'>丙</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:cellDel w:id='3'/></w:tcPr><w:p><w:r><w:t xml:space='preserve'>删</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+      "lines": "留\n甲\t乙\n丙\t\n",
+      "markdown": "留\n\n| 甲 | 乙 |\n| --- | --- |\n| 丙 |  |\n",
+      "shown": [
+        "<p>留</p>",
+        "<table><thead><tr><th>甲</th><th>乙</th></tr></thead><tbody><tr><td>丙</td><td></td></tr></tbody></table>"
+      ]
+    }
+  ]
+}
