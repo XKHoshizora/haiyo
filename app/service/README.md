@@ -6619,7 +6619,8 @@ lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": Agen
 "version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`; `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
 "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null, "version"}` (`endedBy` relative to the reader, B; `cause` is B's
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}` (`kind` `owner` | `self`, as in the per-note route);
-`errand_line` `{"code", "conversationId"}` — one to A also `"target"`, `"targetName"` and, for a friend asked, `"targetKind": "person"`, as A's card has them (the card may be far up, or not on the page; B's says nothing of the kind) —, `code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`.
+`errand_line` `{"code", "conversationId", "target": AgentCard | null, "targetName"}` (`target`, `targetName` and, for a friend asked, `targetKind` `"person"` in A's alone, as
+A's card has them: the card may be far up, or not on the page), `code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`.
 The stored text is system wording (`renderNotice`, conversations/system.ts), with the names as stored with the errand (the four display
 names the errand was asked with, also of an Agent deleted since), never the names now. `version` the errand's card version, a whole number that only rises:
 every change of what a card shows raises it (all three cards of an errand carry the same one), and a client applies a copy of a card only

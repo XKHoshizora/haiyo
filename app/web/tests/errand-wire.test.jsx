@@ -43,7 +43,7 @@ const README_RECEIVED = `{"askedBy": {"owner", "agent"}, "conversationId", "stat
 const README_VAULT = `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}`;
 const README_VAULT_KIND = "(`kind` `owner` | `self`, as in the per-note route)";
 /** "Wire shapes of the four notices": `errand_line`. */
-const README_LINE = '`errand_line` `{"code"}`';
+const README_LINE = '`errand_line` `{"code", "conversationId", "target": AgentCard | null, "targetName"}`';
 /** The line codes (integration part 2, seam 5: `too_long`). */
 const README_LINE_CODES =
   "`code` `done` | `withdrawn` | `ended_self` | `ended_other` | `private` | `expired` | `declined` | `needs_approval` | `unavailable_other` | `unavailable_self` | `too_long` | `said` | `asks_you`";
@@ -139,8 +139,8 @@ const VAULT = {
   open: true,
   version: 7,
 };
-/** A line (README_LINE). */
-const LINE = { code: "done" };
+/** A line of A's (README_LINE), the errand being one to an Agent. */
+const LINE = { code: "done", conversationId: S1, target: TARGET, targetName: "小米" };
 /** A report's fields (README_REPORT). */
 const REPORT = { report: true, errand: { id: E2, conversationId: S1 } };
 /** S's field (README_S). */
@@ -156,7 +156,7 @@ describe("each fixture has exactly the README's fields", () => {
     ["askedBy", RECEIVED_ENDED.askedBy, README_RECEIVED, ["owner", "agent"]],
     ["errand_vault", VAULT, README_VAULT, ["notes", "open", "version"]],
     ["errand_vault note", VAULT.notes[0], README_VAULT, ["kind", "id", "text", "answer"]],
-    ["errand_line", LINE, README_LINE, ["code"]],
+    ["errand_line", LINE, README_LINE, ["code", "conversationId", "target", "targetName"]],
     ["report", REPORT, README_REPORT, ["report", "errand"]],
     ["report errand", REPORT.errand, README_REPORT, ["id", "conversationId"]],
     ["S", S_ERRAND, README_S, ["id", "state", "initiatorId", "targetId", "nextSide", "idle", "listening"]],
