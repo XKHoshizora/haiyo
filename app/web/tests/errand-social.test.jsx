@@ -6,7 +6,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, AG2, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, emptySocial, syncOf, usageOf, wire } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, openApp, push } from "./harness.jsx";
 import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
 
@@ -69,9 +69,10 @@ const plain = () => {
   return rest;
 };
 
-async function openS(convs, messages, { pick = "小米", api = {} } = {}) {
+async function openS(convs, messages, { pick = "小米", api = {}, blocked = [] } = {}) {
   const env = { convs };
   const app = await openApp({
+    social: { ...emptySocial(), blocked },
     sync: () => ({ ...syncOf([agentConv(A1, AG1), ...env.convs], messages, PEOPLE), social: { enabled: true } }),
     api: {
       getModels: vi.fn(async () => MODELS),
@@ -307,11 +308,37 @@ describe("an owner's words once the errand is over", () => {
     expect(title()).toContain("小二");
   });
 
-  it("words still in the box as it ends stay to read, and go on to my Agent, not sent", async () => {
+  // I blocked the other Agent's owner: that ends the errand, and the notice above says why, with the way to take it back.
+  const BLOCKED = { canSend: { ok: false, reason: "blocked" } };
+  const blocked = [{ id: BO, handle: "bo", displayName: "阿波", kind: "human" }];
+  const lift = () => within(document.querySelector(".chat > .notice")).getByRole("button", { name: "解除拉黑" });
+
+  it.each([
+    ["ended", over()],
+    ["done", over({ state: "done", listening: true })],
+  ])("%s, and shut by my own block: 解除拉黑 stays above, the line and the way to my own Agent stand below", async (_how, errand) => {
+    await openS([twoOwners({ errand, ...BLOCKED })], [wire(S1, 1, AG1, "你好")], { blocked });
+    expect(lift()).toBeTruthy();
+    expect(box()).toBeNull();
+    expect(foot().textContent).toBe("想接着聊，可以直接找小助手。发消息");
+    await click(within(foot()).getByRole("button", { name: "发消息" }));
+    expect(title()).toContain("小助手");
+  });
+
+  it("shut by my own block with the errand not over: the notice alone, as before", async () => {
+    await openS([twoOwners(BLOCKED)], [wire(S1, 1, AG1, "你好")], { blocked });
+    expect(lift()).toBeTruthy();
+    expect(foot()).toBeNull();
+  });
+
+  it.each([
+    ["it ends", {}],
+    ["my own block ends it", BLOCKED],
+  ])("words still in the box as %s stay to read, and go on to my Agent, not sent", async (_how, fields) => {
     const sendMessage = vi.fn();
-    const { env, transport } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")], { api: { sendMessage } });
+    const { env, transport } = await openS([twoOwners()], [wire(S1, 1, AG1, "你好")], { api: { sendMessage }, blocked });
     fireEvent.change(box(), { target: { value: "再问问周日" } });
-    env.convs = [twoOwners({ errand: over() })];
+    env.convs = [twoOwners({ errand: over(), ...fields })];
     await push(transport, { type: "conversation", id: S1 });
     await flush();
     expect(screen.getByRole("textbox", { name: "没有发出去的话" }).value).toBe("再问问周日");

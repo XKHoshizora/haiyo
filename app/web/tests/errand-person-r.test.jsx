@@ -8,7 +8,7 @@ import "./markdown-ready.js";
 import { H, AGB, S, SA, E0, E1, PEOPLE, personFixtures, opening, baseApi } from "./person-errand.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, emptySocial, syncOf, wire } from "./fixtures.js";
 import { NOW, click, flush, inMain, installBrowser, openApp } from "./harness.jsx";
 import { forgetErrandHintMemory } from "../src/data/errandHint.js";
 import { answerWithin } from "../src/data/errandCopy.js";
@@ -61,8 +61,9 @@ const watchedS = (errand = {}, fields = {}) => ({
 });
 const openingA = () => wire(SA, 1, AG1, "小安你好，Mei 想问你周末去不去爬山？", { errand: { id: E1 }, errandReplyOf: E1 });
 
-async function openAsA(conv, messages = [openingA(), wire(SA, 2, ANN, "去的", { errandReplyOf: E1 })]) {
+async function openAsA(conv, messages = [openingA(), wire(SA, 2, ANN, "去的", { errandReplyOf: E1 })], { blocked = [] } = {}) {
   const app = await openApp({
+    social: { ...emptySocial(), blocked },
     sync: () => ({ ...syncOf([agentConv(A1, AG1), conv], messages, PEOPLE_A), social: { enabled: true } }),
     api: baseApi(),
     handlers: { agents: () => ({ agents: [agentOf(AG1, { model: { source: "site", id: "free-1" } })] }), models: () => MODELS },
@@ -195,5 +196,12 @@ describe("R2: A's side of S while A's card is open there", () => {
       expect(document.querySelector(".composer").textContent).toBe("想接着聊，可以直接找小助手。发消息");
       cleanup();
     }
+  });
+
+  it("the card closed as I blocked the friend: 解除拉黑 stays above, and where to go on stands below as well", async () => {
+    const blocked = [{ id: ANN, handle: "ann", displayName: "小安", kind: "human" }];
+    await openAsA(watchedS({ state: "ended", close: "ended_self" }, { canSend: { ok: false, reason: "blocked" } }), undefined, { blocked });
+    expect(within(document.querySelector(".chat > .notice")).getByRole("button", { name: "解除拉黑" })).toBeTruthy();
+    expect(document.querySelector(".composer").textContent).toBe("想接着聊，可以直接找小助手。发消息");
   });
 });

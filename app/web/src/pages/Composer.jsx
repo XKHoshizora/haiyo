@@ -4,7 +4,7 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { byShownName } from "../state/nameOrder.js";
 import { entity, isAgent, nameOf, openChatWith, ownerOf, senderName } from "../state/selectors.js";
-import { isObserved, watchedAgent } from "../state/social.js";
+import { watchedAgent } from "../state/social.js";
 import { externalOf } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
@@ -507,12 +507,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // or where that chat is shut too, to the clipboard.
   const words = text.trim() !== "";
   /** Who to go on with where this chat is over: who asked me, or my own Agent whose errand I watched. */
-  const nextId = !disabled ? null : question !== null ? (question.replyTo !== null || block.saidThere ? conv.errand.ownerId : null) : block.saidThere && isObserved(conv) ? watchedAgent(state, conv) : null;
+  const nextId = !disabled ? null : question !== null ? (question.replyTo !== null || block.saidThere ? conv.errand.ownerId : null) : block.over ? watchedAgent(state, conv) : null;
   const next = openChatWith(state, nextId);
   const openNext = () => dispatch({ type: "nav/openConv", convId: next.id });
   if (disabled && !words && chips.length === 0) {
-    // (The question, or the errand, was all there was here: what to do next stands where the box was.)
-    const line = !block.saidThere ? null : next ? askedNext({ a: nameOf(state, nextId) }) : question !== null ? NOTHING_ASKED(question.names) : null;
+    // (The question, or the errand, was all there was here: what to do next stands where the box was, whatever the notice above says besides.)
+    const line = !block.saidThere && !block.over ? null : next ? askedNext({ a: nameOf(state, nextId) }) : question !== null ? NOTHING_ASKED(question.names) : null;
     if (line === null) return null;
     return <footer className="composer"><div className="errand-foot">
       <p className="errand-foot-state">{line}</p>

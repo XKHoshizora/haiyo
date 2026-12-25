@@ -261,10 +261,13 @@ export function waitingForMe(state, now = Date.now()) {
 export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && (!isObserved(c) || c.social?.kind === "group"));
 
 const WATCHED_OVER = "这段对话已结束，不能再发送消息。";
-/** Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. `saidThere`: the page says so already. */
+/**
+ * Why a social conversation cannot be written in, by the service's reason (the plan's error texts); null when it can. `saidThere`: the page
+ * says so already. `over`: I watched an errand here and it is over, whatever else shut the chat (my own block, which the notice names).
+ */
 function socialBlock(state, conv) {
   // (The service takes an owner's words in an errand's thread that is over, and nobody is told of them: no box invites them.)
-  if (conv.canSend?.ok !== false) return errandOver(state, conv) ? { kind: "social", reason: "errand_over", text: WATCHED_OVER, saidThere: true, pending: [], canRestore: false, again: null } : null;
+  if (conv.canSend?.ok !== false) return errandOver(state, conv) ? { kind: "social", reason: "errand_over", text: WATCHED_OVER, saidThere: true, over: true, pending: [], canRestore: false, again: null } : null;
   const reason = conv.canSend.reason;
   const watching = conv.myRole === "observer";
   // An errand to a person in this conversation (S): the write rule above is the pair's (P and X), and a card is a ground of its own.
@@ -293,6 +296,7 @@ function socialBlock(state, conv) {
     : watching ? WATCHED_OVER
     : `你现在不能和${nameOf(state, agentId)}聊天了。`;
   // That a question or an errand is over is said once, where it is looked for: to P on the card itself, to an owner who watches in the banner.
-  const saidThere = cardOnly || (text === WATCHED_OVER && errandBanner(state, conv)?.end === false);
-  return { kind: "social", reason, text, saidThere, pending: [], canRestore: false, again: ended ? agentId : null };
+  const over = watching && errandBanner(state, conv)?.end === false;
+  const saidThere = cardOnly || (over && text === WATCHED_OVER);
+  return { kind: "social", reason, text, saidThere, over, pending: [], canRestore: false, again: ended ? agentId : null };
 }
