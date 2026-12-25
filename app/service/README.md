@@ -6080,9 +6080,9 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 #### `GET /api/attachment-text/:id`
 
 *Session: required.* The beginning of a file as text, for opening it inside the app: `200 {"kind": "xlsx"|"docx"|"pptx"|"text"|"markdown", "text": "…",
-"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments) — but of a Word document its
-Markdown (`markdown`): the one it was written from when an Agent made it here, else one made of the file; `docx`, its lines, when that cannot
-be made or `?lines=1` asks for them —, from the file's start and at most 16,000 characters (code points);
+"end": true|false, "pictures"?: true}`. `text` is what `read_file` gives an Agent (File views under Attachments), from the file's start and at most 16,000 characters (code points) —
+but of a Word document an Agent made here the Markdown it was written from (`markdown`). With `?view=markdown` any other Word document is
+Markdown too, made of the file, or its lines (`docx`) where that cannot be made; every other file is the same with it and without it.
 `end` is false when the file goes on after them; `pictures` is there when a workbook, Word file or deck holds pictures, charts or diagrams, which `text` never shows. `:id` is the attachment's id, and who may read it is decided exactly as for
 `GET /api/attachments/:id`: everything else is the same 404 `not_found`, also when the right went while the call waited for the reader.
 
@@ -10904,12 +10904,13 @@ other views, without taking one of the places Agents wait in; an Agent's read or
 it starts again behind them. One 10 s deadline (`VIEW_WAIT_MS`) covers every wait, the blob reads and the child (`timeout`), and
 a client that leaves stops the child. After a wait, and whenever it starts again, the right to read is asked again. UTF-8 text is read in process, also where
 reading is off. A Word document an Agent made here is not read at all: its headings, lists and tables are in the Markdown kept beside it
-(`attachments.made`), which is given as it is, each picture as its caption. Of any other the same child writes Markdown (`attachments/reading/docx-view.ts`;
+(`attachments.made`), which is given as it is, each picture as its caption. Of any other the same child writes Markdown where `?view=markdown` asks for it (`attachments/reading/docx-view.ts`;
 the job's `view`, which no Agent's read sets): one walk through the document (`docx.ts` `walk`) decides what is visible for this and for an Agent's
 lines, and every ASCII mark of the file's own is escaped. Headings go by the style's name (Word's own, a Chinese or Japanese one, or one it is based on),
 else by the outline level; numbers by `numbering.xml` (`numbering.ts`). Styles, numbering and relationships are held in memory, so at most 8 MB each unpacked.
-Whatever goes wrong with these the file is given as its lines. `?lines=1` asks for the lines: the page does when it cannot draw the Markdown
-(more than 600 table cells, say). Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
+A paragraph or a table's row is measured as it is read, with its marks and the addresses of its links, and read no further than the page holds.
+Whatever goes wrong with these the file is given as its lines. The page asks for the Markdown first, and again without `view` when it cannot draw
+it (more than 600 table cells, say); a page from before there was such Markdown never asks for it, and so never gets it. Each view logs only `file_view`, its outcome (`shown` or the refusal's code) and the format when known.
 
 **Send.** `POST /api/conversations/:id/messages {"attachmentId": "…", "text"?: "caption", "clientTxn": "…"}`
 makes a `file` message (caption 0–8000 characters, the rules of message text — bidi overrides and isolates and noncharacters

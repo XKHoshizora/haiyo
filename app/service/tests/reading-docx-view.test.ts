@@ -73,6 +73,11 @@ describe("a page that is full", () => {
     expect(await viewOf(docx(p("🍎".repeat(9))), 5)).toEqual({ kind: "markdown", end: false, text: `${"🍎".repeat(4)}\n` });
   });
 
+  // (What a paragraph takes is counted as it is read: counted too high, its last words would be missing here.)
+  it("holds a document that takes just as much as it has, marks, addresses and all", async () => {
+    for (const { name, body, markdown } of WORD.samples) expect([name, await viewOf(docx(body, PARTS), [...markdown].length)]).toEqual([name, { kind: "markdown", end: true, text: markdown }]);
+  }, 60_000);
+
   it("ends between two rows of a table", async () => {
     const rows = table(row("品名", "单价"), row("苹果", "12"), row("梨", "3"));
     const first = "| 品名 | 单价 |\n| --- | --- |\n| 苹果 | 12 |\n";
@@ -141,6 +146,28 @@ it("a workbook and slides are what they always were", async () => {
 });
 
 describe("a stranger's file", () => {
+  it("very many short links to long addresses are no more than the page they fill, in a paragraph, a heading, a list and a cell, also one a paragraph", async () => {
+    const addresses = Array.from({ length: 4 }, (_, k) => `https://example.com/${k}${"-".repeat(1900)}`);
+    const rels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${addresses.map((to, k) => `<Relationship Id="r${k}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${to}" TargetMode="External"/>`).join("")}</Relationships>`;
+    const links = Array.from({ length: 100_000 }, (_, k) => `<w:hyperlink r:id="r${k % 4}"><w:r><w:t>a</w:t></w:r></w:hyperlink>`);
+    const paragraph = (props: string) => `<w:p><w:pPr>${props}</w:pPr>${links.join("")}</w:p>`;
+    const cell = (inner: string) => `<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc>${inner}</w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>`;
+    const files = {
+      paragraph: paragraph(""),
+      heading: paragraph('<w:pStyle w:val="bt3"/>'),
+      list: paragraph('<w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr>'),
+      cell: cell(paragraph("")),
+      "paragraphs of a cell": cell(links.map((link) => `<w:p>${link}</w:p>`).join("")),
+    };
+    for (const [name, body] of Object.entries(files)) {
+      const { shown, ms, memory } = await read(docx(body, withPart("word/_rels/document.xml.rels", rels)));
+      // (Four of these links fill the page; a row longer than the page is the file's lines.)
+      expect([name, shown.kind, shown.end, shown.text.match(/\[a\]\(https/g)?.length]).toEqual([name, ...(name.endsWith("cell") ? ["docx", false, undefined] : ["markdown", false, 4])]);
+      expect(ms, name).toBeLessThan(CHILD_DEADLINE_MS);
+      expect(memory, name).toBeLessThan(CHILD_MEMORY_BYTES);
+    }
+  }, 120_000);
+
   it("no more memory and time than the reader has, whatever is repeated: one endless paragraph, runs that change at every letter, cells without number, notes called over and over, fields in fields", async () => {
     const many = 3_000_000;
     const files = {

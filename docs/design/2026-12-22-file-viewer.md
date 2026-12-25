@@ -16,7 +16,8 @@ the file's first 16,000 characters, which is the whole of an ordinary quote, pla
   - **Text file**: its lines; a line that holds tabs is drawn as a row of cells.
   - **Word file** (since 2026-12-25; until then its lines, as a text file's): its headings, lists with their numbers as Word shows them, bold,
     italics, tables, links and line breaks, drawn as a Markdown file is. A merged cell stands in its first place and the others are empty; a
-    table of one column is a frame round its paragraphs; a text box stands before the paragraph it hangs on; footnotes and endnotes are
+    table of one column is a frame round its paragraphs; a table inside a cell is lines of it, `|` between its cells; a link with more than 200
+    characters of words is those words; a text box stands before the paragraph it hangs on; footnotes and endnotes are
     `[1]` where they are called and stand after the text; a sign of a symbol font nobody else has is `[符号]`. One that cannot be read so
     (a broken numbering part, say, or a table with most of the document in one row), or that holds more than the page can draw (a table of
     more than 600 cells), is shown as its lines.
@@ -46,9 +47,9 @@ every file sent while the reader was busy only downloaded. A web page (.html) wi
 1. **One route**: `GET /api/attachment-text/:id` → `{ kind: "xlsx" | "docx" | "pptx" | "text" | "markdown", text, end, pictures? }` — a path no download
    address can collide with. Who may call it is who may download the file (`findDownloadable`, the same statement, checked again if the
    call waited). It calls step 1's `readPage` once: `from` 0, `chars` `VIEW_CHARS` = 16,000 (code points; under the child's output cap
-   for any script). No `from` parameter: there is no second part. (Since 2026-12-25 a view's read of a Word file says so, `view`, and the
-   child writes it as Markdown, `reading/docx-view.ts`; `?lines=1` asks for its lines, for a page that cannot draw the Markdown. What
-   `read_file` gives an Agent is the lines, as before.)
+   for any script). No `from` parameter: there is no second part. (Since 2026-12-25 `?view=markdown` asks for a Word file as
+   Markdown, which the child writes, `reading/docx-view.ts`. Without it the answer is what it was before, for a page that was open over the
+   change and for one that cannot draw the Markdown. What `read_file` gives an Agent is the lines, as before.)
 2. **The reader's turn**: a view takes the slot the way a preview does (`takePreviewSlot`: it waits behind previews and other views,
    never behind an Agent's read, and an Agent's read arriving stops it). An Agent's `read_file` keeps all of its capacity; a preview
    and a view are equals. A view that is stopped or finds an Agent reading answers `busy`, and the person sees the one line.

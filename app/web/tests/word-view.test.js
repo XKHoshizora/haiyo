@@ -21,4 +21,17 @@ describe("a Word file as the page draws it", () => {
     expect(tree.filter((node) => node !== "\n").map(show)).toEqual(shown);
     expect(validateTree(tree).ok).toBe(true);
   });
+
+  // (The page cuts the words of a long link: the service writes such a one as words.)
+  it.each(samples)("leaves out nothing an Agent reads of it: $name", ({ markdown, lines }) => {
+    const words = (node) => (typeof node === "string" ? node : (node.children ?? []).map(words).join(""));
+    const drawn = Array.from(renderToTree(markdown, { now: () => 0 }).tree.map(words).join(""));
+    // (Character by character, wherever it stands: a text box stands elsewhere in an Agent's lines.)
+    const missing = Array.from(lines.replace(/\s/gu, "")).filter((c) => {
+      const at = drawn.indexOf(c);
+      if (at !== -1) drawn.splice(at, 1);
+      return at === -1;
+    });
+    expect(missing).toEqual([]);
+  });
 });

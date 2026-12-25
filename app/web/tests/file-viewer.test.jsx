@@ -10,6 +10,7 @@ import { album } from "./albums.js";
 import { A1, AG1, ME_ID, wire } from "./fixtures.js";
 import { flush, installBrowser } from "./harness.jsx";
 import { openReplyChat as openChat, row } from "./message-chat.js";
+import { SLOW_TEXT_NOTE } from "../src/ui/slowTexts.jsx";
 
 const pdf = vi.hoisted(() => ({ openPdf: null }));
 vi.mock("../src/ui/pdfDocument.js", () => ({ openPdf: (...args) => pdf.openPdf(...args) }));
@@ -248,15 +249,15 @@ describe("what it shows", () => {
     expect(paper.querySelector("img, a")).toBeNull();
     expect(paper.textContent).toContain("域 (https://example.com/wps)");
     expect(paper.textContent).toContain("<img src=x onerror=alert(1)> &amp; &#10; $$x$$ \\ | a | b |");
-    expect(asked.map(([, , query]) => query)).toEqual([""]);
+    expect(asked.map(([, , query]) => query)).toEqual(["?view=markdown"]);
   });
 
   it("a Word file whose Markdown the page cannot draw, here for its very large table: its lines, asked for in its place, and no mark of the other is seen", async () => {
     const row = (n) => `| ${n} | 单\\*价 |\n`;
     const large = `# 清单\n\n${row("品名")}| --- | --- |\n${Array.from({ length: 400 }, (_, n) => row(n)).join("")}`;
     let lines = null;
-    await openOne(note(1), (query) => (query === "" ? text("markdown", large, false) : lines));
-    expect(asked.map(([, , query]) => query)).toEqual(["", "?lines=1"]);
+    await openOne(note(1), (query) => (query === "?view=markdown" ? text("markdown", large, false) : lines));
+    expect(asked.map(([, , query]) => query)).toEqual(["?view=markdown", ""]);
     expect(view().textContent).toContain("加载中…");
     expect(view().textContent).not.toContain("---");
     // Closed meanwhile, the second request ends as the first would.
@@ -270,6 +271,16 @@ describe("what it shows", () => {
     expect(cells(view().querySelector("table"))).toEqual([["品名", "单*价"], ["1", "单*价"]]);
     expect(within(view()).getByText(GOES_ON)).toBeTruthy();
     expect(view().textContent).not.toMatch(/---|\\/);
+  });
+
+  it("a Word document an Agent made whose Markdown the page cannot draw: that Markdown as a text to read, with the page's note, as before", async () => {
+    const row = (n) => `| ${n} | 单价 |\n`;
+    const large = `# 清单\n\n${row("品名")}| --- | --- |\n${Array.from({ length: 400 }, (_, n) => row(n)).join("")}`;
+    await openOne(note(1), text("markdown", large));
+    await flush();
+    expect(asked.map(([, , query]) => query)).toEqual(["?view=markdown", ""]);
+    const paper = view().querySelector(".file-view-paper");
+    expect(paper.textContent).toBe(`${large}${SLOW_TEXT_NOTE}`);
   });
 
   it("a Markdown file that goes on says so at its end", async () => {

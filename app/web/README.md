@@ -91,8 +91,8 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
 - `src/state/` - UI reducer (navigation, toast) and selectors; `src/pages/`, `src/ui/` - the approved prototype UI.
 - A file opened inside the app (docs/design/2026-12-22-file-viewer.md): `src/ui/FileViewer.jsx`, a layer over the whole screen. A workbook,
   a Word file, slides and a text are what the service's reader says of them (`GET /api/attachment-text/:id`, drawn from
-  `src/data/fileText.js`); a Word file comes as Markdown and is drawn as an Agent's text is, and one whose Markdown cannot be drawn here is
-  asked for again as its lines (`?lines=1`); a PDF is drawn by pdf.js (`src/ui/pdfDocument.js`, a chunk of its own), one canvas a page, only near the
+  `src/data/fileText.js`); a Word file comes as Markdown (`?view=markdown`) and is drawn as an Agent's text is; one whose Markdown cannot be drawn
+  here is asked for again without it, and is its lines, or, made by an Agent, that Markdown as a text to read; a PDF is drawn by pdf.js (`src/ui/pdfDocument.js`, a chunk of its own), one canvas a page, only near the
   screen. Its worker, character maps, fonts and JavaScript decoders come from our own origin (`vite.config.mjs` `pdfFiles`:
   `/assets/pdfjs-<version>/`); it runs without WebAssembly, which the page's policy forbids. It is pdf.js's `legacy`
   build, which brings the newest library functions it calls with it; a browser on which it still cannot load or draw is told that the

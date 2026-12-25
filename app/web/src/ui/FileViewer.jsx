@@ -107,7 +107,7 @@ const Loading = () => (
 const PLAIN_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true });
 /**
  * A Markdown file, drawn as an Agent's text is. `scroller`: the view's own (the chat's list, under it, would never call this text near).
- * `readable`: its source is a text to read until it is drawn, as a Word file's is not.
+ * `readable`: its source is a text to read until it is drawn, as a Word file's is only where it cannot be.
  */
 const MarkdownFile = ({ text, scroller, readable }) => (
   <MarkdownView listRef={scroller}>
@@ -126,15 +126,20 @@ const drawable = (markdown) =>
     () => false,
   );
 
-/** The file as the service's reader has it, as what is drawn of it. A Word file whose Markdown cannot be drawn is asked for again as its lines. */
+/**
+ * The file as the service's reader has it, as what is drawn of it. A Word file whose Markdown cannot be drawn is asked for again without it: one
+ * somebody sent comes as its lines, one an Agent made as the same Markdown, which is then a text to read.
+ */
 async function openText(file, signal) {
-  let got = await attachmentText(file.id, { signal });
+  let got = await attachmentText(file.id, { signal, markdown: true });
   let view = fileTextView(got, textForm(file.name));
-  if (got.kind === "markdown" && view.markdown !== undefined && !(await drawable(view.markdown))) {
-    got = await attachmentText(file.id, { signal, lines: true });
+  let readable = got.kind !== "markdown";
+  if (!readable && view.markdown !== undefined && !(await drawable(view.markdown))) {
+    got = await attachmentText(file.id, { signal });
     view = fileTextView(got);
+    readable = true;
   }
-  return { ...view, readable: got.kind !== "markdown", goesOn: !got.end, pictures: got.pictures === true };
+  return { ...view, readable, goesOn: !got.end, pictures: got.pictures === true };
 }
 
 function TextFile({ file }) {

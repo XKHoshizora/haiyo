@@ -14,7 +14,7 @@ import type { Zip } from "./zip.ts";
  * - A heading is one by its style's name, else by its outline level. A number is written as Word shows it: `1.` is Markdown's own list, any
  *   other (`1.1`, `一、`, `a)`) is words before its paragraph, as in a heading and in a table's cell.
  * - A table's first row is its heading row; a merged cell stands in its first place, the others are empty; a table inside a cell is lines
- *   of that cell; a table of one column is a frame, and its paragraphs stand as they are.
+ *   of that cell, with `|` between its own cells; a table of one column is a frame, and its paragraphs stand as they are.
  * - A text box stands before the paragraph it hangs on. Notes are `[1]` where they are called and come after the text.
  * - The page is cut between characters of a paragraph or between rows, never inside a mark. A row that does not fit on a page less than half full is thrown.
  *
@@ -25,6 +25,8 @@ import type { Zip } from "./zip.ts";
 const HELD_PART_MAX = 8 * 1024 * 1024;
 /** How long an address of a link may be: past it, its words alone are shown. */
 const ADDRESS_MAX = 2000;
+/** How long the words of a link may be: the page cuts longer ones (`LINK_TEXT_MAX`, app/web/src/ui/markdownRules.js), so they are words alone. */
+const LINK_WORDS_MAX = 200;
 /** How deep fields nest, and how long a field's code is read. */
 const FIELDS_MAX = 64;
 
@@ -147,6 +149,10 @@ interface Paragraph {
   numId: string | null;
   ilvl: string | null;
   chars: Char[];
+  /** Where the last characters of one link, or of none, begin. */
+  link: number;
+  /** The least its Markdown takes, with its marks and addresses (`add`). */
+  size: number;
   /** It went on past what the page could ever hold. */
   over: boolean;
 }
@@ -155,14 +161,13 @@ interface Run {
   bold: boolean | null;
   italic: boolean | null;
 }
-/** `cell`: the lines of the open cell; `span`: the columns it takes; `size`: what the row holds, for the same end as `over`. */
+/** `cell`: the lines of the open cell; `span`: the columns it takes; `size`: what the row holds. */
 interface Table {
   columns: number;
   row: string[];
   cell: string[] | null;
   span: number;
   size: number;
-  over: boolean;
 }
 /** An open item of a list: where it stands, where its words begin, and its mark (`-`, `.`, `)`; none: its number is words). */
 interface Item {
@@ -204,7 +209,7 @@ class View implements Sink, Looks {
     const paragraph = this.paragraphs.at(-1);
     const run = this.runs.at(-1);
     const table = this.tables.at(-1);
-    if (name === "p") this.paragraphs.push({ style: null, outline: null, numId: null, ilvl: null, chars: [], over: false });
+    if (name === "p") this.paragraphs.push({ style: null, outline: null, numId: null, ilvl: null, chars: [], link: 0, size: 0, over: false });
     else if (name === "r") this.runs.push({ style: null, bold: null, italic: null });
     else if (name === "hyperlink") this.links.push(addressOf(this.addresses.get(attrs.prefixed("id") ?? "")));
     else if (name === "fldSimple") this.links.push(addressIn(attrs.prefixed("instr") ?? ""));
@@ -260,6 +265,7 @@ class View implements Sink, Looks {
   paragraphEnd(): void {
     const p = this.paragraphs.pop();
     if (p === undefined) return;
+    this.linkEnds(p);
     while (BLANK.has(p.chars.at(-1)?.c ?? "")) p.chars.pop();
     if (p.chars.length > 0) {
       p.chars.unshift(...plain(this.noted));
@@ -267,7 +273,9 @@ class View implements Sink, Looks {
     }
     const style = this.styles.look("paragraph", p.style);
     const numId = p.numId ?? style.numId ?? "0";
-    const ilvl = numId === "0" ? 0 : Math.min(whole(p.ilvl ?? style.ilvl) ?? (p.style === null ? null : this.numbering.levelOf(numId, p.style)) ?? 0, 8);
+    // (The level that names a style is that style's; what the style itself says of a level counts only where none does.)
+    const named = p.style === null ? null : this.numbering.levelOf(numId, p.style);
+    const ilvl = numId === "0" ? 0 : Math.min(whole(p.ilvl) ?? named ?? whole(style.ilvl) ?? 0, 8);
     const label = numId === "0" ? null : this.numbering.next(numId, ilvl);
     const numbered = label === null ? p.chars : [...plain(label + (/[、，。：；）．]$/.test(label) ? "" : " ")), ...p.chars];
 
@@ -275,9 +283,10 @@ class View implements Sink, Looks {
     if (table !== undefined) {
       // (A cell may hold a number alone: a column that counts its rows.)
       if (p.chars.length === 0 && (label === null || label === BULLET)) return;
+      if (p.over) this.tooLong();
       const line = inline(numbered);
-      if (this.holds(table, lengthOf(line))) (table.cell ??= []).push(line);
-      table.over ||= p.over;
+      this.fill(table, lengthOf(line));
+      (table.cell ??= []).push(line);
       return;
     }
     if (p.chars.length === 0) return;
@@ -290,14 +299,14 @@ class View implements Sink, Looks {
   }
 
   tableStart(): void {
-    this.tables.push({ columns: 0, row: [], cell: null, span: 1, size: 0, over: false });
+    this.tables.push({ columns: 0, row: [], cell: null, span: 1, size: 0 });
   }
   tableEnd(): void {
     this.tables.pop();
   }
   rowStart(): void {
     const table = this.tables.at(-1);
-    if (table !== undefined) Object.assign(table, { row: [], cell: null, span: 1, size: 0, over: false });
+    if (table !== undefined) Object.assign(table, { row: [], cell: null, span: 1, size: 0 });
   }
   cellStart(): void {
     const table = this.tables.at(-1);
@@ -310,21 +319,18 @@ class View implements Sink, Looks {
     const table = this.tables.at(-1);
     if (table === undefined || table.columns === 1) return;
     this.cellEnd(table);
-    if (table.row.length === 0 && !table.over) return;
+    if (table.row.length === 0) return;
     const outer = this.tables.slice(0, -1).findLast((t) => t.columns !== 1);
     if (outer !== undefined) {
-      const line = table.row.filter((cell) => cell !== "").join("\u2003");
-      if (this.holds(outer, lengthOf(line)) && line !== "") (outer.cell ??= []).push(line);
-      outer.over ||= table.over;
+      // (An empty cell keeps its place, so that what stands under the second column is not read as the first's; the last ones may go.)
+      const line = table.row.slice(0, table.row.findLastIndex((cell) => cell !== "") + 1).join(" \\| ").trimStart();
+      this.fill(outer, lengthOf(line));
+      if (line !== "") (outer.cell ??= []).push(line);
       return;
     }
     const row = `| ${table.row.join(" | ")} |`;
     const text = this.last === table ? `\n${row}` : `${this.out.count === 0 ? "" : "\n\n"}${row}\n|${" --- |".repeat(table.row.length)}`;
-    if (table.over || lengthOf(text) > this.room()) {
-      // (Many a form is one table with most of its words in one row: left out, there would be little to see. Its lines show their beginning.)
-      if (this.out.count < this.out.chars / 2) throw new ReadError("too_big", "a row longer than the page");
-      this.full();
-    }
+    if (lengthOf(text) > this.room()) this.tooLong();
     this.out.emit(text);
     this.last = table;
     this.items = [];
@@ -356,32 +362,54 @@ class View implements Sink, Looks {
   private add(s: string): void {
     const p = this.paragraphs.at(-1);
     if (p === undefined) throw new ReadError("damaged", "words outside a paragraph");
+    if (p.over) return;
     const run = this.runs.at(-1);
     const link = this.links.findLast((l) => l !== null) ?? this.fields.findLast((f) => f.link !== null)?.link ?? null;
     const [own, style] = [this.styles.look("character", run?.style ?? null), this.styles.look("paragraph", p.style)];
     const look = link !== null ? { ...PLAIN, link } : { bold: run?.bold ?? own.bold ?? style.bold ?? false, italic: run?.italic ?? own.italic ?? style.italic ?? false, link };
+    // (A heading is bold as it is: no marks.)
+    const bold = style.heading || p.outline ? 0 : 2;
     for (const c of s) {
       if (p.chars.length === 0 && BLANK.has(c)) continue;
-      if (p.chars.length > this.out.chars) {
+      const before = p.chars.at(-1)?.look ?? PLAIN;
+      if (before.link !== look.link) this.linkEnds(p);
+      if (p.size > this.out.chars) {
         p.over = true;
         return;
       }
+      p.size += (escaped(c) === c ? 1 : 2) + (before.bold === look.bold ? 0 : bold) + (before.italic === look.italic ? 0 : 1);
       p.chars.push({ c, look });
     }
   }
+  /** The paragraph's last characters are all of their link: `[`, `](`, its address and `)` around them, or, too many for a link, words. */
+  private linkEnds(p: Paragraph): void {
+    const link = p.chars.at(-1)?.look.link ?? null;
+    if (link !== null && p.chars.length - p.link <= LINK_WORDS_MAX) p.size += lengthOf(escaped(link)) + 4;
+    else if (link !== null) for (let k = p.link; k < p.chars.length; k++) p.chars[k]!.look = PLAIN;
+    p.link = p.chars.length;
+  }
 
-  /** Whether `more` characters and the marks around them still go into the open row: no more than a page holds. */
-  private holds(table: Table, more: number): boolean {
+  /** `more` characters and the marks around them go into the open row: no more than a page holds, whatever else the row has. */
+  private fill(table: Table, more: number): void {
     table.size += more + 3;
-    table.over ||= table.size > this.out.chars;
-    return !table.over;
+    if (table.size > this.out.chars) this.tooLong();
+  }
+  /** The open row does not fit on the page. */
+  private tooLong(): never {
+    // (Many a form is one table with most of its words in one row: left out, there would be little to see. Its lines show their beginning.)
+    if (this.out.count < this.out.chars / 2) throw new ReadError("too_big", "a row longer than the page");
+    this.full();
   }
   private empty(table: Table, columns: number): void {
-    for (let k = 0; k < columns; k++) if (this.holds(table, 0)) table.row.push("");
+    for (let k = 0; k < columns; k++) {
+      this.fill(table, 0);
+      table.row.push("");
+    }
   }
   private cellEnd(table: Table): void {
     if (table.cell === null) return;
-    if (this.holds(table, 0)) table.row.push(table.cell.join(reference("\n")));
+    this.fill(table, 0);
+    table.row.push(table.cell.join(reference("\n")));
     this.empty(table, table.span - 1);
     table.cell = null;
   }

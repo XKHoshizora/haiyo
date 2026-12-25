@@ -381,17 +381,17 @@ async function madeText(db: Queryable, id: string): Promise<z.infer<typeof fileT
 }
 
 /**
- * The beginning of `file` as text, for the person who opened it: a Word document as Markdown, or as its plain lines (`lines`). `recheck` asks
- * again whether they may, once the read has waited or starts over.
+ * The beginning of `file` as text, for the person who opened it: a Word document as its plain lines, or as Markdown (`markdown`). `recheck`
+ * asks again whether they may, once the read has waited or starts over.
  */
-async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadable, lines: boolean, recheck: () => Promise<Downloadable | null>): Promise<z.infer<typeof fileTextView>> {
+async function viewText(req: FastifyRequest, blobs: BlobStore, file: Downloadable, markdown: boolean, recheck: () => Promise<Downloadable | null>): Promise<z.infer<typeof fileTextView>> {
   if (withoutText(file)) throw new AppError(422, "not_document");
   let kind: ReadKind | "unknown" = "unknown";
   let outcome: "shown" | PageFailure = "failed";
   try {
     // (What a store or a parser says when it fails may hold a path or the file's own words: only the code leaves here.)
     const until = Date.now() + VIEW_WAIT_MS;
-    const read = (again: boolean) => readGivingWay(req, blobs, file, { waitMs: until - Date.now(), chars: VIEW_CHARS, launcher: readingLauncher(), recheck, again, view: !lines }).catch((): Page => ({ ok: false, code: "failed" }));
+    const read = (again: boolean) => readGivingWay(req, blobs, file, { waitMs: until - Date.now(), chars: VIEW_CHARS, launcher: readingLauncher(), recheck, again, view: markdown }).catch((): Page => ({ ok: false, code: "failed" }));
     let page = await read(false);
     // Stopped for an Agent's read or an upload's preview: the person still waits, so it starts again behind them. Every try waits for its
     // turn, and all of them together have the one deadline.
@@ -526,17 +526,16 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
     app.withTypeProvider<ZodTypeProvider>().get(url, { schema }, async (req, reply) => serve(req, reply, await downloadable(req)));
   }
 
-  // A path of its own beside the downloads: under theirs it would be one of the names `/:name` takes. `?lines=1`: a Word document whose
-  // Markdown is more than the page can draw (a very large table) is asked for again as its lines.
-  const viewSchema = { ...downloadSchema, querystring: z.object({ lines: z.literal("1").optional() }), response: { 200: fileTextView } };
+  // A path of its own beside the downloads: under theirs it would be one of the names `/:name` takes. `?view=markdown`: a Word document
+  // somebody sent comes as Markdown. Only a page that knows what to do when it cannot draw that asks for it; without it, it is its lines.
+  const viewSchema = { ...downloadSchema, querystring: z.object({ view: z.literal("markdown").optional() }), response: { 200: fileTextView } };
   app.withTypeProvider<ZodTypeProvider>().get("/api/attachment-text/:id", { schema: viewSchema }, async (req) => {
     const me = await requirePrincipal(req);
     const allowed = () => findDownloadable(db, me.id, req.params.id);
     const found = await allowed();
     if (!found) throw notFound();
-    const lines = req.query.lines === "1";
-    const made = lines ? null : await madeText(db, req.params.id);
-    if (made === null) return viewText(req, blobs, found, lines, allowed);
+    const made = await madeText(db, req.params.id);
+    if (made === null) return viewText(req, blobs, found, req.query.view === "markdown", allowed);
     req.log.info({ metric: "file_view", outcome: "shown", kind: made.kind });
     return made;
   });

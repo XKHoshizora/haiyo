@@ -140,27 +140,28 @@ describe("what is read", () => {
     const { id } = await send(a, conv, "报价.docx", book);
     expect((await view(a, id)).json).toStrictEqual({ kind: "xlsx", text: read.text, end: false });
     expect(launch.extract).toHaveBeenCalledTimes(1);
-    expect(launch.extract).toHaveBeenCalledWith(launcher, { kind: "office", from: 0, chars: 16_000, view: true }, book, expect.any(AbortSignal));
+    expect(launch.extract).toHaveBeenCalledWith(launcher, { kind: "office", from: 0, chars: 16_000 }, book, expect.any(AbortSignal));
     expect(metrics()).toEqual([["shown", "xlsx"]]);
     expect(lines.join("")).not.toMatch(/报价|清单|苹果/);
   });
 
-  it("a Word file somebody sent is Markdown; asked for its lines, it is those: the same readers, the same refusals", async () => {
+  // (A page that was open before the service knew of its Markdown asks as it always did, and gets what it can draw.)
+  it("a Word file somebody sent is its lines, and its Markdown only where that is asked for: the same readers, the same refusals", async () => {
     const { a, b, conv } = await pair();
     const { id } = await send(a, conv, "方案.docx", doc);
     const said = { ok: true, kind: "markdown", end: true, text: "# 标题\n" } as const;
-    vi.mocked(launch.extract).mockResolvedValueOnce(said).mockResolvedValueOnce({ ...said, kind: "docx", text: "标题\n" });
-    expect((await view(b, id)).json).toStrictEqual({ kind: "markdown", text: "# 标题\n", end: true });
-    expect((await view(b, id, "?lines=1")).json).toStrictEqual({ kind: "docx", text: "标题\n", end: true });
-    expect(vi.mocked(launch.extract).mock.calls.map(([, job]) => job)).toEqual([{ kind: "office", from: 0, chars: 16_000, view: true }, { kind: "office", from: 0, chars: 16_000 }]);
-    expect(metrics()).toEqual([["shown", "markdown"], ["shown", "docx"]]);
+    vi.mocked(launch.extract).mockResolvedValueOnce({ ...said, kind: "docx", text: "标题\n" }).mockResolvedValueOnce(said);
+    expect((await view(b, id)).json).toStrictEqual({ kind: "docx", text: "标题\n", end: true });
+    expect((await view(b, id, "?view=markdown")).json).toStrictEqual({ kind: "markdown", text: "# 标题\n", end: true });
+    expect(vi.mocked(launch.extract).mock.calls.map(([, job]) => job)).toEqual([{ kind: "office", from: 0, chars: 16_000 }, { kind: "office", from: 0, chars: 16_000, view: true }]);
+    expect(metrics()).toEqual([["shown", "docx"], ["shown", "markdown"]]);
     const eve = await signUp(app, "eve");
-    expect(await view(eve, id, "?lines=1")).toMatchObject({ status: 404, json: { error: "not_found" } });
-    expect((await view(b, id, "?lines=0")).status).toBe(400);
+    expect(await view(eve, id, "?view=markdown")).toMatchObject({ status: 404, json: { error: "not_found" } });
+    expect((await view(b, id, "?view=lines")).status).toBe(400);
     expect(launch.extract).toHaveBeenCalledTimes(2);
   });
 
-  it("a Word document an Agent made here is the Markdown it was written from, which keeps its headings, bullets and numbers: no child; a picture is its caption", async () => {
+  it("a Word document an Agent made here is the Markdown it was written from, which keeps its headings, bullets and numbers, however it is asked for and also where reading is off: no child; a picture is its caption", async () => {
     const { a, b, conv } = await pair();
     const made = async (content: string, pictures: string[] = [], kind: "docx" | "pdf" = "docx") => {
       const id = await upload(a, conv, `计划.${kind}`, doc);
@@ -171,14 +172,13 @@ describe("what is read", () => {
       return id;
     };
     const plan = await made("# 计划\n\n- 水\n- 雨衣\n\n1. 上山");
-    expect((await view(b, plan)).json).toStrictEqual({ kind: "markdown", text: "# 计划\n\n- 水\n- 雨衣\n\n1. 上山", end: true });
+    vi.mocked(gate.readingLauncher).mockReturnValue(null);
+    for (const query of ["", "?view=markdown"]) expect((await view(b, plan, query)).json).toStrictEqual({ kind: "markdown", text: "# 计划\n\n- 水\n- 雨衣\n\n1. 上山", end: true });
+    vi.mocked(gate.readingLauncher).mockReturnValue(launcher);
     expect(launch.extract).not.toHaveBeenCalled();
-    expect(metrics()).toEqual([["shown", "markdown"]]);
+    expect(metrics()).toEqual([["shown", "markdown"], ["shown", "markdown"]]);
     const eve = await signUp(app, "eve");
     expect(await view(eve, plan)).toMatchObject({ status: 404, json: { error: "not_found" } });
-    // (Its lines, when the page cannot draw the Markdown, are the file's own.)
-    vi.mocked(launch.extract).mockResolvedValueOnce({ ok: true, kind: "docx", end: true, text: "标题\n" });
-    expect((await view(b, plan, "?lines=1")).json).toStrictEqual({ kind: "docx", text: "标题\n", end: true });
     const drawn = (await view(b, await made("路线\n![步道](picture:1)\n到顶", [plan]))).json;
     expect(drawn).toStrictEqual({ kind: "markdown", text: "路线\n\n步道\n\n到顶", end: true, pictures: true });
     const long = (await view(b, await made("🍎".repeat(VIEW_CHARS + 1)))).json;
