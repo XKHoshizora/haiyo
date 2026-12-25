@@ -223,6 +223,12 @@ export interface ModelCall {
    */
   thinks?: boolean;
   /**
+   * A model of the site that at `none` cannot be thinking: it never does, or it is told off in a way its own lab takes
+   * (models/resolve.ts `quickAtNone`). The first byte of its answer is then waited for `FIRST_BYTE_MS`. Never a person's own provider:
+   * a slow machine at home is theirs to have.
+   */
+  quickAtNone?: true;
+  /**
    * Who the upstream is (`site:<id>`, `provider:<id>@<baseUrl>`: a provider whose address changed is another): an
    * optional field it refused is remembered under it, in this process, and left out of its later calls. Absent:
    * nothing is remembered.
@@ -941,9 +947,22 @@ const MODEL_STREAM_MAX_BYTES = 8 * 1024 * 1024;
  * What keeps a short limit: finding and connecting to the address, 60 s for every call; and a call that cannot be
  * thinking (`mayThink` false), which has no reason to be silent and is given up on after 60 s without a byte, before its
  * headers or between its bytes (`MODEL_IDLE_TIMEOUT_MS`). Progress is counted as ever (headers, any body byte); it is
- * only not required of a call that may be thinking while its connection lives.
+ * only not required of a call that may be thinking while its connection lives. A model of the site that is told off and
+ * takes it (`cannotThink`) has less for its first byte: `FIRST_BYTE_MS`.
  */
 const MODEL_IDLE_TIMEOUT_MS = 60_000;
+/**
+ * How long a model of the site that cannot be thinking is waited for the first byte of its answer, from the request's start (headers are
+ * no answer). Whole replies of the slower of the site's two took 3 s at the median, 9 s at 95 % and 18 s at 99 % (measured 2026-12-25):
+ * one that has not begun by then hardly will, and the person is better served by the next try.
+ */
+const FIRST_BYTE_MS = 20_000;
+/**
+ * A second more for each so many bytes of the request: a long input or a picture is sent, and read, before the first word. Never more than
+ * the idle limit, which is also the most that finding and connecting to the address may take; and that whole limit once a tool has run in
+ * this reply: such a round is not asked again by itself, so what is given up on there costs the person the answer.
+ */
+const FIRST_BYTE_EXTRA_BYTES = 50_000;
 /** The ceiling when the gateway is not told one: `MODEL_CALL_CEILING_MS`'s default, 30 minutes. */
 const MODEL_CALL_CEILING_MS = 1_800_000;
 
@@ -954,6 +973,13 @@ const MODEL_CALL_CEILING_MS = 1_800_000;
  */
 export const mayThink = (call: Pick<ModelCall, "reasoning" | "thinks">): boolean => call.reasoning !== "none" || call.thinks === true;
 
+/**
+ * Whether this request of a site model surely brings no thinking (`ModelCall.quickAtNone`). A model that can think is only known not to
+ * while the request says so: once its upstream refused the off value the request goes without it (`sent`), and no clock judges it.
+ */
+const cannotThink = (call: ModelCall, sent: readonly OptionalField[]): boolean =>
+  call.quickAtNone === true && call.reasoning === "none" && (call.thinks !== true || sent.includes("effort"));
+
 export interface GatewayOptions {
   /** Where its calls are counted: the app's one count of calls through the guard (`GuardOptions.calls`). */
   calls: Slots;
@@ -961,6 +987,8 @@ export interface GatewayOptions {
   allowInsecureLocal?: boolean;
   /** Default 60 s; tests shorten it. */
   idleTimeoutMs?: number;
+  /** Default 20 s (`FIRST_BYTE_MS`); tests shorten it. */
+  firstByteMs?: number;
   /**
    * The far ceiling of a call that may be thinking (`MODEL_CALL_CEILING_MS`; never less than `idleTimeoutMs`): a stream
    * silent for all of it is given up on. Default 30 minutes.
@@ -978,15 +1006,30 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
   const guard = { calls: options.calls, ...(options.allowInsecureLocal === true ? { allowInsecureLocal: true } : {}) };
   const idleMs = options.idleTimeoutMs ?? MODEL_IDLE_TIMEOUT_MS;
   const sized = { ...guard, maxResponseBytes: MODEL_STREAM_MAX_BYTES };
+  const ceilingMs = Math.max(idleMs, options.ceilingMs ?? MODEL_CALL_CEILING_MS);
   const fetch = guardedFetch({ ...sized, timeoutMs: idleMs });
-  const patient = guardedFetch({ ...sized, timeoutMs: Math.max(idleMs, options.ceilingMs ?? MODEL_CALL_CEILING_MS), connectTimeoutMs: idleMs });
-  /** Which guard a call goes through (`MODEL_IDLE_TIMEOUT_MS`): no no-progress limit short of the ceiling when it may be thinking. */
-  const silenceAllowed = (call: ModelCall): typeof globalThis.fetch => (mayThink(call) ? patient : fetch);
+  const patient = guardedFetch({ ...sized, timeoutMs: ceilingMs, connectTimeoutMs: idleMs });
+  /**
+   * Which guard a request goes through (`MODEL_IDLE_TIMEOUT_MS`): no no-progress limit short of the ceiling when it may be thinking, and
+   * a short one to the first byte when a site model cannot be.
+   */
+  const silenceAllowed = (call: ModelCall, sent: readonly OptionalField[]): typeof globalThis.fetch => {
+    if (!cannotThink(call, sent)) return mayThink(call) ? patient : fetch;
+    // Anthropic sends a tool's input whole (`providerOptionsFor`), after as long a silence as it takes to write: past the first byte such a
+    // model is waited for as before.
+    const timeoutMs = call.protocol === "anthropic" && mayThink(call) ? ceilingMs : idleMs;
+    return (input, init) => {
+      const bytes = typeof init?.body === "string" ? Buffer.byteLength(init.body) : 0;
+      const begins = (options.firstByteMs ?? FIRST_BYTE_MS) + Math.floor(bytes / FIRST_BYTE_EXTRA_BYTES) * 1000;
+      const firstByteMs = laterRound(call) ? idleMs : Math.min(begins, idleMs);
+      return guardedFetch({ ...sized, timeoutMs, firstByteMs })(input, init);
+    };
+  };
   const probe = createProviderProbe(guardedFetch({ ...guard, ...PROBE_GUARD }));
   const refusals = new Refusals();
   const caches = new PromptCaches();
   return {
-    stream: (call, opening) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals, caches, opening),
+    stream: (call, opening) => streamCall(call, (sent) => keyBound(silenceAllowed(call, sent), call.keyOrigins), refusals, caches, opening),
     async listModels(p) {
       try {
         return await probe.listModels(p);
@@ -1559,7 +1602,7 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * What a vendor counted as it broke off (an OpenAI-compatible stream that ends without its finish) goes with the failure either way
  * (`attempt`). Who pays for it is the caller's to say.
  */
-async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
+async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalField[]) => typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
   /** What the vendor reported for the attempt that failed after it began, kept on a deployment that caches prompts alone (off: as before). */
   let reported: ModelUsage | null = null;
   /** Text or thinking came. A tool call opened or half written is nothing a person got, and the reply is tried again by itself after it. */
@@ -1611,6 +1654,7 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
     };
     for (;;) {
       const sent = optionalFields(call, left);
+      const fetch = fetchFor(sent);
       if (!retry && !lowered && !omitted && !unhinted && !pdfsOut) opening?.(sent.includes("tools"));
       const toolsRefused = offersTools(call) && !sent.includes("tools");
       const native = sendsReplay(call, sent, lowered);

@@ -509,6 +509,29 @@ describe("guardedFetch answers", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(650);
   });
 
+  it("firstByteMs: one budget for the lookup, the connection, the headers and the first byte; then `timeoutMs` between bytes", async () => {
+    const slowly: Resolve = async () => {
+      await new Promise((wake) => setTimeout(wake, 200));
+      return [{ address: "127.0.0.1", family: 4 }];
+    };
+    const server = await listener((req, res) => {
+      if (req.url === "/silent") return;
+      // Headers at once; the first byte 300 ms later, or never.
+      res.writeHead(200).flushHeaders();
+      if (req.url === "/headers") return;
+      setTimeout(() => res.write("a"), 300);
+      setTimeout(() => res.end("b"), 1_300);
+    });
+    const quick = guardedFetch({ calls: room(), maxResponseBytes: 1000, timeoutMs: 5_000, firstByteMs: 800, allowInsecureLocal: true, resolve: slowly });
+    for (const path of ["/silent", "/headers"]) {
+      const started = Date.now();
+      expect(await settle(quick(`http://models.test:${server.port}${path}`).then((res) => res.text()))).toMatchObject(unavailable);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(750);
+      expect(Date.now() - started).toBeLessThan(3_000);
+    }
+    expect(await (await quick(`http://models.test:${server.port}/`)).text()).toBe("ab");
+  });
+
   it("the time limit is between bytes: a slow but steady body is delivered", async () => {
     const quick = guardedFetch({ calls: room(), maxResponseBytes: 1000, timeoutMs: 300, allowInsecureLocal: true });
     const server = await listener((_req, res) => {

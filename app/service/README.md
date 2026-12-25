@@ -4805,7 +4805,8 @@ What follows for a person choosing a model and a level:
   model's `reasoning`; a site model that lists a level other than `none` or has `thinkingSwitch`), or any call at a level other than
   `none`, may send nothing for minutes — an upstream that does not stream its thinking sends nothing at all until it
   has thought. A model not so marked has no reason to be silent and is given up on after 60 s without a byte
-  (`provider_unavailable`); if such a model does think, mark it (`reasoning`).
+  (`provider_unavailable`); if such a model does think, mark it (`reasoning`). A site model that cannot be thinking is given
+  up on after 20 s without a first byte, also one that can think but is told not to and is known to take it.
 
 **What comes back.** The answer as text and reasoning deltas (Responses reasoning summaries, Anthropic thinking, Gemini
 thought summaries; Chat Completions' `reasoning_content` / `reasoning`, which the SDK drops and the gateway reads off
@@ -4856,10 +4857,19 @@ resolved), or it asks for a level other than `none` — ends in one of five ways
 What keeps a short limit: finding and connecting to the address — one budget of 60 s from the request's start for
 the lookup, TCP and TLS together, for every call; a call that cannot be thinking, whose first response must come
 within 60 s of the request's start (lookup and connection included: one clock, never started again) and whose bytes
-may then be at most 60 s apart, and which is held to `AGENT_RUN_TIMEOUT_MS` in a reply; and the calls with a deadline of their own, whatever their model — a memory call
+may then be at most 60 s apart, and which is held to `AGENT_RUN_TIMEOUT_MS` in a reply; a SITE model that cannot be thinking, whose
+first byte must come within 20 s of the request's start (`FIRST_BYTE_MS`; headers alone are no answer), and a second more for every
+50 KB of the request, since a long input or a picture is sent and read before the first word, but never more than those 60 s, which it
+also has once a tool has run in this reply (that round is not asked again by itself); and the calls with a deadline of their own, whatever their model — a memory call
 (`AGENT_RUN_TIMEOUT_MS`), a persona draft (that, at most 110 s), a judgement (its channels' own `timeoutMs`), the provider test
 (15 s). Progress counts as ever — headers, any byte of the body, an SSE comment —; it is only not required of a call
-that may be thinking while its connection lives. A long call holds one of the `PROVIDER_MAX_CONCURRENT_CALLS` (64)
+that may be thinking while its connection lives. Which site models cannot be thinking is `ModelCall.quickAtNone`
+(`src/models/resolve.ts`), at level `none` alone: one marked as not thinking, and one that can think but is told off as its own lab
+takes it — by the effort `none` where the catalogue lists that value, or by Anthropic's switch for a model of theirs the catalogue
+does not call one that always thinks. Told off by the common switch of Chat Completions alone, or once an upstream refused the off value, it
+may be thinking and has no clock. Its bytes may then be 60 s apart (on Anthropic's interface, where a tool's input comes whole after a silence, a
+model that can think has no limit between them). A person's own provider never has the short wait. So a reply whose one call was silent is
+asked again 20 s after those 20 s, and one silent twice goes to the model's stand-in at once when it has one (`src/models/site-rest.ts`). A long call holds one of the `PROVIDER_MAX_CONCURRENT_CALLS` (64)
 slots, one of its owner's `AGENT_MAX_CONCURRENT_RUNS` (4) and one of the worker's `AGENT_MAX_RUNS_IN_FLIGHT` (16) for
 as long as it lasts; with no slot free a call fails `provider_unavailable` at once (tried again by itself), and with
 the owner's runs all taken or the worker full a reply waits queued.
