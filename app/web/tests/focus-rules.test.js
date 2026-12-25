@@ -34,3 +34,9 @@ it("whatever a person can act on shows the focus to a keyboard; a heading, which
   expect(naming(/\bh[1-6]\b/)).toEqual([":is(h1, h2, h3, h4, h5, h6):focus-visible"]);
   expect(naming(/tabindex/)).toEqual([]);
 });
+
+it("a list that takes the focus itself on opening draws no frame round all of its options: the one the keyboard is on is marked in it", () => {
+  const rules = stylesheet();
+  for (const list of [".select-list", ".model-select .ams-list"]) expect(rulesFor(rules, `${list}:focus-visible`, null).map((r) => r.decl.outline), list).toEqual(["none"]);
+  expect(rulesFor(rules, ".select-option.active", null)[0].decl.background).toBe("var(--purple-tint)");
+});

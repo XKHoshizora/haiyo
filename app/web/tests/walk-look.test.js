@@ -104,6 +104,13 @@ describe("what a finger presses on a touch screen or a narrow page", () => {
     expect(merged(rules.filter((r) => r.conditions.includes(TOUCH) && r.selectors.includes(".composer-tools .menu-anchor > .icon-btn::after"))).inset).toBe("-7px");
   });
 
+  it("reaches the × that ends a line at 44px, as far as it is drawn smaller: the row keeps its height", () => {
+    for (const row of [".chat-search", ".emoji-heading", ".proposal-about-row"]) expect(at(`${row} .icon-btn`, TOUCH), row).toEqual({});
+    const close = ":is(.chat-search, .emoji-heading, .proposal-about-row) > .icon-btn";
+    expect(at(close, TOUCH).position).toBe("relative");
+    expect(at(`${close}::after`, TOUCH)).toMatchObject({ content: '""', position: "absolute", inset: "min(0px, calc(50% - 22px))" });
+  });
+
   it("reaches the filter pills and a page's tabs at 44px: drawn 34px, a 5px ring above and below, inside the row's own padding (the row scrolls sideways: a ring outside it would be cut and make it scroll)", () => {
     expect(parseFloat(at(".pills button", null).height)).toBe(34);
     expect(at(".pills button::after", TOUCH)).toMatchObject({ content: '""', position: "absolute", inset: "-5px 0" });
