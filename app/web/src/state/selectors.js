@@ -43,15 +43,20 @@ export function lookRevisionFor(state, agentId, said = 0) {
 
 export const nameOf = (state, id) => entity(state, id)?.name || "未知";
 /**
- * The name I am shown for `p` — a card or a row the service answered ({id, displayName, remark?}), the freshest word on their own name:
- * my 备注名 for them — as the page holds it when it holds them (it follows my changes, and my other devices'), else the answer's own —,
- * else the answer's `displayName`. Never a held entry's own name over the answer's: a rename since the page last heard of them shows.
+ * The own name of `p` — a card or a row the service answered ({id, displayName}) and a page keeps —, the newest word on it: as the store holds
+ * them when it does (a rename's push reaches it, and so does every answer that names them: data/order.js `holdNames`), else as `p` says.
  */
+export const ownNameOf = (state, p) => entity(state, p?.id)?.displayName || p?.displayName || entity(state, p?.id)?.name || "";
+/** The account name of such a `p`, with its @, the newest word on it too. */
+export const accountOf = (state, p) => entity(state, p.id)?.handle || `@${p.handle}`;
+/** The name I am shown for such a `p` (`remark?`): my 备注名 for them, held or as it says when the store does not hold them, else their own (`ownNameOf`). */
 export const shownNameOf = (state, p) => {
   if (!p) return "";
   const held = entity(state, p.id);
-  return (held ? remarkOf(held) : remarkOf(p)) ?? (p.displayName || held?.name || "");
+  return (held ? remarkOf(held) : remarkOf(p)) ?? ownNameOf(state, p);
 };
+/** The name I am shown for the owner of `agent`, an Agent's card or row as the service answered it (`ownerId`, `ownerName`); "" when nothing says one. */
+export const ownerNameOf = (state, agent) => shownNameOf(state, { id: agent.ownerId ?? state.agents[agent.id]?.ownerId, displayName: agent.ownerName });
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.
 export const senderName = (state, id) => entity(state, id)?.name || "已退出的成员";
 export const TYPE_LABEL = { human: "私聊", agent: "私聊", group: "群聊", social: "Agent 对话" };

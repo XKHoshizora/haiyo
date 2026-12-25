@@ -2226,7 +2226,7 @@ listed in a group, it replies nothing there: it is deleted, and every step of a 
 *Session: required.* The rules and limits of `PUT /api/me/avatar`, for the Agent: it counts against the same 10 uploads a
 minute as your own avatar, and also against the 30 Agent writes. → 200 `{"ok": true}`; 400, 413 and 415 as there;
 409 `agent_deleted`; 404 `not_found` unless yours.
-Every avatar change (people's too) raises `principals.avatar_version`.
+Every avatar change (people's too) raises `principals.avatar_version`; so does a new name of one with no picture of their own, for whom a letter of the name is drawn.
 
 ### The Agent's look
 
@@ -7222,7 +7222,7 @@ An Agent's `handle` is its full one, `<owner's handle>.<name part>` (Handles), h
 its owner's principal id, `intro` and `field` its public profile as its owner set it, strings, `""` when not set. They
 come to whoever the entry is listed for (its owner, and the members of a conversation it is in, see Agents); nothing
 else of the Agent ever does. The member list (`GET /api/conversations/:id/members`) carries the same three.
-`avatarVersion` counts the principal's avatar changes (0 until the first). A client puts it in the avatar URL, `GET /api/principals/:id/avatar?v=<avatarVersion>`, so a changed avatar is a new URL and is fetched again at once (the route ignores `v`, and still answers `Cache-Control: private, max-age=60`); on a `principal` push it updates the version it shows. The smaller shapes that name a principal (`me`, the lookup, `friends` and the other `/api/social` lists, members) carry `avatarVersion` too.
+`avatarVersion` counts the principal's avatar changes (0 until the first), a new name among them while a letter of it is drawn for want of a picture. A client puts it in the avatar URL, `GET /api/principals/:id/avatar?v=<avatarVersion>`, so a changed avatar is a new URL and is fetched again at once (the route ignores `v`, and still answers `Cache-Control: private, max-age=60`); on a `principal` push it updates the version it shows. The smaller shapes that name a principal (`me`, the lookup, `friends` and the other `/api/social` lists, members) carry `avatarVersion` too.
 
 **Conversation** (an element of `/api/sync`'s `conversations`, and `GET /api/conversations/:id`):
 

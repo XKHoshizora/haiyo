@@ -3,7 +3,7 @@
 // extagents finishing review's last line, LOOK-8). A push is the latest word at the moment it comes.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDataLayer } from "../src/data/store.jsx";
-import { A1, AG1, ANN, D1, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, fakeTimers, fakeTransport, settle, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, D1, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, fakeTimers, fakeTransport, settle, syncOf, wire } from "./fixtures.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
 // (Someone else's Agent.)
@@ -147,5 +147,96 @@ describe("LOOK-8: a late HTTP answer never replaces a newer word on a look", () 
     searchPrincipals.mockResolvedValueOnce({ circle: [annbot(8)], exact: null });
     await app.actions.searchPrincipals("ann");
     expect(app.model().lookRevisions[OAG]).toBe(8);
+  });
+});
+
+describe("what somebody is called: the newest word on it, whichever answer comes last", () => {
+  const before = () => syncOf([direct(D1, ANN, { lastSeq: 60, readSeq: 60 })], [wire(D1, 60, ANN, "好的")], PRINCIPALS);
+  const renamed = (id, displayName) => ({ type: "principal", id, avatarVersion: 0, handle: "ann", displayName });
+  // An answer made before the rename: 小安 as she was.
+  const was = Object.fromEntries(PRINCIPALS.map((p) => [p.id, p]));
+  const page = (from, to) => ({ messages: Array.from({ length: to - from + 1 }, (_, i) => wire(D1, from + i, ANN, "在")), principals: was, nextBefore: from });
+  const names = (app, id = ANN) => app.model().principals[id].displayName;
+  const open = async (options = {}) => {
+    const app = await loaded(options);
+    app.transport.handlers.sync = () => ({ ...before(), short: [D1] });
+    app.transport.socket.drop(1006);
+    app.timers.advance(60_000);
+    await settle();
+    expect(names(app)).toBe("小安");
+    return app;
+  };
+
+  it.each([
+    ["an older page of messages", "listMessages", (a) => a.loadOlder(D1), () => page(10, 59)],
+    ["the messages around one found", "listMessages", (a) => a.jumpToMessage(D1, 20), () => page(1, 40)],
+    ["one message found", "getMessage", (a) => a.foundMessage(D1, 5), () => ({ message: wire(D1, 5, ANN, "在"), principals: was })],
+    ["a message fetched again", "getMessage", (a) => a.refreshMessage(D1, 60), () => ({ message: wire(D1, 60, ANN, "好的"), principals: was })],
+    ["a search", "searchAll", (a) => a.searchAll({ q: "在" }), () => ({ messages: [wire(D1, 5, ANN, "在")], principals: was, nextBefore: null })],
+  ])("%s asked for before a rename and answered after it does not bring the former name back", async (_, route, act, answerOf) => {
+    const answer = deferred();
+    const asked = vi.fn(() => answer.promise);
+    const app = await open({ api: { [route]: asked } });
+    const first = act(app.actions);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+    app.transport.socket.emit(renamed(ANN, "安安"));
+    app.transport.socket.emit({ type: "remark", id: BO, remark: "老波" });
+    answer.resolve(answerOf());
+    await first;
+    expect(names(app)).toBe("安安");
+    // (So with a 备注名 I gave somebody meanwhile, on another device of mine.)
+    expect(app.model().principals[BO]).toMatchObject({ remark: "老波", displayName: "阿波" });
+  });
+
+  it("a page asked for after the rename says the newer name (a push that was missed)", async () => {
+    const app = await open({ api: { getMessage: vi.fn(async () => ({ message: wire(D1, 5, ANN, "在"), principals: { ...was, [ANN]: { ...was[ANN], displayName: "安小安" } } })) } });
+    app.transport.socket.emit(renamed(ANN, "安安"));
+    await app.actions.foundMessage(D1, 5);
+    expect(names(app)).toBe("安小安");
+  });
+
+  it("a rename during a break is told by the snapshot: an answer asked for before the break does not undo it", async () => {
+    const answer = deferred();
+    const app = await open({ api: { getMessage: vi.fn(() => answer.promise) } });
+    const asking = app.actions.foundMessage(D1, 5);
+    app.transport.handlers.sync = () => syncOf(before().conversations, before().messages, PRINCIPALS.map((p) => (p.id === ANN ? { ...p, displayName: "安安" } : p)));
+    app.transport.socket.drop(1006);
+    app.timers.advance(60_000);
+    await settle();
+    expect(names(app)).toBe("安安");
+    answer.resolve({ message: wire(D1, 5, ANN, "在"), principals: was });
+    await asking;
+    expect(names(app)).toBe("安安");
+  });
+
+  it("a friend I have no conversation with is held by the list of friends alone: renamed there at once, and still after a list that was on its way", async () => {
+    const DORA = "00000000-0000-4000-8000-0000000000d9";
+    const friend = { id: DORA, handle: "dora", displayName: "朵拉", avatarVersion: 0 };
+    const list = () => ({ friends: [friend], incoming: [], outgoing: [], blocked: [] });
+    const app = await open();
+    app.transport.handlers.social = list;
+    app.actions.refreshSocial();
+    await settle();
+    app.transport.socket.emit(renamed(DORA, "朵朵"));
+    expect(app.model().social.friends[0].displayName).toBe("朵朵");
+    const answer = deferred();
+    app.transport.handlers.social = () => answer.promise;
+    app.actions.refreshSocial();
+    await settle();
+    app.transport.socket.emit(renamed(DORA, "多多"));
+    answer.resolve(list());
+    await settle();
+    expect(app.model().social.friends[0].displayName).toBe("多多");
+  });
+
+  it("an answer a page keeps for itself tells the rest of the page: a search's person, an Agent friend's owner", async () => {
+    const found = { circle: [{ ...was[ANN], displayName: "安安" }] };
+    const card = { id: OAG, handle: "bo.chef", displayName: "厨师", ownerId: BO, ownerName: "波波" };
+    const app = await open({ api: { searchPrincipals: vi.fn(async () => found), listAgentFriends: vi.fn(async () => ({ friends: [{ id: "f", friend: card }], sent: [], received: [] })) } });
+    await app.actions.searchPrincipals("安");
+    expect(names(app)).toBe("安安");
+    await app.actions.listAgentFriends();
+    expect(names(app, BO)).toBe("波波");
   });
 });

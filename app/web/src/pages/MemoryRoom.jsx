@@ -7,6 +7,7 @@ import { ROOM_FULL, roomCountFullText } from "../data/errorTexts.js";
 import { storedWeight, weight } from "../data/memoryWeight.js";
 import { useStore } from "../data/store.jsx";
 import { formatAt } from "../data/viewmodel.js";
+import { accountOf, shownNameOf } from "../state/selectors.js";
 import { Lock, Pencil, Trash2 } from "../icons.js";
 import { Btn, IconBtn, Tag } from "../ui/primitives.jsx";
 import { useConfirmClick } from "../ui/useConfirmClick.js";
@@ -23,9 +24,6 @@ export const usedPercent = (used, limit) => (limit > 0 ? Math.min(100, Math.roun
  */
 export const vaultScope = (name, marked = false) =>
   `保险箱里的记忆只在你和${name ?? " Agent "}单独聊时用；一条记忆最初产生的那个群里仍会用到。${marked ? "标着“可以告诉”的，那个人来问时也会说。" : ""}`;
-
-/** What I call a friend: the name I gave them, else their own. */
-const calledOf = (person) => person.remark ?? person.displayName;
 
 /** From this many mentions a note is 常提起 (the service counts every time it was said again). */
 const OFTEN = 3;
@@ -324,7 +322,7 @@ function NoteRow({ hidden, agentId, agentName, note, draft, setDraft, told, left
 
 /** One thing I allowed a friend to be told, and under it the words I said it in; 删除 takes it back. */
 function PermitRow({ permit, memory, leaving }) {
-  const { actions } = useStore();
+  const { state, actions } = useStore();
   const { pending, error, write } = useNoteWrite(memory);
   const textId = `memory-text-${permit.id}`;
   const remove = async () => {
@@ -334,10 +332,10 @@ function PermitRow({ permit, memory, leaving }) {
   return (
     <li className="memory-row" data-memory-id={permit.id}>
       <div className="memory-body">
-        <p className="memory-text" id={textId}>{calledOf(permit.person)}：{permit.matter}</p>
+        <p className="memory-text" id={textId}>{shownNameOf(state, permit.person)}：{permit.matter}</p>
         <p className="memory-said muted">你说的是：{permit.words}</p>
         <p className="memory-source muted">
-          @{permit.person.handle} · {formatAt(Date.parse(permit.createdAt), Date.now())}
+          {accountOf(state, permit.person)} · {formatAt(Date.parse(permit.createdAt), Date.now())}
         </p>
         {error && <p className="field-msg" role="alert">{error}</p>}
       </div>
@@ -356,6 +354,7 @@ const SEARCH_FROM = 10;
  * `useMemoryRoom`'s answer (the Agent's page reads both its rooms in one request); its room must be there.
  */
 export function MemoryRoom({ agentId = null, agentName, title, helper, memory }) {
+  const { state } = useStore();
   const { room } = memory;
   const section = useRef(null);
   const addBox = useRef(null);
@@ -387,7 +386,7 @@ export function MemoryRoom({ agentId = null, agentName, title, helper, memory })
   const leaving = (note) =>
     refocus(note ? firstActionOf(section, neighbourOf(note.vault ? vault : open, note), () => addBox.current) : null);
   // Whom each note may be told to, by the name I know them by: only a note in the vault says so, everyone may be told of the others.
-  const people = new Map(room.permits.map((p) => [p.person.id, calledOf(p.person)]));
+  const people = new Map(room.permits.map((p) => [p.person.id, shownNameOf(state, p.person)]));
   const toldOf = (note) => (note.vault && Array.isArray(note.toldTo) ? note.toldTo.filter((id) => people.has(id)).map((id) => people.get(id)).join("、") : "");
   const leavingPermit = (permit) => refocus(permit ? firstActionOf(section, neighbourOf(room.permits, permit), () => addBox.current) : null);
   // (A note the search does not find is hidden, never taken off the page: a write of it that is on its way, and why one was refused, are its row's own.)

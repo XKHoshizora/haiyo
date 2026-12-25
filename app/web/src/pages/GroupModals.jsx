@@ -5,7 +5,7 @@ import { useStore } from "../data/store.jsx";
 import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
-import { convTitle, entity, isAgent, myAgents, nameOf, ownerOf, shownNameOf } from "../state/selectors.js";
+import { accountOf, convTitle, entity, isAgent, myAgents, nameOf, ownNameOf, ownerNameOf, ownerOf, shownNameOf } from "../state/selectors.js";
 import { rowsByName } from "../state/nameOrder.js";
 import { eligibleFriends, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
@@ -24,9 +24,9 @@ function SearchField({ value, onChange, label = "搜索好友" }) {
   );
 }
 
-/** The Agents mine are friends with (`held`: useFriends), to choose from: named as I name them, in 通讯录's order. */
+/** The Agents mine are friends with (`held`: useFriends), to choose from: called as they are now, named as I name them, in 通讯录's order. */
 export const othersByName = (state, held) =>
-  rowsByName((held?.friends ?? []).map(({ friend }) => ({ ...friend, name: shownNameOf(state, friend), handle: `@${friend.handle}` })));
+  rowsByName((held?.friends ?? []).map(({ friend }) => ({ ...friend, displayName: ownNameOf(state, friend), name: shownNameOf(state, friend), handle: accountOf(state, friend) })));
 
 /**
  * Both entrances meet here. An Agent friendship gives me a choice in this list, never a private chat with that
@@ -60,7 +60,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
   // The owner is a reader even when I did not pick them as a person. Use the name on the friendship
   // card: the owner need not be in my contacts. Two Agents of one owner still bring only one reader.
   const readers = new Map();
-  for (const a of agents) if (!a.mine) readers.set(a.ownerId, a.ownerName);
+  for (const a of agents) if (!a.mine) readers.set(a.ownerId, ownerNameOf(state, a));
   // A remark belongs to me alone. It is useful in the search box, but the suggested title goes to everyone.
   const suggested = chosen.length < 2 ? "" : Array.from(chosen.slice(0, 3).map((p) => p.displayName).join("、")).slice(0, 60).join("");
   const name = title?.trim() ? title : suggested;
@@ -87,7 +87,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
         if (result.value.state === "live") openAgentChat(state, dispatch, actions, result.value.conversationId);
         else dispatch({ type: "nav", patch: {
           section: "chat", pane: "main", view: "visit", agentId: one.id, convId: null,
-          visit: { id: one.id, name: one.name, ownerName: one.ownerName, requested: result.value.state === "requested" },
+          visit: { id: one.id, name: one.name, ownerName: ownerNameOf(state, one), requested: result.value.state === "requested" },
         } });
       }
     }

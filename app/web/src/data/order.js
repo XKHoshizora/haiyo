@@ -7,12 +7,15 @@
 //
 // (What the order cannot tell: a read sent while a write is on its way may be served before or after the write is done. Its answer is
 // held if it is the later one sent; a write's own push brings the record again at once.)
-import { applyAgent, applyAgentLook, applyAgents, applyLooks, dropAgent } from "./model.js";
+import { applyAgent, applyAgentLook, applyAgents, applyLooks, applyRemark, dropAgent, heldEntryOf, setPrincipalHandle, setPrincipalName } from "./model.js";
+import { remarkOf } from "./remarks.js";
 
 /** The key of my Agent's record. */
 export const agentKey = (id) => `agent:${id}`;
 /** The key of an Agent's look revision (anyone's Agent). */
 export const lookKey = (id) => `look:${id}`;
+/** The key of what somebody is called (anyone, any Agent): their name, their account name, my 备注名 for them. */
+export const nameKey = (id) => `name:${id}`;
 
 export function createOrder() {
   let last = 0;
@@ -70,6 +73,33 @@ export function holdAgentLook(order, state, agentId, look, ticket) {
   if (order.newer(agentKey(agentId), ticket)) return state;
   order.hold(agentKey(agentId), ticket);
   return applyAgentLook(state, agentId, look);
+}
+
+/**
+ * What the people and Agents an answer of `ticket` names are called: the newest word on each, wherever this page holds them. `next` is
+ * `state` with the rest of the answer applied. The answer's word (`people`: a list, or a map by id) counts, unless a later one is held — a
+ * push of a rename since the request was sent, a later answer —: then theirs stays as `state` has it. (My own Agents are called as their
+ * records say, which have an order of their own: `holdAgent`.)
+ */
+export function holdNames(order, state, next, people, ticket) {
+  for (const p of Object.values(people ?? {})) {
+    if (typeof p?.id !== "string" || state.agents[p.id]) continue;
+    const later = order.newer(nameKey(p.id), ticket);
+    if (!later) order.hold(nameKey(p.id), ticket);
+    const word = later ? heldEntryOf(state, p.id) : p;
+    if (!word) continue;
+    next = setPrincipalName(setPrincipalHandle(next, p.id, word.handle), p.id, word.displayName);
+    if (later) next = applyRemark(next, p.id, remarkOf(word));
+  }
+  return next;
+}
+
+/** Everyone an answer names, wherever in it: each `{id, displayName}`, and an Agent's owner (`ownerId`, `ownerName`). */
+export function everyoneIn(answer) {
+  if (!answer || typeof answer !== "object") return [];
+  const own = typeof answer.id === "string" && typeof answer.displayName === "string" ? [answer] : [];
+  const owner = typeof answer.ownerId === "string" && typeof answer.ownerName === "string" ? [{ id: answer.ownerId, displayName: answer.ownerName }] : [];
+  return [...own, ...owner, ...Object.values(answer).flatMap(everyoneIn)];
 }
 
 /** The looks an answer of `ticket` names (a search, a card): each held unless a later word on it is (a push: a look withdrawn). */

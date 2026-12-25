@@ -3,7 +3,7 @@ import { useStore } from "../data/store.jsx";
 import { OWN_AGENT, friendErrorText } from "../data/errorTexts.js";
 import { AGENT_HANDLE, HANDLE_PATTERN } from "../auth/validation.js";
 import { Avatar, Btn, Field, Modal, Reason } from "../ui/primitives.jsx";
-import { shownNameOf } from "../state/selectors.js";
+import { accountOf, shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { useAction } from "./useAction.js";
 import { AgentCard, AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents, usePendingAdds } from "./AgentCard.jsx";
@@ -68,7 +68,7 @@ function LookupModal({ onClose, returnTo }) {
             <Avatar id={found.id} size={48} />
             <div className="member-body">
               <strong>{shownNameOf(state, found)}</strong>
-              <p className="muted">@{found.handle}</p>
+              <p className="muted">{accountOf(state, found)}</p>
             </div>
             <div className="member-actions">
               <PersonButton person={found} action={action} onOpen={onClose} />

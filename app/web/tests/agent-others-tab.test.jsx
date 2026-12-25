@@ -122,7 +122,7 @@ describe("the question", () => {
     await flush();
     const list = screen.getByRole("list", { name: "可以直接添加的好友" });
     // (With the account name, as in every list one of my friends is picked from: two of them may bear one name.)
-    expect([...list.querySelectorAll("small")].map((x) => x.textContent)).toEqual(["@bo", "@ann"]);
+    expect([...list.querySelectorAll("small")].map((x) => x.textContent)).toEqual(["@bob", "@ann"]);
     fireEvent.click(within(list).getByLabelText(/^小安/));
     await flush();
     await click(button("保存"));

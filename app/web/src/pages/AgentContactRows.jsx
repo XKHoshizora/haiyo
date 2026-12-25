@@ -8,7 +8,7 @@ import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
-import { convTitle, entity, nameOf, shownNameOf } from "../state/selectors.js";
+import { convTitle, entity, nameOf, ownNameOf, shownNameOf } from "../state/selectors.js";
 import { agentContactsOf, myAgentsAsks, myOwnAgentRows, socialOn } from "../state/social.js";
 import { CONTACTS_SENT_TITLE, WITHDRAW_REQUEST, contactRow } from "../data/errandCopy.js";
 import { Avatar, Btn, Tag } from "../ui/primitives.jsx";
@@ -26,7 +26,7 @@ const contactName = (state, row) => {
   return conv ? convTitle(state, conv) : shownNameOf(state, { id: row.agentId, ...row.agent }) || "Agent";
 };
 /** What the contacts' search looks through for such a row: the name shown, the Agent's own and its account name. */
-const contactWords = (state, row) => `${contactName(state, row)} ${row.agent?.displayName ?? ""} ${row.agent?.handle ?? ""}`;
+const contactWords = (state, row) => `${contactName(state, row)} ${ownNameOf(state, { id: row.agentId, ...row.agent })} ${row.agent?.handle ?? ""}`;
 
 const matches = (text, q) => !q.trim() || namedIn(text.toLowerCase(), q.trim().toLowerCase().replace(/^@/, ""));
 
@@ -110,7 +110,7 @@ export function agentContactRowsFor(state, query) {
   const agentsAsks = myAgentsAsks(state).filter((r) => matches(askText(state, r), query));
   const live = mine.filter((r) => r.state === "live" && matches(contactWords(state, r), query));
   const asked = mine.filter((r) => r.state === "requested" && matches(contactWords(state, r), query));
-  const incoming = waiting.filter((w) => matches(`${shownNameOf(state, w.subject)} ${w.subject.displayName} ${w.subject.handle}`, query));
+  const incoming = waiting.filter((w) => matches(`${shownNameOf(state, w.subject)} ${ownNameOf(state, w.subject)} ${w.subject.handle}`, query));
   return { agentsAsks, live, asked, incoming, count: agentsAsks.length + live.length + asked.length + incoming.length };
 }
 

@@ -38,7 +38,7 @@ import {
   WITHDRAW,
 } from "../data/friendCopy.js";
 import { rowsByName } from "../state/nameOrder.js";
-import { myAgents, nameOf, shownNameOf } from "../state/selectors.js";
+import { myAgents, nameOf, ownerNameOf, shownNameOf } from "../state/selectors.js";
 import { friendChatOf, groupFull, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { socialAction, useAction, useNow } from "./useAction.js";
@@ -58,7 +58,7 @@ export function AgentPicker({ conv, onClose }) {
     if (!a.deleted && !a.external && !joined.has(a.id)) options.set(a.id, { ...a, owner: "你" });
   }
   for (const friend of othersByName(state, held)) {
-    if (!joined.has(friend.id)) options.set(friend.id, { ...friend, owner: friend.ownerName });
+    if (!joined.has(friend.id)) options.set(friend.id, { ...friend, owner: ownerNameOf(state, friend) });
   }
   const chosen = picked.filter((id) => options.has(id));
   const full = groupFull(joined.size + chosen.length);
@@ -147,7 +147,7 @@ export function FriendshipRequests({ query }) {
   return waiting.map((r) => {
     const agent = state.agents[r.agentId];
     if (!agent || agent.deleted) return null;
-    const line = requestLine(shownNameOf(state, r.friend), r.friend.ownerName, agent.name);
+    const line = requestLine(shownNameOf(state, r.friend), ownerNameOf(state, r.friend), agent.name);
     if (!line.toLowerCase().includes(query.trim().toLowerCase())) return null;
     return (
       <li key={r.id}>
@@ -296,7 +296,7 @@ export function AgentFriends({ agent }) {
             <li key={r.id}>
               {face(r)}
               <div className="member-body">
-                <strong>{requestLine(shownNameOf(state, r.friend), r.friend.ownerName, agent.name)}</strong>
+                <strong>{requestLine(shownNameOf(state, r.friend), ownerNameOf(state, r.friend), agent.name)}</strong>
                 <p className="muted">{untilText(r.until, now)}</p>
               </div>
               <div className="member-actions">
@@ -318,7 +318,7 @@ export function AgentFriends({ agent }) {
               {face(f)}
               <div className="member-body">
                 <strong>{shownNameOf(state, f.friend)}</strong> <Tag>Agent</Tag>
-                <p className="muted">{friendSubline(f.friend.ownerName, f.lastAt, f.spentTodayMicro, now)}</p>
+                <p className="muted">{friendSubline(ownerNameOf(state, f.friend), f.lastAt, f.spentTodayMicro, now)}</p>
               </div>
               <div className="member-actions">
                 <Btn small onClick={() => openFriendChat(state, dispatch, actions, f.conversationId)}>{OPEN_CHAT}</Btn>
@@ -332,7 +332,7 @@ export function AgentFriends({ agent }) {
             <li key={r.id}>
               {face(r)}
               <div className="member-body">
-                <strong>{waitingLine(shownNameOf(state, r.friend), r.friend.ownerName)}</strong>
+                <strong>{waitingLine(shownNameOf(state, r.friend), ownerNameOf(state, r.friend))}</strong>
                 <p className="muted">{untilText(r.until, now)}</p>
               </div>
               <div className="member-actions">
