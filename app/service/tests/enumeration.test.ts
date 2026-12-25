@@ -197,11 +197,14 @@ describe("enumeration: an existing id that is not yours is answered like a rando
       unsentElsewhere,
       preJoin,
       othersUnsent,
-      ownUnsent,
       leftBehind,
       upperCase: sentElsewhere.toUpperCase(),
     });
     expect(answer).toMatchObject({ status: 404, body: '{"error":"not_found"}' });
+    // Her own upload that no message carries yet is hers to read, and like a random id to everybody else in the conversation and outside it.
+    expect(await observe(eve, download(ownUnsent))).toMatchObject({ status: 200, body: "bytes of eve-unsent.bin" });
+    const outside = await signUp(app, "oscar");
+    for (const who of [alice, bob, outside]) expect(await indistinguishable(who, "someone's unsent upload", download, { ownUnsent })).toEqual(answer);
     // Opening it inside the app is answered as downloading it is.
     const asText = await indistinguishable(eve, "view", (id) => json("GET", `/api/attachment-text/${id}`), { sentElsewhere, unsentElsewhere, preJoin, othersUnsent, ownUnsent, leftBehind });
     expect(asText).toEqual(answer);
