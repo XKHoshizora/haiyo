@@ -29,6 +29,10 @@ const FIELD_NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
 /** An outcome: `ok`, `replayed`, or a refusal's code. */
 const OUTCOME = /^[a-z][a-z_]{1,39}$/;
 
+/** What is recorded beside the registry's commands: the audited reads (reads/routes.ts) and the maintenance commands (operators.ts, ceilings.ts). */
+export const OTHER_ACTIONS = ["person.lookup", "person.view", "operator.bootstrap", "operator.recover", "ceiling.set"] as const;
+export type OtherAction = (typeof OTHER_ACTIONS)[number];
+
 export type FieldValue = number | boolean | string | null;
 
 /** What a caller writes; the id, the time and the hash are the audit's. */
@@ -37,6 +41,7 @@ export interface AuditInput {
   /** An operator's stable id, or `maintenance`. */
   actor: string;
   role: Role | null;
+  /** A command of the registry (commands.ts), or one of `OTHER_ACTIONS`. */
   command: string;
   outcome: string;
   targetIds: string[];

@@ -47,10 +47,11 @@ const lookFor = async (value) => {
 
 /** The page of @mika, opened from the lookup. */
 async function openMika(server) {
-  renderApp(server, "/people");
+  const view = renderApp(server, "/people");
   await lookFor("mika@example.test");
   fireEvent.click(await screen.findByRole("button", { name: "打开" }));
   expect(await screen.findByText("512 点（可动用 498 点，14 点被正在进行的回复占用）")).toBeTruthy();
+  return view;
 }
 
 describe("找人", () => {
@@ -106,6 +107,23 @@ describe("找人", () => {
     expect(await screen.findByText(said)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "发放点数" })).toBeNull();
     expect(screen.getByRole("button", { name: "收回点数" })).toBeTruthy();
+  });
+
+  it("one box takes an e-mail, an account name (with or without its @) or an id, and nothing asks which it is", async () => {
+    const server = peopleServer();
+    renderApp(server, "/people");
+    const asked = ["mika@example.test", "mika", " @mika ", MIKA.toUpperCase()];
+    for (const [i, value] of asked.entries()) {
+      await lookFor(value);
+      await waitFor(() => expect(server.to("GET", "/api/admin/people")).toHaveLength(i + 1));
+      await waitFor(() => expect(screen.getByRole("button", { name: "查找" }).disabled).toBe(false));
+    }
+    expect(server.to("GET", "/api/admin/people").map((c) => c.url.split("?")[1])).toEqual(["email=mika%40example.test", "handle=mika", "handle=mika", `id=${MIKA}`]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    // An @ alone names nobody: nothing is asked.
+    await lookFor("@");
+    expect(await screen.findByText("请输入要找的内容")).toBeTruthy();
+    expect(server.to("GET", "/api/admin/people")).toHaveLength(asked.length);
   });
 
   it("nobody found is said plainly", async () => {
@@ -201,7 +219,7 @@ describe("停用账号 and 恢复账号", () => {
     expect(screen.getByText(actual)).toBeTruthy();
     click("恢复账号");
     expect(await screen.findByText("恢复 @mika 的账号")).toBeTruthy();
-    expect(screen.getByText("恢复后，@mika 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。")).toBeTruthy();
+    expect(screen.getByText("恢复后，@mika 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。系统会尝试发送恢复通知邮件。")).toBeTruthy();
     click("确认恢复");
     expect(await screen.findByText(/已恢复 @mika 的账号 · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     const back = server.to("POST", "/api/admin/commands/person.restore")[0].body;
@@ -338,6 +356,14 @@ describe("the person page's money dialogs", () => {
     const sent = server.to("POST", "/api/admin/commands/account.grant")[0].body;
     expect(sent).toMatchObject({ input: { principalId: MIKA, points: "500" }, reasonCategory: "trial", caseRef: "R-1205-3" });
     await waitFor(() => expect(server.to("GET", `/api/admin/people/${MIKA}`).length).toBeGreaterThan(before));
+    // The page reads itself again: marked as its own request, so the record says it was opened once. Opened anew, it is not marked.
+    const marks = () => server.to("GET", `/api/admin/people/${MIKA}`).map((c) => c.init.headers["x-admin-background"] ?? null);
+    expect(marks()).toEqual([null, "1"]);
+    click("完成");
+    fireEvent.click(screen.getByRole("button", { name: "找人" }));
+    await lookFor("mika@example.test");
+    fireEvent.click(await screen.findByRole("button", { name: "打开" }));
+    await waitFor(() => expect(marks()).toEqual([null, "1", null]));
   });
 
   it("发放点数: a bad amount is stopped with §3's line before anything is sent", async () => {
@@ -352,14 +378,40 @@ describe("the person page's money dialogs", () => {
   });
 
   it("收回点数: the service's refusal is shown with its own §3 line", async () => {
-    const server = peopleServer({ "POST /api/admin/commands/account.takeBack": () => ({ status: 409, json: { error: "over_unreserved", n: "20", message: "现在最多能收回 20 点，其余已被正在进行的回复占用" } }) });
+    const server = peopleServer({ "POST /api/admin/commands/account.takeBack": () => ({ status: 409, json: { error: "over_unreserved", n: "20", message: "余额里有 492 点被正在进行的回复占用，现在最多能收回 20 点" } }) });
     await openMika(server);
     click("收回点数");
     expect(await screen.findByText("从 @mika 收回点数")).toBeTruthy();
     type("点数", "30");
     expect(screen.getByText("收回后余额：512 → 482 点 · 现在最多能收回 498 点")).toBeTruthy();
     click("收回 30 点");
-    expect(await screen.findByText("现在最多能收回 20 点，其余已被正在进行的回复占用")).toBeTruthy();
+    expect(await screen.findByText("余额里有 492 点被正在进行的回复占用，现在最多能收回 20 点")).toBeTruthy();
+  });
+
+  it("收回点数: more than can go says why truly — held by replies, or simply not there — sends nothing, and never shows less than will be there", async () => {
+    let summary = SUMMARY;
+    const server = peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: summary }) });
+    const { unmount } = await openMika(server);
+    const go = async (points) => {
+      type("点数", points);
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: `收回 ${points} 点` }));
+    };
+    click("收回点数");
+    await screen.findByLabelText("点数");
+    for (const points of ["500", "600"]) {
+      await go(points);
+      expect(await screen.findByText("余额里有 14 点被正在进行的回复占用，现在最多能收回 498 点")).toBeTruthy();
+      expect(screen.getByText("收回后余额：512 → 14 点 · 现在最多能收回 498 点")).toBeTruthy();
+    }
+    unmount();
+    summary = { ...SUMMARY, unreserved: "512", held: "0" };
+    renderApp(server, `/people/${MIKA}`);
+    fireEvent.click(await screen.findByRole("button", { name: "收回点数" }));
+    await screen.findByLabelText("点数");
+    await go("600");
+    expect(await screen.findByText("余额只有 512 点，最多能收回 512 点")).toBeTruthy();
+    expect(screen.getByText("收回后余额：512 → 0 点 · 现在最多能收回 512 点")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/commands/account.takeBack")).toHaveLength(0);
   });
 
   it("撤销这笔: the entry named, the receipt with the committed amount and the new balance", async () => {

@@ -380,6 +380,8 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   [", output_micro_per_token = $11, cached_input_micro_per_token = $12 where id = $1", ", output_micro_per_token = $11 where id = $1", "admission writes the price for cached input with the two others"],
   [", cached_input_micro_per_token::text as admitted_cached", "", "the admitted prices are read with the price for cached input (metering/prices.ts `ADMITTED_PRICE_SQL`)"],
   // A run's owner is told that it is an automatic retry (runs.ts `toWireRun` `again`): the run columns return it, the claim no longer beside them.
+  // 2026-12-25: whether an Agent may mention what it learned lately is part of its row (以后不用说, agents/store.ts `COLUMNS`).
+  [", a.learned_digest, a.owner_appellation,", ", a.owner_appellation,", "an Agent's row also returns whether it may mention what it learned lately: a column more, no statement more"],
   // The model a failed run asked is told its owner (runs.ts `askedOf`): the run columns return what says it — more columns of the same row.
   [", r.source, r.model, r.route, r.site_price is not null as stood_in", "", "the run columns also return the model the run's call was made to"],
   ["x.auto_attempt, x.source, x.model, x.route, x.site_price, x.lane", "x.auto_attempt, x.lane", "the same, of an Agent's latest run in a group (runs.ts `latestInStay`)"],

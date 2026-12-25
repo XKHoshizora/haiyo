@@ -9,6 +9,7 @@ import type { PushEnv } from "../../push/devices.ts";
 import { positiveIntString } from "../../schemas.ts";
 import { SITE_KEY_PURPOSES } from "../../site-keys.ts";
 import { formatPoints, nextSiteMidnight, siteDay } from "../../accounts/store.ts";
+import { listInvites } from "../../auth/invites.ts";
 import { siteOffersWebSearch } from "../../agents/tools/web/engine.ts";
 import {
   deployedNumber,
@@ -24,11 +25,11 @@ import {
   type SiteNumberName,
 } from "../../site-numbers.ts";
 import { createSlots, withSlot } from "../../slots.ts";
-import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
+import { reconcile, witness, writeAudit, type FieldValue, type OtherAction } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
 import { HAS_OPERATOR_PASSWORD } from "../owners.ts";
 import { can, type Permission } from "../permissions.ts";
-import { requireOperator, type OperatorSession } from "../sessions.ts";
+import { BACKGROUND_HEADER, requireOperator, type OperatorSession } from "../sessions.ts";
 import { lookupPeople, peopleToday, personAudit, personLedger, personReplies, personSummary, personUsage, replyDiagnostics, type LookupBy } from "./people.ts";
 import { REPORT_QUEUES, reportPage } from "./reports.ts";
 
@@ -50,6 +51,9 @@ export const ADMIN_READS_AT_ONCE = 2;
 /** Apple's two push environments, in the order push's row lists them. */
 const PUSH_ENVS = ["production", "sandbox"] as const satisfies readonly PushEnv[];
 
+/** How many invites 邀请码 lists: the newest; an older one is voided by typing its prefix. */
+const INVITES_LISTED = 50;
+
 /** How many of 每日额度's last changes its page lists. */
 const NUMBER_HISTORY = 20;
 
@@ -65,12 +69,18 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     withSlot(slots, s.operatorId, () => inSearchBudget(db, config.searchStatementTimeoutMs, work));
 
   /** One audit row of a read (its own small transaction, written before the answer) and its log line. */
-  const record = async (s: OperatorSession, command: string, outcome: string, targetIds: string[], fields: Record<string, FieldValue>) => {
+  const record = async (s: OperatorSession, command: OtherAction, outcome: string, targetIds: string[], fields: Record<string, FieldValue>) => {
     const row = await db.tx((t) => writeAudit(t, { operationId: null, actor: s.operatorId, role: s.role, command, outcome, targetIds, reasonCategory: null, caseRef: null, fields }));
     witness(app.log, row);
   };
+  /** Whether this login has opened `target`'s page, by the audit. */
+  const viewedSince = async (t: Tx, s: OperatorSession, target: string): Promise<boolean> => {
+    const view: OtherAction = "person.view";
+    const { rowCount } = await t.query("select 1 from admin_audit where target_ids @> array[$1] and actor = $2 and command = $3 and outcome = 'ok' and at >= $4 limit 1", [target, s.operatorId, view, s.loginAt]);
+    return rowCount === 1;
+  };
   /** The session, its permission checked; a refusal of an audited read (`command`) is a row with its code. */
-  const allowed = async (req: FastifyRequest, permission: Permission, command?: string): Promise<OperatorSession> => {
+  const allowed = async (req: FastifyRequest, permission: Permission, command?: OtherAction): Promise<OperatorSession> => {
     const s = await requireOperator(op, db, req);
     if (!can(s.role, permission)) {
       if (command !== undefined) await record(s, command, "forbidden", [], {});
@@ -106,6 +116,13 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       });
     },
   );
+
+  // 邀请码: the newest invites, whoever made them. Never a code: the site holds only its hash, and answers its first characters.
+  typed.get("/api/admin/invites", { config: surface, schema: { params: z.object({}), querystring: z.strictObject({}) } }, async (req, reply) => {
+    const s = await allowed(req, "invites.manage");
+    void reply.header("cache-control", "no-store");
+    return { invites: await read(s, (t) => listInvites(t, INVITES_LISTED)) };
+  });
 
   // 举报: the list alone. Even the owner opens the material separately, after report.material commits (commands.ts). Who is involved (the
   // Agent, its owner, the reporter: names and handles) only to an operator who also holds `people.read` (reads/reports.ts); not audited.
@@ -145,13 +162,18 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     },
   );
 
-  // The person page's summary. Opening it is audited with the person's id.
+  // The person page's summary. Opening it is audited with the person's id; the open page's own re-read (after a command on it) is no new
+  // opening, and says so with `BACKGROUND_HEADER` — believed only of a person this login did open, so that nobody is read unrecorded.
   typed.get("/api/admin/people/:id", { config: surface, schema: { params: personParams, querystring: z.strictObject({}) } }, async (req) => {
     const s = await allowed(req, "people.read", "person.view");
     const id = req.params.id.toLowerCase();
-    const summary = await read(s, (t) => personSummary(t, config, id, { operatorId: s.operatorId, role: s.role }));
+    const target = `principal:${id}`;
+    const { summary, open } = await read(s, async (t) => ({
+      summary: await personSummary(t, config, id, { operatorId: s.operatorId, role: s.role }),
+      open: req.headers[BACKGROUND_HEADER] !== undefined && (await viewedSince(t, s, target)),
+    }));
     if (summary === null) throw new AppError(404, "not_found");
-    await record(s, "person.view", "ok", [`principal:${id}`], {});
+    if (!open) await record(s, "person.view", "ok", [target], {});
     return summary;
   });
 

@@ -6,7 +6,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
-import { click, flush, goContacts, inMain, installBrowser, openApp } from "./harness.jsx";
+import { click, flush, goContacts, inMain, installBrowser, openApp, openAtFoot } from "./harness.jsx";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -99,6 +99,11 @@ const replyItem = () => document.querySelector('ol.messages li[data-msg="m2"]');
 const toggle = () => within(replyItem()).getByRole("button", { name: /这次能参考/ });
 
 describe("the line under my Agent's reply", () => {
+  it("opened at the chat's foot, the notes come into sight", async () => {
+    await openWatched();
+    expect(await openAtFoot(toggle())).toBe(300);
+  });
+
   it("is folded and in the Agent's name; opened, the scope once, then each note: its text and 以后别说, or a text-free line with no button", async () => {
     await openWatched();
     expect(toggle().textContent).toBe("小助手这次能参考 3 条记忆");

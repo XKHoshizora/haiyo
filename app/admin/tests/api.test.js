@@ -31,14 +31,14 @@ describe("the API client", () => {
 
   it("a refusal: its code, the values beside it and ONE plain line — the service's sentence when it sent one", async () => {
     const server = fakeServer({
-      "POST /api/admin/commands/account.takeBack": () => ({ status: 409, json: { error: "over_unreserved", n: "70", message: "现在最多能收回 70 点，其余已被正在进行的回复占用" } }),
+      "POST /api/admin/commands/account.takeBack": () => ({ status: 409, json: { error: "over_unreserved", n: "70", held: "30", message: "余额里有 30 点被正在进行的回复占用，现在最多能收回 70 点" } }),
       "POST /api/admin/commands/invite.revoke": () => ({ status: 409, json: { error: "ambiguous" } }),
       "POST /api/admin/commands/x.y": () => ({ status: 418, json: { error: "teapot_thing" } }),
     });
     const api = createApi({ fetchImpl: server.fetchImpl });
     const a = await api.command("account.takeBack", {}).catch((e) => e);
     expect(a).toBeInstanceOf(ApiError);
-    expect(a).toMatchObject({ status: 409, code: "over_unreserved", values: { n: "70" }, line: "现在最多能收回 70 点，其余已被正在进行的回复占用", uncertain: false });
+    expect(a).toMatchObject({ status: 409, code: "over_unreserved", values: { n: "70", held: "30" }, line: "余额里有 30 点被正在进行的回复占用，现在最多能收回 70 点", uncertain: false });
     expect(await api.command("invite.revoke", {}).catch((e) => e.line)).toBe("这个编号对应不止一个邀请码，请多输入几位");
     expect(await api.command("x.y", {}).catch((e) => e.line)).toBe("出错了（teapot_thing），请稍后再试");
   });

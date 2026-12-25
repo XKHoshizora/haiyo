@@ -44,6 +44,14 @@ export function accountDisabledMail(): { subject: string; body: string } {
   };
 }
 
+/** To the same person once an operator restored the account (`person.restore`): as neutral, and where to write. */
+export function accountRestoredMail(): { subject: string; body: string } {
+  return {
+    subject: `你的 ${PRODUCT_NAME} 账号已恢复`,
+    body: `你的 ${PRODUCT_NAME} 账号已恢复，重新登录后就可以继续使用。如有疑问，请回复这封邮件。`,
+  };
+}
+
 /** Where the admin app shows the report queue (`app/admin/src/App.jsx`, the 举报 screen). */
 export const REPORTS_PATH = "/reports";
 

@@ -78,11 +78,12 @@ const audit = async () => (await db.query("select command, outcome, target_ids, 
 const reportRow = async (id: string) => (await db.query("select handled_at is not null as handled, outcome from agent_reports where id = $1", [id])).rows[0];
 
 describe("the registry", () => {
-  it("disabling, dismissing and opening material take only a report id and have the declared permissions", () => {
+  it("disabling, dismissing, noting as handled and opening material take only a report id and have the declared permissions", () => {
     expect(COMMANDS["agent.disable"]).toMatchObject({ permission: "agents.moderate", danger: "stops-someone" });
     expect(COMMANDS["report.dismiss"]).toMatchObject({ permission: "agents.moderate", danger: "normal" });
+    expect(COMMANDS["report.handle"]).toMatchObject({ permission: "agents.moderate", danger: "normal" });
     expect(COMMANDS["report.material"]).toMatchObject({ permission: "reports.material", danger: "normal" });
-    for (const name of ["agent.disable", "report.dismiss", "report.material"]) {
+    for (const name of ["agent.disable", "report.dismiss", "report.handle", "report.material"]) {
       expect(COMMANDS[name]!.input.safeParse({ reportId: randomUUID() }).success).toBe(true);
       expect(COMMANDS[name]!.input.safeParse({ reportId: randomUUID(), outcome: "disabled" }).success).toBe(false);
       expect(COMMANDS[name]!.input.safeParse({ handle: "a.b" }).success).toBe(false);
@@ -249,6 +250,27 @@ describe("report.dismiss", () => {
     await db.query("update operators set role = 'support' where id = $1", [owner.operatorId]);
     expect(await send(owner.b, "report.dismiss", body({ reportId: other }))).toMatchObject({ status: 403, json: { error: "forbidden" } });
     expect(await reportRow(other)).toEqual({ handled: false, outcome: null });
+  }, 120_000);
+});
+
+describe("report.handle (记为已处理)", () => {
+  it("a report of a person closes as handled and the account stays as it is; the queue says whether that account is stopped now", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    await group(people, w.owner, "读书会", [w.visitor, await signUp(people, `rt${w.tag}`)]);
+    const reported = await api(people, w.visitor, "POST", "/api/reports/content", { kind: "person", personId: w.owner.id, reason: "harassment" });
+    expect(reported.status).toBe(201);
+    const id = reported.json.id as string;
+    const person = async (queue = "open") => (await owner.b.call("GET", `/api/admin/reports?queue=${queue}`)).json.rows[0].person;
+    expect(await person()).toMatchObject({ id: w.owner.id, disabled: false });
+    const done = await runCommand(owner, "report.handle", { reportId: id });
+    expect(done).toMatchObject({ status: 200, json: { receipt: { result: { reportId: id, agentId: null, outcome: "handled" } } } });
+    expect(await reportRow(id)).toEqual({ handled: true, outcome: "handled" });
+    expect((await db.query("select disabled_at from principals where id = $1", [w.owner.id])).rows[0].disabled_at).toBeNull();
+    expect((await runCommand(owner, "person.disable", { personId: w.owner.id })).status).toBe(200);
+    expect(await person("handled")).toMatchObject({ id: w.owner.id, disabled: true });
+    // Closed once, whichever way.
+    expect(await runCommand(owner, "report.dismiss", { reportId: id })).toMatchObject({ status: 409, json: { error: "already_handled" } });
   }, 120_000);
 });
 

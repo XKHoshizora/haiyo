@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { formatTime } from "../kit/format.js";
-import { navigate } from "../kit/router.js";
+import { PersonLink } from "../kit/PersonLink.jsx";
 import { useCan } from "../kit/session.js";
 import { ReportDialog } from "./ReportDialog.jsx";
 
@@ -41,18 +41,6 @@ const ShortId = ({ id, small = false }) => (
  * were. A name is the person's own text: shown as text, never as markup, and never part of a link — a link's target is built from an id.
  */
 const named = (row) => "agent" in row;
-
-/** `id`'s page in 找人, opened in place on a plain click (another tab or window as the browser does with any link). */
-function PersonLink({ id, children }) {
-  const href = `/people/${encodeURIComponent(id)}`;
-  const onClick = (e) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    navigate(href);
-  };
-  // The size of the line it is in (主人：… is a secondary line).
-  return <Typography.Link href={href} onClick={onClick} style={{ fontSize: "inherit" }}>{children}</Typography.Link>;
-}
 
 /** A name, linked to `personId`'s page when the operator may open it (`people.read`); else as the text around it. */
 const Name = ({ name, personId, link }) => (link && personId ? <PersonLink id={personId}>{name}</PersonLink> : <span>{name}</span>);
@@ -127,13 +115,13 @@ function ReporterCell({ row, link }) {
 }
 
 /**
- * Two facts, each in its own words: what was decided on the report then (处理结果), and how the Agent is now (Agent 现状) — after
+ * Two facts, each in its own words: what was decided on the report then (处理结果), and how whoever it is of is now (现状) — after
  * 恢复 Agent a report decided 「已停用 Agent」 shows the Agent 「已恢复」.
  */
-const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回", hidden: "已移除消息", files: "已移除文件" };
-function agentNow(r) {
-  // (A person's or a group's report, or a person's message, names no Agent: a person is handled on their page, 找人.)
-  if (!r.agentId) return null;
+const OUTCOMES = { disabled: "已停用 Agent", dismissed: "已驳回", handled: "已处理", hidden: "已移除消息", files: "已移除文件" };
+function stateNow(r) {
+  // (A person's account is stopped, and restored, on their page: 找人. A group has no such state.)
+  if (!r.agentId) return r.person?.disabled ? <Tag color="red">账号已停用</Tag> : null;
   if (r.agentGone) return <Tag>已删除</Tag>;
   if (r.disabled) return <Tag color="red">已停用</Tag>;
   return r.outcome === "disabled" ? "已恢复" : "正常";
@@ -185,9 +173,9 @@ function Queue({ queue, empty, open }) {
   const material = can("reports.material");
   const moderate = can("agents.moderate") && queue !== "looks";
   if (moderate) columns.push({
-    title: "Agent 现状",
+    title: "现状",
     key: "state",
-    render: (_, r) => agentNow(r),
+    render: (_, r) => stateNow(r),
   });
   if (material || moderate) columns.push({
     title: "",
@@ -199,6 +187,8 @@ function Queue({ queue, empty, open }) {
       const restore = moderate && row.disabled && !row.agentGone;
       if (!material && !decide && !restore) return null;
       const kind = kindOf(row);
+      // Nothing here to act on: it can only be noted what came of it.
+      const only = kind === "person" || kind === "group" || (kind === "agent" && row.agentGone);
       return (
         <Flex wrap gap={8} justify="center">
           {material ? <Button size="small" onClick={() => open("report.material", row, { choose: decide && kind === "message" })}>查看举报材料</Button> : null}
@@ -207,6 +197,7 @@ function Queue({ queue, empty, open }) {
           ) : null}
           {decide && kind === "message" ? <Button size="small" danger onClick={() => open("message.hide", row)}>移除这条消息</Button> : null}
           {restore ? <Button size="small" onClick={() => open("agent.enable", row)}>恢复 Agent</Button> : null}
+          {decide && only ? <Button size="small" onClick={() => open("report.handle", row)}>记为已处理</Button> : null}
           {decide ? <Button size="small" onClick={() => open("report.dismiss", row)}>驳回举报</Button> : null}
         </Flex>
       );

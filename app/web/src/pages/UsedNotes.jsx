@@ -12,6 +12,7 @@ import { useStore } from "../data/store.jsx";
 import { Btn } from "../ui/primitives.jsx";
 import { ChevronDown } from "../icons.js";
 import { useConfirmClick } from "../ui/useConfirmClick.js";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { CHANGED_SINCE, MemoryLink, SEE_IN_MEMORY } from "./ShownNotes.jsx";
 
 /** The collapsed line: the note itself when it is one, else how many. */
@@ -107,12 +108,13 @@ function UsedNoteRow({ note, agentId }) {
 export function UsedNotes({ msg }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const toggle = useGrowOnOpen(open);
   const notes = msg.usedNotes ?? [];
   if (notes.length === 0) return null;
   const line = usedLine(notes);
   return (
     <div className="shown-notes used-notes">
-      <button type="button" className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
+      <button type="button" ref={toggle} className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
         <span className="used-notes-line">{line}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>

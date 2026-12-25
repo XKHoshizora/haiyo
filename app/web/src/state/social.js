@@ -45,6 +45,9 @@ export const iBlocked = (state, id) => state.blocks.some((b) => b.by === ME && b
 /** The direct conversation with a friend (it exists once you are friends), or undefined. */
 export const directConvWith = (state, id) => Object.values(state.convs).find((c) => c.type === "human" && c.peerId === id);
 
+/** Why nobody can write to the person `id` now (their account deleted, or not to be used for now), as my direct chat with them is told; "" when it is not so, or there is no such chat. */
+export const accountLine = (state, id) => directConvWith(state, id)?.hold?.account ?? "";
+
 /**
  * Whether the service would take my report of the person `id` (service: social/content-reports.ts), as far as this page knows: we are friends,
  * one of us asked, or we are in a conversation together.

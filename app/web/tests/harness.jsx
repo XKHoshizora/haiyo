@@ -110,6 +110,18 @@ export const click = async (target) => {
   fireEvent.click(typeof target === "string" ? screen.getByText(target) : target);
   await flush();
 };
+/**
+ * Presses `line`, 300 px down in the list (700 px high) of a chat that stands at its newest message, for what it opens: how far the list then
+ * goes, what opened ending 1000 px down (jsdom has no layout) — 300 where it is brought into sight, 0 where it is left under the writing box.
+ */
+export const openAtFoot = async (line) => {
+  const list = document.querySelector("ol.messages");
+  Object.defineProperties(list, { clientHeight: { configurable: true, value: 700 }, scrollHeight: { configurable: true, value: 1000 } });
+  (line.closest("li[data-whisper]") ?? line).getBoundingClientRect = () => ({ top: 300 });
+  const from = list.scrollTop;
+  await click(line);
+  return list.scrollTop - from;
+};
 export const button = (name) => screen.getByRole("button", { name });
 export const inMain = () => within(document.querySelector(".main-col"));
 export const dialog = () => document.querySelector('[role="dialog"]');

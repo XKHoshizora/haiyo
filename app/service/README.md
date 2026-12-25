@@ -458,6 +458,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/operators` | `operators.manage` lists administrators by date added → `{operators: [{id, name, email, state, addedAt, me}]}`. State is `active`, `pending` (no password yet) or `disabled`. This response is `no-store`. |
+| `GET /api/admin/invites` | `invites.manage`: the 50 newest invites → `{invites: [{hashPrefix, uses, maxUses, expiresAt, createdAt, revoked, by}]}`; `by` is the name of the operator who made it (null: made by hand). Never a code: the site holds only its hash |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, openWords, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |
@@ -517,7 +518,7 @@ danger (`normal`, `money`, `stops-someone`, `site-key`), the reason categories i
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
 `{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
 `{personId}` (`people.disable`; the disable `stops-someone`, the restore `normal`; **停用账号**, below);
-`agent.disable` `{reportId}` (`agents.moderate`, `stops-someone`), `agent.enable` `{agentId}` and `report.dismiss` `{reportId}`
+`agent.disable` `{reportId}` (`agents.moderate`, `stops-someone`), `agent.enable` `{agentId}`, `report.dismiss` and `report.handle` `{reportId}`
 (`agents.moderate`, `normal`) and `report.material` `{reportId}` (`reports.material`, `normal`; **the
 report queue**, below); the money commands and the personal-account link
 (below). The admin app and the CLI both send
@@ -536,7 +537,7 @@ come from the session, never from the request.
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
   (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 429
   `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
-  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`: 404
+  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`, `report.handle`: 404
   `not_found`, 409 `already_handled`; `report.material`: 404 `not_found`).
 - **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
   role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
@@ -567,8 +568,10 @@ come from the session, never from the request.
 - **Session**: their sessions are deleted (after commit each is announced: socket tickets revoked, sockets closed), and
   `requirePrincipal` deletes any made since at its first use and answers **401 `account_disabled`** — the web's sign-in says
   「这个账号已被停用。如有疑问，请写信到 support@haiyo.org。」; every other tab falls back to signed out.
-- **Visibility**: to everyone but them their Agents are `gone` (`reachSql` step 1, discovery, the look); messages already in
-  shared conversations stay.
+- **Visibility**: to everyone but them their Agents are `gone` (`reachSql` step 1, discovery, the look), and a direct chat with
+  them takes no message, which nobody would read: `canSend` `{ok: false, reason: "account_unavailable"}`, a send 403 the same (the
+  web: 「对方的账号目前无法使用，不能发送新消息。」, not by whom). In a group nothing changes for the others; messages already in
+  shared conversations stay. (An account being deleted reads `account_closed`, also when it is stopped besides.)
 - **Admission**: no call of theirs is admitted (`admitRun`: `AccountDisabled`) — a reply of any lane ends as an ended access
   before any call; a persona draft or a memory call is not started.
 - **Worker**: every lane stops (`stopPersonWork`) — each Agent's queued replies cancelled and running ones marked, as its
@@ -583,7 +586,8 @@ come from the session, never from the request.
   receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
 - `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
-  own operator ban stays. Receipt `{personId, wasDisabled}`. After a disable and after a restore, whoever has a chat with the
+  own operator ban stays. One mail says so (kind `account_restored`): 「你的 Haiyo 账号已恢复，重新登录后就可以继续使用。如有疑问，请回复这封邮件。」;
+  a person who was not disabled gets none. Receipt `{personId, wasDisabled}`. After a disable and after a restore, whoever has a chat with the
   person or one of their Agents is told it changed (`src/accounts/announce.ts`).
 
 **The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24
@@ -633,11 +637,13 @@ writer gets the same mail, which says how many files went and that the rest stan
 conversation's summaries that cover it are made again and an Agent's own reply loses what its tools were given and gave, either of which may name or hold the
 file. All the files of a message with nothing else to see (no words, no question, no draft of a persona) are the whole message. An id that is no file of it: 400 `invalid_input`, nothing changed.
 Receipt `{reportId, messageRemoved, files, told}`. Neither form can be undone: the words and the files are gone. (`tests/hide-file.test.ts`.) A person's report is acted on from their page (停用账号); any
-report is closed by `report.dismiss`. `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
+report is closed by `report.dismiss`, or as handled by `report.handle`: the app offers that where there is nothing to act on from the report
+(a person, a group, an Agent that is gone; migration 188), and the list says whether the person reported is stopped now (`person.disabled`, with `people.read`). `agent.disable` refuses a report that is not of an Agent (400 `not_an_agent_report`).
 `agent.disable {reportId}` closes that Agent report
 `disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
 `reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
-agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
+agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed`, `report.handle {reportId}`
+`handled`; neither does anything else.
 **恢复 Agent**: `agent.enable {agentId}` lifts the live Agent's own ban (`{agentId, wasDisabled}`, 404 `not_found` if gone).
 The report's outcome stays. A look row (`reason: "look"`) offers material alone.
 **查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
@@ -660,7 +666,8 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
   amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
 - `account.takeBack` `{principalId, points}` (`points.takeBack`): under the account's lock, refused beyond the
   **unreserved** balance — the balance less what running replies and open pictures are promised of it (the pool's room for
-  a balance-only promise): 409 `over_unreserved` `{n}`. An `adjust` entry, negative.
+  a balance-only promise): 409 `over_unreserved` `{n, held}`, whose sentence names
+  running replies only where they hold something. An `adjust` entry, negative.
 - `account.reverse` `{principalId, entryId}` (`points.reverse`, 撤销这笔): once per grant or take-back of the back office
   (an audit id), for the same person (else 404 `not_found`; usage, an unaudited or a reversal entry: 409
   `not_reversible`; again: 409 `already_reversed`). A grant's reversal takes back what is left of it within the unreserved
@@ -850,8 +857,8 @@ amount changes at the next reset (nobody's today moves); a price at once, and a 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
 slots (a third at once: 429 `rate_limited`): the rest of the pool is for people. A lookup writes one audit row
-(`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
-either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
+(`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id (not the open page's own
+re-read, marked `x-admin-background`, once this login has opened that person); a refusal of either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
 tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft, grantBlocked}` — the e-mail and the display
 name appear here alone. `grantLeft` is what the operator's role may still grant today (null: it may not grant); `grantBlocked` is null, or,
 when no daily number was ever set for the role, `no_ceiling`'s sentence, which the page shows in place of 发放点数. `disableMail` is the current disable's notice (`queued`, `sent`, `failed`, `expired`, `capped`,
@@ -1601,7 +1608,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
-| 403 | `cannot_send` | With `reason`: `not_friends`, `blocked` (you blocked them) or `refused` (they blocked you; nothing said so before) in a direct chat, `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
+| 403 | `cannot_send` | With `reason`: `not_friends`, `blocked` (you blocked them) or `refused` (they blocked you; nothing said so before) in a direct chat, `account_closed` (a direct chat whose other person deleted their account: Accounts and sessions, Deleting an account) or `account_unavailable` (their account is stopped now: 停用账号, Back office; until it is restored), or `agent_deleted` (an Agent's conversation after the Agent was deleted: sending, uploading, starting a new topic) |
 | 403 | `agent_limit` | Creating an Agent with as many undeleted Agents as the account's tier allows |
 | 404 | `not_found` | Does not exist, or is not yours to see (identical answers) |
 | 409 | `agent_deleted` | Editing, pausing, resuming or changing the avatar of a deleted Agent, retrying its reply, or confirming or discarding its persona proposals |
@@ -1952,13 +1959,13 @@ conversation. Like a person who left, an Agent that left a group stays named by 
 still read them (a member who has since left too) gets its entry in those reads' `principals` — name, handle, intro,
 field, owner, the current ones. Only its avatar stops: once either membership ends, the avatar route answers as for an
 id that does not exist (old messages then show the generated initial). Nobody but the owner ever receives its persona, persona version, model, `modelUsable`, reasoning
-level, reply mode, `groupMentions`, `chainBudget`, `proactive`, `proactiveLevel`, `memory`, `memoryAsk`, `sharedNotes`, `whisperElsewhere`, `webSearch`, `ownerAppellation`, `appellations`, provider, pause or persona proposals, whether a reply of it was one nobody called for (Proactive replies), or the reasoning of its replies there (A reply
+level, reply mode, `groupMentions`, `chainBudget`, `proactive`, `proactiveLevel`, `memory`, `memoryAsk`, `sharedNotes`, `whisperElsewhere`, `webSearch`, `learnedDigest`, `ownerAppellation`, `appellations`, provider, pause or persona proposals, whether a reply of it was one nobody called for (Proactive replies), or the reasoning of its replies there (A reply
 there), or which model and reasoning level a reply of it used and what it cost (`via`, Wire shapes), in any response,
 push or error. Fellow members see a changed intro or field the next time they load
 principals; a changed avatar or name, or a handle its owner's rename changed, is pushed to them (`principal`), as for people.
 
 **Agent** (owner only): `{"id", "handle", "name", "avatarVersion", "intro", "field", "persona", "personaVersion", "replyMode":
-"always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
+"always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "learnedDigest": boolean, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
 "xhigh" | "max", "model": {"source": "site", "id"} | {"source": "provider", "providerId", "model"} | null, "modelUsable", "paused",
 "deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held", "writer"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
 false when its model is not there to call any more — taken off its provider's list, unavailable there (no interface of
@@ -2126,7 +2133,7 @@ model and the reasoning level are checked together when either is sent. A `perso
 raises `personaVersion` by one. `catchUp` (boolean, default `false`) goes only with `"memory": true` for an Agent whose memory is
 off: whether the next review may read what was said while it was off, and nothing earlier (An Agent's memory, *Turning it back on*); a `memory` that
 changes does what that section says, in the same transaction. `learnedDigest` (boolean): whether the Agent may mention what it
-learned lately (`learned_week`); `false` is the card's 以后不用说, `true` takes it back; it is not part of the Agent returned. `lookDescription` with `lookRevision` (both or neither): your
+learned lately (`learned_week`); `false` is the card's 以后不用说, `true` takes it back. `lookDescription` with `lookRevision` (both or neither): your
 text for that revision of the look (The Agent's look), under the persona's rule and far limit and stored as written (an
 empty one clears it); it wins over a draft still being written. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
 fit, for `catchUp` on any other update (memory already on, switching it off, no `memory`), and for one of `lookDescription`
@@ -2140,7 +2147,7 @@ and any edit that does not send `"proactive": true`, turning it off included, is
 The owner's 「最近做了什么」. 404 for anyone else's Agent or a deleted Agent. `limit` is 1–50 (default 20).
 Returns `{ items, next }`, latest first. Pass the last page's non-null `next` as `before` for the next page.
 Every item has `at` (UTC) and `kind`. An `errand` names the other party, direction, state and whether a report
-reached this owner. Settlement advances the time even before a report arrives. `askedAt` dates a question to
+reached this owner (`reported`); on this page one that is over counts as reported too once a closing line told them how it ended. Settlement advances the time even before a report arrives. `askedAt` dates a question to
 this owner (for the initiator, recorded since migration 144). Only the target has an `askOwner` notice,
 `queued` or `delivered`. `threadId` opens the conversation.
 `talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups; a line is
@@ -5519,7 +5526,8 @@ Nobody else is ever told it — not the one it names, not anyone you share a con
 A friendship is mutual and made by a request the other side accepts. Accepting creates the pair's direct
 chat (or reuses it, with a `friendship_restored` notice). Ending the friendship or a block in either
 direction keeps the chat and its history but nobody can send there (`canSend.reason` `not_friends`, or
-`blocked` for the one who blocked). Social changes push `social` to both people; changes to their direct chat
+`blocked` for the one who blocked; `account_closed` or `account_unavailable` while the other person's account is deleted or
+stopped, whatever else holds). Social changes push `social` to both people; changes to their direct chat
 also push `conversation` and the notice as `message`.
 
 Being blocked is not announced, as between people in WeChat. Nothing tells the one who was blocked before they
@@ -5819,7 +5827,7 @@ owner also removes their Agent.
   and nothing is stored. A message stored before this rule (no fingerprint) is returned as before, whatever the retry carries.
   A refused send stored nothing: its key is free for a corrected request.
 - Errors: 404 `not_found` (not a current member, closed, unknown), 403 `cannot_send` with `reason`
-  `blocked`, `refused` or `not_friends` (direct chats), 400 `invalid_request` (empty text without attachment, a
+  `blocked`, `refused`, `not_friends`, `account_closed` or `account_unavailable` (direct chats), 400 `invalid_request` (empty text without attachment, a
   `replyToSeq` you cannot see, an attachment that is not your unsent upload here), 400 `bad_mentions` (above).
 - In your Agent's conversation, a message (not a repeat) may start the Agent's reply in the same transaction, be
   folded into one not begun yet, or wait for the one in progress and get its own reply after it (see Agents and runs). In a
@@ -6394,7 +6402,7 @@ reporter's note (trimmed; none when it is empty) and the social conversation the
 reporter and Agent. A repeat appends the new reason and note to the same material, keeping the original queue category and `id` (`fresh: false`). A new report
 (not one met again) tells the site's owners by mail, in the same transaction (`report_received`: Back office, the owners' notice of a
 report). Limit: five a minute. → 201 `{id, fresh}`; 404 `not_found`. 404 while `SOCIAL.enabled` is off. Counter `agent_reported` (the reason, never the note). The
-operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed`:
+operator reads the reports on the command line (`reports:list [--open]`, `reports:close <id prefix> --outcome disabled|dismissed|handled`:
 ids' prefixes, the Agent's handle, the reason, whether there is a note; never the note) and turns an Agent off and on with
 `agent:disable <full handle>` / `agent:enable <full handle>`: a disabled Agent is gone to everyone but its owner. That is one fact, `gone`,
 read by the one access decision (`reach` and its SQL twin `refusedSql`), so it holds wherever the decision is asked: the lookup, the
@@ -6404,7 +6412,7 @@ it stop (queued ones cancelled, running ones interrupted: recorded `access_ended
 the calls of others that wait for one are dropped, the owner's own wait on and get their reply — at once after a route, by the stale-run
 sweep within a minute after the command line), and its owner's own replies go on; no row is touched, and enabling gives access back. The command line has no live connection: screens that are open
 catch up at their next sync (a typed message to a disabled Agent is answered 403 at once). `reports:close --outcome disabled` disables the
-Agent too, by the same path (an outcome that only recorded would read as having acted); `dismissed` only records.
+Agent too, by the same path (an outcome that only recorded would read as having acted); `dismissed` and `handled` only record.
 
 #### `POST /api/reports/content`
 
@@ -7255,7 +7263,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "peerId": "…",                                   // direct chats only: the other person of the pair
   "agentId": "…",                                  // Agent conversations only: the Agent (no peerId)
   "agent": { "paused": false, "deleted": false },  // Agent conversations only
-  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same); a direct chat says blocked only to the one whose block it is, and nothing to the other (their send is refused: `refused`)
+  "canSend": { "ok": true } | { "ok": false, "reason": "blocked" | "not_friends" | "account_closed" | "account_unavailable" | "closed" | "agent_deleted" | "no_access" | "agent_unavailable" },   // a social conversation says blocked only to the one whose block it is; everyone else reads no_access (a send's 403 the same); a direct chat says blocked only to the one whose block it is, and nothing to the other (their send is refused: `refused`)
   "social": { "participants": ["<lower id>", "<higher id>"], "agents": [{ "id": "…", "ownerId": "…" }] },   // social conversations (type "agent_social") only; nothing owner-only; myRole there: speaker for a participant, observer for a supervising owner
   "members": [{ "id": "…", "role": "speaker", "isCreator": true }],   // current members, join order; isCreator only in groups
   "lastSeq": 42,       // the conversation's newest seq (counts messages from before you joined too)

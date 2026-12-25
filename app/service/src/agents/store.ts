@@ -65,6 +65,8 @@ export interface AgentRow {
    * setting; on by default.
    */
   webSearch: boolean;
+  /** Whether it may mention, in passing, what it learned lately (memory/digest.ts); off: its owner said 以后不用说. On by default. */
+  learnedDigest: boolean;
   /** What it calls its owner (1–20 characters, one line); null: by name. The owner's setting. */
   ownerAppellation: string | null;
   reasoning: ReasoningLevel;
@@ -107,6 +109,7 @@ interface AgentDbRow {
   shared_notes: boolean;
   whisper_elsewhere: boolean;
   web_search: boolean;
+  learned_digest: boolean;
   owner_appellation: string | null;
   reasoning: ReasoningLevel;
   others_reasoning: ReasoningLevel | null;
@@ -124,7 +127,7 @@ interface AgentDbRow {
 
 const COLUMNS = `select p.id, p.owner_id, ${handleOf("p")} as handle, p.handle::text as name_part, p.display_name as name, p.avatar_version, a.intro, a.field, a.persona,
        a.persona_version, a.reply_mode, a.group_mentions, a.chain_budget_micro::text,
-       a.proactive, a.proactive_level, a.memory, a.memory_ask, a.shared_notes, a.whisper_elsewhere, a.web_search, a.owner_appellation, a.reasoning, a.others_reasoning, a.proactive_reasoning, a.model_source, a.site_model_id, a.provider_id, a.provider_model,
+       a.proactive, a.proactive_level, a.memory, a.memory_ask, a.shared_notes, a.whisper_elsewhere, a.web_search, a.learned_digest, a.owner_appellation, a.reasoning, a.others_reasoning, a.proactive_reasoning, a.model_source, a.site_model_id, a.provider_id, a.provider_model,
        a.paused, a.deleted_at is not null as deleted, a.disabled_at is not null as operator_disabled, ac.conversation_id, a.created_at`;
 const FROM = `
   from agents a
@@ -168,6 +171,7 @@ function toAgent(r: AgentDbRow): AgentRow {
     sharedNotes: r.shared_notes,
     whisperElsewhere: r.whisper_elsewhere,
     webSearch: r.web_search,
+    learnedDigest: r.learned_digest,
     ownerAppellation: r.owner_appellation,
     reasoning: r.reasoning,
     othersReasoning: r.others_reasoning,
@@ -389,6 +393,7 @@ export interface AgentPatch {
   sharedNotes?: boolean;
   whisperElsewhere?: boolean;
   webSearch?: boolean;
+  learnedDigest?: boolean;
   ownerAppellation?: string | null;
   reasoning?: ReasoningLevel;
   othersReasoning?: ReasoningLevel | null;
@@ -411,7 +416,7 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch, c
     `update agents set intro = coalesce($2, intro), field = coalesce($3, field), persona = coalesce($4, persona), persona_version = $5, reply_mode = $6, group_mentions = $7,
             reasoning = $8, model_source = $9, site_model_id = $10, provider_id = $11, provider_model = $12, chain_budget_micro = $13,
             owner_appellation = case when $24::boolean then $14 else owner_appellation end, proactive = $15, proactive_level = $16, memory = $17, memory_ask = $18, shared_notes = $19,
-            whisper_elsewhere = $20, web_search = $21, others_reasoning = $22, proactive_reasoning = $23,
+            whisper_elsewhere = $20, web_search = $21, others_reasoning = $22, proactive_reasoning = $23, learned_digest = $25,
             self_next_at = case when persona_version = $5 then self_next_at else least(self_next_at, now() + interval '1 hour') end
       where principal_id = $1`,
     [
@@ -436,6 +441,7 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch, c
       next.othersReasoning,
       next.proactiveReasoning,
       newCall,
+      next.learnedDigest,
     ],
   );
   const avatarVersion = next.name !== current.name ? await updateDisplayName(t, current.id, next.name) : current.avatarVersion;

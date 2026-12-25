@@ -1,5 +1,6 @@
 import type { Permission } from "./permissions.ts";
 import { PRODUCT_NAME } from "../brand.ts";
+import { takeBackLimit } from "../../../shared/admin-copy.mjs";
 
 /**
  * The back office's fixed copy for points (docs/design/2026-12-07-admin-foundation.md §3 "Exact strings"): one place, plain Chinese, each
@@ -63,7 +64,7 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     case "account_disabled":
       return "这个账号已停用，不能发放";
     case "over_unreserved":
-      return `现在最多能收回 ${v.n ?? "0"} 点，其余已被正在进行的回复占用`;
+      return takeBackLimit({ most: v.n ?? "0", held: v.held ?? "0" });
     // B1's, in the same voice.
     case "link_required":
       return `操作点数前，请先关联你自己的 ${PRODUCT_NAME} 账号，并打开发到那个账号邮箱的确认邮件`;

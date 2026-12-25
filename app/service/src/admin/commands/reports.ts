@@ -17,7 +17,8 @@ import { CommandRefused, type Command } from "../registry.ts";
  * (src/admin/commands.ts), each in ONE transaction with its receipt and audit row:
  *  - `agent.disable {reportId}`: closes that report `disabled` and disables its Agent in the same transaction (social/reports.ts
  *    `closeReport`, the one path `agent:disable` and `reports:close` take). After commit what it stopped is announced.
- *  - `report.dismiss {reportId}` closes the report as `dismissed` and changes nothing else.
+ *  - `report.dismiss {reportId}` closes the report as `dismissed` and changes nothing else; `report.handle {reportId}` (记为已处理) likewise
+ *    as `handled`: a justified report whose subject is not acted on from here (a person, whose page has 停用账号; a group; an Agent gone).
  *  - `report.material {reportId}` (查看举报材料): records that this operator opens a report's material — an Agent report's note, a look
  *    report's note and the reported look picture — and returns no word of it. Only after that row commits can the operator use
  *    `GET /api/admin/reports/:id/material` and `…/picture` naming that operation (`materialGrant`): the note as text in JSON (the admin app
@@ -98,8 +99,9 @@ export const agentEnable: Command<{ agentId: string }> = {
   },
 };
 
-export const reportDismiss: Command<ReportInput> = {
-  name: "report.dismiss",
+/** A command that closes the report with this outcome and does nothing else. */
+const closes = (name: string, outcome: "dismissed" | "handled"): Command<ReportInput> => ({
+  name,
   permission: "agents.moderate",
   danger: "normal",
   input: REPORT,
@@ -107,11 +109,13 @@ export const reportDismiss: Command<ReportInput> = {
   target: (input) => `report:${input.reportId}`,
   audit: {},
   async run(t, _ctx, input) {
-    const r = await closeReport(t, input.reportId, "dismissed");
+    const r = await closeReport(t, input.reportId, outcome);
     if ("refused" in r) throw refusedOf(r.refused);
-    return { result: { reportId: r.closed, agentId: r.agentId, outcome: "dismissed" }, targetIds: reportTargets(r.closed, r.agentId), fields: {} };
+    return { result: { reportId: r.closed, agentId: r.agentId, outcome }, targetIds: reportTargets(r.closed, r.agentId), fields: {} };
   },
-};
+});
+export const reportDismiss = closes("report.dismiss", "dismissed");
+export const reportHandle = closes("report.handle", "handled");
 
 /** What a report is of (migrations 089, 150). */
 export type MaterialKind = "agent" | "look" | "person" | "group" | "message";

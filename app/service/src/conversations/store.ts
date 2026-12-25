@@ -254,7 +254,7 @@ export async function lockForWrite(t: Tx, conversationId: string, principalId: s
 }
 
 /** Whether somebody may send, as they are told before they try. */
-export type ToldCanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "account_closed" | "agent_deleted" | "no_access" | "agent_unavailable" };
+export type ToldCanSend = { ok: true } | { ok: false; reason: "blocked" | "not_friends" | "account_closed" | "account_unavailable" | "agent_deleted" | "no_access" | "agent_unavailable" };
 /** And as a send finds it: also `refused`, the other person's block, which only the refused message tells (social/relations.ts `toldRefusal`). */
 export type CanSend = ToldCanSend | { ok: false; reason: "refused" };
 

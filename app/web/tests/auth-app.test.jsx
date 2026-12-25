@@ -320,6 +320,22 @@ describe("sign-in", () => {
     expect(layers.some((l) => l.start.mock.calls.length > 0)).toBe(false);
   });
 
+  it.each([
+    ["account_disabled", "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
+    ["account_deleted", "这个账号已经删除，不能再登录了。"],
+  ])("a session that ended says to sign in again; once that was tried, only what came of it is said (%s)", async (code, text) => {
+    const api = fakeApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(401, code))) });
+    mount(api);
+    await screen.findByTestId("app");
+    act(() => layers[0].closeWith4001());
+    await screen.findByText(EXPIRED_NOTICE);
+    typeInto("邮箱", "ann@x.com");
+    typeInto("密码", "correct horse");
+    submit("登录");
+    await screen.findByText(text);
+    expect(screen.queryByText(EXPIRED_NOTICE)).toBeNull();
+  });
+
   it("sign_in_locked says when to try again (on this clock) and that 忘记密码 gets in at once; the link is on the page", async () => {
     const availableAt = new Date(Date.now() + 9 * 60_000).toISOString();
     const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(429, "sign_in_locked", null, { availableAt }))) });

@@ -487,7 +487,11 @@ describe("what is left of it afterwards", () => {
 
   it("以后不用说: the card says it is muted, nothing more is asked, and it is one PATCH back", async () => {
     const { w } = await mentioned("dg_mute");
-    expect((await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { learnedDigest: false })).status).toBe(200);
+    // The Agent as its owner reads it says so too: how the owner's other devices, told that the Agent changed, learn of it.
+    const said = async () => [(await api(app, w.owner, "GET", `/api/agents/${w.agent.id}`)).json.learnedDigest, (await api(app, w.owner, "GET", "/api/agents")).json.agents[0].learnedDigest];
+    expect(await said()).toEqual([true, true]);
+    expect(await api(app, w.owner, "PATCH", `/api/agents/${w.agent.id}`, { learnedDigest: false })).toMatchObject({ status: 200, json: { learnedDigest: false } });
+    expect(await said()).toEqual([false, false]);
     expect((await cards(w))[0]!.system.card.muted).toBe(true);
     await age(w, 7);
     await learnt(w, "喜欢爬山", { days: 1 });

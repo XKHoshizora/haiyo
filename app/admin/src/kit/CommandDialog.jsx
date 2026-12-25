@@ -15,6 +15,7 @@ import { CASE_REF, CASE_REF_HINT, CHECKING, REASONS, RETYPE_SECRET, UNCERTAIN, o
  *   the SAME request again — the same operation id and body, which the service answers with the stored receipt if the first one
  *   committed and runs once if it never arrived (§2g "A retry after a lost answer never pays twice"). Nothing is ever re-sent by itself,
  *   and never under a new operation id.
+ * - A receipt with something shown once beside it (`once`: an invite's code) closes by its button alone, never by Escape or a cross.
  * - A field the operator types that must never be kept (`secretFields`: a key typed into `secret.set`, docs/design/2026-12-09-admin-
  *   external-services.md revision 2 §1) stays in memory alone. A lost answer can be checked in this tab. After a reload the value
  *   is gone, so the dialog asks for it again and sends it under a NEW
@@ -161,6 +162,9 @@ function CommandForm({
   const busy = phase === "pending" || phase === "checking";
   const locked = phase === "uncertain" || phase === "checking";
 
+  /** Nothing but a button of the dialog closes it now: a request is on its way, or it shows what will not be shown again. */
+  const held = busy || (phase === "receipt" && Boolean(answer.once));
+
   let footer;
   if (phase === "receipt") footer = [<Button key="close" type="primary" onClick={onClose}>完成</Button>];
   else if (locked) {
@@ -176,7 +180,7 @@ function CommandForm({
   }
 
   return (
-    <Modal open title={title} onCancel={busy ? undefined : onClose} closable={!busy} mask={{ closable: false }} footer={footer} width={560}>
+    <Modal open title={title} onCancel={held ? undefined : onClose} closable={!held} mask={{ closable: false }} footer={footer} width={560}>
       {phase === "receipt" ? (
         <Result
           status="success"

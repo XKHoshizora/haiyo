@@ -6,7 +6,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, group, syncOf, wire } from "./fixtures.js";
-import { click, installBrowser, openApp } from "./harness.jsx";
+import { click, installBrowser, openApp, openAtFoot } from "./harness.jsx";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -57,6 +57,11 @@ describe("用上了 under my Agent's reply", () => {
     expect(li(2).textContent).not.toMatch(/实时|它/);
     await click(toggle(2));
     expect(li(2).querySelector(".shown-notes-block")).toBeNull();
+  });
+
+  it("opened at the chat's foot, the note comes into sight from under the writing box", async () => {
+    await openChat(CHAT());
+    expect(await openAtFoot(toggle(2))).toBe(300);
   });
 
   it("several notes: the line says how many", async () => {

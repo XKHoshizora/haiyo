@@ -939,6 +939,29 @@ describe("composer", () => {
     expect(screen.getByText("再见", { selector: ".bubble" })).toBeTruthy();
   });
 
+  it("the other person's account cannot be used now: a message turned away is never 已发送, the line says why, and once it can be used again the box is back by itself", async () => {
+    let canSend = { ok: true };
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend })], [wire(D1, 1, ANN, "早")]);
+    const { transport } = await openApp({ sync, api: { sendMessage: vi.fn(async () => Promise.reject(apiError(403, "cannot_send", "account_unavailable"))) } });
+    transport.handlers.conversation = (id) => direct(id, ANN, { lastSeq: 1, readSeq: 1, canSend });
+    await openChat("小安");
+    canSend = { ok: false, reason: "account_unavailable" };
+    type("还在吗");
+    press("Enter");
+    await flush();
+    const line = "对方的账号目前无法使用，不能发送新消息。已有历史仍可查看。";
+    expect(document.querySelector(".chat > .notice").textContent).toContain(line);
+    expect(screen.queryByLabelText("消息内容")).toBeNull();
+    const mine = () => within(screen.getByText("还在吗", { selector: ".bubble" }).closest("li"));
+    expect(mine().getByText(/没发出去/)).toBeTruthy();
+    expect(mine().queryByText("已发送")).toBeNull();
+    canSend = { ok: true };
+    await push(transport, { type: "conversation", id: D1 });
+    await flush();
+    expect(document.querySelector("section.chat").textContent).not.toContain(line);
+    expect(screen.getByLabelText("消息内容")).toBeTruthy();
+  });
+
   it("a reply is sent with replyToSeq and shows the quote meanwhile", async () => {
     const { api } = await openApp();
     await openChat("小安");

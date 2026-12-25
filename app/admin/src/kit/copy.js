@@ -1,4 +1,4 @@
-import { NUMBERS, REASONS, SPEND_PARTS, TRIAL_LINES } from "../../../shared/admin-copy.mjs";
+import { NUMBERS, REASONS, SPEND_PARTS, TRIAL_LINES, takeBackLimit } from "../../../shared/admin-copy.mjs";
 
 /**
  * The back office's fixed copy (plain Simplified Chinese, each line saying what is true or what to do next). The design's own strings
@@ -45,7 +45,7 @@ export const CHECKING = "发出去了没有还不确定，正在核对……";
 export const operationShort = (operationId) => `操作号 ${String(operationId).slice(0, 4)}…`;
 
 /** The reason categories a command takes (app/service/src/admin/audit.ts REASON_CATEGORIES), as §2g names them. */
-export { REASONS };
+export { REASONS, takeBackLimit };
 export const reasonLabel = (value) => REASONS.find((r) => r.value === value)?.label ?? value ?? "";
 
 /** §3: the case reference's hint (`[A-Za-z0-9-]{1,32}`, app/service/src/admin/audit.ts CASE_REF). */

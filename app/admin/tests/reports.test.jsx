@@ -154,7 +154,7 @@ describe("举报", () => {
       "POST /api/admin/commands/report.dismiss": ({ body }) => lost ? LOST : receipt(body, "report.dismiss", { reportId: ROW.id, agentId: ROW.agentId, outcome: "dismissed" }, { replayed: true }),
     });
     const d = await open("驳回举报");
-    expect(d.getByText("只驳回这条举报，Agent 的状态不变。")).toBeTruthy();
+    expect(d.getByText("只把这条举报记为已驳回，别的都不变。")).toBeTruthy();
     await confirm(server, d, "确认驳回", "report.dismiss");
     expect(await screen.findByText("发出去了没有还不确定")).toBeTruthy();
     lost = false;
@@ -500,10 +500,52 @@ describe("a person's, a group's and a message's report (migration 150)", () => {
     expect(within(await screen.findByRole("dialog")).queryByText(/举报人自己的 Agent/)).toBeNull();
   });
 
-  it("a group's report: its tag and id; no Agent's decision, no 移除这条消息, 驳回举报 still", async () => {
+  it("a group's report: its tag and id; no Agent's decision, no 移除这条消息, 记为已处理 or 驳回举报", async () => {
     reports({ [`GET ${BASE}`]: () => page([{ ...ROW, kind: "group", agentId: null, personId: null, conversationId: GROUP, attached: false }]) });
     expect(await screen.findByText("群")).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "驳回举报" })).toBeTruthy();
+    for (const name of ["记为已处理", "驳回举报"]) expect(await screen.findByRole("button", { name })).toBeTruthy();
     for (const name of ["停用这个 Agent", "移除这条消息"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  const about = (disabled) => ({ ...ROW, kind: "person", agentId: null, personId: PERSON, conversationId: null, attached: false, agent: null, owner: null, reporter: null, person: { id: PERSON, name: "小周", handle: "zhou", disabled } });
+
+  it("a report of a person closes as handled; where that account is stopped now, the row and both decisions say so, with the way to its page", async () => {
+    const server = reports({
+      [`GET ${BASE}`]: () => page([about(true)]),
+      "POST /api/admin/commands/report.handle": ({ body }) => receipt(body, "report.handle", { reportId: ROW.id, agentId: null, outcome: "handled" }),
+    });
+    expect(await screen.findByText("账号已停用")).toBeTruthy();
+    for (const [label, says] of [["驳回举报", "只把这条举报记为已驳回，别的都不变。"], ["记为已处理", "只把这条举报记为已处理，别的都不变。"]]) {
+      const d = await open(label);
+      expect(d.getByText(says)).toBeTruthy();
+      expect(d.getByText(/这个账号现在已停用/)).toBeTruthy();
+      expect(d.getByRole("link", { name: "打开个人页" }).getAttribute("href")).toBe(`/people/${PERSON}`);
+      if (label === "驳回举报") {
+        click("取消");
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      }
+    }
+    await confirm(server, within(screen.getByRole("dialog")), "确认已处理", "report.handle");
+    expect(await screen.findByText(/已把举报记为已处理 · 操作号/)).toBeTruthy();
+  });
+
+  it("nothing is said of an account in use; a report closed so reads 已处理", async () => {
+    reports({ [`GET ${BASE}`]: ({ query }) => page([query.get("queue") === "handled" ? { ...about(false), outcome: "handled" } : about(false)]) });
+    const d = await open("记为已处理");
+    expect(d.queryByText(/这个账号现在已停用/)).toBeNull();
+    click("取消");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("账号已停用")).toBeNull();
+    tab("已处理");
+    await waitFor(() => expect(screen.getAllByText("已处理").length).toBe(2));
+  });
+
+  it("an Agent, or a message, is acted on: 记为已处理 stands only where nothing is left to act on", async () => {
+    reports({ [`GET ${BASE}`]: () => page([ROW, { ...message, id: ROW.id.replace(/1$/, "2") }]) });
+    expect(await screen.findAllByRole("button", { name: "驳回举报" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "记为已处理" })).toBeNull();
+    cleanup();
+    reports({ [`GET ${BASE}`]: () => page([{ ...ROW, agentGone: true }]) });
+    expect(await screen.findByRole("button", { name: "记为已处理" })).toBeTruthy();
   });
 });

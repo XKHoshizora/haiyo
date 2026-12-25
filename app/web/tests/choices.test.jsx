@@ -11,7 +11,7 @@ import { hitText, searchHitView, toView } from "../src/data/viewmodel.js";
 import { createActions } from "../src/data/actions.js";
 import * as M from "../src/data/model.js";
 import { lastPreview } from "../src/state/selectors.js";
-import { click, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { click, flush, installBrowser, openApp, openAtFoot, push } from "./harness.jsx";
 import { A1, A2, AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentPrincipal, group, principal, syncOf, wire } from "./fixtures.js";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -174,6 +174,15 @@ it("who voted is called what they are called now: a rename and a 备注名 of mi
   expect(names()).toBe("小梅、老波 @ann、老波 @bo、阿波 @cy（已退群）、阿泽（已退群）");
 });
 
+it("everybody who voted, opened at the chat's foot, comes into sight", async () => {
+  installBrowser();
+  const offer = wire(G1, 1, AG1, "投票", { card: { ...poll, askedId: ANN, asked: "小安", maker: "小助手" } });
+  const members = [...group().members, { id: AG1, role: "speaker", isCreator: false }];
+  await openApp({ sync: () => syncOf([group(G1, { members, lastSeq: 1, readSeq: 1 })], [offer], [...PRINCIPALS, agentPrincipal()]), api: { getMessage: vi.fn(() => new Promise(() => {})) } });
+  await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+  expect(await openAtFoot(screen.getByText("查看全部 6 人"))).toBe(300);
+});
+
 it("an erased account keeps no old name, whether the card knows of it and this page still holds it from before, or the other way round", () => {
   const CY = "00000000-0000-4000-8000-0000000000c1";
   const voters = [{ id: ANN, name: "已注销用户", options: [0] }, { id: BO, name: "阿波", options: [0] }, { id: CY, name: "阿成（已退群）", options: [0] }];
@@ -283,6 +292,32 @@ it("claiming one more says all that are mine now; one given back is said alone",
   rerender(draw([0, 1]));
   fireEvent.click(screen.getByRole("button", { name: /周日/ }));
   await screen.findByText("已撤回：周日");
+});
+
+it.each([["vote", "已投"], ["signup", "已认领"]])("%s: what was answered here and then changed on another device is said as the card has it now", async (mode, did) => {
+  const pick = vi.fn().mockResolvedValueOnce({ ok: true, picks: [0] }).mockResolvedValueOnce({ ok: true, picks: [] });
+  const draw = (picks, version) => inStore(<ChoiceCard card={{ ...poll, mode, picks, version }} maker="向导" onPick={pick} onNames={vi.fn()} />);
+  const { rerender } = render(draw([], 2));
+  const line = () => document.querySelector("[aria-live]").textContent;
+  const asked = line();
+  fireEvent.click(screen.getByRole("button", { name: /^周六/ }));
+  await screen.findByText(`${did}：周六`);
+  // Somebody else's answer changes nothing of mine.
+  rerender(draw([0], 3));
+  rerender(draw([0], 4));
+  expect(line()).toBe(`${did}：周六`);
+  rerender(draw([1], 5));
+  expect(line()).toBe(`${did}：周日`);
+  rerender(draw([], 6));
+  expect(line()).toBe(asked);
+  // Taken back here, then answered elsewhere.
+  rerender(draw([1], 7));
+  fireEvent.click(screen.getByRole("button", { name: /^周日/ }));
+  await screen.findByText("已撤回：周日");
+  rerender(draw([], 8));
+  expect(line()).toBe("已撤回：周日");
+  rerender(draw([0], 9));
+  expect(line()).toBe(`${did}：周六`);
 });
 
 it("those an errand may be for are told apart on their buttons, and one no longer found keeps the words it was shown with", async () => {

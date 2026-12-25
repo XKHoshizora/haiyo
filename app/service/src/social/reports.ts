@@ -15,7 +15,8 @@ export const REPORT_REASONS = ["spam", "harassment", "privacy", "other"] as cons
 /** The limit applies to each submission. Migration 168 lets the operator read them together. */
 export const REPORT_NOTE_MAX = 500;
 export type ReportReason = (typeof REPORT_REASONS)[number];
-export type ReportOutcome = "disabled" | "dismissed" | "hidden";
+/** `handled`: justified, and nothing more to do from the report itself (a person's account is stopped from their page). */
+export type ReportOutcome = "disabled" | "dismissed" | "hidden" | "handled";
 
 /**
  * What a report statement answers: the report's id, and whether this call made it (`fresh`) or met the open one of the same reporter and
@@ -172,7 +173,7 @@ export const REPORT_PREFIX_MIN = 8;
 
 /**
  * Closes the report whose id starts with `prefix`, once, in the caller's transaction (`reports:close`; the back office's `agent.disable
- * {reportId}` and `report.dismiss` give the whole id, which is its own prefix). `closed` carries the full id and the report's Agent; the
+ * {reportId}`, `report.dismiss` and `report.handle` give the whole id, which is its own prefix). `closed` carries the full id and the report's Agent; the
  * others say why not. The outcome `disabled` also disables the report's Agent, in the same transaction and by the same path as
  * `agent:disable` (A-4 review m1: an outcome that only records would be a trap); `disabled` then carries what stopped (none when the
  * Agent is deleted already: it is gone). The caller announces what stopped after commit (`announceEnded`).

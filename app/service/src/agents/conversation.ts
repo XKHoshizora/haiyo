@@ -253,6 +253,7 @@ export async function createAgent(
     sharedNotes: input.sharedNotes,
     whisperElsewhere: input.whisperElsewhere,
     webSearch: input.webSearch ?? true,
+    learnedDigest: true,
     ownerAppellation: input.ownerAppellation,
     reasoning,
     othersReasoning,

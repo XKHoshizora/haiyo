@@ -5,7 +5,7 @@ import { sendMail } from "../../auth/mailer.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { operatorDisabledSql } from "../../principals/active.ts";
 import { personWorkCounts, stopPersonWork } from "../../social/agent-contacts.ts";
-import { accountDisabledMail } from "../mail.ts";
+import { accountDisabledMail, accountRestoredMail } from "../mail.ts";
 import { CommandRefused, type Command, type CommandServices } from "../registry.ts";
 
 /**
@@ -18,7 +18,7 @@ import { CommandRefused, type Command, type CommandServices } from "../registry.
  *  - Admission: no call of theirs is admitted (metering/admit.ts `AccountDisabled`).
  *  - Worker: everything at work stops, every lane, and their live errands end with cause `operator` (social/agent-contacts.ts
  *    `stopPersonWork`); before each further round the worker reads the disable again (agents/port-impl.ts `extend`).
- * One neutral mail, through `mail_outbox` in the same transaction (no reason given). What the confirmation says BEFORE it is confirmed:
+ * One neutral mail, through `mail_outbox` in the same transaction (no reason given); a restore writes one that the account can be used again. What the confirmation says BEFORE it is confirmed:
  * `disablePreview` (`GET /api/admin/people/:id/disable-preview`). A restore lifts the person's disable alone: nothing that was ended
  * resumes, and no Agent's own operator ban (`agents.disabled_at`) is lifted.
  */
@@ -147,6 +147,10 @@ export const personRestore: Command<PersonInput> = {
       // A session made while they were disabled (a sign-in whose check ran just before the disable committed; auth.ts refuses every later
       // one) is no way back in: the person signs in again (B34 review B9). None of theirs is legitimate now — the disable ended them all.
       await endSessions(t, person.id);
+      if (person.email !== null) {
+        const mail = accountRestoredMail();
+        await sendMail(t, "account_restored", person.email, mail.subject, mail.body, ctx.mailPolicy);
+      }
     }
     return {
       result: { personId: person.id, wasDisabled: person.disabled },

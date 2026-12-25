@@ -323,9 +323,14 @@ describe("person.restore", () => {
     expect(await reach(db, w.v.id, second.id, "social", on)).toBe("gone");
     const signedIn = await signIn(people, w.p.email, w.p.password);
     expect((await api(people, { cookie: cookieHeaderFrom(signedIn.headers["set-cookie"]) }, "GET", "/api/me")).status).toBe(200);
-    // Again: nothing to lift, said so.
+    // One mail says that it can be used again, as one said that it was stopped.
+    const mails = async () => (await db.query("select kind, subject, body from mail_outbox where recipient = $1 and kind = 'account_restored'", [w.p.email])).rows;
+    const mail = { kind: "account_restored", subject: "你的 Haiyo 账号已恢复", body: "你的 Haiyo 账号已恢复，重新登录后就可以继续使用。如有疑问，请回复这封邮件。" };
+    expect(await mails()).toEqual([mail]);
+    // Again: nothing to lift, said so, and no second mail.
     const again = await send(owner, "person.restore", { personId: w.p.id });
     expect(again.json.receipt.result).toEqual({ personId: w.p.id, wasDisabled: false });
+    expect(await mails()).toEqual([mail]);
   }, 120_000);
 });
 

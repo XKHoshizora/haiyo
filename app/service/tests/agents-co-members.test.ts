@@ -105,6 +105,7 @@ const HIDDEN_KEYS = [
   "memoryAsk",
   "sharedNotes",
   "whisperElsewhere",
+  "learnedDigest",
   // 联网搜索 (lane websearch): the owner's switch, and how many searches a reply's points include (in `via`).
   "webSearch",
   "webSearches",

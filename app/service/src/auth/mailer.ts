@@ -3,8 +3,8 @@ import type { Db, Queryable } from "../db.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS } from "./mail-copy.ts";
 
 /**
- * `operator_setup` and `operator_notice`: the back office's operators (src/admin/mail.ts), never a person. `account_disabled`: a person
- * whose account an operator disabled (src/admin/commands/people.ts). `report_received`: the site's owners, told of a new report
+ * `operator_setup` and `operator_notice`: the back office's operators (src/admin/mail.ts), never a person. `account_disabled` and
+ * `account_restored`: a person whose account an operator disabled, and restored (src/admin/commands/people.ts). `report_received`: the site's owners, told of a new report
  * (src/admin/report-notice.ts).
  */
 export type MailKind =
@@ -15,6 +15,7 @@ export type MailKind =
   | "operator_notice"
   | "admin_checkpoint"
   | "account_disabled"
+  | "account_restored"
   | "report_received"
   | "account_deletion"
   | "account_erased"
@@ -33,8 +34,10 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   operator_notice: 24 * 60 * 60,
   // The back office's daily audit checkpoint (src/admin/audit.ts): worth delivering for a week (the logs it backs last 7 days on Hobby).
   admin_checkpoint: 7 * 24 * 60 * 60,
-  // A disabled account's notice (src/admin/mail.ts `accountDisabledMail`): the person's one word of it, worth delivering for a week too.
+  // A disabled account's notice (src/admin/mail.ts `accountDisabledMail`): the person's one word of it, worth delivering for a week too; and
+  // the one that it can be used again.
   account_disabled: 7 * 24 * 60 * 60,
+  account_restored: 7 * 24 * 60 * 60,
   // A new report (src/admin/report-notice.ts): the terms promise it is read within 24 hours, so a notice later than that tells nobody anything.
   report_received: 24 * 60 * 60,
   // A person's own request to delete their account (accounts/deletion.ts): worth delivering while a sign-in can still bring it back.

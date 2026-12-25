@@ -1,21 +1,19 @@
 import { useState } from "react";
-import { Alert, Button, Form, Input, Select, Tag, Typography } from "antd";
+import { Alert, Button, Form, Input, Tag, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { DataTable } from "../kit/DataTable.jsx";
 import { navigate } from "../kit/router.js";
 
 /**
- * 找人 (§1.2 "People and accounts", §2h): an exact lookup by ONE of e-mail, handle or id (`GET /api/admin/people`), people only. What
- * was typed stays in this screen's memory: never in the address bar, never in storage (§2b). The service records the lookup with its
- * result count alone.
+ * 找人 (§1.2 "People and accounts", §2h): an exact lookup by ONE of e-mail, handle or id (`GET /api/admin/people`), people only; which of
+ * the three it is, is read from what was typed (`asked`). That stays in this screen's memory: never in the address bar, never in storage
+ * (§2b). The service records the lookup with its result count alone.
  */
 
-const BY = [
-  { value: "email", label: "邮箱" },
-  { value: "handle", label: "用户名" },
-  { value: "id", label: "ID" },
-];
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const bare = (value) => (value ?? "").trim().replace(/^@/, "");
+/** An @ within is an e-mail's, one before is how a handle is written. */
+const asked = (v) => v.includes("@") ? { email: v } : UUID.test(v) ? { id: v.toLowerCase() } : { handle: v };
 
 export function LookupScreen() {
   const api = useApi();
@@ -23,17 +21,12 @@ export function LookupScreen() {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const onFinish = async ({ by, value }) => {
+  const onFinish = async ({ value }) => {
     setError(null);
     setFound(null);
-    const v = value.trim();
-    if (by === "id" && !UUID.test(v)) {
-      setError("ID 的格式不对，请检查后再试");
-      return;
-    }
     setBusy(true);
     try {
-      const r = await api.get(`/api/admin/people?${new URLSearchParams({ [by]: by === "handle" ? v.replace(/^@/, "") : v })}`);
+      const r = await api.get(`/api/admin/people?${new URLSearchParams(asked(bare(value)))}`);
       setFound(r.people);
     } catch (err) {
       setError(err?.line ?? String(err));
@@ -46,11 +39,8 @@ export function LookupScreen() {
     <div>
       <Typography.Title level={4} style={{ margin: "16px 0" }}>找人</Typography.Title>
       {/* (An inline form wraps on a phone: `rowGap` keeps its rows apart as `margin` keeps its items apart side by side.) */}
-      <Form layout="inline" onFinish={onFinish} initialValues={{ by: "email" }} disabled={busy} style={{ rowGap: 8 }}>
-        <Form.Item name="by">
-          <Select options={BY} style={{ width: 100 }} aria-label="按什么找" />
-        </Form.Item>
-        <Form.Item name="value" rules={[{ required: true, whitespace: true, message: "请输入要找的内容" }]}>
+      <Form layout="inline" onFinish={onFinish} disabled={busy} style={{ rowGap: 8 }}>
+        <Form.Item name="value" rules={[{ validator: (_, value) => bare(value) ? Promise.resolve() : Promise.reject(new Error("请输入要找的内容")) }]}>
           <Input placeholder="完整的邮箱、用户名或 ID" style={{ width: 320 }} autoComplete="off" />
         </Form.Item>
         <Form.Item>

@@ -31,7 +31,7 @@ const USAGE =
   "usage: cli.ts migrate | migrate:down --name <the last migration applied> [--i-understand-this-deletes-data] [--in-production] (the take-back of a deploy: README, Deployment) | database:account (whether DATABASE_URL names the small account; changes nothing) | invite:create --reason trial|compensation|test|other [--case <ref>] [--ttl-hours <n>] [--uses <n>] | invite:list | invite:revoke --prefix <hash prefix> --reason trial|compensation|test|other [--case <ref>] (create and revoke sign in to ADMIN_ORIGIN as an operator: e-mail, password, code) | inbox:list [--to <email>] | mail:status | attachments:sweep [--older-than <minutes>] | " +
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | accounting:fresh-day (once, the day SITE_TIMEZONE changes) | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
-  "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
+  "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed|handled (disabled also disables the Agent, as agent:disable) | " +
   "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:save --held <full handle> <dir> (the held Agent's current private picture: what look:release would show) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> <revision> (the revision you reviewed) | " +
   "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything) | " +
   "ceiling:set --role owner|support|moderator|finance|readonly --points <n> | --none (the most that role may issue in a UTC day, from today; --none: it cannot grant)";
@@ -376,7 +376,7 @@ if (command === "migrate") {
   const prefix = args[0];
   if (prefix === undefined || prefix.startsWith("--")) throw new Error("reports:close needs the report's id (the prefix reports:list prints)");
   const outcome = requiredFlag(args, "--outcome");
-  if (outcome !== "disabled" && outcome !== "dismissed") throw new Error("--outcome must be disabled or dismissed");
+  if (outcome !== "disabled" && outcome !== "dismissed" && outcome !== "handled") throw new Error("--outcome must be disabled, dismissed or handled");
   const { closeReport } = await import("./social/reports.ts");
   const db = await openDb(databaseUrl());
   try {
@@ -386,7 +386,7 @@ if (command === "migrate") {
         r.refused === "short" ? "give at least 8 characters of the report's id (see reports:list)"
         : r.refused === "not_found" ? "no report starts with that"
         : r.refused === "ambiguous" ? "more than one report starts with that; give more of it"
-        : r.refused === "not_an_agent" ? "that report is not of an Agent: close it as dismissed, or in the back office"
+        : r.refused === "not_an_agent" ? "that report is not of an Agent: close it as dismissed or handled, or in the back office"
         : "that report is closed already",
       );
     }

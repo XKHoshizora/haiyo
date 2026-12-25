@@ -9,8 +9,8 @@ import { SOCIAL_ON } from "./helpers/social.ts";
  * 停用账号 and the PERSON's visibility (B34 review B5; docs/design/2026-12-07-admin-foundation.md §3 "What 停用账号 stops": "the person and
  * their Agents are 'not there' to others for new contact — search, friend requests, mentions, errands … Messages already in shared
  * conversations stay"). Their Agents are covered by social/reach.ts. Here the person: not found by handle nor in a friend's circle, no
- * friend request to them and none of theirs accepted, not put into a group, not named by a mention, no new errand card to them. What stays:
- * the groups and direct chat they share, and what was said there.
+ * friend request to them and none of theirs accepted, not put into a group, not named by a mention, no new errand card to them, and no
+ * message to them in a direct chat, which nobody would read. What stays: the groups and direct chat they share, and what was said there.
  */
 const { app, db } = useApp({ env: { ...SITE_ENV, RATE_LIMIT_SCALE: "1000" }, config: SOCIAL_ON, agentWorker: false });
 
@@ -73,6 +73,40 @@ describe("a disabled person is not there for new contact (B5)", () => {
     await disable(w.p.id);
     expect((await api(app, w.f, "POST", `/api/conversations/${w.shared}/messages`, { text: `@${w.p.handle} 你好`, clientTxn: `vm2${w.tag}` })).status).toBe(201);
     expect(await mentionsOf(`vm2${w.tag}`)).not.toContain(w.p.id);
+  });
+
+  it("no message to them in the direct chat, nor said to have been sent: `account_unavailable`, before a send and as it is refused; the group goes on, and once restored all is as before", async () => {
+    const w = await world();
+    const { conversationId: direct } = await befriend(app, w.p, w.s);
+    const canSend = async () => [(await api(app, w.s, "GET", `/api/conversations/${direct}`)).json.canSend, (await api(app, w.s, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === direct).canSend];
+    const say = (conv: string, txn: string, who = w.s) => api(app, who, "POST", `/api/conversations/${conv}/messages`, { text: "在吗", clientTxn: `${txn}${w.tag}` });
+    expect((await say(direct, "vd1")).status).toBe(201);
+    await disable(w.p.id);
+    expect(await canSend()).toEqual([{ ok: false, reason: "account_unavailable" }, { ok: false, reason: "account_unavailable" }]);
+    expect(await say(direct, "vd2")).toMatchObject({ status: 403, json: { error: "cannot_send", reason: "account_unavailable" } });
+    expect((await db.query("select count(*)::int as n from messages where conversation_id = $1 and client_txn like 'vd%'", [direct])).rows[0].n).toBe(1);
+    expect((await say(w.shared, "vd3", w.f)).status).toBe(201);
+    // Asked to be deleted while stopped: the lasting reason is the one said.
+    await db.query("update principals set deletion_requested_at = now() where id = $1", [w.p.id]);
+    expect((await canSend())[0]).toEqual({ ok: false, reason: "account_closed" });
+    await db.query("update principals set deletion_requested_at = null, disabled_at = null where id = $1", [w.p.id]);
+    expect(await canSend()).toEqual([{ ok: true }, { ok: true }]);
+    expect((await say(direct, "vd2")).status).toBe(201);
+  });
+
+  it("the chat of their Agent and a friend's takes no message of the friend's while they are stopped", async () => {
+    const w = await world();
+    const fast = { source: "site", id: "fast" } as const;
+    const x = (await mustCreateAgent(app, w.p, { handle: `vq${w.tag}`, model: fast })) as { id: string };
+    const y = (await mustCreateAgent(app, w.f, { handle: `vr${w.tag}`, model: fast })) as { id: string };
+    const made = await api<{ id: string; state: string; conversationId: string }>(app, w.p, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
+    expect(made.json).toMatchObject({ state: "live" });
+    const canSend = async () => (await api(app, w.f, "GET", `/api/conversations/${made.json.conversationId}`)).json.canSend;
+    expect(await canSend()).toEqual({ ok: true });
+    await disable(w.p.id);
+    expect(await canSend()).toEqual({ ok: false, reason: "agent_unavailable" });
+    await db.query("update principals set disabled_at = null where id = $1", [w.p.id]);
+    expect(await canSend()).toEqual({ ok: true });
   });
 
   it("no errand card to them: their friend's Agent cannot reach them (unreachable, the neutral line)", async () => {

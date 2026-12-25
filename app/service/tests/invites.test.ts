@@ -411,7 +411,7 @@ describe("invite codes good for several sign-ups", () => {
     const mine = rows.find((r) => hashInviteCode(code).startsWith(r.hashPrefix))!;
     expect(mine).toMatchObject({ uses: 0, maxUses: 100, revoked: false });
     expect(mine.hashPrefix.length).toBeLessThan(hashInviteCode(code).length);
-    expect(Object.keys(mine).sort()).toEqual(["createdAt", "expiresAt", "hashPrefix", "maxUses", "revoked", "uses"]);
+    expect(Object.keys(mine).sort()).toEqual(["by", "createdAt", "expiresAt", "hashPrefix", "maxUses", "revoked", "uses"]);
     expect(JSON.stringify(rows)).not.toContain(code);
     expect(JSON.stringify(rows)).not.toContain(hashInviteCode(code));
   });

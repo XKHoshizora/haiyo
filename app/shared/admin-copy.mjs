@@ -5,6 +5,47 @@ export const REASONS = [
   { value: "test", label: "测试" },
   { value: "other", label: "其他" },
 ];
+/** What each action the audit can hold is called (app/service/tests/admin-commands.test.ts finds a word here for every one the service writes). */
+export const ACTION_LABELS = {
+  "invite.create": "生成邀请码",
+  "invite.revoke": "作废邀请码",
+  "person.lookup": "找人",
+  "person.view": "打开个人页",
+  "person.disable": "停用账号",
+  "person.restore": "恢复账号",
+  "agent.disable": "停用 Agent",
+  "agent.enable": "恢复 Agent",
+  "report.material": "查看举报材料",
+  "report.dismiss": "驳回举报",
+  "report.handle": "把举报记为已处理",
+  "message.hide": "移除被举报的消息",
+  "account.grant": "发放点数",
+  "account.takeBack": "收回点数",
+  "account.reverse": "撤销这笔",
+  "operator.linkAccount": "关联个人账号",
+  "operator.confirmLink": "确认关联",
+  "operator.add": "添加管理员",
+  "operator.disable": "停用管理员",
+  "operator.restore": "恢复管理员",
+  "operator.reset": "重置管理员",
+  "operator.bootstrap": "建立第一位管理员",
+  "operator.recover": "找回所有者的登录",
+  "ceiling.set": "设置每天最多能发放的点数",
+  "secret.set": "填写或更换外部服务的密钥",
+  "secret.clear": "清除外部服务的密钥",
+  "secret.test": "测试外部服务的密钥",
+  "connection.save": "接上供应商或加模型",
+  "connection.key": "换供应商的密钥",
+  "connection.moveIn": "搬进后台",
+  "connection.retire": "撤下供应商",
+  "site.publish": "改模型的设置",
+  "site.restore": "恢复到之前的一版",
+  "siteNumber.set": "改每日额度或价格",
+  "siteNumber.clear": "撤回或恢复每日额度或价格",
+};
+/** Why no more than `most` points can be taken back now: some of the balance is `held` by running replies, or there is no more of it (points as text). */
+export const takeBackLimit = ({ most, held }) =>
+  held !== "0" ? `余额里有 ${held} 点被正在进行的回复占用，现在最多能收回 ${most} 点` : most === "0" ? "余额里没有可以收回的点数" : `余额只有 ${most} 点，最多能收回 ${most} 点`;
 export const TRIAL_LINES = {
   key_refused: "这家供应商不认这个密钥，请检查有没有复制完整",
   unpaid: "这家供应商的账户余额不足，请先去充值",

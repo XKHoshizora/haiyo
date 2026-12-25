@@ -8,7 +8,7 @@ import { ReadFailure } from "./ReadFailure.jsx";
 import { friendErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
 import { accountOf, isAgent, nameOf, shownNameOf } from "../state/selectors.js";
-import { dealtWith, directConvWith, iBlocked, relationOf, socialOn } from "../state/social.js";
+import { accountLine, dealtWith, directConvWith, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
@@ -19,6 +19,8 @@ import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 export function whyNot(state, person) {
   if (person.id === state.account?.id) return "这是你自己的账号。";
   if (iBlocked(state, person.id)) return "你已拉黑对方，需先解除拉黑。";
+  const account = accountLine(state, person.id);
+  if (account) return account;
   const rel = relationOf(state, person.id);
   if (rel === "outgoing") return "申请已发送，等待对方确认。";
   if (rel === "incoming") return "对方已向你发来申请，请在通讯录里处理。";

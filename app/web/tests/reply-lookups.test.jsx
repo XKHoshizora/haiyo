@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, group, notice, runOf, syncOf, wire } from "./fixtures.js";
-import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { click, elapse, flush, installBrowser, openApp, openAtFoot, push } from "./harness.jsx";
 import { forgetRevealed } from "../src/pages/AgentChatBits.jsx";
 import { REVEAL_MAX_LAG_MS } from "../src/ui/reveal.js";
 
@@ -358,6 +358,19 @@ describe("what a reply looked up", () => {
     expect(lookupLine(3)).toBeNull();
     expect([...storedLi(3).querySelector(".msg-main").children].map((el) => el.className)).toEqual(["bubble", "msg-foot"]);
     expect(html(4)).toBe(html(3));
+  });
+
+  it("opened at the chat's foot, what it found comes into sight, and again as each message has loaded", async () => {
+    let load;
+    const getMessage = vi.fn(() => new Promise((resolve) => (load = () => resolve({ message: wire(A1, 2, ME_ID, "在吗"), principals: {} }))));
+    await openChats({ messages: [...BASE, reply(3, { lookups: { search: 1 }, found: [{ conversationId: A1, seq: 2 }] })], api: { getMessage } });
+    expect(await openAtFoot(within(lookupLine(3)).getByRole("button", { name: "查了 1 次聊天记录" }))).toBe(300);
+    const list = document.querySelector("ol.messages");
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 1200 });
+    const from = list.scrollTop;
+    load();
+    await flush();
+    expect(list.scrollTop - from).toBeGreaterThan(0);
   });
 
   it("the line opens what it looked up: in my Agent's own conversation the words first, then each message found — its sender, time and a line of it, loaded as any one message —, and each jumps to its message", async () => {

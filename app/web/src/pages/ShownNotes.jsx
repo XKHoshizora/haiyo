@@ -13,6 +13,7 @@ import { useStore } from "../data/store.jsx";
 import { nameOf } from "../state/selectors.js";
 import { Btn, TextLink } from "../ui/primitives.jsx";
 import { ChevronDown } from "../icons.js";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 
 /** The collapsed line under a reply, word for word (design §8): the Agent's name, never 「它」. */
 export const shownNotesLine = (name, count) => `${name}这次能参考 ${count} 条记忆`;
@@ -91,6 +92,7 @@ export function ShownNotes({ msg, conv }) {
   const [busy, setBusy] = useState(null);
   const [errors, setErrors] = useState({});
   const listId = useId();
+  const toggle = useGrowOnOpen(open);
   const notes = msg.shownNotes ?? [];
   if (notes.length === 0 || msg.seq === null) return null;
   const name = nameOf(state, msg.from) ?? "Agent";
@@ -106,7 +108,7 @@ export function ShownNotes({ msg, conv }) {
   };
   return (
     <div className="shown-notes">
-      <button type="button" className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
+      <button type="button" ref={toggle} className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
         {shownNotesLine(name, notes.length)}
         <ChevronDown size={12} aria-hidden="true" />
       </button>

@@ -1,6 +1,6 @@
 import { Form, Input, Typography } from "antd";
 import { CommandDialog } from "../kit/CommandDialog.jsx";
-import { INVALID_POINTS, reasonLabel } from "../kit/copy.js";
+import { INVALID_POINTS, reasonLabel, takeBackLimit } from "../kit/copy.js";
 import { formatTime, ledgerLabel } from "../kit/format.js";
 import { formatPoints, positiveMicro, signed, toMicro } from "../kit/points.js";
 
@@ -75,12 +75,13 @@ export function TakeBackDialog({ person, onReceipt, onClose }) {
       danger="money"
       target={person.id}
       title={`从 @${person.handle} 收回点数`}
-      {...pointsFields(person, most, `现在最多能收回 ${person.unreserved} 点，其余已被正在进行的回复占用`)}
+      {...pointsFields(person, most, takeBackLimit({ most: person.unreserved, held: person.held }))}
       preview={(v) => {
-        const micro = positiveMicro(pointsInput(v));
+        // What is typed past `most` is not taken: the balance shown is never below what will be there.
+        const micro = positiveMicro(pointsInput(v)) ?? 0n;
         return (
           <Typography.Text>
-            收回后余额：{person.balance} → {micro === null ? person.balance : formatPoints(balance - micro)} 点 · 现在最多能收回 {person.unreserved} 点
+            收回后余额：{person.balance} → {formatPoints(balance - (micro > most ? most : micro))} 点 · 现在最多能收回 {person.unreserved} 点
           </Typography.Text>
         );
       }}

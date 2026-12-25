@@ -4,11 +4,13 @@ import { cardWhose } from "../data/errandCopy.js";
 import { useStore } from "../data/store.jsx";
 import { entity, ownerNameOf, shownNameOf, votersNow } from "../state/selectors.js";
 import { ErrandHead } from "./ErrandCard.jsx";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 
 function PollNames({ count, index, version, onNames }) {
   const { state } = useStore();
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState(null);
+  const summary = useGrowOnOpen(open, result);
   const load = useEffectEvent(() => onNames(version));
   useEffect(() => {
     if (!open) return;
@@ -24,7 +26,7 @@ function PollNames({ count, index, version, onNames }) {
       setOpen(e.currentTarget.open);
       if (!e.currentTarget.open) setResult(null);
     }}>
-      <summary>查看全部 {count} 人</summary>
+      <summary ref={summary}>查看全部 {count} 人</summary>
       {open && (result?.version === version ? names || "没能加载，请收起再试" : "正在加载…")}
     </details>
   );
@@ -57,6 +59,8 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
   const { state } = useStore();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
+  // What a tap here came to on a card of several answers: the row tapped, what was mine then, and the version of the card it was tapped on.
+  const [answer, setAnswer] = useState(null);
   const [expired, setExpired] = useState(() => Date.parse(card.closesAt) <= Date.now());
   const selected = card.selected ?? null;
   const options = card.options.map((label, i) => (card.who?.[i] ? whoWords(state, card.who[i]) : label));
@@ -71,12 +75,11 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     setPending(true);
     const chosen = card.mode && !card.picks.includes(index);
     const result = card.mode ? await onPick(index, chosen) : await onPick(index);
-    if (result?.ok) {
-      const action = !card.mode ? "已选" : !result.picks.includes(index) ? "已撤回" : card.mode === "signup" ? "已认领" : "已投";
-      // (Several may be mine: all of them are said, or the one before would seem lost.)
-      const said = result.picks?.includes(index) ? result.picks : [index];
-      setNotice(`${action}：${options.filter((_, i) => said.includes(i)).join("、")}`);
-    } else if (result?.code === "closed") {
+    if (result?.ok && card.mode) {
+      setAnswer({ index, picks: result.picks, version: card.version });
+      setNotice("");
+    } else if (result?.ok) setNotice(`已选：${options[index]}`);
+    else if (result?.code === "closed") {
       setExpired(true);
       setNotice("刚刚结束了");
     } else if (result?.code === "agent_paused") setNotice(`${maker}已暂停，恢复后再点`);
@@ -88,6 +91,15 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     const retry = typeof notice === "object";
     if (retry && card.picks.includes(notice.index) === notice.chosen) setNotice("");
     const signup = card.mode === "signup";
+    // What I answered here is said as the card has it now: it may have been changed or taken back on another device since. (Several may be
+    // mine: all of them are said, or the one before would seem lost.)
+    let said = "";
+    if (answer) {
+      const picks = answer.version === card.version ? answer.picks : card.picks;
+      const names = (which) => options.filter((_, i) => which.includes(i)).join("、");
+      if (!picks.includes(answer.index) && String(picks) === String(answer.picks)) said = `已撤回：${names([answer.index])}`;
+      else if (picks.length > 0) said = `${signup ? "已认领" : "已投"}：${names(picks)}`;
+    }
     const closed = Boolean(ended || expired);
     const voters = votersNow(state, card.voters);
     const deadline = new Date(card.closesAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -134,7 +146,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
           {!closed && <span>{status}</span>}
         </div>
         <div className="errand-who-2" aria-live="polite">
-          {closed ? notice === "刚刚结束了" && !allVoted ? notice : status : retry ? "没能提交，请再试一次" : notice || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
+          {closed ? notice === "刚刚结束了" && !allVoted ? notice : status : retry ? "没能提交，请再试一次" : notice || said || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
         </div>
       </div>
     );

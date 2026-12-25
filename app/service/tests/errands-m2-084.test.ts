@@ -92,10 +92,13 @@ async function startUp(): Promise<void> {
   await db.query("alter table usage_records add column cache_read_tokens integer, add column cache_write_tokens integer, add column site_cost_micro_points bigint");
   await db.query("alter table errands add column person_last_at timestamptz");
   await db.query("alter table errand_extensions add column held_text text, add column hold_until timestamptz");
+  // (And an Agent's row is read with its `learned_digest`, 以后不用说, since migration 119.)
+  await db.query("alter table agents add column learned_digest boolean not null default true");
   try {
     await recoverRuns(db, app.deps.config, silent, undefined);
     await sweep({ ...sweepDeps() });
   } finally {
+    await db.query("alter table agents drop column learned_digest");
     await db.query("alter table errands drop column person_last_at");
   await db.query("alter table errand_extensions drop column held_text, drop column hold_until");
     await db.query("alter table agent_runs drop column redraw_seq, drop column input_micro_per_token, drop column output_micro_per_token, drop column follow_up_of, drop column free_daily_micro, drop column cached_input_micro_per_token, drop column site_price, drop column route");

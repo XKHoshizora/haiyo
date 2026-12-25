@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, deferred, group, range, syncOf, wire } from "./fixtures.js";
-import { NOW, click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { NOW, click, elapse, flush, installBrowser, openApp, openAtFoot, push } from "./harness.jsx";
 import { WHISPER_RETRY_MS } from "../src/data/actions.js";
 import { applyCatchup, applyGone, applySync, applyWhisper, initial } from "../src/data/model.js";
 import { placeWhispers } from "../src/data/viewmodel.js";
@@ -264,6 +264,11 @@ describe("a found_elsewhere whisper (its state is the service's to derive: Redes
     expect(whisperLi("w1").textContent).toBe(SUMMARY(2));
     expect(api.acceptWhisper).not.toHaveBeenCalled();
     expect(api.declineWhisper).not.toHaveBeenCalled();
+  });
+
+  it("opened at the chat's foot, what was found comes into sight", async () => {
+    await openGroup({ whispers: [found("w1", 3)] });
+    expect(await openAtFoot(inWhisper("w1").getByRole("button", { name: SUMMARY(2) }))).toBe(300);
   });
 
   it("opened, it stays open for this tab's session (that whisper only): shown again — another conversation opened and back, the page loaded again — it is still open; another whisper is folded", async () => {

@@ -290,6 +290,28 @@ describe("adding a friend", () => {
     expect(toastText()).toBe("好友申请已发送");
   });
 
+  it.each([
+    ["account_unavailable", "对方的账号目前无法使用。"],
+    ["account_closed", "对方已注销账号。"],
+  ])("a friend whose account nobody can write to (%s): their card says so and offers no message", async (reason, line) => {
+    const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend: { ok: false, reason } })], [wire(D1, 1, ANN, "早")]);
+    await openApp({ sync, social: socialWith() });
+    await goContacts();
+    await openRow("小安");
+    expect(inMain().getByText(line)).toBeTruthy();
+    expect(inMain().getByRole("button", { name: "发消息" }).disabled).toBe(true);
+  });
+
+  it("a request to somebody whose account cannot be used now says that, not that they were not found", async () => {
+    await openApp({ sync: baseSync, api: { lookupPrincipal: vi.fn(async () => PEOPLE[DORA]), sendFriendRequest: vi.fn(async () => Promise.reject(apiError(404, "not_found"))) } });
+    await goContacts();
+    await openAdd();
+    await lookup("dora");
+    await click(dialogButton("发送好友申请"));
+    await flush();
+    expect(toastText()).toBe("对方的账号目前无法使用。");
+  });
+
   it("the chat with a former friend offers 添加好友 where it says why nothing can be sent, then says where the request stands", async () => {
     const sync = () => syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend: { ok: false, reason: "not_friends" } })], [wire(D1, 1, ANN, "早")]);
     const { env, transport, api } = await openApp({ sync, api: { sendFriendRequest: vi.fn(async () => ({ id: "r1" })) } });
@@ -721,7 +743,7 @@ describe("refusals become Chinese toasts", () => {
     ["accept", "同意", "request_expired", "这条申请已过期，请让对方重新发送。"],
     ["accept", "同意", "blocked", "你拉黑了对方，请先解除拉黑。"],
     ["accept", "同意", "refused", "没能加为好友，被对方拒收了。"],
-    ["accept", "同意", "not_found", "这条申请已经不存在了。"],
+    ["accept", "同意", "not_found", "对方的账号目前无法使用。"],
     ["accept", "同意", "rate_limited", "操作太频繁了，请稍等一分钟再试。"],
     ["accept", "同意", "weird_new_code", "操作没有成功，请稍后再试。"],
     ["reject", "拒绝", "request_not_pending", "这条申请已经处理过了。"],

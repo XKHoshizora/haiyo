@@ -534,6 +534,35 @@ describe("what an Agent did", () => {
     expect((await ask()).includes("incoming")).toBe(false);
   });
 
+  it("an errand that ended without a report is told once a line has said to that owner how it ended, on each side for itself", async () => {
+    const { a, b, x, y, errand } = await visit();
+    const toldTo = async (who: { cookie: string }, id: string) => (await api(app, who, "GET", page(id))).json.items[0].reported;
+    // The line, written as the errand ended, has reached its owner's chat.
+    let seq = 200;
+    const arrives = (ownerId: string, code: string) =>
+      db.query(
+        `with own as (select conversation_id as id from agent_conversations where agent_id = (select agent_id from errand_deliveries where errand_id = $1 and owner_id = $2 and code = $3)),
+              m as (insert into messages (conversation_id, seq, sender_id, kind, body) select own.id, $4, $2, 'system', '{"event":"errand_line"}' from own returning id)
+         update errand_deliveries set message_id = m.id from m where errand_id = $1 and owner_id = $2 and code = $3`,
+        [errand.id, ownerId, code, seq++],
+      );
+    const written = (ownerId: string, agentId: string, code: string) =>
+      db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n) values ($1, $2, $3, 'line', $4, 0)", [errand.id, ownerId, agentId, code]);
+    // A line of the way there says nothing of an end.
+    await written(a.id, x, "peer_stopped");
+    await arrives(a.id, "peer_stopped");
+    expect(await toldTo(a, x)).toBe(false);
+    await db.query("update errands set state = 'ended', end_reason = 'expired', ended_at = now() where id = $1", [errand.id]);
+    await db.query("delete from errand_deliveries where errand_id = $1 and code = 'peer_stopped'", [errand.id]);
+    await written(a.id, x, "expired");
+    await written(b.id, y, "ended_b");
+    expect([await toldTo(a, x), await toldTo(b, y)]).toEqual([false, false]);
+    await arrives(a.id, "expired");
+    expect([await toldTo(a, x), await toldTo(b, y)]).toEqual([true, false]);
+    await arrives(b.id, "ended_b");
+    expect(await toldTo(b, y)).toBe(true);
+  });
+
   it("dates a question to the initiator's owner without inventing a delivery or moving the other side's visit", async () => {
     const { a, b, y, agent } = await visit(false);
     const { errand, x: initiator, y: target } = await seedErrand(app, { a: b, b: a, x: y, state: "open" });

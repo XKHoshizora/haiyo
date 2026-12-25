@@ -61,7 +61,7 @@ import {
   type AgentRow,
   type AppellationEntry,
 } from "./store.ts";
-import { activityPage, activityParams, readActivity } from "./activity.ts";
+import { activityPage, activityParams, ownerActivity } from "./activity.ts";
 import { siteOffersWebSearch } from "./tools/web/engine.ts";
 
 const empty = z.object({});
@@ -187,6 +187,8 @@ const agentView = z.object({
   whisperElsewhere: z.boolean(),
   /** 联网搜索 (lane websearch): present only while the site offers web search (`GET /api/models` `webSearchAvailable`). */
   webSearch: z.boolean().optional(),
+  /** Whether it may mention what it learned lately; false: 以后不用说. */
+  learnedDigest: z.boolean(),
   ownerAppellation: z.string().nullable(),
   appellations: z.array(
     z.object({
@@ -352,6 +354,7 @@ const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: bool
   sharedNotes: a.sharedNotes,
   whisperElsewhere: a.whisperElsewhere,
   ...(web ? { webSearch: a.webSearch } : {}),
+  learnedDigest: a.learnedDigest,
   ownerAppellation: a.ownerAppellation,
   appellations,
   reasoning: a.reasoning,
@@ -617,7 +620,7 @@ export function registerAgentRoutes(
         if (current.deleted) throw deletedError();
         if (external !== undefined) assertOffered(current, req.body);
         assertProactiveAvailable(config, req.body.proactive);
-        const { chainBudget: budget, catchUp, lookDescription, lookRevision, learnedDigest, ...fields } = req.body;
+        const { chainBudget: budget, catchUp, lookDescription, lookRevision, ...fields } = req.body;
         // The look's text (the look's row after the Agent's: the lock order of every look write).
         if (lookDescription !== undefined && !(await saveLookDescription(t, current.id, lookRevision!, lookDescription))) throw new AppError(409, "look_changed");
         // Turning memory off or on: what it does to what memory would read, waits for or is waiting on, in this same transaction
@@ -641,14 +644,9 @@ export function registerAgentRoutes(
         ];
         if (asked.length > 0) await assertModelChoice(t, me.id, next.model, asked, config, sameModel);
         const updated = await updateAgent(t, current, patch);
-        // 以后不用说, or taking it back: its own column, counted (after commit) when it turns off; what it already was changes nothing.
-        let muted = false;
-        if (learnedDigest !== undefined) {
-          const turned = await t.query("update agents set learned_digest = $2 where principal_id = $1 and learned_digest is distinct from $2", [current.id, learnedDigest]);
-          muted = (turned.rowCount ?? 0) > 0 && !learnedDigest;
-        }
         if (switching) await memorySwitched(t, current, req.body.memory === true, catchUp === true, { groups: groups ?? [], wait: last });
-        return { agent: updated, external, muted, renamed: updated.name !== current.name, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
+        // (以后不用说 is counted, after commit, when it turns off.)
+        return { agent: updated, external, muted: current.learnedDigest && !updated.learnedDigest, renamed: updated.name !== current.name, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
       });
       let done: Awaited<ReturnType<typeof once>> | undefined;
       for (let attempt = 1; done === undefined; attempt++) {
@@ -781,7 +779,7 @@ export function registerAgentRoutes(
       const me = await requirePrincipal(req);
       const agent = await readOwnedAgent(db, me.id, req.params.id);
       if (!agent || agent.deleted) throw notFound();
-      return readActivity(db, agent, req.query);
+      return ownerActivity(db, agent, req.query);
     },
   );
 

@@ -9,6 +9,7 @@ import { ME } from "../data/identities.js";
 import { entity, isAgent, myAgents, nameOf } from "../state/selectors.js";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import {
+  accountLine,
   agentContactsOf,
   directConvWith,
   friendIds,
@@ -241,7 +242,8 @@ export function ContactCard() {
   const blocked = iBlocked(state, id);
   const blockedNote = blocked ? <p className="muted">{blockedLine(who.name)}</p> : null;
   const handle = who.handle.replace(/^@/, "");
-  const applyReason = blocked ? "你已拉黑对方，需先解除拉黑" : "";
+  const account = accountLine(state, id);
+  const applyReason = blocked ? "你已拉黑对方，需先解除拉黑" : account;
 
   const go = async (key, work, action, done) => {
     const res = await run(key, work, (e) => friendErrorText(action, e));
@@ -278,9 +280,12 @@ export function ContactCard() {
                 </Btn>
               </>
             ) : (
-              <Btn variant="primary" className="contact-go" onClick={() => openPersonChat(state, dispatch, actions, id)}>
-                <MessageCircle size={18} aria-hidden="true" /> 发消息
-              </Btn>
+              <>
+                <Btn variant="primary" className="contact-go" disabled={Boolean(account)} reason={account} onClick={() => openPersonChat(state, dispatch, actions, id)}>
+                  <MessageCircle size={18} aria-hidden="true" /> 发消息
+                </Btn>
+                <Reason>{account}</Reason>
+              </>
             )}
           </div>
         )}

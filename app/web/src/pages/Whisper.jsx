@@ -15,6 +15,7 @@ import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ChevronDown, Lock } from "../icons.js";
 import { Btn } from "../ui/primitives.jsx";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { drawnTextOf } from "../state/selectors.js";
 import { useDecision } from "./AgentChatBits.jsx";
 
@@ -92,6 +93,7 @@ export function Whisper({ whisper, conv }) {
   // A found_elsewhere one with what it found is folded until I open it (and stays as I left it, for this tab's session).
   const foldable = hits.length > 0;
   const [opened, setOpened] = useState(() => foldable && openedWhisper(whisper.id));
+  const item = useGrowOnOpen(opened);
 
   // One that offers no button was never waiting for an answer: expired, it still says what it told.
   if (whisper.status !== "open" && whisper.actions.length > 0) {
@@ -111,7 +113,7 @@ export function Whisper({ whisper, conv }) {
   };
   if (foldable && !opened) {
     return (
-      <li className="msg-whisper" data-whisper={whisper.id}>
+      <li className="msg-whisper" data-whisper={whisper.id} ref={item}>
         <div className="whisper whisper-folded" role="note" aria-label={ONLY_YOU}>
           <button type="button" className="whisper-summary" aria-expanded="false" onClick={() => open(true)}>
             <Lock size={12} aria-hidden="true" />
@@ -129,7 +131,7 @@ export function Whisper({ whisper, conv }) {
   };
   const offers = (action) => !stale && whisper.actions.includes(action);
   return (
-    <li className="msg-whisper" data-whisper={whisper.id}>
+    <li className="msg-whisper" data-whisper={whisper.id} ref={item}>
       <div className={foldable ? "whisper whisper-open" : "whisper"} role="note" aria-label={ONLY_YOU}>
         <div className="whisper-top">
           <p className="whisper-head">

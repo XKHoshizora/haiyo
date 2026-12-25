@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Queryable } from "../db.ts";
+import { CLOSING } from "../errands/deliver.ts";
 import { staleSql } from "../memory/digest-read.ts";
 import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
 import { weight } from "../metering/tokens.ts";
@@ -281,11 +282,15 @@ export async function activityHere(q: Queryable, agent: Pick<AgentRow, "id" | "o
   return rows.map(({ at, fact }) => ({ at, ...fact }));
 }
 
-export async function readActivity(
-  q: Queryable,
-  agent: Pick<AgentRow, "id" | "ownerId">,
-  range: { limit: number; before?: string; kind?: ActivityKind; from?: string; until?: string },
-) {
+interface ActivityRange {
+  limit: number;
+  before?: string;
+  kind?: ActivityKind;
+  from?: string;
+  until?: string;
+}
+
+export async function readActivity(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, range: ActivityRange): Promise<{ items: ({ at: string } & Record<string, unknown>)[]; next: string | null }> {
   const [at, key] = range.before?.split("~") ?? [];
   const { rows } = await q.query<ActivityRow>(
     `with scope as (select $1::uuid as agent, $2::uuid as owner, ac.conversation_id as own, coalesce($3::timestamptz, '-infinity') as since,
@@ -301,4 +306,24 @@ export async function readActivity(
     items: rows.slice(0, range.limit).map(({ at, fact }) => ({ at, ...fact })),
     next: rows.length > range.limit && last ? `${last.at}~${last.key}` : null,
   };
+}
+
+/**
+ * The page for the owner: there an errand that is over is `reported` once anything told them how it ended — a report of this Agent's or, where
+ * nothing was said that a report could tell, the line of the site in their chat; between two Agents of one owner whichever of the two told it.
+ * What the Agent itself reads (`my_activity`, the note beside a request) goes on naming its own reports alone.
+ */
+export async function ownerActivity(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, range: ActivityRange): ReturnType<typeof readActivity> {
+  const page = await readActivity(q, agent, range);
+  const unsaid = page.items.filter((i) => i.kind === "errand" && i.state === "over" && i.reported === false);
+  if (unsaid.length === 0) return page;
+  const { rows } = await q.query<{ id: string }>(
+    `select distinct d.errand_id as id from errand_deliveries d left join errand_reports r on r.id = d.report_id
+      where d.errand_id = any($1::uuid[]) and d.owner_id = $2 and d.message_id is not null
+        and (r.kind = 'final' or (d.kind = 'line' and d.code = any($3::text[])))`,
+    [unsaid.map((i) => i.errandId), agent.ownerId, [...CLOSING]],
+  );
+  const told = new Set<unknown>(rows.map((r) => r.id));
+  for (const item of unsaid) item.reported = told.has(item.errandId);
+  return page;
 }
