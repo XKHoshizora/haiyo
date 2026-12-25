@@ -270,10 +270,10 @@ export function AgentFriends({ agent }) {
   const { busy, run } = useAction();
   const now = useNow();
   const [held, reload, , failed] = useFriends(agent.id);
-  useReadAgainAfter(held?.resetsAt, reload);
   const [making, setMaking] = useState(false);
-  if (failed) return <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>;
-  if (held === null) return null;
+  // (Not while a group is being made here: nothing on the page moves behind the dialog.)
+  useReadAgainAfter(making ? null : held?.resetsAt, reload);
+  if (held === null) return failed ? <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure> : null;
   const act = socialAction(run, dispatch, reload);
   const face = (f) => (
     <>
@@ -285,6 +285,7 @@ export function AgentFriends({ agent }) {
   return (
     <section className="agent-friends" aria-label={friendsHeading(agent.name)}>
       <h3>{friendsHeading(agent.name)}</h3>
+      {failed && <ReadFailure retry={reload}>没能读取最新的好友，下面是上次读到的。</ReadFailure>}
       {state.social?.groups && !agent.external && !agent.deleted && (
         <Btn small onClick={() => setMaking(true)}>建一个 Agent 群</Btn>
       )}
