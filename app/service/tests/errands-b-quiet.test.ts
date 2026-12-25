@@ -696,6 +696,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // subselect that stops at `$8` — the same one statement, no lock.
   ["select count(*)::int as n from (select ? from messages m", "select count(*)::int as n from messages m", "the count of what was left out reads no further than its bound"],
   [" and ($7::bigint is null or m.seq <= $7::bigint) limit $8::bigint) x", " and ($7::bigint is null or m.seq <= $7::bigint)", "the same"],
+  [
+    shapeOf(", a.errand_report is not null as report, a.status = 'stopped' as stopped"),
+    ", a.errand_report is not null as report",
+    "who is told of a run also reads whether it was stopped (agents/runs.ts `runAudience`): a column more, no lock more; only a stopped run of a group asks one statement more, where its line stands (`stoppedAfter`), and none of these eight is stopped",
+  ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,
