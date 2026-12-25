@@ -2652,7 +2652,9 @@ had said when it was stopped, and with no message above it the reply was stopped
 "state"?: "replying" | "unavailable", "run"?: Run, "activity"?: "image", "after"?: 41}]}`: one entry per Agent that is a current member of
 the group and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
 on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). Your own Agent whose
-latest reply here was stopped has an entry too, with that `run` and its `after` (as `GET …/run` says it) and no `state`: nobody else is told. A page loaded
+latest reply here was stopped has an entry too, with that `run`, its `after` and no `state`: nobody else is told. `after` is here the seq of the last
+message there was when it was stopped, others' too: with nothing below it the page says there that no reply comes. When more was written since, when
+the Agent had said something before it was stopped, or when what it answered was recalled, it is the last message it answers. A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
 when you open a group and after a reconnect. 404 `not_found`, byte for byte as for an id that does not exist, unless it
 is a group you are a current member of: a direct chat and an Agent's own conversation (yours too: it has
@@ -7553,8 +7555,9 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "run", "conversationId": "…", "run": Run, "after"?: 41 }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies). While it runs "after": the reply's message, when it is
                                         // posted, has a seq above this one
-{ "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
-                                        // your Agent `agentId` (Replies, In a group)
+{ "type": "run", "conversationId": "…", "agentId": "…", "run": Run, "after"?: 41 }   // a group: the same, for a reply there of
+                                        // your Agent `agentId` (Replies, In a group). "after" with a stopped one alone: as
+                                        // GET …/runs says it
 { "type": "run", "conversationId": "…", "agentId": "…", "state": "replying" | "unavailable" | null }
                                         // a group: another member's Agent `agentId` is replying, cannot reply now, or
                                         // shows nothing (Replies, In a group)
