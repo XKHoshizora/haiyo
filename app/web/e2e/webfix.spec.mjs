@@ -491,12 +491,20 @@ test("F3 (402x874 touch): the only gesture a layer allows is scrolling its scrol
   await expect(search).toBeFocused();
 });
 
-test("F3 (desktop): the model picker focuses its list when it opens (the owner's selector: its search a Shift+Tab or a click away)", async ({ people }) => {
+test("F3 (desktop): the model picker focuses its list when it opens (the owner's selector: its search a Shift+Tab or a click away), with no frame round the whole list", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: { viewport: { width: 1280, height: 800 } } });
   const page = ann.page;
   await page.goto("/");
   await goTo(page, "设置");
   await page.getByRole("button", { name: /记忆宫殿/ }).click();
-  await page.getByLabel(/用哪个模型整理记忆/).first().click();
-  await expect(page.locator('.ams-popup[id$="-main"]').getByRole("listbox", { name: "模型" })).toBeFocused();
+  const opener = page.getByLabel(/用哪个模型整理记忆/).first();
+  const list = page.locator('.ams-popup[id$="-main"]').getByRole("listbox", { name: "模型" });
+  await opener.click();
+  await expect(list).toBeFocused();
+  // Opened by a key it is a focus the keyboard sees: the row it is on is marked, not the list (WebKit drew the frame after a tap too).
+  await page.keyboard.press("Escape");
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  await expect(list).toBeFocused();
+  await expect(list).toHaveCSS("outline-style", "none");
 });
