@@ -61,7 +61,7 @@ import {
   type AgentRow,
   type AppellationEntry,
 } from "./store.ts";
-import { activityPage, activityParams, readActivity } from "./activity.ts";
+import { activityPage, activityParams, ownerActivity } from "./activity.ts";
 import { siteOffersWebSearch } from "./tools/web/engine.ts";
 
 const empty = z.object({});
@@ -781,7 +781,7 @@ export function registerAgentRoutes(
       const me = await requirePrincipal(req);
       const agent = await readOwnedAgent(db, me.id, req.params.id);
       if (!agent || agent.deleted) throw notFound();
-      return readActivity(db, agent, req.query);
+      return ownerActivity(db, agent, req.query);
     },
   );
 
