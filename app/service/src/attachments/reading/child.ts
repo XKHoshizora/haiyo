@@ -13,7 +13,7 @@ import type { Zip } from "./zip.ts";
  * when the file holds pictures or charts, `PICTURED`), or `{ ok: false, code }` (zip.ts `ReadCode`); with `raw`, a workbook alone, its cells for our own code (xlsx.ts);
  * with `view`, for a person's view, a Word document as Markdown (docx-view.ts; `kind` is then `markdown`), or as its lines when it cannot be read so. `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
  * encodings text.ts knows, the same way. `limits` reports the process's data limit (`RLIMIT_DATA`, launch.ts) as /proc/self/limits gives it (null where there is
- * none); `alloc` takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
+ * none); `alloc` takes memory in two halves up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
  * not to). Every header carries the process's peak resident memory in KiB (`rss`), which the service does not log.
  *
  * The readers are loaded after the job is read, not imported at the top: a module that does not load (a path the permission flags
@@ -62,7 +62,6 @@ function codeOf(err: unknown): string {
 
 /** The longest job line read. */
 const JOB_LINE_MAX = 4096;
-const STEP = 64 * 1024 * 1024;
 
 type Job = Record<string, unknown> & { kind: string };
 
@@ -150,21 +149,19 @@ function dataLimit(): number | null {
   return soft === undefined || !/^[0-9]+$/.test(soft) ? null : Number(soft);
 }
 
-/** Takes memory outside V8's heap, touched, in `STEP`s up to `upTo` bytes: true when it got there. */
+/**
+ * Takes memory outside V8's heap, touched, in two halves up to `upTo` bytes: true when it got there. Each half is within the limit and the
+ * two are not, so the second is refused while hundreds of MiB are left. (Small steps up to the refusal leave what is left to chance, by how
+ * much code the child has loaded; with next to nothing left node dies before it can answer.)
+ */
 function allocate(upTo: number): boolean {
   const held: Buffer[] = [];
-  let total = 0;
   try {
-    while (total < upTo) {
-      const b = Buffer.allocUnsafeSlow(STEP);
-      b.fill(1);
-      held.push(b);
-      total += b.length;
-    }
+    for (let half = 0; half < 2; half++) held.push(Buffer.allocUnsafeSlow(Math.ceil(upTo / 2)).fill(1));
   } catch {
     return false;
   }
-  return held.length * STEP >= upTo;
+  return held.length === 2;
 }
 
 async function run(r: Readers): Promise<void> {

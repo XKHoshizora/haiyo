@@ -458,8 +458,8 @@ describe("the start-up check", () => {
 
   it.runIf(process.platform === "linux")("on Linux, the real check passes: the child starts under the data limit, reports it, and is refused memory past it", async () => {
     const { log, lines } = logged();
-    expect(await startReading({ platform: "linux", env: {}, log })).toBe(true);
-    expect(lines).toEqual([expect.objectContaining({ level: "info" })]);
+    // (The line says which step failed, if one did.)
+    expect({ on: await startReading({ platform: "linux", env: {}, log }), lines }).toEqual({ on: true, lines: [expect.objectContaining({ level: "info" })] });
     expect(readingLauncher()).toEqual({ limited: true, script: childScript() });
   }, 60_000);
 
