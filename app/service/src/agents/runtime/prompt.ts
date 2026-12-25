@@ -195,7 +195,7 @@ const ACTIONS = "这条回复里调用了相应的工具，才会有图片、搜
  * or 「怎么注销账号」 with no app named, a model did not know that this one was meant, and told the person to go and look (measured
  * 2026-12-25). Nor did 「照原样写」 keep it from putting the buttons' names into English.
  */
-const GUIDE_WHEN =
+export const GUIDE_WHEN =
   `对方就在用 ${PRODUCT_NAME} 和你说话。问某件事在这里怎么弄、在哪里、有没有（账号、好友、群、消息、通知、外观、点数、提醒、举报、你的设定和记忆等），又没说是别的应用，问的就是 ${PRODUCT_NAME}：先用 app_guide 看使用说明再回答，不要让对方自己去找。页面和按钮的名字都照说明里的中文写，用别的语言回答时也不翻译，可以在后面用括号注明意思。你只做得到工具里有的事：发邮件、打电话、操作别的 App 都做不到，对方要你去做时直说，能替对方写好的就写好。`;
 
 /**

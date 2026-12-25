@@ -6,7 +6,7 @@ import { yourTurn } from "../src/agents/friends/said-before.ts";
 import { chatLines } from "../src/agents/friends/turns.ts";
 import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
-  ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, FRIEND_NO_COMMIT, HOW_TOLD, MAY_TELL_LINE,
+  ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, GUIDE_WHEN, FRIEND_NO_COMMIT, HOW_TOLD, MAY_TELL_LINE,
   SUMMARY_FILES, SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
   lookPassage, NEVER_KEPT, NO_TOOLS, noTools, OLD_MATTER, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
@@ -158,6 +158,7 @@ const rows: Row[] = [
   ["toolsPassage offered ACTIONS webOf askOf drawOf noFileOf consultOf", "光说要做不会有结果", Y, Y, Y, P, Y],
   ["toolsPassageOf webToolsPassage noFilePassage SOCIAL_SEARCH_ONLY", "search_messages", Y, Y, Y, P, T],
   ["SOCIAL_WHEN_TO_USE following isGroup isSocial", "不要为了闲聊去查", Y, Y, Y, P, Y],
+  ["GUIDE_WHEN", GUIDE_WHEN, Y, Y, Y, P, Y],
   ["CONSULT_ALSO", CONSULT_ALSO, noErrand, noErrand, noErrand, noErrand, noErrand],
   ["TOOL_MATERIAL", TOOL_MATERIAL, Y, Y, Y, P, Y],
   ["CITE_HOW", CITE_HOW, Y, Y, Y, P, Y],
