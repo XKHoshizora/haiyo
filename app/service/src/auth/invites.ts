@@ -157,14 +157,20 @@ export interface InviteListing {
   expiresAt: Date;
   createdAt: Date;
   revoked: boolean;
+  /** The operator who made it, by name, from its `invite.create` audit row; null for one made otherwise. */
+  by: string | null;
 }
 
-/** Every code, newest first: a prefix of its hash, never the code. */
-export async function listInvites(db: Queryable): Promise<InviteListing[]> {
+/** Every code (or the `limit` newest), newest first: a prefix of its hash, never the code. */
+export async function listInvites(db: Queryable, limit: number | null = null): Promise<InviteListing[]> {
   const { rows } = await db.query<InviteListing>(
-    `select left(code_hash, ${PREFIX_SHOWN}) as "hashPrefix", uses, max_uses as "maxUses", expires_at as "expiresAt",
-            created_at as "createdAt", revoked_at is not null as revoked
-       from invites order by created_at desc, code_hash`,
+    `select left(i.code_hash, ${PREFIX_SHOWN}) as "hashPrefix", i.uses, i.max_uses as "maxUses", i.expires_at as "expiresAt",
+            i.created_at as "createdAt", i.revoked_at is not null as revoked,
+            (select o.name from admin_audit a join operators o on o.id::text = a.actor
+              where a.target_ids @> array['invite:' || left(i.code_hash, ${PREFIX_SHOWN})] and a.command = 'invite.create' and a.outcome = 'ok'
+              order by a.id limit 1) as by
+       from invites i order by i.created_at desc, i.code_hash limit $1`,
+    [limit],
   );
   return rows;
 }

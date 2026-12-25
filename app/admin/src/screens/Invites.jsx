@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Alert, Button, Form, Input, InputNumber, Space, Tag, Typography } from "antd";
+import { Button, Form, Input, InputNumber, Result, Space, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useApi } from "../kit/api.js";
 import { CommandDialog } from "../kit/CommandDialog.jsx";
 import { DataTable } from "../kit/DataTable.jsx";
 import { operationShort } from "../kit/copy.js";
@@ -12,37 +13,38 @@ import { formatTime } from "../kit/format.js";
  * that carries it (what one sends: opening it leaves no code to type), and never
  * again — a code whose answer was lost shows its 编号 and offers 「作废并重新生成」 (§2g).
  *
- * The service has no invite list read yet (no `GET /api/admin/invites`): the table lists the invites made or voided in this tab since
- * signing in (in the query cache, cleared at sign-out); any other one is voided by typing its 编号 (`invite:list` on the CLI shows them).
+ * The list is the service's (`GET /api/admin/invites`: the 50 newest, whoever made them, read again after each command here); an older one
+ * is voided by typing its 编号 (`invite:list` on the CLI shows them all).
  */
 
-const SEEN = ["invites", "seen"];
+const INVITES = ["invites"];
 const MAX_USES = 1000; // app/service/src/auth/invites.ts MAX_INVITE_USES
 const MAX_TTL_HOURS = 90 * 24; // app/service/src/admin/commands/invites.ts MAX_INVITE_TTL_HOURS
 const PREFIX = /^[0-9a-f]{6,64}$/; // app/service/src/auth/invites.ts INVITE_PREFIX
 
 const REVOKE_CONSEQUENCE = "作废后这个码不能再用于注册，已注册的账号不受影响。";
 
-function useSeen() {
-  const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: SEEN, queryFn: () => qc.getQueryData(SEEN) ?? [], initialData: [], staleTime: Infinity });
-  const put = (row) => qc.setQueryData(SEEN, (old = []) => [row, ...old.filter((r) => r.prefix !== row.prefix)]);
-  const mark = (prefix) => qc.setQueryData(SEEN, (old = []) => old.map((r) => (prefix.startsWith(r.prefix) || r.prefix.startsWith(prefix) ? { ...r, revoked: true } : r)));
-  return { rows: data, put, mark };
-}
+/** What an invite can still do, in the order the service asks it (`inviteUsable`). */
+const USABLE = "可用";
+const stateOf = (i) => (i.revoked ? "已作废" : i.uses >= i.maxUses ? "已用完" : Date.parse(i.expiresAt) <= Date.now() ? "已过期" : USABLE);
 
 export function InvitesScreen() {
-  const seen = useSeen();
+  const api = useApi();
+  const client = useQueryClient();
+  const list = useQuery({ queryKey: INVITES, queryFn: () => api.get("/api/admin/invites") });
+  const reread = () => client.invalidateQueries({ queryKey: INVITES });
   // Which dialog is open: {kind: "create"} | {kind: "revoke", prefix?, regenerate?}.
   const [dialog, setDialog] = useState(null);
   const close = () => setDialog(null);
 
   const columns = [
-    { title: "编号", dataIndex: "prefix", render: (p) => <Typography.Text code>{p}</Typography.Text> },
-    { title: "可用次数", dataIndex: "maxUses" },
+    { title: "编号", dataIndex: "hashPrefix", render: (p) => <Typography.Text code>{p}</Typography.Text> },
+    { title: "状态", key: "state", render: (_, row) => <Tag color={stateOf(row) === USABLE ? "green" : undefined}>{stateOf(row)}</Tag> },
+    { title: "已用次数", dataIndex: "uses", render: (uses, row) => `${uses} / ${row.maxUses}` },
     { title: "有效期至", dataIndex: "expiresAt", render: formatTime },
-    { title: "状态", dataIndex: "revoked", render: (r) => (r ? <Tag>已作废</Tag> : <Tag color="green">可用</Tag>) },
-    { title: "", key: "act", render: (_, row) => (row.revoked ? null : <Button size="small" onClick={() => setDialog({ kind: "revoke", prefix: row.prefix })}>作废</Button>) },
+    { title: "生成时间", dataIndex: "createdAt", render: formatTime },
+    { title: "生成人", dataIndex: "by" },
+    { title: "", key: "act", render: (_, row) => (stateOf(row) === USABLE ? <Button size="small" onClick={() => setDialog({ kind: "revoke", prefix: row.hashPrefix })}>作废</Button> : null) },
   ];
 
   return (
@@ -52,8 +54,12 @@ export function InvitesScreen() {
         <Button type="primary" onClick={() => setDialog({ kind: "create" })}>生成邀请码</Button>
         <Button onClick={() => setDialog({ kind: "revoke" })}>按编号作废</Button>
       </Space>
-      <Alert style={{ marginBottom: 16 }} type="info" showIcon title="这里只列出这次登录后在本页生成或作废的邀请码" description="服务器还不能列出全部邀请码。要作废别的邀请码，请点「按编号作废」，输入它的编号（命令行 invite:list 会列出）。" />
-      <DataTable rowKey="prefix" columns={columns} dataSource={seen.rows} pagination={false} locale={{ emptyText: "还没有生成或作废过邀请码" }} />
+      <Typography.Paragraph type="secondary">这里是最近生成的 50 个邀请码。码只在生成时显示一次，这里只有它的编号。更早的邀请码可以用「按编号作废」作废。</Typography.Paragraph>
+      {list.isError ? (
+        <Result status="warning" title={list.error.line} extra={<Button onClick={() => list.refetch()}>重试</Button>} />
+      ) : (
+        <DataTable rowKey="hashPrefix" columns={columns} dataSource={list.data?.invites} loading={list.isPending} pagination={false} locale={{ emptyText: list.isPending ? " " : "还没有邀请码" }} />
+      )}
 
       {dialog?.kind === "create" ? (
         <CommandDialog
@@ -97,7 +103,7 @@ export function InvitesScreen() {
               </Space>
             )
           }
-          onReceipt={(r) => seen.put({ prefix: r.receipt.result.hashPrefix, maxUses: r.receipt.result.maxUses, expiresAt: r.receipt.result.expiresAt, revoked: false })}
+          onReceipt={reread}
           onClose={close}
         />
       ) : null}
@@ -125,7 +131,7 @@ export function InvitesScreen() {
               : `已作废邀请码 ${r.receipt.result.hashPrefix} · ${operationShort(r.receipt.operationId)}`
           }
           receiptExtra={dialog.regenerate ? () => <Button type="primary" onClick={() => setDialog({ kind: "create" })}>重新生成</Button> : null}
-          onReceipt={(r) => seen.mark(r.receipt.result.hashPrefix)}
+          onReceipt={reread}
           onClose={close}
         />
       ) : null}

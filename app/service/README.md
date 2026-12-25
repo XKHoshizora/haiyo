@@ -458,6 +458,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/operators` | `operators.manage` lists administrators by date added → `{operators: [{id, name, email, state, addedAt, me}]}`. State is `active`, `pending` (no password yet) or `disabled`. This response is `no-store`. |
+| `GET /api/admin/invites` | `invites.manage`: the 50 newest invites → `{invites: [{hashPrefix, uses, maxUses, expiresAt, createdAt, revoked, by}]}`; `by` is the name of the operator who made it (null: made by hand). Never a code: the site holds only its hash |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
 | `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/site` | `site.models`: what 模型与功能 and 供应商 show (below) → `{version, versions, spent, prices, openWords, linked, models, jobs, connections, routes, vendors}`; never a key, no field for a variable's name |

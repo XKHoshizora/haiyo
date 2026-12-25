@@ -5,7 +5,7 @@ import { auditHash, reconcile } from "../src/admin/audit.ts";
 import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, type Registry } from "../src/admin/commands.ts";
 import { PERMISSIONS, ROLES, can } from "../src/admin/permissions.ts";
 import { requireOperator } from "../src/admin/sessions.ts";
-import { hashInviteCode } from "../src/auth/invites.ts";
+import { hashInviteCode, makeInvite } from "../src/auth/invites.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, Browser, OWNER_EMAIL, OWNER_PASSWORD, clearOperators, enrolledOwner, parsedLines, type Owner } from "./helpers/operators.ts";
 
@@ -404,6 +404,41 @@ describe("invite.revoke", () => {
     expect(x.json.receipt).toEqual(y.json.receipt);
     expect(x.json.receipt.result.alreadyRevoked).toBe(false);
     expect((await audit()).filter((r) => r.command === "invite.revoke" && r.outcome === "ok")).toHaveLength(1);
+  });
+});
+
+describe("GET /api/admin/invites", () => {
+  it("lists the newest invites, whoever made them and since whenever: by the first characters of the hash, how often used, voided or not, when and by whom made; never a code", async () => {
+    const owner = await enrolledOwner(app, db);
+    const codes: string[] = [];
+    for (let i = 0; i < 2; i++) codes.push((await send(owner.b, "invite.create", createBody())).json.once.code);
+    const prefixes = codes.map((c) => hashInviteCode(c).slice(0, 8));
+    await send(owner.b, "invite.revoke", { operationId: randomUUID(), input: { prefix: prefixes[0] }, reasonCategory: "other" });
+    await db.query("update invites set uses = 2 where code_hash = $1", [hashInviteCode(codes[1]!)]);
+    // One no operator made (the first of a site, by hand): nobody is named.
+    const { hashPrefix: byHand } = await makeInvite(db, { ttlHours: 1 });
+    const name = (await db.query("select name from operators where id = $1", [owner.operatorId])).rows[0].name;
+    const r = await owner.b.call("GET", "/api/admin/invites");
+    expect(r.status).toBe(200);
+    const at = expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/);
+    expect(r.json).toEqual({
+      invites: [
+        { hashPrefix: byHand, uses: 0, maxUses: 1, expiresAt: at, createdAt: at, revoked: false, by: null },
+        { hashPrefix: prefixes[1], uses: 2, maxUses: 3, expiresAt: at, createdAt: at, revoked: false, by: name },
+        { hashPrefix: prefixes[0], uses: 0, maxUses: 3, expiresAt: at, createdAt: at, revoked: true, by: name },
+      ],
+    });
+    for (const code of codes) for (const secret of [code, hashInviteCode(code)]) expect(JSON.stringify(r.json)).not.toContain(secret);
+    // The newest fifty, no more.
+    await db.query("insert into invites (code_hash, expires_at, created_at) select md5(n::text) || md5(n::text), now(), now() - interval '1 day' from generate_series(1, 60) n");
+    const many = (await owner.b.call("GET", "/api/admin/invites")).json.invites;
+    expect(many).toHaveLength(50);
+    expect(many.slice(0, 3)).toEqual(r.json.invites);
+
+    for (const role of ROLES.filter((x) => !can(x, "invites.manage"))) {
+      await db.query("update operators set role = $2 where id = $1", [owner.operatorId, role]);
+      expect([role, (await owner.b.call("GET", "/api/admin/invites")).status]).toEqual([role, 403]);
+    }
   });
 });
 
