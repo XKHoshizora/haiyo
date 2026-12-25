@@ -401,8 +401,10 @@ function namesIn(text, tags, people) {
 }
 /** Tags for each of them that means one: as if it had been picked. */
 export const typedNames = (text, tags, people) => namesIn(text, tags, people).flatMap(({ ids, start, length }) => (ids.length === 1 ? [{ id: ids[0], start, length }] : []));
-/** The first that may mean several (`{ids, start, length}`): only who wrote it can say whom, and has where the account follows, 「@小暖（@nuan）」; null: none. */
-export const sharedName = (text, tags, people) => namesIn(text, tags, people).find(({ ids, start, length }) => ids.length > 1 && !/^ ?[（(][@＠]/.test(text.slice(start + length))) ?? null;
+/** The first that may mean several (`{ids, start, length}`), the names in `asked` passed over: only who wrote it can say whom, and has where the account
+    follows, 「@小暖（@nuan）」; null: none. */
+export const sharedName = (text, tags, people, asked = new Set()) =>
+  namesIn(text, tags, people).find(({ ids, start, length }) => ids.length > 1 && !asked.has(text.slice(start + 1, start + length)) && !/^ ?[（(][@＠]/.test(text.slice(start + length))) ?? null;
 
 /** `text` with each of its `tags` written as `written(tag)` says, and the tags where they are then, in order: `{ text, tags }`. */
 export function rewritten(text, tags, written) {

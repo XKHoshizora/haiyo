@@ -79,7 +79,7 @@ const draftOf = (kept) => ({
  * is told the box's mentions (`提到 …`, the box's description) and each change of them. Picking from the list writes
  * `@` and the name the list shows — a person's name or an Agent's — at most MENTION_LIMIT of them; what is sent with the
  * text is the tags (`mentions`); a member's name typed in full is that member, too, and my 备注名 for one goes out as the name everyone
- * reads. A name that several here are called is asked about once, by 发送: the @ list opens with those alone, and the next 发送 sends, whether
+ * reads. Each name that several here are called is asked about once, by 发送: the @ list opens with those alone, and the next 发送 goes on, whether
  * one was chosen or not. Any other `@` typed and not picked is plain text, which the service reads once. A message the
  * service refused for a stale mention can be put back here, text and tags (`state.refills`, Messages.jsx 改一下).
  *
@@ -153,8 +153,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const current = useRef(draft);
   /** A tag being inserted by a pick: added once the text holds it. */
   const picking = useRef(null);
-  /** 发送 has asked which of several of one name is meant: pressed again it sends, chosen or not. */
-  const asked = useRef(false);
+  /** The names in this draft of which 发送 has asked which of several is meant: pressed again it passes over them, chosen or not. */
+  const asked = useRef(new Set());
   /** Whether an IME composition is under way (nothing is rewritten meanwhile). */
   const composition = useRef(false);
   /** Where the caret goes once the text set by the composer itself is shown. */
@@ -229,7 +229,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     publishedEmpty.current = next.text === "";
     setDraftState(next);
     picking.current = null;
-    asked.current = false;
+    asked.current.clear();
     setTold("");
     setStaleNote("");
     // (The quote and the chips stay with their conversation, as its words do: design 2026-12-01 §5.)
@@ -378,7 +378,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const after = afterEdit(before, value, { hint: selection.current, composing: composition.current, history, picking: picking.current });
     if (after.picked) picking.current = null;
     if (after.caret !== null) caretAfter.current = after.caret;
-    if (after.text === "") asked.current = false;
+    if (after.text === "") asked.current.clear();
     setDraft(after);
     if (after.added.length > 0) setTold(`已提到 ${after.added.join("、")}`);
     else if (after.removed.length > 0) setTold(`已去掉提到 ${after.removed.join("、")}`);
@@ -433,7 +433,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       const next = rewritten(was, [...held, tag], t => t === tag ? `@${name}` : was.slice(t.start, t.start + t.length));
       const { end } = selection.current;
       if (next.text !== was) caretAfter.current = end >= mention.end ? end + next.text.length - was.length : end;
-      asked.current = false;
+      // (The same name once more in the text is another question; the other names asked about stay asked about.)
+      asked.current.delete(mention.query);
       setDraft({ ...next, removals });
       setTold(`已提到 ${name}`);
       setMention(null);
@@ -466,11 +467,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // (A member's name typed in full is that member, as one picked from the list is: also my 备注名 for them, which goes out as their own name.)
     const picked = ready.tags.filter(t => !t.broken);
     const names = people.filter(ownName).flatMap(id => [{ id, name: entity(state, id).displayName }, { id, name: entity(state, id).remark }]);
-    const shared = asked.current || picked.length >= MENTION_LIMIT ? null : sharedName(ready.text, picked, names);
+    const shared = picked.length >= MENTION_LIMIT ? null : sharedName(ready.text, picked, names, asked.current);
     if (shared) {
       const { ids, start, length } = shared;
       const name = ready.text.slice(start + 1, start + length);
-      asked.current = true;
+      asked.current.add(name);
       if (ready.caret !== null) caretAfter.current = ready.caret;
       setDraft(ready);
       setActive(-1);
@@ -486,7 +487,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const from = conv.id;
     if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok && shown.current === from) setTold("已发送"); });
     picking.current = null;
-    asked.current = false;
+    asked.current.clear();
     // (The box is empty now: whatever composition was open is over, whether or not the browser says so. m-9.)
     composition.current = false;
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();

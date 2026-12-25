@@ -94,6 +94,10 @@ describe("typedNames: a member's name typed in full is that member", () => {
     const shared = (text, tags = []) => sharedName(text, tags, people);
     expect(shared("@Ann 和 @小周 在吗 @小周")).toEqual({ ids: ["d", "e"], start: 7, length: 3 });
     expect(shared("@小周 在吗", [{ id: "d", start: 0, length: 3 }])).toBeNull();
+    // Those asked about already are passed over.
+    const two = [...people, { id: "g", name: "小李" }, { id: "h", name: "小李" }];
+    expect(sharedName("@小周 @小李 @小周", [], two, new Set(["小周"]))).toEqual({ ids: ["g", "h"], start: 4, length: 3 });
+    expect(sharedName("@小周 @小李 @小周", [], two, new Set(["小周", "小李"]))).toBeNull();
     expect(shared("`@小周` https://x.org/@小周 @Ann @画图")).toBeNull();
     // The account beside the name says who is meant: the service reads that.
     expect(shared("@小周（@zhou_2）在吗")).toBeNull();
@@ -184,6 +188,60 @@ describe("a name that several here are called, typed by hand", () => {
       { id: ANN, start: 5, length: 3 },
       { id: BO, start: 11, length: 3 },
     ]);
+  });
+
+  /** Two names, each of them that of both: by the name one has and by my 备注名 for the other. */
+  const TWICE = [principal(ME_ID, "me_one", "Mei"), { ...principal(ANN, "ann", "小周"), remark: "小李" }, { ...principal(BO, "bo", "小李"), remark: "小周" }];
+
+  it("another shared name written in place of the one asked about is asked about too", async () => {
+    const { api } = await openApp({ principals: TWICE });
+    await openChat("周末小组");
+    edit("@小周 你呢");
+    press("Enter");
+    expect(heading()).toBe("这里有 2 个“小周”，选一个");
+    edit("@小李 你呢");
+    press("Enter");
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(heading()).toBe("这里有 2 个“小李”，选一个");
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "@小李 你呢" });
+  });
+
+  it("two shared names left as they are: 发送 asks about one, then about the other, then sends; one written twice is asked about once", async () => {
+    const { api } = await openApp({ principals: TWICE });
+    await openChat("周末小组");
+    edit("@小周 和@小李 在吗");
+    press("Enter");
+    expect(heading()).toBe("这里有 2 个“小周”，选一个");
+    press("Enter");
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(heading()).toBe("这里有 2 个“小李”，选一个");
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "@小周 和@小李 在吗" });
+    edit("@小周 在吗 @小周！");
+    press("Enter");
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-2", text: "@小周 在吗 @小周！" });
+  });
+
+  it("one chosen for the second name does not bring the question about the first back", async () => {
+    const { api } = await openApp({ principals: TWICE });
+    await openChat("周末小组");
+    edit("@小周 和@小李 在吗");
+    press("Enter");
+    press("Enter");
+    fireEvent.click(screen.getAllByRole("option").find((o) => o.querySelector("small").textContent === "@bo"));
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "@小周 和@小李 在吗", mentions: [{ id: BO, start: 5, length: 3 }] });
+  });
+
+  it("a 备注名 that holds another member's name goes out as that friend's own name, and the other one is called where they are named", async () => {
+    const { api } = await openApp({ principals: [principal(ME_ID, "me_one", "Mei"), { ...principal(ANN, "ann", "安"), remark: "组长（@波）" }, principal(BO, "bo", "波")] });
+    await openChat("周末小组");
+    edit("@组长（@波） 你好，@波 也来");
+    press("Enter");
+    expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "@安 你好，@波 也来", mentions: [{ id: ANN, start: 0, length: 2 }, { id: BO, start: 6, length: 2 }] });
   });
 
   it("my 备注名 for one that is the name of another asks too; the one meant by the 备注名 goes out by their own name, the caret still after the same words", async () => {
