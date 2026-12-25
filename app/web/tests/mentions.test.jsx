@@ -670,6 +670,28 @@ describe("the composer: a mention picked from the @ list is a tag meaning the on
     }
   });
 
+  it("the layer behind the box holds the box's words with or without a tag, and it alone says how high the box is, from the height the edge was dragged to", async () => {
+    await openApp();
+    await openChat("周末小组");
+    const layer = () => document.querySelector(".composer-mirror").textContent;
+    edit("一行字\n第二行");
+    expect(layer()).toBe("一行字\n第二行");
+    // (The line the caret stands on after a final line break.)
+    edit("一行字\n");
+    expect(layer()).toBe("一行字\n\u200b");
+    const field = document.querySelector(".composer-field");
+    expect(field.style.getPropertyValue("--least")).toBe("64px");
+    fireEvent.keyDown(screen.getByRole("separator", { name: "拖拽输入框上边框调整高度" }), { key: "ArrowUp" });
+    expect(field.style.getPropertyValue("--least")).toBe("84px");
+    expect(input().getAttribute("style")).toBeNull();
+    // One cell, one greatest height, and the least one on the layer.
+    const css = readFileSync("src/styles.css", "utf8");
+    expect(css).toMatch(/\.composer-field \{ display: grid;/);
+    expect(css).toMatch(/\.composer textarea, \.composer-mirror \{\s*grid-area: 1 \/ 1; min-width: 0; max-height: min\(360px, 42dvh\);/);
+    expect(css).toMatch(/\.composer-mirror \{ min-height: min\(var\(--least\), 42dvh\);/);
+    expect(css).not.toMatch(/\.composer textarea \{[^}]*(?:min-|max-|[\s;])height:/);
+  });
+
   it("phone width: the tags' layer follows the box's own type and padding there", () => {
     const css = readFileSync("src/styles.css", "utf8");
     const mobile = css.slice(css.indexOf("@media (max-width: 860px)"));

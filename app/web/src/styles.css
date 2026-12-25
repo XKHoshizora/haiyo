@@ -1426,20 +1426,22 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 .composer-row { display: flex; gap: 10px; align-items: flex-end; margin-top: 3px; }
 .composer-input { position: relative; flex: 1; min-width: 0; }
 /* The box and, behind it, the layer that draws its tags (Composer.jsx) lay their text out alike: the same type, padding,
-   border width, wrapping and scrollbar gutter, so each tag sits under its own text. */
+   border width, wrapping and scrollbar gutter, so each tag sits under its own text. They stand in one cell, which is as high as the layer's words: the box
+   grows with them from the least height (`--least`, what its upper edge was dragged to) to the greatest, and scrolls inside past that. */
 .composer textarea, .composer-mirror {
+  grid-area: 1 / 1; min-width: 0; max-height: min(360px, 42dvh);
   font: inherit; font-size: 16px; line-height: 1.5; padding: 12px 14px; border: 1px solid transparent; border-radius: 12px;
   white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; letter-spacing: normal; tab-size: 8;
   scrollbar-gutter: stable; scrollbar-width: thin;
 }
-.composer-field { position: relative; border-radius: 12px; background: rgba(var(--glass-rgb), 0.72); }
+.composer-field { display: grid; grid-template-columns: minmax(0, 1fr); position: relative; border-radius: 12px; background: rgba(var(--glass-rgb), 0.72); }
 .composer-field:focus-within { background: var(--surface-solid); }
 .composer-field.composer-field-off { background: rgba(var(--glass-rgb), 0.35); }
-.composer-mirror { position: absolute; inset: 0; overflow: hidden; color: transparent; pointer-events: none; user-select: none; }
+.composer-mirror { min-height: min(var(--least), 42dvh); overflow: hidden; color: transparent; pointer-events: none; user-select: none; }
 .composer-mirror::-webkit-scrollbar { width: 7px; }
 .composer-mirror .mention-chip { border-radius: 4px; background: color-mix(in srgb, var(--purple) 14%, transparent); }
 .composer textarea {
-  position: relative; display: block; width: 100%; min-width: 0; min-height: 56px; max-height: min(360px, 42dvh); resize: none; overflow-y: auto;
+  position: relative; display: block; width: 100%; resize: none; overflow-y: auto;
   border-color: var(--line-strong); background: transparent; outline: none;
   scrollbar-color: var(--scrollbar) transparent;
 }
@@ -1869,7 +1871,6 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .vis-banner, .chat > .notice, .chat-search { margin-left: 12px; margin-right: 12px; }
   .composer, .quick-bar { padding-left: 12px; padding-right: 12px; }
   .composer textarea, .composer-mirror { font-size: 14px; padding: 12px; }
-  .composer textarea { min-height: 64px; }
   .btn.send { min-width: 68px; font-size: 16px; }
   .page { padding: 10px 20px 0; }
   .page > .profile-head, .page > .back { flex-shrink: 0; }

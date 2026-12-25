@@ -119,6 +119,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const [category, setCategory] = useState("表情");
   const [mention, setMention] = useState(null);
   const [active, setActive] = useState(0);
+  /** The least height of the box, in px: it grows with its words and is back here without them. The box's upper edge, dragged, sets it. */
   const [height, setHeight] = useState(64);
   // What the live region says now; each line a new node (`n`), so the same words said twice are heard twice (fix round 1, F5).
   const [told, setToldState] = useState({ n: 0, text: "" });
@@ -183,6 +184,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));
+  /** The box's upper edge as it is taken hold of: where it is drawn, which its words may have pushed above the least height. */
+  const edge = () => ({ drawn: inputRef.current?.getBoundingClientRect().height || height, least: height });
+  /** …and moved `up` px from there (down: less than 0). What the words alone hold up is not left behind as the least height. */
+  const moveEdge = ({ drawn, least }, up) => setHeight(clampHeight(up > 0 ? drawn + up : Math.min(least, drawn + up)));
   const tagsId = `composer-mentions-${conv.id}`;
   const memberKey = conv.members.join(",");
   const refill = state.refills?.[conv.id] ?? null;
@@ -596,12 +601,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     {(!disabled || words) && <div className="composer-row">
       <div className="composer-input" ref={inputBox}>
         {!disabled && <div className="composer-resize" role="separator" aria-label="拖拽输入框上边框调整高度" aria-orientation="horizontal" aria-valuemin={56} aria-valuemax={maxHeight()} aria-valuenow={height} tabIndex={0} title="拖拽输入框上边框调整高度；双击恢复"
-          onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();setMention(null);setEmojiOpen(false);e.currentTarget.setPointerCapture(e.pointerId);drag.current={y:e.clientY,height:inputRef.current?.getBoundingClientRect().height || height};}}
-          onPointerMove={e=>{if(drag.current)setHeight(clampHeight(drag.current.height+drag.current.y-e.clientY));}}
+          onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();setMention(null);setEmojiOpen(false);e.currentTarget.setPointerCapture(e.pointerId);drag.current={y:e.clientY,from:edge()};}}
+          onPointerMove={e=>{if(drag.current)moveEdge(drag.current.from,drag.current.y-e.clientY);}}
           onPointerUp={e=>{drag.current=null;if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}}
           onPointerCancel={()=>{drag.current=null;}}
           onDoubleClick={()=>setHeight(64)}
-          onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />}
+          onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();if(e.key==="Home")setHeight(56);else if(e.key==="End")setHeight(maxHeight());else moveEdge(edge(),e.key==="ArrowUp"?20:-20);}}} />}
         {mention && !disabled && <div className="mention-picker" ref={mentionPicker} id="mention-picker" role="listbox" aria-label="选择要提及的成员">
           <div className="mention-heading">{mention.among ? sharedText(matches.length, mention.query) : <>提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
@@ -609,18 +614,17 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
             <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id)?.handle}</small></span>
           </button>)}
         </div>}
-        <div className={`composer-field${disabled ? " composer-field-off" : ""}`}>
-          {/* The tags, drawn behind the box's own text: the same text, transparent, with each tag's range as a tag. */}
+        <div className={`composer-field${disabled ? " composer-field-off" : ""}`} style={{"--least":`${height}px`}}>
+          {/* The tags, drawn behind the box's own text: the same text, transparent, with each tag's range as a tag. The box is as high as this
+              layer's words are (styles.css `.composer-field`), so it grows and shrinks with them, in every browser and without being measured. */}
           <div className="composer-mirror" ref={mirrorRef} aria-hidden="true">
-            {tags.length > 0 && mentionSegments(text, tags).map((part, i) => part.mention ? <span key={i} className="mention-chip">{part.text}</span> : <React.Fragment key={i}>{part.text}</React.Fragment>)}
+            {mentionSegments(text, tags).map((part, i) => part.mention ? <span key={i} className="mention-chip">{part.text}</span> : <React.Fragment key={i}>{part.text}</React.Fragment>)}
             {/* A textarea keeps a line for its caret after a final line break and a div does not: that line, and only then
                 (after a final space that hangs past the edge, the character would start a line the textarea does not have). */}
             {text.endsWith("\n") && "\u200b"}
           </div>
-          {/* On a phone the chosen height is the minimum. Size to the contents up to the existing CSS limit. For web views
-              without field-sizing, one row per explicit line also counts the empty line after Return, before the next key. */}
-          <textarea ref={inputRef} rows={onScreen ? text.split("\n").length : 1} enterKeyHint={onScreen ? "enter" : undefined}
-            value={text} style={onScreen ? {minHeight:height,fieldSizing:"content"} : {height}} readOnly={disabled} placeholder={conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label={disabled?"没有发出去的话":"消息内容"} aria-autocomplete="list" aria-controls={mention&&!disabled?"mention-picker":undefined} aria-expanded={Boolean(mention)&&!disabled} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
+          <textarea ref={inputRef} rows={1} enterKeyHint={onScreen ? "enter" : undefined}
+            value={text} readOnly={disabled} placeholder={conv.myRole==="observer"?"以主人的身份发言":conv.type==="group"?"发送消息，或 @ 会话成员":"发送消息"} aria-label={disabled?"没有发出去的话":"消息内容"} aria-autocomplete="list" aria-controls={mention&&!disabled?"mention-picker":undefined} aria-expanded={Boolean(mention)&&!disabled} aria-activedescendant={mention&&matches[selected]?`mention-${matches[selected]}`:undefined} aria-describedby={tags.length>0?tagsId:undefined}
             onChange={e=>{const kept=changed(e.target.value,e.nativeEvent?.inputType);const caret=kept===e.target.value?e.target.selectionStart:caretAfter.current;const end=kept===e.target.value?e.target.selectionEnd:caret;detect(kept,caret,end,current.current.tags);}}
             onSelect={e=>{selection.current={start:e.target.selectionStart,end:e.target.selectionEnd};}}
             onMouseUp={e=>settleCaret(e.currentTarget)}
