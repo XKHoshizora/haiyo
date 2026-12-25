@@ -13,6 +13,7 @@ import { decodeAvatar, fake, resetFake } from "./avatar-fake.js";
 import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
+import { ASK_AT_MOST_MS, reloadWhenFree } from "../src/reloadGuard.js";
 
 beforeEach(() => {
   resetFake();
@@ -211,6 +212,35 @@ describe("display name", () => {
     expect(document.querySelector(".profile-head .muted").textContent).toContain("新昵称");
     expect(document.querySelector(".settings-me").textContent).toContain("新昵称");
     expect(button("保存").disabled).toBe(true);
+  });
+
+  // (reloadGuard.js: 我的资料 opens with my names in its boxes, and a page left open there kept an old build for good.)
+  it("the page's own reload waits for a name that is written and not saved, not for the names the page opened with nor for one saved", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const updateMe = vi.fn(async (displayName) => ({ id: ME_ID, handle: "me_one", displayName }));
+    await openApp({ sync: baseSync, api: { updateMe } });
+    await goSettings();
+    const reload = vi.fn();
+    const held = new Map();
+    const wanted = (key) => reloadWhenFree(key, { storage: { getItem: (k) => held.get(k) ?? null, setItem: (k, v) => void held.set(k, v) }, reload });
+    act(() => nameBox().focus());
+    await wanted("opened");
+    expect(reload).toHaveBeenCalledTimes(1);
+    fireEvent.change(nameBox(), { target: { value: "新昵称" } });
+    void wanted("written");
+    await act(() => vi.advanceTimersByTimeAsync(10 * ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+    await click(button("保存"));
+    await act(() => vi.advanceTimersByTimeAsync(ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(2);
+    // (Nor while a dialog is open: what is picked or cropped in it is in no field.)
+    await click(button("退出登录"));
+    void wanted("in a dialog");
+    await act(() => vi.advanceTimersByTimeAsync(10 * ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(2);
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    await act(() => vi.advanceTimersByTimeAsync(ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(3);
   });
 
   it("is checked before any request: empty, only spaces, a line break, over 40 characters", async () => {
@@ -551,13 +581,17 @@ describe("avatars on screen", () => {
     expect(document.querySelector(".msg.mine .avatar-fallback").textContent.startsWith("M")).toBe(true);
   });
 
-  it("an image that fails to load leaves the initial", async () => {
-    await openApp({ sync });
+  it("an image that fails to load leaves the initial, and is asked for again when the connection is back", async () => {
+    const { transport, timers } = await openApp({ sync });
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     const avatar = document.querySelector(".main-col .msg .avatar");
     fireEvent.error(avatar.querySelector("img"));
     expect(avatar.querySelector("img")).toBeNull();
     expect(avatar.textContent).toBe("小");
+    await act(async () => transport.socket.drop(1006));
+    await act(async () => timers.advance(60_000));
+    await flush();
+    expect(avatar.querySelector("img")).not.toBeNull();
   });
 
   it("a group keeps the prototype's composite of member avatars", async () => {

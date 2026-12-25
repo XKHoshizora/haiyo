@@ -149,6 +149,31 @@ describe("the page's own files do not come", () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
+  it("the file never comes and the line comes and goes: three times as well, however long that takes; a page that has opened ends the row", async () => {
+    const lostAndBack = async () => {
+      reload.mockClear();
+      open();
+      fetch.mockImplementation(offline);
+      script();
+      await pass(60 * 60_000);
+      fetch.mockImplementation(online);
+      win.dispatchEvent(new Event("online"));
+      await pass(60 * 60_000);
+      return reload.mock.calls.length;
+    };
+    const times = [];
+    for (let i = 0; i < 5; i += 1) times.push(await lostAndBack());
+    expect(times).toEqual([1, 1, 1, 0, 0]);
+    expect([state(), line(), button().textContent]).toEqual(["said", "没能打开，请检查网络后重新加载", "重新加载"]);
+    // (Every file of the page came.)
+    open();
+    win.dispatchEvent(new Event("load"));
+    expect(await lostAndBack()).toBe(1);
+    // (The page is loaded as well where a file of it did not come: that ends nothing.)
+    win.dispatchEvent(new Event("load"));
+    expect([await lostAndBack(), await lostAndBack(), await lostAndBack()]).toEqual([1, 1, 0]);
+  });
+
   it("no answer at all, neither yes nor no: after ten seconds the line, and the server is asked again; its answer then is one of the row", async () => {
     fetch.mockImplementation(() => new Promise(() => {}));
     script();

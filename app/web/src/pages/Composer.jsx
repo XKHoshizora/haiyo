@@ -551,6 +551,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // (Its × is gone: the box takes the focus, never the page.)
     focusField(inputRef.current);
   };
+  const removeQuote = e => {
+    // (The same, but a finger's press, a click with a `detail`, brings no keyboard up.)
+    if (!onScreen || e.detail === 0) focusField(inputRef.current);
+    setReplyTo(null);
+  };
   // Sending is impossible (a deleted Agent, a group left, a block, a question over, ...: `block`): the reason is said once, by the notice above the
   // messages (or by the question's card: `saidThere`), and nothing here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran). But what I wrote
   // before I knew stands where I wrote it, to read and to take along: an answer to a person's question goes on to our own chat (under what already
@@ -571,14 +576,22 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     </div></footer>;
   }
   const copy = copyAction(dispatch, text);
-  const handOn = () => {
-    actions.handWords(next.id, text);
+  const dropWords = () => {
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
     setReplyTo(null);
+  };
+  const handOn = () => {
+    actions.handWords(next.id, text);
+    dropWords();
     openNext();
   };
+  // (The box is only to be read here: without this the row in the list would say 草稿 for good.)
+  const deleteWords = () => {
+    dropWords();
+    dispatch({ type: "toast", text: "已删除", undo: () => actions.handWords(conv.id, text) });
+  };
   return <footer className="composer" ref={rootRef} onMouseDown={holdFocus} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
-    {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={removeQuote}><X size={14}/></IconBtn></div>}
     {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span>{!answerOnly && <IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn>}</div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     {!disabled && <div className="composer-tools">
@@ -646,7 +659,10 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     </div>}
     {disabled ? <div className="errand-foot">
       <p className="errand-foot-state" role="status">{unsentText({ ended: replyEnded, words, files: chips.length > 0, goesOn: next !== null })}</p>
-      {words && <Btn onClick={next ? handOn : copy.run}>{next ? cardTo({ y: nameOf(state, nextId) }) : copy.label}</Btn>}
+      {words && <div className="errand-foot-actions">
+        <Btn onClick={deleteWords}>删除</Btn>
+        <Btn onClick={next ? handOn : copy.run}>{next ? cardTo({ y: nameOf(state, nextId) }) : copy.label}</Btn>
+      </div>}
     </div> : <>
       {chipsHold && <p className="composer-hint">{chipsHold}</p>}
       {replyHold && <p className="composer-hint">{replyHold}</p>}

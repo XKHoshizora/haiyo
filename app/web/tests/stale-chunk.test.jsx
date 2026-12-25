@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A tab left open across a deploy asks for chunk files that are gone, or the line drops as one is asked for: reload once that helps, else say so
 // instead of a blank page. (The page's very first files: tests/opening.test.js.)
-import React from "react";
+import React, { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StoreProvider, createDataLayer } from "../src/data/store.jsx";
@@ -213,15 +213,80 @@ describe("installStaleChunkReload", () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
+  /** A form as the app's are: React's, what the person has written of one field in it shown from its state. */
+  function NameForm({ saved }) {
+    const [name, setName] = useState(saved);
+    return (
+      <form>
+        <input aria-label="昵称" value={name} data-saved={saved} onChange={(e) => setName(e.target.value)} />
+        <textarea aria-label="人设" defaultValue="已保存的人设" />
+      </form>
+    );
+  }
+  const write = (field, value) => act(() => (field.focus(), fireEvent.change(field, { target: { value } })));
+
+  // (The server is there and the file is not, and the line comes and goes: each time it was back the page loaded itself again, with no end.)
+  it("a file that never comes: the page loads itself again three times in one tab and then leaves it to the button, however often the line is back; another build of the page begins anew", async () => {
+    const storage = storageOf();
+    const reload = vi.fn();
+    let clock = 1_000_000;
+    let off = () => {};
+    /** The page is loaded in this tab, the file does not come as the line drops, and the line is back an hour later. */
+    const load = async (entry) => {
+      off();
+      document.body.innerHTML = page(entry);
+      const target = new EventTarget();
+      const ask = serves(offline);
+      off = installStaleChunkReload({ target, storage, reload, now: () => clock });
+      target.dispatchEvent(new Event("vite:preloadError"));
+      await heard();
+      clock += 60 * 60_000;
+      ask.mockImplementation(async () => new Response(page(entry)));
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      return reload.mock.calls.length;
+    };
+    const times = [];
+    for (let i = 0; i < 5; i += 1) times.push(await load(MINE));
+    expect(times).toEqual([1, 2, 3, 3, 3]);
+    expect(await load(NEWER)).toBe(4);
+    off();
+  });
+
   it("words in a form would be lost by a reload: not while they are there; the words in a chat's box are kept, and hold nothing up", async () => {
     const { target, reload } = setup();
-    document.body.insertAdjacentHTML("beforeend", '<div class="composer"><textarea>在写</textarea></div><form><textarea>人设</textarea></form>');
+    document.body.insertAdjacentHTML("beforeend", '<div class="composer"><textarea>在写</textarea></div>');
+    render(<NameForm saved="" />);
+    write(screen.getByLabelText("昵称"), "阿哲");
     target.dispatchEvent(new Event("vite:preloadError"));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(reload).not.toHaveBeenCalled();
-    document.querySelector("form textarea").value = "";
+    write(screen.getByLabelText("昵称"), "");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  // (我的资料 opens with the name and the account name in its boxes, and stays open for hours.)
+  it("a form that opened with words in it holds nothing up, looked into or not; once something in it is another it does, emptied as well, until it is as it was", async () => {
+    const { target, reload } = setup();
+    render(<NameForm saved="阿哲" />);
+    const field = screen.getByLabelText("昵称");
+    field.focus();
+    write(field, "阿");
+    write(screen.getByLabelText("人设"), "");
+    field.focus();
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    write(screen.getByLabelText("人设"), "已保存的人设");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    write(field, "阿哲");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    const other = setup();
+    other.target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
+    expect(other.reload).toHaveBeenCalledTimes(1);
   });
 
   it.each([

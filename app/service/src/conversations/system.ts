@@ -34,7 +34,7 @@ export interface ExternalOf {
   processor: string | null;
 }
 
-/** Structured processor disclosure carried on `system.external` of join, social, errand_received and external_processor notices (W2). */
+/** Structured processor disclosure carried on `system.external` of join, social, errand_received and external_processor notices, and on A's errand card (W2). */
 export interface ExternalNoticeMeta {
   agentId: string;
   product: Product;
@@ -91,9 +91,11 @@ const lineOf = (agent: string, product: Product, company: string): string => `${
 /** The company line of external Agent `agent` (its display name) as it is now (§3.5). */
 export const companyLine = (agent: string, x: ExternalOf): string => lineOf(agent, x.product, companyOf(x));
 
-/** Single object when one external Agent is disclosed, array when multiple, undefined when none. */
-const packExternalMeta = (metas: readonly ExternalNoticeMeta[]): ExternalNoticeMeta | ExternalNoticeMeta[] | undefined =>
-  metas.length === 0 ? undefined : metas.length === 1 ? metas[0] : [...metas];
+/** `{ external }` of the external Agents among `who`, in that order: a single object for one, an array for several; `{}` for none. */
+export function externalMetaOf(who: ReadonlyArray<{ id: string; external?: ExternalOf | null }>): { external?: ExternalNoticeMeta | ExternalNoticeMeta[] } {
+  const metas = who.flatMap(({ id, external: x }) => (x ? [{ agentId: id, product: x.product, processor: processorOf(x) }] : []));
+  return metas.length === 0 ? {} : { external: metas.length === 1 ? metas[0]! : metas };
+}
 
 /**
  * SQL: what the company line reads of principal `p` (an alias, spliced in) — `{product, processor}` as `jsonb` when it is an external Agent
@@ -185,20 +187,10 @@ export async function discloseErrandReceived(
   );
   const r = rows[0];
   if (!r) return { text: sentence };
-  const xName = savedNames === undefined ? r.x : savedNames.x;
-  const yName = savedNames === undefined ? r.y : savedNames.y;
-  const lines: string[] = [];
-  const metas: ExternalNoticeMeta[] = [];
-  if (xName !== null && r.x_ext) {
-    lines.push(companyLine(xName, r.x_ext));
-    metas.push({ agentId: r.x_id, product: r.x_ext.product, processor: processorOf(r.x_ext) });
-  }
-  if (yName !== null && r.y_ext) {
-    lines.push(companyLine(yName, r.y_ext));
-    metas.push({ agentId: r.y_id, product: r.y_ext.product, processor: processorOf(r.y_ext) });
-  }
-  const external = packExternalMeta(metas);
-  return { text: withLines(sentence, lines), ...(external === undefined ? {} : { external }) };
+  const x = { id: r.x_id, name: savedNames === undefined ? r.x : savedNames.x, external: r.x_ext };
+  const y = { id: r.y_id, name: savedNames === undefined ? r.y : savedNames.y, external: r.y_ext };
+  const said = [x, y].flatMap(({ id, name, external }) => (name !== null && external ? [{ id, name, external }] : []));
+  return { text: withLines(sentence, said.map((s) => companyLine(s.name, s.external))), ...externalMetaOf(said) };
 }
 
 /**
@@ -258,17 +250,8 @@ async function renderNoticeDetail(
   const n = (id: string) => names.get(id) ?? "某人";
   /** The company lines and structured metadata of the external Agents among `ids` (S8; none with the switch off). */
   const disclose = (ids: readonly string[]): { lines: string[]; external?: ExternalNoticeMeta | ExternalNoticeMeta[] } => {
-    const lines: string[] = [];
-    const metas: ExternalNoticeMeta[] = [];
-    for (const id of ids) {
-      const r = rows.find((x) => x.id === id);
-      if (r?.external) {
-        lines.push(companyLine(r.display_name, r.external));
-        metas.push({ agentId: r.id, product: r.external.product, processor: processorOf(r.external) });
-      }
-    }
-    const external = packExternalMeta(metas);
-    return { lines, ...(external === undefined ? {} : { external }) };
+    const said = ids.flatMap((id) => rows.filter((r) => r.id === id));
+    return { lines: said.flatMap((r) => (r.external ? [companyLine(r.display_name, r.external)] : [])), ...externalMetaOf(said) };
   };
   switch (e.event) {
     case "group_created": {

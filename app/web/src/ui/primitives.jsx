@@ -8,12 +8,14 @@ import { entity, isAgent, nameOf, ownerOf, otherMember } from "../state/selector
 import { ME } from "../data/identities.js";
 import { companyLine, externalOf } from "../data/viewmodel.js";
 import { useLayer } from "./layers.js";
+import { useBackAgain } from "./usePictureLoad.js";
 
 export const asset = (path) => `${import.meta.env.BASE_URL}${String(path).replace(/^\//, "")}`;
 
-/** The picture of a person from the service; the initial on the colour shows while it loads and when it fails. */
+/** The picture of a person from the service; the initial on the colour shows while it loads and when it fails, until the connection is back. */
 function AvatarImage({ src }) {
   const [failed, setFailed] = useState(false);
+  useBackAgain(() => setFailed(false));
   if (failed) return null;
   return <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
 }
@@ -58,6 +60,7 @@ export function GroupAvatar({ ids, size = 46 }) {
 /** A group's own picture; when it cannot be shown (not loaded, gone), the composite of its members stands in. */
 function GroupPicture({ src, ids, size }) {
   const [failed, setFailed] = useState(false);
+  useBackAgain(() => setFailed(false));
   if (failed) return <GroupAvatar ids={ids} size={size} />;
   return (
     <span className="avatar group-picture" style={{ width: size, height: size }} role="img" aria-label="群头像">

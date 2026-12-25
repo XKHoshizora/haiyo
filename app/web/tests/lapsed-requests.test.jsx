@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // A friend request nobody answered in time stays in 通讯录 and reads 已过期 for both of us, by the page's one clock and with no fetch: whoever
 // asked is offered 重新添加, the other 添加好友, and it counts nowhere. A request on my Agent that runs out is asked about: the social fetch a
-// `social` push makes. The service lists the open ones of those only, so its answer takes the row away. While it still lists it (this clock
+// `social` push makes. The service lists the open ones of those only, so its answer takes the row away; a friend request it lists a week
+// longer, and so that one is asked about then. While the answer still lists it (this clock
 // ahead of the service's) it is asked about again on the next ticks, 3 times in all per request and deadline, then never; one fetch per
 // tick however many ran out; nothing while the connection is not live.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,12 +30,13 @@ const contactsBadge = () =>
   within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name: /^通讯录/ }).querySelector(".badge")?.textContent ?? null;
 
 describe("lapsedRequests", () => {
-  it("names each held request past its deadline with its deadline: the requests on my Agents, my own asks; never a friend request, which stays listed", () => {
+  it("names each held request the service lists no more, with its deadline: the requests on my Agents and my own asks past it, a friend request a week past it", () => {
     const state = {
       relations: {
         [`p1|${ME}`]: { status: "incoming", requestId: "r1", expiresAt: at(-1) },
-        [`${ME}|p2`]: { status: "pending", requestId: "r2", expiresAt: at(0) },
-        [`p3|${ME}`]: { status: "incoming", requestId: "r3", expiresAt: at(1) },
+        [`${ME}|p2`]: { status: "pending", requestId: "r2", expiresAt: at(-7 * 24 * H) },
+        [`p3|${ME}`]: { status: "incoming", requestId: "r3", expiresAt: at(-7 * 24 * H - 1) },
+        [`p7|${ME}`]: { status: "incoming", requestId: "r7", expiresAt: at(-7 * 24 * H + 1) },
         [`${ME}|p4`]: { status: "established" },
       },
       social: { enabled: true },
@@ -50,8 +52,9 @@ describe("lapsedRequests", () => {
         ],
       },
     };
-    expect(lapsedRequests(state, NOW)).toEqual([`waiting:ag1:p5:${at(-H)}`, `asked:x1:${at(-1)}`]);
-    expect(lapsedRequests({ ...state, social: { enabled: false } }, NOW)).toEqual([]);
+    const friends = [`friend:r3:${at(-7 * 24 * H - 1)}`, `friend:r2:${at(-7 * 24 * H)}`];
+    expect(lapsedRequests(state, NOW)).toEqual([...friends, `waiting:ag1:p5:${at(-H)}`, `asked:x1:${at(-1)}`]);
+    expect(lapsedRequests({ ...state, social: { enabled: false } }, NOW)).toEqual(friends);
   });
 });
 
@@ -90,6 +93,21 @@ describe("a friend request that runs out while held", () => {
     await click(inMain().getByRole("button", { name: "添加好友" }));
     expect(sendFriendRequest).toHaveBeenCalledWith(PEOPLE[CY].handle);
     expect(fetches(transport)).toBeLessThanOrEqual(before + 1);
+  });
+
+  it("a week after that, on a page still open, it is asked about once, and the answer without it takes the row away", async () => {
+    const { env, transport } = await openApp({ sync: baseSync, social: socialWith({ incoming: [request("r1", PEOPLE[CY], { expiresAt: at(90_000 - 7 * 24 * H) })] }) });
+    await goContacts();
+    expect(rowNames()).toEqual(["小陈", "小安"]);
+    const before = fetches(transport);
+    env.social = socialWith();
+    await elapse(60_000);
+    expect(fetches(transport)).toBe(before);
+    await elapse(60_000);
+    await flush();
+    expect(rowNames()).toEqual(["小安"]);
+    await elapse(5 * 60_000);
+    expect(fetches(transport)).toBe(before + 1);
   });
 
   it("one I sent reads 已过期 with 重新添加, which asks them again; a stranger's sheet offers the same instead of 等待对方确认", async () => {

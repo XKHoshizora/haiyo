@@ -836,20 +836,24 @@ describe("search inside a conversation", () => {
     expect(document.querySelector(".search-hits .row-preview").textContent).toBe(evil);
   });
 
-  it("Escape and the close button end the search and bring the messages back", async () => {
+  it("Escape and the close button end the search and bring the messages back, the focus on what opens the search again", async () => {
     await inChat({ searchConversation: vi.fn(async () => page([hit(50, "周末聚餐")])) });
     typeInChat("聚餐");
     await elapse(300);
+    chatBox().focus();
     fireEvent.keyDown(chatBox(), { key: "Escape" });
     await flush();
     expect(screen.queryByLabelText("在本会话中搜索")).toBeNull();
+    expect(document.activeElement).toBe(button("搜索本会话"));
     expect(listEl().style.display).toBe("");
     expect(hasMessage("m200")).toBe(true);
     await openChatSearch();
     typeInChat("聚餐");
     await elapse(300);
+    button("关闭会话搜索").focus();
     await click(button("关闭会话搜索"));
     expect(screen.queryByLabelText("在本会话中搜索")).toBeNull();
+    expect(document.activeElement).toBe(button("搜索本会话"));
   });
 
   it("a hit far from the loaded messages opens a window around it and ends the search", async () => {

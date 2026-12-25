@@ -162,8 +162,11 @@ describe("when it writes", () => {
     const sent = await replyTo(w, "你喜欢什么天气？");
     expect(sent).toContain("你对自己的认识");
     expect(sent).toContain(RAIN.text);
+    // The sweep comes due with it and takes the try at once: what it did is asked, never whether a try waits (that is so only until it came).
+    gateway.reply(adds());
     clock.advance(1.1 * DAY);
-    expect(await due(w)).toBe(true);
+    await memory().idle();
+    expect([calls().length, await due(w), await shownTo(w)]).toEqual([2, false, [RAIN.text]]);
   });
 
   it("a thing said once in one week and once in the next was said on two days, though the first writing had nothing to write", async () => {

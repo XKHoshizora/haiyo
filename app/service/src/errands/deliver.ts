@@ -3,11 +3,11 @@ import { lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { lockConversation } from "../conversations/store.ts";
-import { discloseErrandReceived, errandTemplate, renderNotice, type ErrandEvent, type ExternalNoticeMeta } from "../conversations/system.ts";
+import { discloseErrandReceived, errandTemplate, externalMetaOf, externalOfSql, renderNotice, type ErrandEvent, type ExternalNoticeMeta, type ExternalOf } from "../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
-import { externalCardColumn } from "../messages/principals.ts";
+import { externalCardColumn, externalWire } from "../messages/principals.ts";
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
 import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
@@ -793,6 +793,8 @@ export interface ErrandCardWire {
   target: AgentCard | PersonCard | null;
   /** Y's display name as stored with the errand (`storeAskNames`; the name now for an errand with no record), also once Y is deleted. */
   targetName: string;
+  /** Whose company reads along (design 2026-12-01 §3.5): X and Y, each when external, as B's notice carries it; of Y only while `target` is there. */
+  external?: ExternalNoticeMeta | ExternalNoticeMeta[];
   opening: string | null;
   holdUntil: string | null;
   notes: Array<{ kind: "owner" | "self"; id: string; version: string; vault: boolean; how: "use" | "typed" | "named" | "said"; text: string | null }>;
@@ -874,6 +876,9 @@ interface ErrandFacts {
   a_name: string;
   x_name: string;
   y_name: string;
+  /** What the company line reads of X and of Y (S8's switch on; null for an in-site Agent and a person). */
+  x_ext?: ExternalOf | null;
+  y_ext?: ExternalOf | null;
   /** The names the errand was asked with (all null for none stored). */
   asked_a: string | null;
   asked_x: string | null;
@@ -997,7 +1002,9 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null. (P2 fix
             -- round 1, D: told by store.ts personSql, not the column target_kind — every Agent errand's card reads this statement.)
             case when ${personSql("e")} and ${personReachSql({ owner: "e.owner_id", agent: "e.initiator_id", person: "e.target_id" })} = 'ok'
-                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${M2_FACTS}${heldSupplement()}
+                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${M2_FACTS}${heldSupplement()}${
+                   externalWire() === null ? "" : `, ${externalOfSql("px")} as x_ext, ${externalOfSql("py")} as y_ext`
+                 }
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
@@ -1028,6 +1035,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           state: e.state,
           reason: shownReason(e),
           ...targetOf(e),
+          ...externalMetaOf([{ id: e.initiator_id, external: e.x_ext }, { id: e.target_id, external: e.card && e.y_ext }]),
           opening: e.opening_text,
           holdUntil: live && e.state === "holding" && e.hold_until !== null ? e.hold_until.toISOString() : null,
           notes: notes.get(e.id) ?? [],

@@ -7,6 +7,7 @@ import { PICK_ACCEPT } from "../ui/avatarCrop.js";
 import { AvatarDialog } from "./AvatarDialog.jsx";
 import { useAction } from "./useAction.js";
 import { usePhotoPicker } from "./usePhotoPicker.js";
+import { reloadWaitsFor } from "../reloadGuard.js";
 
 // (The picker's words and its wait for the shell are the look's field's too: usePhotoPicker.js.)
 export { PICK_AGAIN, PICK_GRACE_MS } from "./usePhotoPicker.js";
@@ -49,6 +50,8 @@ export function AvatarEditor({
   const holding = typeof onPick === "function";
   const picker = usePhotoPicker({ onFile: (file) => setPicked(file) });
   const { browseRef, error } = picker;
+  // (A crop held for its form is in none of its fields.)
+  useEffect(() => reloadWaitsFor(() => held !== null || busy), [held, busy]);
 
   const discard = () => {
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);

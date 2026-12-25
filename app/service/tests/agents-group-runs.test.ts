@@ -3,6 +3,7 @@ import type { InjectOptions } from "fastify";
 import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RUN_COLUMNS, toWireRun, type RunRow, type RunStatus } from "../src/agents/runs.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -612,6 +613,48 @@ describe("GET /api/conversations/:id/runs", () => {
     // Its next reply is its latest.
     await seedRun(w.anna, w.owner, w.g, { status: "done" });
     expect(await runsOf(w.owner)).toEqual({ runs: [] });
+  });
+
+  it("a stopped reply's `after` is the last message there was then, others' too; the last it answers when it had said something or was called back; in the push as in the read", async () => {
+    const w = await world();
+    const [ownerS] = await connectAll(w.owner);
+    const read = async () => (await api(app, w.owner, "GET", `/api/conversations/${w.g}/runs`)).json.runs[0].after;
+    /** What its owner is pushed and reads, by how far each lies after the question. */
+    const told = async (id: string, asked: number) => {
+      const { after } = await ownerS.next((e) => e.type === "run" && e.run?.id === id && e.run.status === "stopped");
+      return [after - asked, (await read()) - asked];
+    };
+
+    const asked = await say(w.member, w.g, "几点？");
+    await say(w.third, w.g, "大概三点");
+    const queued = await seedRun(w.anna, w.owner, w.g, { status: "queued", covers: asked });
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.g}/runs/${queued.id}/stop`)).status).toBe(200);
+    expect(await told(queued.id, asked)).toEqual([1, 1]);
+    await say(w.member, w.g, "好");
+    expect(await read()).toBe(asked);
+
+    // It had said something, and somebody wrote on before its end was written down.
+    const second = await say(w.member, w.g, "几点？");
+    const spoke = await seedRun(w.anna, w.owner, w.g, { status: "running" });
+    await db.tx((t) => insertMessage(t, w.g, w.anna.id, "text", { text: "我先看看", stopped: true }, spoke.id));
+    await say(w.third, w.g, "嗯");
+    await db.query("update agent_runs set status = 'stopped', finished_at = now() where id = $1", [spoke.id]);
+    announce(w.owner, w.g, await rowOf(spoke.id));
+    expect(await told(spoke.id, second)).toEqual([0, 0]);
+
+    // The question was called back: nothing is waited for.
+    const third = await say(w.member, w.g, "几点？");
+    const called = await seedRun(w.anna, w.owner, w.g, { status: "queued" });
+    await say(w.third, w.g, "嗯");
+    expect((await api(app, w.member, "POST", `/api/conversations/${w.g}/messages/${third}/recall`, {})).status).toBe(200);
+    expect(await told(called.id, third)).toEqual([0, 0]);
+
+    // To an owner who has left, no word of how far the talk has come since.
+    await say(w.member, w.g, "几点？");
+    const last = await seedRun(w.anna, w.owner, w.g, { status: "stopped" });
+    await db.query("update memberships set left_seq = 1 where conversation_id = $1 and principal_id = $2", [w.g, w.owner.id]);
+    announce(w.owner, w.g, last);
+    expect(Object.keys(await ownerS.next((e) => e.type === "run" && e.run?.id === last.id))).not.toContain("after");
   });
 
   it("a dismissed failure, an Agent that has left, and a failure from before an Agent's latest stay are not shown", async () => {

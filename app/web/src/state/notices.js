@@ -42,19 +42,21 @@ export const receivedNames = (state, conv, card) => ({
 });
 
 /**
- * What B's notice (its `system`) says of who reads along (§3.5; W1/W2 finishing, D / #2), `{x, company}`: `x` its `external` about the
- * visitor X, `company` the line of X and of this conversation's own Agent Y, each when it is external, in that order. Never attributed to an
- * in-site visitor, never dropped when Y is external.
+ * What an errand's notice says of who reads along (§3.5; W1/W2 finishing, D / #2), `{other, company}`: `said` what carries its `external` (A's
+ * card, B's `system`); `other` what it says of the other side's Agent (`otherId`), `company` the line of that one and of this conversation's
+ * own, each when it is external, in that order. Never attributed to an in-site other, never dropped when my own is external.
  */
-export function receivedCompany(conv, system, names) {
-  const visitor = system.card.askedBy?.agent && typeof system.card.askedBy.agent === "object" ? system.card.askedBy.agent : null;
+function companyOn(conv, said, otherId, names) {
   const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
-  const said = externalsOf(system);
-  const about = (id, other = null) => said.find((raw) => cardExternalFor(raw, id, other)) ?? null;
-  const x = about(typeof visitor?.id === "string" ? visitor.id : null, ownId);
-  const y = ownId === null ? null : about(ownId);
-  return { x, company: [companyLine(x, names.x), companyLine(y, names.y)].filter(Boolean).join("") || null };
+  const about = (id, not = null) => externalsOf(said).find((raw) => cardExternalFor(raw, id, not)) ?? null;
+  const other = about(typeof otherId === "string" ? otherId : null, ownId);
+  const own = ownId === null ? null : about(ownId);
+  return { other, company: [companyLine(other, names.other), companyLine(own, names.own)].filter(Boolean).join("") || null };
 }
+/** …on A's card (`names`: `cardNames`), the other being Y… */
+export const askedCompany = (conv, card, names) => companyOn(conv, card, card.target?.id, { other: names.y, own: names.x || "Agent" });
+/** …and in B's notice (its `system`; `names`: `receivedNames`), the other being the visitor X. */
+export const receivedCompany = (conv, system, names) => companyOn(conv, system, system.card.askedBy?.agent?.id, { other: names.x, own: names.y });
 
 /** The notice of errand `errandId` in `conv` as held now (the newest whose card `matches`), or null when it is not held here. */
 export function heldNotice(conv, errandId, event, matches = Boolean) {

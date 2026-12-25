@@ -2824,11 +2824,11 @@ function ownerSlot(prev, { run, after, activity, progress }, ordered, from, held
     if (ordered) placed = true;
     else slot.joined = true;
   } else if (!ordered) slot.joined = true;
-  if (!ordered && slot.joined && after !== undefined) slot.since = after; // (a stopped one: the last message it answers)
   if (placed) {
     slot.since = from;
     if (!slot.posted && heldReply(from)) slot.posted = true;
   }
+  if (after !== undefined) slot.since = after; // (a stopped one, pushed or read: the last message there was then, others' too)
   if (ordered && !slot.joined && next?.status === "running" && activity) slot.activity = activity;
   if (!ordered && next?.status === "running" && !slot.joined && prevRun?.id === next.id && DRAWING.has(prev.activity)) {
     slot.activity = prev.activity;
