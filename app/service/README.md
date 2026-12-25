@@ -4859,7 +4859,8 @@ the lookup, TCP and TLS together, for every call; a call that cannot be thinking
 within 60 s of the request's start (lookup and connection included: one clock, never started again) and whose bytes
 may then be at most 60 s apart, and which is held to `AGENT_RUN_TIMEOUT_MS` in a reply; a SITE model that cannot be thinking, whose
 first byte must come within 20 s of the request's start (`FIRST_BYTE_MS`; headers alone are no answer), and a second more for every
-50 KB of the request, since a long input or a picture is sent and read before the first word; and the calls with a deadline of their own, whatever their model — a memory call
+50 KB of the request, since a long input or a picture is sent and read before the first word, but never more than those 60 s, which it
+also has once a tool has run in this reply (that round is not asked again by itself); and the calls with a deadline of their own, whatever their model — a memory call
 (`AGENT_RUN_TIMEOUT_MS`), a persona draft (that, at most 110 s), a judgement (its channels' own `timeoutMs`), the provider test
 (15 s). Progress counts as ever — headers, any byte of the body, an SSE comment —; it is only not required of a call
 that may be thinking while its connection lives. Which site models cannot be thinking is `ModelCall.quickAtNone`

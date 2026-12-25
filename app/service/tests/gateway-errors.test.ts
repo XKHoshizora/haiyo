@@ -505,6 +505,22 @@ describe("upstream refusals and failures become ModelError codes", () => {
       expect(state.ended).toBe(false);
       await pass(1);
       expectModelError((await end).error, "provider_unavailable");
+
+      stub.reset();
+      const huge = await held(call("openai_chat", { ...LUNA, messages: [{ role: "user" as const, parts: [{ type: "text" as const, text: "长".repeat(1_000_000) }] }] }));
+      await pass(59_999);
+      expect(huge.state.ended).toBe(false);
+      await pass(1);
+      expectModelError((await huge.end).error, "provider_unavailable");
+    });
+
+    it("after a tool has run in the reply the next round has 60 s: it is not asked again by itself", async () => {
+      const steps = [{ assistant: [{ role: "assistant", content: [{ type: "tool-call", toolCallId: "a", toolName: "t", input: {} }] }], results: [{ id: "a", name: "t", output: {} }] }];
+      const { end, state } = await held(call("openai_chat", { ...LUNA, steps }));
+      await pass(59_999);
+      expect(state.ended).toBe(false);
+      await pass(1);
+      expectModelError((await end).error, "provider_unavailable");
     });
 
     it("a stop by the person ends it at once in every phase: before the headers, after them, and between its words", async () => {

@@ -834,6 +834,9 @@ describe("a site model that cannot be thinking at `none` (`ModelCall.quickAtNone
       { thinkingSwitch: true, reasoning: [] },
       // Listing no level, it is told off by that switch alone.
       { model: "gpt-6-luna", thinkingSwitch: true, reasoning: [] },
+      // It has nothing but `none`, so its upstream may refuse to be told; it always thinks, whatever this list says.
+      { model: "gpt-6-luna", reasoning: ["none"] },
+      { protocol: "anthropic", model: "claude-sonnet-5-5", reasoning: [] },
     ] satisfies Array<Partial<SiteModel>>) expect([over, await quick(over)]).toEqual([over, false]);
   });
 

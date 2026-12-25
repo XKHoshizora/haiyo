@@ -359,7 +359,7 @@ export function heldToAnswer<M extends { contextTokens: number; reasoning?: Reas
  * and not for a name the catalogue only guesses at: such a model may be thinking, and is never judged by a clock.
  */
 function quickAtNone(site: SiteModel, thinks: boolean, offByEffort: boolean): boolean {
-  if (!thinks) return true;
+  if (!thinks) return site.reasoning.length === 0 && modelHints(site.model).alwaysThinks !== true;
   if (site.protocol !== "anthropic") return offByEffort && site.protocol !== "gemini";
   const { reasoningLevels, alwaysThinks, family } = modelHints(site.model);
   return family === "anthropic" && reasoningLevels !== undefined && alwaysThinks !== true;

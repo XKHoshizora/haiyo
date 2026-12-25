@@ -957,7 +957,11 @@ const MODEL_IDLE_TIMEOUT_MS = 60_000;
  * one that has not begun by then hardly will, and the person is better served by the next try.
  */
 const FIRST_BYTE_MS = 20_000;
-/** A second more for each so many bytes of the request: a long input or a picture is sent, and read, before the first word. */
+/**
+ * A second more for each so many bytes of the request: a long input or a picture is sent, and read, before the first word. Never more than
+ * the idle limit, which is also the most that finding and connecting to the address may take; and that whole limit once a tool has run in
+ * this reply: such a round is not asked again by itself, so what is given up on there costs the person the answer.
+ */
 const FIRST_BYTE_EXTRA_BYTES = 50_000;
 /** The ceiling when the gateway is not told one: `MODEL_CALL_CEILING_MS`'s default, 30 minutes. */
 const MODEL_CALL_CEILING_MS = 1_800_000;
@@ -1016,7 +1020,8 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
     const timeoutMs = call.protocol === "anthropic" && mayThink(call) ? ceilingMs : idleMs;
     return (input, init) => {
       const bytes = typeof init?.body === "string" ? Buffer.byteLength(init.body) : 0;
-      const firstByteMs = (options.firstByteMs ?? FIRST_BYTE_MS) + Math.floor(bytes / FIRST_BYTE_EXTRA_BYTES) * 1000;
+      const begins = (options.firstByteMs ?? FIRST_BYTE_MS) + Math.floor(bytes / FIRST_BYTE_EXTRA_BYTES) * 1000;
+      const firstByteMs = laterRound(call) ? idleMs : Math.min(begins, idleMs);
       return guardedFetch({ ...sized, timeoutMs, firstByteMs })(input, init);
     };
   };
