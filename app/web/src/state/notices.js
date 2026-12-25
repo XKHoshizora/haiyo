@@ -56,12 +56,12 @@ export function receivedCompany(conv, system, names) {
   return { x, company: [companyLine(x, names.x), companyLine(y, names.y)].filter(Boolean).join("") || null };
 }
 
-/** The card of errand `errandId` in `conv` as held now (the newest copy that `matches`), or null when it is not held here. */
-export function heldCard(conv, errandId, event, matches = Boolean) {
+/** The notice of errand `errandId` in `conv` as held now (the newest whose card `matches`), or null when it is not held here. */
+export function heldNotice(conv, errandId, event, matches = Boolean) {
   if (typeof errandId !== "string") return null;
   for (const list of [conv.window?.messages, conv.messages].filter(Array.isArray)) {
     const m = list.findLast((x) => x.kind === "system" && x.system?.event === event && x.system.errandId === errandId && matches(x.system.card));
-    if (m) return m.system.card;
+    if (m) return m;
   }
   return null;
 }
@@ -69,7 +69,13 @@ export function heldCard(conv, errandId, event, matches = Boolean) {
  * The errand's own card (`errand_received`: B's). It is where the vault card and a report take Y's name from: their shapes carry none (`{notes,
  * open}`, `{id, conversationId}`), so with the card paged out they say no name at all. (A line of A's says itself whom it is about.)
  */
-export const errandCardOf = (conv, errandId, event = "errand") => heldCard(conv, errandId, event);
+export const errandCardOf = (conv, errandId, event = "errand") => heldNotice(conv, errandId, event)?.system.card ?? null;
+
+/**
+ * An errand's line `code` in words, the names as they are shown now: where the line is drawn, and at the foot of the card that says it instead.
+ * `stored`: the service's own sentence (names of its moment), said where a name is needed that is not here — Y's owner is on Y's card alone.
+ */
+export const lineWords = (code, names, stored) => (code === "needs_approval" && !names.b ? stored : lineText(code, names));
 
 /** A line that names nobody (its sentence needs no card). */
 const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired", "ended_operator"]);
@@ -84,10 +90,8 @@ function errandLineWords(state, conv, msg) {
   const about = namesY(held) ? held : card;
   if (!namesY(about) && !NAMELESS.has(card.code)) return msg.text;
   const names = cardNames(state, conv, about);
-  // (Y's owner is on Y's card alone.)
-  if (card.code === "needs_approval" && !names.b) return msg.text;
   // (A friend asked is named wherever the card would name them: 「{P} 结束了这次提问。」 stands here once the card says only that it is over.)
-  return (isPersonCard(about) ? personClosedText : lineText)(card.code, names);
+  return isPersonCard(about) ? personClosedText(card.code, names) : lineWords(card.code, names, msg.text);
 }
 
 /** What the notice `msg` of `conv` says, names as they are shown now. */

@@ -30,7 +30,6 @@ import {
   personWhose,
   firstErrandText,
   holdingLine,
-  lineText,
   notesChipText,
   openingLead,
   personClosedText,
@@ -44,7 +43,7 @@ import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { isPersonCard, personTargetOf, supplementOf } from "../data/personErrand.js";
 import { personIsOpen } from "../state/questionOpen.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
-import { cardNames, errandCardOf, heldCard } from "../state/notices.js";
+import { cardNames, errandCardOf, heldNotice, lineWords } from "../state/notices.js";
 import { isMyAgent } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
@@ -238,11 +237,9 @@ function useFirstHint(who, errandId, holding) {
   return [shown, dismiss];
 }
 
-/** The latest ending line held for errand `errandId` in `conv` (its code), or null. */
-function endingCodeOf(conv, errandId) {
-  const card = heldCard(conv, errandId, "errand_line", (item) => ENDING_LINES.has(item?.code));
-  return card?.code ?? null;
-}
+/** The latest ending line held for errand `errandId` in `conv`, or null; and its code. */
+const endingLineOf = (conv, errandId) => heldNotice(conv, errandId, "errand_line", (item) => ENDING_LINES.has(item?.code));
+const endingCodeOf = (conv, errandId) => endingLineOf(conv, errandId)?.system.card.code ?? null;
 
 /** Which group of the list a note is in: what A typed, what is in the 保险箱, the rest of the memory. */
 const groupOf = (note) => (note.how === "typed" ? "typed" : note.vault ? "vault" : "memory");
@@ -532,7 +529,7 @@ export function ErrandCard({ msg, conv }) {
   ) : personClosed ? (
     <span className="errand-foot-state errand-ending">{over ?? personClosed}</span>
   ) : endingCode ? (
-    <span className="errand-foot-state errand-ending">{over ?? lineText(endingCode, names)}</span>
+    <span className="errand-foot-state errand-ending">{over ?? lineWords(endingCode, names, endingLineOf(conv, errandId)?.text ?? NOT_SENT)}</span>
   ) : sentTo ? (
     <span className="errand-foot-state errand-sent">
       <Check size={15} aria-hidden="true" />
