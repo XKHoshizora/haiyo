@@ -6615,8 +6615,9 @@ calls), so that its owner's answer to a report starts the next errand, as an in-
   settles provisionally. (`waitsYesAt`, `waitsNoAt`, `settledYesAt` were removed: any value of one stops the start, naming it.)
 
 **Wire shapes of the four notices** (each a system message in an owner's own conversation, sent to that owner alone; `system.card`, as
-lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id",
-"version", "vault", "how", "text" | null}], "conversationId", "first", "version"}`; `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
+lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "external"?, "opening", "holdUntil", "notes": [{"kind", "id",
+"version", "vault", "how", "text" | null}], "conversationId", "first", "version"}` (`external`, only of external Agents: whose company reads along, X's and,
+while `target` is there, Y's, `{"agentId", "product", "processor" | null}` or a list of both, as `system.external` of B's notice); `errand_received` (B's card) `{"askedBy": {"owner", "agent"},
 "conversationId", "state", "cause" | null, "endedBy": "you" | "other" | null, "version"}` (`endedBy` relative to the reader, B; `cause` is B's
 alone); `errand_vault` `{"notes": [{"kind", "id", "text", "answer"}], "open", "version"}` (`kind` `owner` | `self`, as in the per-note route);
 `errand_line` `{"code", "conversationId", "target": AgentCard | null, "targetName"}` (`target`, `targetName` and, for a friend asked, `targetKind` `"person"` in A's alone, as

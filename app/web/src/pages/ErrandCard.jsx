@@ -43,11 +43,11 @@ import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { isPersonCard, personTargetOf, supplementOf } from "../data/personErrand.js";
 import { personIsOpen } from "../state/questionOpen.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
-import { cardNames, errandCardOf, heldNotice, lineWords } from "../state/notices.js";
+import { askedCompany, cardNames, errandCardOf, heldNotice, lineWords } from "../state/notices.js";
 import { isMyAgent } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
-import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
+import { externalOf } from "../data/viewmodel.js";
 import { VAULTED } from "./ShownNotes.jsx";
 import { Dots, useDecision } from "./AgentChatBits.jsx";
 
@@ -400,14 +400,9 @@ export function ErrandCard({ msg, conv }) {
   if (!drawn) return null;
   const names = cardNames(state, conv, card);
   const targetId = typeof card.target?.id === "string" ? card.target.id : null;
-  const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
-  // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): Y's mark stands beside Y only when Y is external; the card's
-  // supplied `external` ({agentId, product, processor}) is attributed to Y when it names Y, or to X (this conversation's own Agent) when
-  // it names X — never attributed to an in-site recipient and never dropped when X is external.
-  const yExternal = cardExternalFor(card.external, targetId, ownId);
-  const ownExternal = !yExternal && ownId !== null ? cardExternalFor(card.external, ownId) : null;
+  // External disclosure (§3.5): Y's mark stands beside Y only when Y is external; whose company the line names is `askedCompany`'s.
+  const { other: yExternal, company } = askedCompany(conv, card, names);
   const targetExternal = externalOf(state, targetId, card.target?.external ?? yExternal);
-  const company = yExternal ? companyLine(yExternal, names.y) : ownExternal ? companyLine(ownExternal, names.x || "Agent") : null;
   const notes = notesOf(card);
   const vaultCount = notes.filter((n) => n.vault).length;
   const memoryCount = notes.length - vaultCount;

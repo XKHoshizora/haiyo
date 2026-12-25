@@ -1646,9 +1646,9 @@ export function externalRunLine(agent, run) {
 
 /**
  * The external Agents a notice says the company of (`system.external`: `{agentId, product, processor}`, the Agent and its company as S8
- * stored them at that moment; a list where it is of several).
+ * stored them at that moment; a list where it is of several), or A's errand card (its own `external`, as they are now).
  */
-export const externalsOf = (system) => [system.external].flat().filter((x) => x && typeof x === "object" && typeof x.agentId === "string");
+export const externalsOf = (said) => [said.external].flat().filter((x) => x && typeof x === "object" && typeof x.agentId === "string");
 
 /** The company lines a notice carries (`externalsOf`), one after another, each Agent named as it is now (`n`); null when it carries none. */
 const companyLineOf = (system, n) => externalsOf(system).map((x) => companyLine(x, n(x.agentId))).filter(Boolean).join("") || null;
