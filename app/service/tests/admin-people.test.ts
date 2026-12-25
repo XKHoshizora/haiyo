@@ -163,6 +163,25 @@ describe("the person page", () => {
     expect((await auditRows()).filter((a) => a.command === "person.view")).toHaveLength(4);
   });
 
+  it("the page's own re-read (marked as the app's) is no new opening — of a page this login opened; any other is recorded all the same", async () => {
+    const o = await enrolledOwner(app, db);
+    const [mika, other] = [await makePerson(db, "mika_again"), await makePerson(db, "other_again")];
+    const again = { "x-admin-background": "1" };
+    const views = async () => (await auditRows()).filter((a) => a.command === "person.view").map((a) => a.target_ids[0]);
+    const url = (p: { id: string }) => `/api/admin/people/${p.id}`;
+    const first = await get(o, url(mika));
+    expect((await o.b.call("GET", url(mika), undefined, again)).json).toEqual(first.json);
+    expect(await views()).toEqual([`principal:${mika.id}`]);
+    // Opened a second time: a second row. The mark alone opens nobody unseen: a person this login has not opened is recorded.
+    await get(o, url(mika));
+    await o.b.call("GET", url(other), undefined, again);
+    expect(await views()).toEqual([mika, mika, other].map((p) => `principal:${p.id}`));
+    // An opening of an earlier login does not count for this one.
+    await db.query("update operator_sessions set login_at = now() where operator_id = $1", [o.operatorId]);
+    await o.b.call("GET", url(mika), undefined, again);
+    expect(await views()).toHaveLength(4);
+  });
+
   it("点数流水: newest first, the back office's entries with their reason, case and operator, what 撤销这笔 may be offered on, by pages", async () => {
     const o = await ready();
     const mika = await makePerson(db, "mika_ledger");

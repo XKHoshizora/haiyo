@@ -25,11 +25,11 @@ import {
   type SiteNumberName,
 } from "../../site-numbers.ts";
 import { createSlots, withSlot } from "../../slots.ts";
-import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
+import { reconcile, witness, writeAudit, type FieldValue, type OtherAction } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
 import { HAS_OPERATOR_PASSWORD } from "../owners.ts";
 import { can, type Permission } from "../permissions.ts";
-import { requireOperator, type OperatorSession } from "../sessions.ts";
+import { BACKGROUND_HEADER, requireOperator, type OperatorSession } from "../sessions.ts";
 import { lookupPeople, peopleToday, personAudit, personLedger, personReplies, personSummary, personUsage, replyDiagnostics, type LookupBy } from "./people.ts";
 import { REPORT_QUEUES, reportPage } from "./reports.ts";
 
@@ -69,12 +69,18 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     withSlot(slots, s.operatorId, () => inSearchBudget(db, config.searchStatementTimeoutMs, work));
 
   /** One audit row of a read (its own small transaction, written before the answer) and its log line. */
-  const record = async (s: OperatorSession, command: string, outcome: string, targetIds: string[], fields: Record<string, FieldValue>) => {
+  const record = async (s: OperatorSession, command: OtherAction, outcome: string, targetIds: string[], fields: Record<string, FieldValue>) => {
     const row = await db.tx((t) => writeAudit(t, { operationId: null, actor: s.operatorId, role: s.role, command, outcome, targetIds, reasonCategory: null, caseRef: null, fields }));
     witness(app.log, row);
   };
+  /** Whether this login has opened `target`'s page, by the audit. */
+  const viewedSince = async (t: Tx, s: OperatorSession, target: string): Promise<boolean> => {
+    const view: OtherAction = "person.view";
+    const { rowCount } = await t.query("select 1 from admin_audit where target_ids @> array[$1] and actor = $2 and command = $3 and outcome = 'ok' and at >= $4 limit 1", [target, s.operatorId, view, s.loginAt]);
+    return rowCount === 1;
+  };
   /** The session, its permission checked; a refusal of an audited read (`command`) is a row with its code. */
-  const allowed = async (req: FastifyRequest, permission: Permission, command?: string): Promise<OperatorSession> => {
+  const allowed = async (req: FastifyRequest, permission: Permission, command?: OtherAction): Promise<OperatorSession> => {
     const s = await requireOperator(op, db, req);
     if (!can(s.role, permission)) {
       if (command !== undefined) await record(s, command, "forbidden", [], {});
@@ -156,13 +162,18 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     },
   );
 
-  // The person page's summary. Opening it is audited with the person's id.
+  // The person page's summary. Opening it is audited with the person's id; the open page's own re-read (after a command on it) is no new
+  // opening, and says so with `BACKGROUND_HEADER` — believed only of a person this login did open, so that nobody is read unrecorded.
   typed.get("/api/admin/people/:id", { config: surface, schema: { params: personParams, querystring: z.strictObject({}) } }, async (req) => {
     const s = await allowed(req, "people.read", "person.view");
     const id = req.params.id.toLowerCase();
-    const summary = await read(s, (t) => personSummary(t, config, id, { operatorId: s.operatorId, role: s.role }));
+    const target = `principal:${id}`;
+    const { summary, open } = await read(s, async (t) => ({
+      summary: await personSummary(t, config, id, { operatorId: s.operatorId, role: s.role }),
+      open: req.headers[BACKGROUND_HEADER] !== undefined && (await viewedSince(t, s, target)),
+    }));
     if (summary === null) throw new AppError(404, "not_found");
-    await record(s, "person.view", "ok", [`principal:${id}`], {});
+    if (!open) await record(s, "person.view", "ok", [target], {});
     return summary;
   });
 

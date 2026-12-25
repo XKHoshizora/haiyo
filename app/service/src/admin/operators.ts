@@ -1,7 +1,7 @@
 import type { Queryable, Tx } from "../db.ts";
 import { sendMail } from "../auth/mailer.ts";
 import { RESET_LINKS } from "../auth/reset-links.ts";
-import { writeAudit, type AuditRow } from "./audit.ts";
+import { writeAudit, type AuditRow, type OtherAction } from "./audit.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { operatorNoticeMail } from "./mail.ts";
 import type { Role } from "./permissions.ts";
@@ -62,7 +62,7 @@ async function requireSetupMailQueued(t: Queryable, email: string): Promise<void
  * A maintenance command's audit row (§2d "Maintenance commands are recorded as actor `maintenance`"), on the command's own transaction:
  * the command, the operator it was about (an id), nothing else. The caller emits it as the outside witness once this has committed.
  */
-function recordMaintenance(t: Queryable, command: "operator.bootstrap" | "operator.recover", operatorId: string): Promise<AuditRow> {
+function recordMaintenance(t: Queryable, command: Extract<OtherAction, `operator.${string}`>, operatorId: string): Promise<AuditRow> {
   return writeAudit(t, { operationId: null, actor: "maintenance", role: null, command, outcome: "ok", targetIds: [`operator:${operatorId}`], reasonCategory: null, caseRef: null, fields: {} });
 }
 

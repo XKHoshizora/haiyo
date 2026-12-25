@@ -857,8 +857,8 @@ amount changes at the next reset (nobody's today moves); a price at once, and a 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
 slots (a third at once: 429 `rate_limited`): the rest of the pool is for people. A lookup writes one audit row
-(`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
-either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
+(`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id (not the open page's own
+re-read, marked `x-admin-background`, once this login has opened that person); a refusal of either a row with its code. The summary: `{id, handle, disabled, disableMail, displayName, email, emailVerified, joinedAt, invite (hash prefix),
 tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft, grantBlocked}` — the e-mail and the display
 name appear here alone. `grantLeft` is what the operator's role may still grant today (null: it may not grant); `grantBlocked` is null, or,
 when no daily number was ever set for the role, `no_ceiling`'s sentence, which the page shows in place of 发放点数. `disableMail` is the current disable's notice (`queued`, `sent`, `failed`, `expired`, `capped`,

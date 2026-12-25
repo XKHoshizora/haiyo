@@ -356,6 +356,14 @@ describe("the person page's money dialogs", () => {
     const sent = server.to("POST", "/api/admin/commands/account.grant")[0].body;
     expect(sent).toMatchObject({ input: { principalId: MIKA, points: "500" }, reasonCategory: "trial", caseRef: "R-1205-3" });
     await waitFor(() => expect(server.to("GET", `/api/admin/people/${MIKA}`).length).toBeGreaterThan(before));
+    // The page reads itself again: marked as its own request, so the record says it was opened once. Opened anew, it is not marked.
+    const marks = () => server.to("GET", `/api/admin/people/${MIKA}`).map((c) => c.init.headers["x-admin-background"] ?? null);
+    expect(marks()).toEqual([null, "1"]);
+    click("完成");
+    fireEvent.click(screen.getByRole("button", { name: "找人" }));
+    await lookFor("mika@example.test");
+    fireEvent.click(await screen.findByRole("button", { name: "打开" }));
+    await waitFor(() => expect(marks()).toEqual([null, "1", null]));
   });
 
   it("发放点数: a bad amount is stopped with §3's line before anything is sent", async () => {

@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { auditHash, reconcile } from "../src/admin/audit.ts";
+import { ACTION_LABELS } from "../../shared/admin-copy.mjs";
+import { OTHER_ACTIONS, auditHash, reconcile } from "../src/admin/audit.ts";
 import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, type Registry } from "../src/admin/commands.ts";
 import { PERMISSIONS, ROLES, can } from "../src/admin/permissions.ts";
 import { requireOperator } from "../src/admin/sessions.ts";
@@ -100,6 +103,16 @@ describe("the registry: one entry per named command", () => {
     // What people get each day and what a search and a picture cost (每日额度): the owner's.
     expect(COMMANDS["siteNumber.set"]).toMatchObject({ permission: "site.numbers", danger: "money" });
     expect(COMMANDS["siteNumber.clear"]).toMatchObject({ permission: "site.numbers", danger: "money" });
+  });
+
+  it("the back office has words for every action it can write down: each command, each audited read, each maintenance command", () => {
+    // Whoever writes an audit row beside the dispatcher (commands.ts) names its action in `OTHER_ACTIONS`; a file not here is a new one.
+    const src = fileURLToPath(new URL("../src/", import.meta.url));
+    const writers = readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((f) => f.endsWith(".ts") && /\bwriteAudit\(/.test(readFileSync(src + f, "utf8")))
+      .map((f) => f.replaceAll("\\", "/"));
+    expect(writers.sort()).toEqual(["admin/audit.ts", "admin/ceilings.ts", "admin/commands.ts", "admin/operators.ts", "admin/reads/routes.ts"]);
+    for (const name of [...Object.keys(COMMANDS), ...OTHER_ACTIONS]) expect([name, ACTION_LABELS[name]]).toEqual([name, expect.stringMatching(/\p{Script=Han}/u)]);
   });
 
   // Take the actual route for every entry, even one whose effect normally needs a live outside service. Stand in for just that

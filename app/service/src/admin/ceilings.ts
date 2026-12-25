@@ -1,5 +1,5 @@
 import type { Db, Queryable, Tx } from "../db.ts";
-import { writeAudit, type AuditRow } from "./audit.ts";
+import { writeAudit, type AuditRow, type OtherAction } from "./audit.ts";
 import type { Role } from "./permissions.ts";
 import { CommandRefused } from "./registry.ts";
 
@@ -96,7 +96,7 @@ export async function setCeiling(db: Pick<Db, "tx">, role: Role, micro: bigint |
       operationId: null,
       actor: "maintenance",
       role: null,
-      command: "ceiling.set",
+      command: "ceiling.set" satisfies OtherAction,
       outcome: "ok",
       targetIds: [`role:${role}`],
       reasonCategory: null,

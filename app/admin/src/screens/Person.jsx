@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Button, Descriptions, Modal, Result, Space, Spin, Tabs, Tag, Typography } from "antd";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
@@ -22,7 +22,16 @@ export function PersonScreen({ id }) {
   const can = useCan();
   const qc = useQueryClient();
   const [dialog, setDialog] = useState(null);
-  const summary = useQuery({ queryKey: ["person", id, "summary"], queryFn: () => api.get(`/api/admin/people/${id}`) });
+  // The first read is the opening the service records; what the page then reads again by itself (after a command) says it is no new one.
+  const opened = useRef(null);
+  const summary = useQuery({
+    queryKey: ["person", id, "summary"],
+    queryFn: async () => {
+      const p = await api.get(`/api/admin/people/${id}`, { background: opened.current === id });
+      opened.current = id;
+      return p;
+    },
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ["person", id] });
   const close = () => setDialog(null);
 
