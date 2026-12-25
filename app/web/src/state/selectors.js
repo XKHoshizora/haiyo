@@ -7,7 +7,7 @@ import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
-import { remarkOf } from "../data/remarks.js";
+import { remarkOf, shownName } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
 import { noticeWords } from "./notices.js";
 
@@ -61,6 +61,22 @@ export const remarkFor = (state, p) => {
 export const shownNameOf = (state, p) => (p ? (remarkFor(state, p) ?? ownNameOf(state, p)) : "");
 /** The name I am shown for the owner of `agent`, an Agent's card or row as the service answered it (`ownerId`, `ownerName`); "" when nothing says one. */
 export const ownerNameOf = (state, agent) => shownNameOf(state, { id: agent.ownerId ?? state.agents[agent.id]?.ownerId, displayName: agent.ownerName });
+const LEFT = "（已退群）";
+/**
+ * A poll's `voters` ({id, name}: `name` what they were called as the card was read, never by my 备注名) with the name I am shown for each now. What the
+ * card says behind a name stays: who left the group, and the account name where two are called alike — also two whom I am shown alike only
+ * now. One this page does not hold, and an erased account, stay as the card says.
+ */
+export function votersNow(state, voters) {
+  const held = voters.map((v) => entity(state, v.id === state.account?.id ? ME : v.id));
+  const names = held.map((p) => (p && !p.erased ? shownName(p) : null));
+  return voters.map((v, i) => {
+    if (names[i] === null) return v;
+    const { handle } = held[i];
+    const alike = names.filter((name) => name === names[i]).length > 1 || (!remarkOf(held[i]) && v.name.includes(` ${handle}`));
+    return { ...v, name: `${names[i]}${alike ? ` ${handle}` : ""}${v.name.endsWith(LEFT) ? LEFT : ""}` };
+  });
+}
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.
 export const senderName = (state, id) => entity(state, id)?.name || "已退出的成员";
 export const TYPE_LABEL = { human: "私聊", agent: "私聊", group: "群聊", social: "Agent 对话" };

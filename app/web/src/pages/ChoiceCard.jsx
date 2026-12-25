@@ -1,9 +1,12 @@
 import React, { useEffect, useEffectEvent, useState } from "react";
 import { Avatar } from "../ui/primitives.jsx";
 import { cardWhose } from "../data/errandCopy.js";
+import { useStore } from "../data/store.jsx";
+import { entity, ownerNameOf, shownNameOf, votersNow } from "../state/selectors.js";
 import { ErrandHead } from "./ErrandCard.jsx";
 
 function PollNames({ count, index, version, onNames }) {
+  const { state } = useStore();
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState(null);
   const load = useEffectEvent(() => onNames(version));
@@ -11,17 +14,18 @@ function PollNames({ count, index, version, onNames }) {
     if (!open) return;
     let current = true;
     void load().then(voters => {
-      if (current) setResult({ version, names: voters?.filter(v => v.options.includes(index)).map(v => v.name).join("、") });
+      if (current) setResult({ version, voters });
     });
     return () => { current = false; };
   }, [open, index, version]);
+  const names = votersNow(state, result?.voters ?? []).filter(v => v.options.includes(index)).map(v => v.name).join("、");
   return (
     <details className="poll-names" onToggle={e => {
       setOpen(e.currentTarget.open);
       if (!e.currentTarget.open) setResult(null);
     }}>
       <summary>查看全部 {count} 人</summary>
-      {open && (result?.version === version ? result.names || "没能加载，请收起再试" : "正在加载…")}
+      {open && (result?.version === version ? names || "没能加载，请收起再试" : "正在加载…")}
     </details>
   );
 }
@@ -31,13 +35,15 @@ function PollNames({ count, index, version, onNames }) {
  * handle, which tell two of one name apart: whole, never cut. One who can no longer be found (`who` null) is the words it was shown with.
  */
 function WhoFor({ who, label }) {
+  const { state } = useStore();
   if (!who) return <ErrandHead name={label} line1={label} wrap />;
-  const name = who.remark ?? who.name;
-  const whose = who.type === "Agent" ? cardWhose({ b: who.owner }, !who.owner) : who.type;
-  return <ErrandHead agentId={who.id} name={name} line1={name} line2={`${whose} · ${who.handle}`} wrap />;
+  const name = shownNameOf(state, { id: who.id, displayName: who.name, remark: who.remark });
+  const whose = who.type === "Agent" ? cardWhose({ b: ownerNameOf(state, { id: who.id, ownerName: who.owner }) }, !who.owner) : who.type;
+  return <ErrandHead agentId={who.id} name={name} line1={name} line2={`${whose} · ${entity(state, who.id)?.handle ?? who.handle}`} wrap />;
 }
 
 export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onNames }) {
+  const { state } = useStore();
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
   const [expired, setExpired] = useState(() => Date.parse(card.closesAt) <= Date.now());
@@ -71,6 +77,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     if (retry && card.picks.includes(notice.index) === notice.chosen) setNotice("");
     const signup = card.mode === "signup";
     const closed = Boolean(ended || expired);
+    const voters = votersNow(state, card.voters);
     const deadline = new Date(card.closesAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     const status = card.closed === "replaced" ? "已被新的投票代替" : closed ? "已结束" : `${deadline} 截止`;
     return (
@@ -78,7 +85,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
         <div className="errand-who-2">{signup ? "认领" : "投票"} · {maker}发起 · Agent</div>
         <div className="errand-who-1">{card.question}</div>
         {card.options.map((label, index) => {
-          const by = card.voters.filter(v => v.options.includes(index));
+          const by = voters.filter(v => v.options.includes(index));
           const names = by.map(v => v.name).join("、");
           const total = card.counts[index];
           const count = total + (signup ? " 人" : " 票");
