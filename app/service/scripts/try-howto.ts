@@ -13,7 +13,7 @@
 //        set-up question again, and how many end on an older open matter. `--out` writes every answer in full to that file, to be read.
 //
 // The questions `unknown-…` come after answers that say the Agent knows nothing of the app (as an Agent said before there was a guide): it is
-// to look all the same. A set is 27 questions and 5 talks of six answers each; about a minute at the default 12 at a time. Never printed: the endpoint, the key,
+// to look all the same. In the talks `asked-…` its answers so far all ended on the set-up question: this one is not to. A set is 27 questions and 6 talks of six answers each; about a minute at the default 12 at a time. Never printed: the endpoint, the key,
 // the model; of an error, that there was one.
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";

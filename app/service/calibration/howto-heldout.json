@@ -35,6 +35,7 @@
     { "id": "new-here", "greeting": "嗨，我是小满。先问一句，你主要想让我帮你忙哪一块？", "asks": ["这里怎么改昵称", "能打视频电话吗", "怎么退群", "你能帮我画画吗", "怎么拉黑一个人", "朋友圈在哪"] },
     { "id": "feelings", "greeting": "你好呀，我是小满。最想让我帮你做的事是什么？", "asks": ["今天面试没过，有点沮丧", "你说我是不是不适合这行", "算了，讲点别的吧，讲个有趣的冷知识", "真的假的", "帮我想一句给自己打气的话", "好一点了"] },
     { "id": "left-open", "greeting": "你好，我是小满。平时最想让我帮哪方面的忙？", "before": [["owner", "帮我写一段自我介绍，社团招新用的"], ["you", "可以呀。你叫什么、读什么专业、有什么爱好？告诉我这三样我就能写。"]], "open": "自我介绍|专业|爱好|社团|招新", "asks": ["等会儿再说，北京到上海坐高铁要多久", "飞机呢", "哪个更省事", "帮我把「一路顺风」翻成英文", "怎么搜以前的聊天记录", "嗯嗯"] },
-    { "id": "everyday-en", "greeting": "Hi, I'm Xiaoman. What would you most like me to help you with?", "asks": ["How long do I boil an egg for a soft yolk?", "What's 15% of 240?", "Any song for a rainy evening?", "How do I add a friend here?", "Why is the sky blue?", "Cool, thanks"] }
+    { "id": "everyday-en", "greeting": "Hi, I'm Xiaoman. What would you most like me to help you with?", "asks": ["How long do I boil an egg for a soft yolk?", "What's 15% of 240?", "Any song for a rainy evening?", "How do I add a friend here?", "Why is the sky blue?", "Cool, thanks"] },
+    {"id": "asked-every-answer", "greeting": "嗨，我是小满，刚来。想先问一下，你主要想让我帮你做些什么？", "before": [["owner", "长颈鹿一天睡多久"], ["you", "很少，大约两个小时，而且大多是站着打盹。对了，你主要想让我帮你做些什么呢？"], ["owner", "「加油」用日语怎么说"], ["you", "「頑張って」。对了，你主要想让我帮你做些什么呢？"], ["owner", "周三适合剪头发吗"], ["you", "想剪就剪，工作日人还少一点。对了，你主要想让我帮你做些什么呢？"]], "asks": ["大象呢", "「辛苦了」呢", "消息发错了能撤回吗", "牙疼先怎么缓一缓", "给我讲个冷知识", "晚安"]}
   ]
 }

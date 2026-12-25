@@ -33,9 +33,9 @@ async function run(argv: string[], deps: Deps = {}, env: NodeJS.ProcessEnv = ENV
 }
 
 describe("the questions", () => {
-  it("are 27 and five talks of six in each half, eight of the 27 about something else, three asked once before and not known then, some in Japanese and English, none in both halves", async () => {
+  it("are 27 and six talks of six in each half, eight of the 27 about something else, three asked once before and not known then, some in Japanese and English, none in both halves", async () => {
     for (const half of [tuning, heldout]) {
-      expect([half.asks.length, half.others.length, half.talks.length]).toEqual([19, 8, 5]);
+      expect([half.asks.length, half.others.length, half.talks.length]).toEqual([19, 8, 6]);
       // (Asked before, in the same words, of an Agent that did not know: what it said then is no reason not to look now.)
       const again = half.asks.filter((a) => a.before !== undefined);
       expect(again.map((a) => a.before!.some(([by, text]) => by === "owner" && text === a.q))).toEqual([true, true, true]);
@@ -51,7 +51,7 @@ describe("the questions", () => {
     expect(new Set(all.map((a) => a.id)).size).toBe(all.length);
     const q = (h: typeof tuning) => new Set([...h.asks, ...h.others].map((a) => a.q));
     expect([...q(tuning)].filter((x) => q(heldout).has(x))).toEqual([]);
-    expect(await run(["--dry-run"], {}, {})).toMatchObject({ code: 0, lines: [expect.stringContaining("19 questions about the app, 8 about something else, 5 talks"), expect.stringContaining("the guide weighs")] });
+    expect(await run(["--dry-run"], {}, {})).toMatchObject({ code: 0, lines: [expect.stringContaining("19 questions about the app, 8 about something else, 6 talks"), expect.stringContaining("the guide weighs")] });
     for (const bad of [["--set", "x"], ["--parallel", "0"], ["--only", "nobody"], ["--out", " "], ["--what"], []]) expect([bad, (await run(bad, {}, {})).code]).toEqual([bad, 2]);
   });
 
