@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatPoints } from "../src/accounts/store.ts";
 import { changeSweep, webEngineOf } from "../src/app.ts";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
-import { NO_TOOLS, NO_WEB_HERE, toolsPassage, WEB_RULES } from "../src/agents/runtime/prompt.ts";
+import { GUIDE_WHEN, NO_TOOLS, NO_WEB_HERE, toolsPassage, WEB_RULES } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB, toolSpecs } from "../src/agents/tools/index.ts";
 import { guideSpec } from "../src/agents/tools/guide.ts";
@@ -162,14 +162,14 @@ const TODAY_GROUP =
 
 describe("switch off: nothing changes", () => {
   it("the passages are today's bytes; with the site's web unavailable to a reply, exactly one line more", () => {
-    expect(toolsPassage("own")).toBe(TODAY_OWN);
-    expect(toolsPassage("group")).toBe(TODAY_GROUP);
-    expect(toolsPassage("own", "unavailable")).toBe(`${TODAY_OWN}\n${NO_WEB_HERE}`);
-    expect(toolsPassage("group", "unavailable")).toBe(`${TODAY_GROUP}\n${NO_WEB_HERE}`);
+    expect(toolsPassage("own")).toBe(`${TODAY_OWN}\n${GUIDE_WHEN}`);
+    expect(toolsPassage("group")).toBe(`${TODAY_GROUP}\n${GUIDE_WHEN}`);
+    expect(toolsPassage("own", "unavailable")).toBe(`${TODAY_OWN}\n${NO_WEB_HERE}\n${GUIDE_WHEN}`);
+    expect(toolsPassage("group", "unavailable")).toBe(`${TODAY_GROUP}\n${NO_WEB_HERE}\n${GUIDE_WHEN}`);
     expect(toolSpecs({ place: "own" }).map((t) => t.name)).toEqual(["search_messages", "current_time", "read_file"]);
     // The passages of a reply offered the web search are pinned too (their bytes at 4476eda, before Agent social's Step 0 gave the
-    // function a `Place`, less the 「文本」 above): a social reply's arm (plan B7a) must leave these two exactly as they are.
-    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    // function a `Place`, less the 「文本」 above, and without the line on the guide): a social reply's arm (plan B7a) must leave these two exactly as they are.
+    const sha = (text: string) => createHash("sha256").update(text.replace(`\n${GUIDE_WHEN}`, "")).digest("hex");
     expect(sha(toolsPassage("own", "offered"))).toBe("3c9b065bb804aa50e323c93b7e5c1212fd6c151ae5f53df0646e00193db726e6");
     expect(sha(toolsPassage("group", "offered"))).toBe("c6c3d84ff6f10af5da19f954d52bec4b6f4e691f8e3c3ef07b9ec323f22ce9a0");
     // The web's passage writes no number of its own: one in the system text would be planted and void it for the run.

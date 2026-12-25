@@ -9,7 +9,7 @@ import { insertMessage } from "../src/messages/model.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { FINAL_LINES, LONGEST_FINAL_LINE } from "../src/agents/runtime/loop.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { CARE, DIAGRAM_LINE, NEVER_KEPT, NO_TOOLS, noTools, OLD_MATTER, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, weeksAround, withHistory } from "../src/agents/runtime/prompt.ts";
+import { CARE, DIAGRAM_LINE, GUIDE_WHEN, NEVER_KEPT, NO_TOOLS, noTools, OLD_MATTER, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage, weeksAround, withHistory } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -964,8 +964,8 @@ describe("the money of a reply that offers tools", () => {
     expect((prepared as Prepared).tools).toEqual(TOOLS);
     const admitted = await holdOf(ticket.id);
     // Raised as a reply between its rounds raises it: what one round cost and the most the next can cost.
-    expect(await port.extend(ticket, U(1000, 100), { inputChars: 0, outputChars: 0 }, 5000)).toBe("ok");
-    expect(await holdOf(ticket.id)).toBe(costOf(U(1000, 100)) + callMax(5000));
+    expect(await port.extend(ticket, U(1000, 100), { inputChars: 0, outputChars: 0 }, 6000)).toBe("ok");
+    expect(await holdOf(ticket.id)).toBe(costOf(U(1000, 100)) + callMax(6000));
     expect(await holdOf(ticket.id)).not.toBe(admitted);
 
     const age = (minutes: number) => db.query("update agent_runs set started_at = now() - make_interval(mins => $2) where id = $1", [ticket.id, minutes]);
@@ -1171,26 +1171,26 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     expect(complete.maxOutputTokens).toBe(a.maxOutputTokens);
     // The line about the missing messages belongs to the system, before taking the third for results (a third of it, rounded either way).
     expect([3, 4]).toContain(Math.floor(full / 3) - results);
-    expect(results).toBeGreaterThan(800);
+    expect(results).toBeGreaterThan(700);
     expect(results).toBeLessThan(1100);
     const reserved = definitions + estimateTokens(`\n\n${LONGEST_FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
     const plans = [contextBudget(8192, b.maxOutputTokens, { rest: b.system, passage: "" }), contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, reserved)];
     expect([textsOf(b).length, textsOf(a).length]).toEqual(plans.map(shown));
-    // 14 older messages and 6 (one more of each before CARE, two before the set-up's heavier fixed sentences): the definitions and the
+    // 14 older messages and 5 (one more of each before CARE, two before the set-up's heavier fixed sentences, one before the line on the guide): the definitions and the
     // results' room are planned at 1.5 tokens a weight.
-    expect([textsOf(b).length, textsOf(a).length]).toEqual([14, 6]);
+    expect([textsOf(b).length, textsOf(a).length]).toEqual([14, 5]);
     expect(textsOf(a).at(-1)).toBe("附近有什么好吃的？");
-    expect(textsOf(a)).toEqual(textsOf(b).slice(8));
+    expect(textsOf(a)).toEqual(textsOf(b).slice(9));
   });
 
   it("a long conversation that fills its plan, on the meter model: room is kept for what the tools bring back — fewer older messages are shown, a result of 3 000 weight goes back whole, and one result does not end the tool phase", async () => {
     // A system text of about 5 000 tokens, the search tool's definition, a context of 100 000; older messages of 3 000
     // weight fill what the definitions alone left the conversation to within about 200 tokens (the review's case: the
     // conversation filling its plan).
-    // Keep this on the same narrow boundary: shorten the fixture by both the language
-    // line and the added sentence in the tools passage, including its line break.
-    const action = estimateTokens(toolsPassage("own").split("\n")[0]! + "\n");
+    // Keep this on the same narrow boundary: shorten the fixture by the language line and
+    // the two sentences added in the tools passage, including their line breaks.
+    const action = estimateTokens(toolsPassage("own").split("\n")[0]! + "\n") + estimateTokens(`\n${GUIDE_WHEN}`);
     const { owner, conv } = await owned("fullplan", PAID, { persona: "简".repeat(4480 - SETUP_GROWTH - action - estimateTokens(`\n${REPLY_LANGUAGE_FOR.zh}`) - estimateTokens(`\n\n${DIAGRAM_LINE}`)) });
     await grant(db, owner.id, 100n * POINT);
     // 32 older messages of 3 000 weight each, then the question: more than either plan holds.
