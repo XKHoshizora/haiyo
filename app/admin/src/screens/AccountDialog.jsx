@@ -57,7 +57,7 @@ export function AccountDialog({ person, restore, onReceipt, onClose }) {
       toInput={() => ({ personId: person.id })}
       preview={restore ? null : () => `会立刻结束：${work(preview.data)}；恢复账号后它们不会自动继续。`}
       consequence={restore
-        ? `恢复后，@${person.handle} 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。`
+        ? `恢复后，@${person.handle} 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。系统会尝试发送恢复通知邮件。`
         : `会让 @${person.handle} 退出登录，其他人将无法联系这个账号和名下的 Agent。已有的聊天记录会保留。系统会尝试发送停用通知邮件。`}
       submitText={() => restore ? "确认恢复" : "确认停用"}
       receiptLine={({ receipt: { result, operationId } }) => {

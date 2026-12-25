@@ -585,7 +585,8 @@ come from the session, never from the request.
   receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
 - `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
-  own operator ban stays. Receipt `{personId, wasDisabled}`. After a disable and after a restore, whoever has a chat with the
+  own operator ban stays. One mail says so (kind `account_restored`): 「你的 Haiyo 账号已恢复，重新登录后就可以继续使用。如有疑问，请回复这封邮件。」;
+  a person who was not disabled gets none. Receipt `{personId, wasDisabled}`. After a disable and after a restore, whoever has a chat with the
   person or one of their Agents is told it changed (`src/accounts/announce.ts`).
 
 **The owners' notice of a report** (`src/admin/report-notice.ts`). The terms promise that a person reads and handles a report within 24

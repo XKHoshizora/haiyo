@@ -201,7 +201,7 @@ describe("停用账号 and 恢复账号", () => {
     expect(screen.getByText(actual)).toBeTruthy();
     click("恢复账号");
     expect(await screen.findByText("恢复 @mika 的账号")).toBeTruthy();
-    expect(screen.getByText("恢复后，@mika 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。")).toBeTruthy();
+    expect(screen.getByText("恢复后，@mika 需要重新登录。已结束的回复和托办不会自动继续，单独停用的 Agent 不会恢复。系统会尝试发送恢复通知邮件。")).toBeTruthy();
     click("确认恢复");
     expect(await screen.findByText(/已恢复 @mika 的账号 · 操作号 [0-9a-f]{4}…/)).toBeTruthy();
     const back = server.to("POST", "/api/admin/commands/person.restore")[0].body;
