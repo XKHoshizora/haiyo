@@ -76,12 +76,14 @@ globalThis.document?.addEventListener("focus", ({ target: el }) => el instanceof
 const writingIn = (el) => el === document.activeElement && document.visibilityState === "visible";
 /** Somebody has written in the field `el` of a form: it holds something else than it was opened with, or than is saved. */
 const writtenIn = (el) => openedWith.has(el) && el.value !== (el.dataset.saved ?? openedWith.get(el));
+/** What lies over the page until somebody closes it: a dialog (people picked for a group, a picture being cropped), a picture or a file looked at. */
+const OPENED = '[aria-modal="true"]';
 /**
- * What a reload would lose (`goingOn`, and what is written in any field but a chat's box, whose words are kept: data/unsent.js), or whom it
- * would take the cursor from: somebody writing in a chat's box.
+ * What a reload would lose (`goingOn`, `OPENED`, and what is written in any field but a chat's box, whose words are kept: data/unsent.js), or
+ * whom it would take the cursor from: somebody writing in a chat's box.
  */
 const atWork = () =>
-  [...goingOn].some((going) => going()) || [...document.querySelectorAll(FIELDS)].some((el) => (el.closest(".composer") ? el.value !== "" && writingIn(el) : writtenIn(el)));
+  document.querySelector(OPENED) !== null || [...goingOn].some((going) => going()) || [...document.querySelectorAll(FIELDS)].some((el) => (el.closest(".composer") ? el.value !== "" && writingIn(el) : writtenIn(el)));
 /** `reloadOnce`, once nothing would be lost by it and nobody be interrupted. */
 export async function reloadWhenFree(key, deps) {
   while (atWork()) await nextChance(ASK_AT_MOST_MS);

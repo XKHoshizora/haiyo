@@ -233,6 +233,14 @@ describe("display name", () => {
     await click(button("保存"));
     await act(() => vi.advanceTimersByTimeAsync(ASK_AT_MOST_MS));
     expect(reload).toHaveBeenCalledTimes(2);
+    // (Nor while a dialog is open: what is picked or cropped in it is in no field.)
+    await click(button("退出登录"));
+    void wanted("in a dialog");
+    await act(() => vi.advanceTimersByTimeAsync(10 * ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(2);
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    await act(() => vi.advanceTimersByTimeAsync(ASK_AT_MOST_MS));
+    expect(reload).toHaveBeenCalledTimes(3);
   });
 
   it("is checked before any request: empty, only spaces, a line break, over 40 characters", async () => {
