@@ -754,6 +754,7 @@ describe("an account asked to accept again (GET /api/me termsAccepted false)", (
   it("whoever does not want to accept can sign out from there", async () => {
     const api = await gate();
     fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "退出登录？" })).getByRole("button", { name: "退出登录" }));
     await screen.findByRole("button", { name: "登录" });
     expect(api.signOut).toHaveBeenCalledTimes(1);
     expect(place()).toBe("/signin");

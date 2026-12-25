@@ -4,6 +4,7 @@ import { PRODUCT_NAME, titled } from "../brand.js";
 import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/primitives.jsx";
 import { fieldOf, messageFor, needsRegistration, verifyMessage } from "./errors.js";
 import { clearResetToken, hideInvitation, navigate, takeResetToken, takeReturn, useInvitation } from "./router.js";
+import { useSignOut } from "./useSignOut.jsx";
 import * as rules from "./validation.js";
 import { DELETION_WITHDRAWN, undoDeletionText } from "./deletion.js";
 import { AuthPage } from "../ui/AuthPage.jsx";
@@ -475,10 +476,11 @@ export function ResetPassword({ api }) {
 
 /**
  * A signed-in account that has not accepted the documents in force (made before them, or they have a new version): asked once,
- * with the words of the registration, before the app opens. `onAccepted` opens it; `onSignOut` is the way out for whoever does
- * not accept.
+ * with the words of the registration, before the app opens. `onAccepted` opens it; `signOut` is the way out for whoever does
+ * not accept, asked about as in the app (useSignOut.jsx; `unsent`).
  */
-export function AcceptTerms({ api, onAccepted, onSignOut }) {
+export function AcceptTerms({ api, onAccepted, signOut, unsent }) {
+  const leaving = useSignOut({ signOut, unsent });
   const form = useAuthForm({
     initial: ACCEPTANCE_INITIAL,
     rules: ACCEPTANCE_RULES,
@@ -491,11 +493,12 @@ export function AcceptTerms({ api, onAccepted, onSignOut }) {
     <AuthCard
       title="请确认条款"
       lead={`服务条款和隐私政策有了新版本：${LEGAL_CHANGES}继续使用 ${PRODUCT_NAME} 之前，请确认下面两项。`}
-      footer={<Btn variant="text" onClick={onSignOut}>退出登录</Btn>}
+      footer={<Btn variant="text" onClick={leaving.ask}>退出登录</Btn>}
     >
       <FormBody form={form} submitLabel="同意并继续">
         <AcceptanceChecks form={form} />
       </FormBody>
+      {leaving.dialog}
     </AuthCard>
   );
 }

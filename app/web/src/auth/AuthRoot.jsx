@@ -210,7 +210,8 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     });
     return result;
   }, [box, end]);
-  const sessionApi = useMemo(() => ({ signOut, deleteAccount, takeNews }), [signOut, deleteAccount, takeNews]);
+  const unsentKept = useCallback(() => box.layer.unsentKept?.(accountId.current) ?? false, [box]);
+  const sessionApi = useMemo(() => ({ signOut, unsentKept, deleteAccount, takeNews }), [signOut, unsentKept, deleteAccount, takeNews]);
 
   // A public page opens whatever the session is doing, also when the service cannot be reached.
   const decision = session.status === "failed" && route.name !== "legal" ? { view: "failed" } : decide(route, session.status);
@@ -275,7 +276,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     case "accept":
       // The session's own form (its account and layer): another account confirmed while one was being sent gets a fresh one, never a
       // form whose submit waits for ever on an answer refused for the account before (T2 fix 4, U2).
-      return <AcceptTerms key={`${accountId.current ?? ""}:${box.id}`} api={api} onAccepted={accepted} onSignOut={signOut} />;
+      return <AcceptTerms key={`${accountId.current ?? ""}:${box.id}`} api={api} onAccepted={accepted} signOut={signOut} unsent={unsentKept} />;
     case "signin":
       if (session.deletion?.pending) return <Loading />;
       return <SignIn api={api} expired={session.expired} deletion={session.deletion} onSignedIn={signedInWith} />;

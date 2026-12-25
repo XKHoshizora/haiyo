@@ -23,6 +23,7 @@ import { ChevronLeft, ChevronRight } from "../icons.js";
 import { useOneColumn } from "../ui/pointer.js";
 import { undoDeletionText } from "../auth/deletion.js";
 import { useSession } from "../auth/AuthRoot.jsx";
+import { useSignOut } from "../auth/useSignOut.jsx";
 import { navigate } from "../auth/router.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MEMORY_LANGUAGES, languageName } from "../data/memoryLanguages.js";
@@ -41,40 +42,13 @@ const LEGAL_ROWS = [
   ["contact", "support@haiyo.org、举报"],
 ];
 
-/**
- * What signs the account out, asked about once (the profile page's button, and the 设置 list where it stands alone): `ask()`, and the
- * `dialog` to draw; null outside the sign-in gate. It says what is lost only when something is.
- */
-function useSignOut() {
-  const { state, dispatch } = useStore();
+/** 退出登录 of the profile page, and of the 设置 list where it stands alone (auth/useSignOut.jsx); null outside the sign-in gate. */
+function useMySignOut() {
+  const { state } = useStore();
   const session = useSession();
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  if (!session) return null;
-  const close = () => !busy && setAsking(false);
-  const signOut = async () => {
-    setBusy(true);
-    const result = await session.signOut();
-    if (result.ok) return;
-    setBusy(false);
-    dispatch({ type: "toast", text: "退出登录失败，请检查网络后重试" });
-  };
-  const dialog = asking && (
-    <Modal
-      title="退出登录？"
-      onClose={close}
-      locked={busy}
-      footer={
-        <>
-          <Btn data-autofocus onClick={close} disabled={busy}>取消</Btn>
-          <Btn variant="danger" onClick={signOut} disabled={busy}>{busy ? "退出中…" : "退出登录"}</Btn>
-        </>
-      }
-    >
-      {hasUnsent(state) && <p>还没发出的内容会丢失。</p>}
-    </Modal>
-  );
-  return { ask: () => setAsking(true), dialog };
+  // (Before the first sync of a page loaded again, the page does not hold what I had not sent: what was kept of it says so.)
+  const question = useSignOut({ signOut: () => session.signOut(), unsent: () => hasUnsent(state) || session.unsentKept() });
+  return session && question;
 }
 
 /** A settings entry: a row of the list's own style, its chevron saying that it opens. With `href` it is a link to a public page, in a new tab. */
@@ -178,7 +152,7 @@ function NotificationSetting() {
 export function SettingsList() {
   const { state, dispatch } = useStore();
   const oneColumn = useOneColumn();
-  const signOut = useSignOut();
+  const signOut = useMySignOut();
   const self = entity(state, ME) || { name: "", handle: "" };
   const open = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
   // (In one column the list stands alone: no page is open beside it, so none is marked.)
@@ -419,7 +393,7 @@ function DownloadMyData() {
 
 function ProfilePage() {
   const { state, actions } = useStore();
-  const signOut = useSignOut();
+  const signOut = useMySignOut();
   // (Before the first load there is no account yet: the page shows what the people table knows.)
   const self = entity(state, ME);
   const account = state.account ?? { displayName: self?.displayName ?? "", handle: String(self?.handle ?? "").replace(/^@/, ""), email: "" };

@@ -7,10 +7,12 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { ANN, BO, D1, G1, ME, ME_ID, apiError, deferred, direct, emptySocial, fakeFile, group, syncOf, wire } from "./fixtures.js";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { ANN, BO, D1, G1, ME, ME_ID, apiError, deferred, direct, emptySocial, fakeFile, fakeTimers, fakeTransport, group, syncOf, wire } from "./fixtures.js";
 import { decodeAvatar, fake, resetFake } from "./avatar-fake.js";
-import { DORA, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
+import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
+import { App } from "../src/App.jsx";
+import { createDataLayer } from "../src/data/store.jsx";
 
 beforeEach(() => {
   resetFake();
@@ -149,6 +151,46 @@ describe("profile page", () => {
     await write("在路上");
     await click(button("发送"));
     expect(await ask()).toBe(true);
+  });
+
+  it("what I had not sent is said to be lost before the first sync of a page loaded again too, and on the page that asks for the terms, which asks the same", async () => {
+    const LOST = "还没发出的内容会丢失。";
+    const reload = async (me, over = {}) => {
+      cleanup();
+      const api = { getMe: async () => me, ...over };
+      const transport = fakeTransport({ sync: () => new Promise(() => {}) });
+      render(<App api={api} createLayer={() => createDataLayer({ transport, api: {}, timers: fakeTimers(), now: () => NOW })} />);
+      await flush();
+    };
+    const signOut = vi.fn().mockRejectedValueOnce(apiError(0, "network_error")).mockResolvedValue(null);
+    await reload(ME);
+    await goSettings();
+    await click(inMain().getByRole("button", { name: "退出登录" }));
+    expect(dialog().textContent).not.toContain(LOST);
+
+    cleanup();
+    await openApp({ sync: baseSync });
+    await click(rail(/^消息/));
+    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+    fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "写到一半" } });
+    await elapse(1000);
+    await reload(ME);
+    await goSettings();
+    await click(inMain().getByRole("button", { name: "退出登录" }));
+    expect(dialog().textContent).toContain(LOST);
+
+    await reload({ ...ME, termsAccepted: false, termsRequired: true }, { signOut });
+    await click(button("退出登录"));
+    expect(screen.getByRole("dialog", { name: "退出登录？" })).toBeTruthy();
+    expect(dialog().textContent).toContain(LOST);
+    await click(dialogButton("取消"));
+    expect([dialog(), signOut.mock.calls.length]).toEqual([null, 0]);
+    await click(button("退出登录"));
+    await click(dialogButton("退出登录"));
+    expect(within(dialog()).getByRole("alert").textContent).toBe("退出登录失败，请检查网络后重试");
+    await click(dialogButton("退出登录"));
+    expect(dialog()).toBeNull();
+    expect(button("登录")).toBeTruthy();
   });
 });
 
