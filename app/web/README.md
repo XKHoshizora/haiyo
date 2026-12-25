@@ -21,7 +21,7 @@ The bundle needs **Chrome or Edge 111, Firefox 114, Safari or iOS Safari 16.4** 
 (`vite.config.mjs` `build.target`, stated there; Vite 8's own default today). The hard floor comes from the code: the
 mention address pattern (`app/shared/mention-addresses.mjs`, `ADDRESS_PATTERN`) and the Markdown worker's GFM autolinks use a
 RegExp lookbehind, which Safari and iOS have only from 16.4 (Chrome 62, Firefox 78). In an older browser the main
-bundle does not even parse: the page stays at what it shows while it opens (`index.html` `.opening`: the name and 正在加载…). Raising the target is a decision; lowering it needs those patterns
+bundle does not even parse: the page says to update the browser, in place of what it shows while it opens (`index.html` `.opening`; `public/theme.js`). Raising the target is a decision; lowering it needs those patterns
 written without lookbehind first.
 
 ## Test and build

@@ -215,7 +215,8 @@ describe("another tab's choice", () => {
 
 describe("before the first paint (public/theme.js)", () => {
   const boot = source("public/theme.js");
-  const run = (win) => new Function("window", "document", boot)(win, document);
+  // (Its other half, what happens when the app's files do not come: tests/opening.test.js.)
+  const run = (win) => new Function("window", "document", boot)(Object.assign(win, { addEventListener() {} }), document);
   const cases = [];
   for (const kept of [null, "light", "dark", "sepia", "blocked"]) for (const dark of [false, true]) cases.push([kept, dark]);
 
@@ -255,7 +256,7 @@ describe("what the page shows while it opens (index.html)", () => {
   const style = (selector) => new RegExp(`\\n\\s*${selector.replaceAll(".", "\\.")} \\{([^}]*)\\}`).exec(page)?.[1] ?? "";
 
   it("is the name and one quiet line in the place the app draws in, with nothing of the app's needed: in the stylesheet's own colours, light and dark by the class theme.js set", () => {
-    expect(page).toMatch(/<div id="root">\s*<div class="opening">\s*<svg width="40" height="40" aria-hidden="true"><\/svg>\s*<p role="status"><b>Haiyo<\/b> 正在加载…<\/p>\s*<\/div>\s*<\/div>/);
+    expect(page).toMatch(/<div id="root">\s*<div class="opening">\s*<svg width="40" height="40" aria-hidden="true"><\/svg>\s*<p role="status"><b>Haiyo<\/b> 正在加载…<\/p>\s*<p role="alert">.*<\/p>\s*<\/div>\s*<\/div>/);
     const [light, dark] = [plain(":root"), plain(':root[data-theme="dark"]')];
     for (const [tokens, ground, name] of [[light, ".opening", ".opening b"], [dark, ".dark .opening", ".dark .opening b"]]) {
       expect(style(ground)).toContain(`background: ${tokens["--page-bg"]};`);
@@ -274,11 +275,11 @@ describe("what the page shows while it opens (index.html)", () => {
     const link = (n) => `<link rel="stylesheet" crossorigin href="/assets/${n}.css">`;
     const built = move.handler(page.replace("</head>", `  <script type="module" crossorigin src="/assets/a.js"></script>\n    ${link("a")}\n    ${link("b")}\n  </head>`));
     expect(built.split("</head>")[0]).not.toContain("stylesheet");
-    expect(built).toMatch(/正在加载…<\/p>\s*<\/div>\s*<\/div>[^]*a\.css">\s*<link rel="stylesheet" crossorigin href="\/assets\/b\.css">\s*<\/body>/);
+    expect(built).toMatch(/正在加载…<\/p>[^]*<\/div>\s*<\/div>[^]*a\.css">\s*<link rel="stylesheet" crossorigin href="\/assets\/b\.css">\s*<\/body>/);
     expect(built.match(/stylesheet/g)).toHaveLength(2);
   });
 
-  it("stays until the styles are here (Safari runs the app's script before them), or cannot be had; at once where they are, or there are none", () => {
+  it("stays until the styles are here (Safari runs the app's script before them), and where one did not come; at once where they are, or there are none", () => {
     const draw = vi.fn();
     whenStyled(draw);
     expect(draw).toHaveBeenCalledTimes(1);
@@ -297,15 +298,18 @@ describe("what the page shows while it opens (index.html)", () => {
     window.dispatchEvent(new Event("load"));
     expect(draw).toHaveBeenCalledTimes(1);
 
-    // One that failed has no sheet and may have said so before the script ran: the page being loaded is enough.
-    const lost = document.body.appendChild(Object.assign(document.createElement("link"), { rel: "stylesheet" }));
+    // One that failed (theme.js saw it, perhaps before the script ran) has a sheet all the same, in Chrome: without its styles the app is not drawn.
+    html().setAttribute("data-opening", "failed");
     draw.mockClear();
     whenStyled(draw);
-    expect(draw).not.toHaveBeenCalled();
     vi.spyOn(document, "readyState", "get").mockReturnValue("complete");
     window.dispatchEvent(new Event("load"));
+    whenStyled(draw);
+    expect(draw).not.toHaveBeenCalled();
+    html().setAttribute("data-opening", "");
+    whenStyled(draw);
     expect(draw).toHaveBeenCalledTimes(1);
-    for (const link of [...links, lost]) link.remove();
+    for (const link of links) link.remove();
     vi.restoreAllMocks();
   });
 });

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-// A tab left open across a deploy asks for chunk files that are gone: reload once, else say so instead of a blank page.
+// A tab left open across a deploy asks for chunk files that are gone, or the line drops as one is asked for: reload once that helps, else say so
+// instead of a blank page. (The page's very first files: tests/opening.test.js.)
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ChunkBoundary } from "../src/ui/ChunkBoundary.jsx";
-import { LEAVING_MS, RELOAD_GUARD_MS, installStaleChunkReload, optionalChunk } from "../src/staleChunk.js";
+import { ASK_AGAIN_MS, LEAVING_MS, RELOAD_GUARD_MS, installStaleChunkReload, reloadForNewer } from "../src/staleChunk.js";
 
 afterEach(() => {
   cleanup();
@@ -24,8 +25,8 @@ describe("ChunkBoundary", () => {
         <Boom />
       </ChunkBoundary>,
     );
-    expect(screen.getByRole("alert").textContent).toBe("页面已更新，请刷新");
-    fireEvent.click(screen.getByRole("button", { name: "刷新页面" }));
+    expect(screen.getByRole("alert").textContent).toBe("没能打开，请检查网络后重新加载");
+    fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
@@ -37,9 +38,9 @@ describe("ChunkBoundary", () => {
         <Boom message="Cannot read properties of undefined" />
       </ChunkBoundary>,
     );
-    expect(screen.getByRole("alert").textContent).toBe("出了点问题，请刷新页面");
+    expect(screen.getByRole("alert").textContent).toBe("出了点问题，请重新加载");
     expect(log.mock.calls.some((args) => args.some((a) => a instanceof Error && a.message === "Cannot read properties of undefined"))).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "刷新页面" }));
+    fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
@@ -47,6 +48,7 @@ describe("ChunkBoundary", () => {
     ["Failed to fetch dynamically imported module: /assets/AppShell-x.js", "Error"],
     ["error loading dynamically imported module", "Error"],
     ["Importing a module script failed.", "TypeError"],
+    ["Unable to preload CSS for /assets/AppShell-x.css", "Error"],
     ["whatever", "ChunkLoadError"],
   ])("tells a chunk-load failure apart (%s, %s) and logs it", (message, name) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -55,7 +57,7 @@ describe("ChunkBoundary", () => {
         <Boom message={message} name={name} />
       </ChunkBoundary>,
     );
-    expect(screen.getByRole("alert").textContent).toBe("页面已更新，请刷新");
+    expect(screen.getByRole("alert").textContent).toBe("没能打开，请检查网络后重新加载");
     expect(log.mock.calls.some((args) => args.some((a) => a instanceof Error && a.message === message))).toBe(true);
   });
 
@@ -119,12 +121,52 @@ describe("installStaleChunkReload", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("no signal: nothing is reloaded, the page that is there stays", async () => {
-    serves(async () => Promise.reject(new TypeError("Failed to fetch")));
+  const offline = async () => Promise.reject(new TypeError("Failed to fetch"));
+  it("no signal: nothing is reloaded, the page that is there stays; the server is asked again, less often each time, and reloads the page once it answers", async () => {
+    const ask = serves(offline);
     const { target, reload } = setup();
     target.dispatchEvent(new Event("vite:preloadError"));
-    await vi.advanceTimersByTimeAsync(LEAVING_MS);
+    // (Another part that does not come meanwhile asks nothing of its own.)
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 7);
+    expect(ask).toHaveBeenCalledTimes(4);
     expect(reload).not.toHaveBeenCalled();
+    ask.mockImplementation(async () => new Response(page(MINE)));
+    await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS * 8 + LEAVING_MS);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("…at once when the browser says it is online; just after another reload, as soon as that one is long enough ago", async () => {
+    const ask = serves(async () => new Response(page(NEWER)));
+    const { target, reload, advance } = setup();
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
+    expect(reload).toHaveBeenCalledTimes(1);
+    ask.mockImplementation(offline);
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await heard();
+    ask.mockImplementation(async () => new Response(page(NEWER)));
+    window.dispatchEvent(new Event("online"));
+    await heard();
+    expect(reload).toHaveBeenCalledTimes(1);
+    advance(RELOAD_GUARD_MS + 1);
+    window.dispatchEvent(new Event("online"));
+    await heard();
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a file picked and not sent", '<ul><li class="staging-chip">a.jpg</li></ul>', () => document.querySelector(".staging-chip").remove()],
+    ["words in a form", '<form><textarea>人设</textarea></form>', () => (document.querySelector("form textarea").value = "")],
+  ])("%s would be lost by a reload: not while it is there; the words in a chat's box are kept, and hold nothing up", async (_what, html, done) => {
+    const { target, reload } = setup();
+    document.body.insertAdjacentHTML("beforeend", `<div class="composer"><textarea>在写</textarea></div>${html}`);
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    done();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   // (A browser set to keep nothing: a file that stays gone would reload the page for ever. The boundary's button is left.)
@@ -159,17 +201,20 @@ describe("optionalChunk: a chunk the app can do without", () => {
   const failed = new TypeError("Failed to fetch dynamically imported module");
   let store;
   let reload;
+  let optionalChunk;
   const load = (work) => optionalChunk(work, { storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }, reload, now: () => 1_000_000 });
-  beforeEach(() => {
+  beforeEach(async () => {
     store = new Map();
     reload = vi.fn();
     document.body.innerHTML = page(MINE);
+    vi.resetModules(); // (what a page has lost already is the page's)
+    ({ optionalChunk } = await import("../src/staleChunk.js"));
   });
 
   it("the server has a newer build: the page reloads itself, once, and the caller still hears that it failed", async () => {
     const ask = serves(async () => new Response(page(NEWER)));
     await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
-    expect(ask).toHaveBeenCalledWith("/", { cache: "no-store" });
+    expect(ask).toHaveBeenCalledWith("/", expect.objectContaining({ cache: "no-store" }));
     expect(reload).toHaveBeenCalledTimes(1);
     await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
     expect(reload).toHaveBeenCalledTimes(1);
@@ -186,10 +231,22 @@ describe("optionalChunk: a chunk the app can do without", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  // (Chrome answers a second `import()` of a file that failed with the first one's failure, for as long as the page lives.)
+  it("it fails again although the server is there with the same build: asking for it a third time would not help either, the page reloads itself", async () => {
+    serves(async () => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
+    await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
+    expect(reload).not.toHaveBeenCalled();
+    serves(async () => new Response(page(MINE)));
+    await expect(load(() => Promise.reject(failed))).rejects.toBe(failed);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   // (What Vite's own `import()` does with a file that is gone — vite 8, `handlePreloadError`: it tells the page, and throws unless the page took the event.)
   it("fails as Vite says it, with the page's own listener there: that one reloads nothing, and the failure is heard", async () => {
     const target = new EventTarget();
-    const off = installStaleChunkReload({ target, storage: { getItem: () => null, setItem: () => {} }, reload });
+    const { installStaleChunkReload: install } = await import("../src/staleChunk.js");
+    const off = install({ target, storage: { getItem: () => null, setItem: () => {} }, reload });
     const gone = async () => {
       const event = new Event("vite:preloadError", { cancelable: true });
       target.dispatchEvent(event);
@@ -202,6 +259,16 @@ describe("optionalChunk: a chunk the app can do without", () => {
     await expect(load(gone)).rejects.toBe(failed);
     expect(reload).toHaveBeenCalledTimes(1);
     off();
+  });
+
+  it("a file asked for anew each time (the Markdown worker's): only a newer build reloads the page", async () => {
+    const deps = { storage: { getItem: () => null, setItem: () => {} }, reload };
+    serves(async () => new Response(page(MINE)));
+    await reloadForNewer(deps);
+    expect(reload).not.toHaveBeenCalled();
+    serves(async () => new Response(page(NEWER)));
+    await reloadForNewer(deps);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it("loaded: the server is asked nothing", async () => {

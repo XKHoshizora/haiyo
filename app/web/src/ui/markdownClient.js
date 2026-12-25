@@ -10,11 +10,13 @@
 //     for the very text it was made for): CACHE_ENTRIES of them, CACHE_ELEMENTS elements and CACHE_CHARS characters
 //     (texts and trees) in all, oldest out first. Answers for the pieces of a reply being written are not kept.
 //   - No worker (none can be made, or it fails to load): every Agent text is shown plain, with no note, and a worker
-//     is tried again RETRY_MS later (once: a try that fails waits as long again). The main thread never runs the
-//     pipeline itself.
+//     is tried again RETRY_MS later (once: a try that fails waits as long again), also for the texts on screen
+//     (ui/AgentText.jsx). One whose file is gone since a deployment would never load: the page loads itself again
+//     (staleChunk.js). The main thread never runs the pipeline itself.
 import { digestOf, isSlowText, rememberSlowText } from "./slowTexts.jsx";
 import { validateTree } from "./markdownTree.js";
 import { MAX_CHARS } from "./markdownLimits.js";
+import { reloadForNewer } from "../staleChunk.js";
 
 /** How long an answer is waited for once its text has been sent, in milliseconds. */
 export const DEADLINE_MS = 250;
@@ -159,6 +161,7 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
     const loaded = entry.ready;
     endWorker();
     failures += 1;
+    if (!loaded) void reloadForNewer();
     if (!loaded || failures >= FAILURES_MAX) {
       becomeUnavailable();
       return;
@@ -308,6 +311,10 @@ export function createMarkdownClient({ createWorker = newWorker, deadlineMs = DE
     /** Whether Agent texts can be rendered here now (false for RETRY_MS after workers have failed). */
     get available() {
       return !unavailable();
+    },
+    /** How long until a worker may be tried again (ms). */
+    get retryIn() {
+      return Math.max(0, (unavailableUntil ?? 0) - Date.now());
     },
     /** What is kept now: `{ entries, elements, chars }` (tests). */
     get kept() {

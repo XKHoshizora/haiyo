@@ -2,13 +2,14 @@ import { AuthPage } from "./AuthPage.jsx";
 import React from "react";
 import { Btn } from "./primitives.jsx";
 
-const CHUNK_FAILURE = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i;
-/** The rejected dynamic import of a chunk that is gone (as against any other error while rendering). */
+const CHUNK_FAILURE = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
+/** The rejected dynamic import of a chunk, or its styles, that did not come (as against any other error while rendering). */
 export const isChunkLoadError = (error) => error?.name === "ChunkLoadError" || CHUNK_FAILURE.test(String(error?.message ?? ""));
 
 /**
- * Catches an error under the lazy application chunk instead of leaving a blank page: a failed chunk load (a stale tab
- * after a deploy) says the page was updated, any other error says something went wrong; both offer a reload.
+ * Catches an error under the lazy application chunk instead of leaving a blank page: a failed chunk load (a line that dropped, a stale tab
+ * after a deploy) says that it did not open, in the words of the page's own opening (index.html), and the page loads itself again once that
+ * helps (staleChunk.js); any other error says something went wrong. Both offer a reload.
  * Under a smaller lazy part (the Markdown renderer) it shows `fallback` instead, until `resetKey` changes (a new text
  * is tried again).
  */
@@ -34,8 +35,8 @@ export class ChunkBoundary extends React.Component {
     return (
       <AuthPage>
         <div className="auth-stack">
-          <p role="alert">{this.state.stale ? "页面已更新，请刷新" : "出了点问题，请刷新页面"}</p>
-          <Btn variant="primary" onClick={() => (this.props.reload ?? (() => window.location.reload()))()}>刷新页面</Btn>
+          <p role="alert">{this.state.stale ? "没能打开，请检查网络后重新加载" : "出了点问题，请重新加载"}</p>
+          <Btn variant="primary" onClick={() => (this.props.reload ?? (() => window.location.reload()))()}>重新加载</Btn>
         </div>
       </AuthPage>
     );

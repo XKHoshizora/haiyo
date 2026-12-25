@@ -16,15 +16,24 @@
          never shows it, the name over one quiet line, which stands where the app's own 「正在加载…」 (src/auth/screens.jsx) comes. The app's styles
          are not here yet: these are their colours and type, in the dark by the class /theme.js set. The build puts the styles after it
          (vite.config.mjs `stylesAfterOpening`): in the head they would keep the whole page blank until they came. Safari draws nothing even so
-         while styles are on their way, unless there is a picture in what it has: the empty <svg> is one. -->
+         while styles are on their way, unless there is a picture in what it has: the empty <svg> is one.
+         The second line takes the first one's place when the page's own files did not come: /theme.js says when (`data-opening`), and where not
+         even that came (no `data-opening` at all), a while is all there is to go by. Its link then loads the page again without any script. -->
     <style>
-      .opening { position: fixed; inset: 0; display: flex; background: #f1effd; color: #585571; font: 14px/1.5 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
-      .opening p { position: relative; margin: auto; animation: opening 0.3s 0.5s backwards; }
+      .opening { position: fixed; inset: 0; display: grid; background: #f1effd; color: #585571; font: 14px/1.5 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
+      .opening p { position: relative; grid-area: 1 / 1; margin: auto; text-align: center; animation: opening 0.3s 0.5s backwards; }
+      .opening [role="alert"], [data-opening="said"] .opening [role="status"] { visibility: hidden; }
+      [data-opening="said"] .opening [role="alert"] { visibility: visible; animation: none; }
+      :root:not([data-opening]) .opening [role="status"] { animation: opening 0.3s 0.5s backwards, unsaid 0s 20s forwards; }
+      :root:not([data-opening]) .opening [role="alert"] { animation: said 0s 20s forwards; }
+      .opening a { display: block; width: max-content; margin: 12px auto 0; padding: 11px 24px; border: 1px solid; border-radius: 12px; color: inherit; text-decoration: none; }
       .opening svg { position: absolute; }
       .opening b { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 6px; color: #1d1b2e; font-size: 22px; }
       .dark .opening { background: #121020; color: #aba8c8; }
       .dark .opening b { color: #ecebf8; }
       @keyframes opening { from { opacity: 0; } }
+      @keyframes said { to { visibility: visible; } }
+      @keyframes unsaid { to { visibility: hidden; } }
     </style>
   </head>
   <body>
@@ -32,6 +41,7 @@
       <div class="opening">
         <svg width="40" height="40" aria-hidden="true"></svg>
         <p role="status"><b>Haiyo</b> 正在加载…</p>
+        <p role="alert"><b>Haiyo</b> <span>没能打开，请检查网络后重新加载</span> <a href="">重新加载</a></p>
       </div>
     </div>
     <script type="module" src="/src/main.jsx"></script>

@@ -1183,13 +1183,13 @@ test("ui2 I1: the loading line and the crash fallback are centred on the layer, 
     await broken.addInitScript(() => sessionStorage.setItem("stale-chunk-reload", String(Date.now())));
     await broken.route("**/assets/AppShell-*.js", (route) => route.abort());
     await broken.goto("/");
-    const alert = broken.getByRole("alert").filter({ hasText: /请刷新/ });
+    const alert = broken.getByRole("alert").filter({ hasText: "没能打开，请检查网络后重新加载" });
     await expect(alert).toBeVisible();
     const stack = await broken.locator(".auth-stack").boundingBox();
     expect(Math.abs(stack.x + stack.width / 2 - viewport.width / 2)).toBeLessThan(8);
     expect(Math.abs(stack.y + stack.height / 2 - viewport.height / 2)).toBeLessThan(40);
     // The message above the button, not beside it.
-    expect((await broken.getByRole("button", { name: "刷新页面" }).boundingBox()).y).toBeGreaterThan((await alert.boundingBox()).y);
+    expect((await broken.getByRole("button", { name: "重新加载" }).boundingBox()).y).toBeGreaterThan((await alert.boundingBox()).y);
     await polishShot(broken, `ui2-crash-${label}`);
     await broken.close();
   }

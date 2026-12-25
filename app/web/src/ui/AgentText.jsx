@@ -198,6 +198,11 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   const result = held.text === asked ? held.result : null;
 
   useEffect(() => {
+    if (result?.reason === "unavailable" && near) {
+      // (Plain only because no worker came: asked again when one may be tried.)
+      const timer = setTimeout(() => setHeld({ text: asked, result: null }), client.retryIn);
+      return () => clearTimeout(timer);
+    }
     if (result) return undefined;
     const now = plainKnown(client, asked);
     if (now) {

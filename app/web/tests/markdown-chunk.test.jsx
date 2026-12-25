@@ -82,6 +82,36 @@ describe("the chunk that shows trees", () => {
   });
 });
 
+describe("the worker that does not come", () => {
+  it("the texts on screen are plain until one may be tried again, and are shown as they should be then; the server is asked whether the file is gone for good", async () => {
+    const { createMarkdownClient, setMarkdownClient } = await import("../src/ui/markdownClient.js");
+    const { InProcessWorker: Worker } = await import("./markdown-worker.js");
+    const { AgentText } = await import("../src/ui/AgentText.jsx");
+    (await import("../src/ui/markdownView.jsx")).setFrameClock((run) => queueMicrotask(run));
+    document.body.innerHTML = '<script type="module" src="/assets/index-aaaa.js"></script>';
+    const ask = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Promise.reject(new TypeError("Failed to fetch")));
+    let made = 0;
+    setMarkdownClient(
+      createMarkdownClient({
+        retryMs: 50,
+        createWorker: () => {
+          made += 1;
+          const worker = new Worker({ ready: made > 1 });
+          if (made === 1) queueMicrotask(() => worker.onerror?.({ preventDefault() {} }));
+          return worker;
+        },
+      }),
+    );
+    const { container } = render(inBubble(AgentText, "**粗体**"));
+    await settle();
+    expect([made, container.textContent]).toEqual([1, "**粗体**"]);
+    expect(ask).toHaveBeenCalledWith("/", expect.objectContaining({ cache: "no-store" }));
+    await vi.waitFor(() => expect(container.querySelector(".md strong")?.textContent).toBe("粗体"));
+    expect(made).toBe(2);
+    document.body.innerHTML = "";
+  });
+});
+
 describe("showing a tree that fails", () => {
   it("shows that text plain, and shows the next text's tree", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
