@@ -3,9 +3,11 @@
 // instead of a blank page. (The page's very first files: tests/opening.test.js.)
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { StoreProvider, createDataLayer } from "../src/data/store.jsx";
 import { ChunkBoundary } from "../src/ui/ChunkBoundary.jsx";
 import { ASK_AGAIN_MS, LEAVING_MS, RELOAD_GUARD_MS, installStaleChunkReload, reloadForNewer } from "../src/staleChunk.js";
+import { ANN, D1, ME_ID, apiError, deferred, direct, fakeFile, fakeTimers, fakeTransport, fakeUploads, range, syncOf, wire } from "./fixtures.js";
 
 afterEach(() => {
   cleanup();
@@ -155,18 +157,64 @@ describe("installStaleChunkReload", () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    ["a file picked and not sent", '<ul><li class="staging-chip">a.jpg</li></ul>', () => document.querySelector(".staging-chip").remove()],
-    ["words in a form", '<form><textarea>人设</textarea></form>', () => (document.querySelector("form textarea").value = "")],
-  ])("%s would be lost by a reload: not while it is there; the words in a chat's box are kept, and hold nothing up", async (_what, html, done) => {
+  it("words in a form would be lost by a reload: not while they are there; the words in a chat's box are kept, and hold nothing up", async () => {
     const { target, reload } = setup();
-    document.body.insertAdjacentHTML("beforeend", `<div class="composer"><textarea>在写</textarea></div>${html}`);
+    document.body.insertAdjacentHTML("beforeend", '<div class="composer"><textarea>在写</textarea></div><form><textarea>人设</textarea></form>');
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    document.querySelector("form textarea").value = "";
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["leaves the box", () => document.activeElement.blur()],
+    ["empties it (the message is sent)", () => (document.activeElement.value = "")],
+    ["puts the page away", () => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    }],
+  ])("whoever is writing in a chat's box keeps the cursor: the page waits until the person %s", async (_what, done) => {
+    const { target, reload } = setup();
+    document.body.insertAdjacentHTML("beforeend", '<div class="composer"><textarea>写到一半</textarea></div>');
+    document.querySelector(".composer textarea").focus();
     target.dispatchEvent(new Event("vite:preloadError"));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(reload).not.toHaveBeenCalled();
     done();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("a file not sent yet, of a chat that is not open: not while it goes up, nor while its message is on its way; then the page reloads", async () => {
+    const { target, reload } = setup();
+    const up = fakeUploads();
+    const answer = deferred();
+    const layer = createDataLayer({
+      transport: fakeTransport({ sync: () => syncOf([direct(D1, ANN, { lastSeq: 1 })], range(D1, 1, 1)) }),
+      api: { uploadAttachment: up.uploadAttachment, sendMessage: () => answer.promise, sentByTxn: async () => Promise.reject(apiError(404, "not_found")) },
+      timers: fakeTimers(),
+      random: () => 0.5,
+      uuid: () => "tx-1",
+    });
+    const pass = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+    render(<StoreProvider dataLayer={layer}>another page</StoreProvider>);
+    act(() => layer.start());
+    await pass(100);
+    act(() => void layer.actions.stage(D1, [fakeFile("a.pdf", 100)]));
+    target.dispatchEvent(new Event("vite:preloadError"));
+    await pass(10 * 60_000);
+    expect([up.calls.length, reload.mock.calls.length]).toEqual([1, 0]);
+    up.finish(0);
+    await pass(100);
+    act(() => void layer.actions.sendStaged(D1, ""));
+    await pass(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    answer.resolve({ message: wire(D1, 2, ME_ID, "a.pdf", { clientTxn: "tx-1" }) });
+    await pass(60_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+    act(() => layer.stop());
   });
 
   // (A browser set to keep nothing: a file that stays gone would reload the page for ever. The boundary's button is left.)

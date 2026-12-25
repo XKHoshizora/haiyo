@@ -99,6 +99,7 @@
       if (n < WAITS.length)
         timer = setTimeout(function () {
           if (count(true) < WAITS.length) again();
+          else say(); // (The tab's storage can be read and takes nothing more: it cannot count, and a row could have no end.)
         }, WAITS[n]);
       return;
     }
@@ -128,17 +129,23 @@
       .then(answered);
   }
 
+  /** Whether `address` is one of the app's own files, the build's or (in development) Vite's: not what an extension or a translator put into the page. */
+  function ours(address) {
+    var home = window.location.origin;
+    return String(address).indexOf(home + "/") === 0 && /^\/(assets|src|node_modules|@\w+)\//.test(String(address).slice(home.length));
+  }
+
   window.addEventListener(
     "error",
     function (e) {
       if (!opening() || root.getAttribute("data-opening") !== "") return;
       var file = e.target;
       if (file === window || !file) {
-        // The script came and stopped: nothing will be drawn. (Not an extension's.)
-        if (String(e.filename).indexOf(window.location.origin + "/assets/") !== 0) return;
+        // The script came and stopped: nothing will be drawn.
+        if (!ours(e.filename)) return;
         root.setAttribute("data-opening", "failed");
         say(String(e.message).indexOf("SyntaxError") >= 0 ? "浏览器版本太旧，请更新浏览器或系统后再打开" : "出了点问题，请重新加载");
-      } else if (file.tagName === "SCRIPT" || (file.tagName === "LINK" && file.rel === "stylesheet")) {
+      } else if ((file.tagName === "SCRIPT" && ours(file.src)) || (file.tagName === "LINK" && file.rel === "stylesheet" && ours(file.href))) {
         root.setAttribute("data-opening", "failed");
         look();
       }

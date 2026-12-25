@@ -283,7 +283,10 @@ describe("what the page shows while it opens (index.html)", () => {
     const draw = vi.fn();
     whenStyled(draw);
     expect(draw).toHaveBeenCalledTimes(1);
-    const links = ["a", "b"].map(() => document.body.appendChild(Object.assign(document.createElement("link"), { rel: "stylesheet" })));
+    const style = (href) => document.body.appendChild(Object.assign(document.createElement("link"), { rel: "stylesheet", href }));
+    const links = ["/assets/a.css", "/assets/b.css"].map(style);
+    // (One that something else put into the page, and that never comes, is not waited for.)
+    const foreign = style("https://translate.test/assets/a.css");
     const come = (link) => {
       Object.defineProperty(link, "sheet", { value: {} });
       link.dispatchEvent(new Event("load"));
@@ -309,7 +312,7 @@ describe("what the page shows while it opens (index.html)", () => {
     html().setAttribute("data-opening", "");
     whenStyled(draw);
     expect(draw).toHaveBeenCalledTimes(1);
-    for (const link of links) link.remove();
+    for (const link of [...links, foreign]) link.remove();
     vi.restoreAllMocks();
   });
 });

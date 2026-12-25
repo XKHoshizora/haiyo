@@ -96,14 +96,15 @@ export function draftLines(state) {
   return lines;
 }
 
+const unsentMessages = (state) => Object.values(state.convs).flatMap((c) => c.messages.filter((m) => m.seq === null && Boolean(m.clientTxn)));
+/** Whether a file of mine is not sent, in whatever chat: added to a composer, or of a message still on its way or not delivered. */
+export const hasUnsentFiles = (state) =>
+  Object.values(state.staged ?? {}).some((s) => s.count > 0) || unsentMessages(state).some((m) => Boolean(m.attachment || m.attachments));
 /**
  * Whether anything I wrote is not sent: words in a composer, a file added to one, a message still on its way or not delivered. It is on this
  * device alone, and goes with a sign-out.
  */
-export const hasUnsent = (state) =>
-  Object.keys(draftLines(state)).length > 0 ||
-  Object.values(state.staged ?? {}).some((s) => s.count > 0) ||
-  Object.values(state.convs).some((c) => c.messages.some((m) => m.seq === null && Boolean(m.clientTxn)));
+export const hasUnsent = (state) => Object.keys(draftLines(state)).length > 0 || hasUnsentFiles(state) || unsentMessages(state).length > 0;
 
 /** The chat header's line: an Agent conversation says what it is; any other has none (null). */
 export function convSubtitle(state, conv) {

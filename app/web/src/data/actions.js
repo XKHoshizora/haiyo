@@ -789,20 +789,16 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * Whether the staged files that only the service has (the page was loaded again since they went up) are still there: it holds what nobody
-   * sent for an hour. One that is gone is said to be, now, and not when it is sent.
+   * sent for an hour. One that is gone is said to be, now, and not when it is sent; each as its own answer comes.
    */
-  async function askKept() {
+  function askKept() {
     const at = epoch();
-    const kept = Object.entries(getModel().staged ?? {}).flatMap(([conversationId, { items }]) =>
-      items.filter((i) => i.status === "done" && !stagedFiles.has(i.key)).map((i) => ({ conversationId, key: i.key, id: i.id })),
-    );
-    const there = await Promise.all(kept.map(({ id }) => api.attachmentThere?.(id)));
-    if (at !== epoch()) return;
-    for (const conversationId of new Set(kept.map((k) => k.conversationId))) {
-      const gone = kept.filter((k, i) => k.conversationId === conversationId && there[i] === false).map((k) => k.key);
-      const held = stagedOf(getModel(), conversationId).items.filter((i) => gone.includes(i.key)).map((i) => i.key);
-      if (held.length > 0) setModel(unstageLost(getModel(), conversationId, held));
-    }
+    const ask = async (conversationId, { key, id }) => {
+      if ((await api.attachmentThere?.(id)) !== false || at !== epoch()) return;
+      if (stagedOf(getModel(), conversationId).items.some((i) => i.key === key)) setModel(unstageLost(getModel(), conversationId, [key]));
+    };
+    for (const [conversationId, { items }] of Object.entries(getModel().staged ?? {}))
+      for (const item of items) if (item.status === "done" && !stagedFiles.has(item.key)) void ask(conversationId, item);
   }
 
   /** The site said no to albums (404, 409 albums_unavailable): 1 a message until it is read again, now. */
@@ -2435,7 +2431,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** The way to the service is there again: what waited for it goes. */
     backAgain() {
       unsure.wake();
-      void askKept();
+      askKept();
     },
     reset() {
       // (A 不回答 still in its 撤销 window was P's decision: it goes now, never lost with the page's state.)

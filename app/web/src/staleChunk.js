@@ -37,9 +37,22 @@ const nextChance = (ms) =>
     document.addEventListener("visibilitychange", now);
   });
 
-/** What a reload would lose: files picked and not sent, and words in any field but a chat's box, whose words are kept (data/unsent.js). */
-const atWork = () => document.querySelector(".staging-chip") !== null || [...document.querySelectorAll(FIELDS)].some((el) => el.value !== "" && !el.closest(".composer"));
-/** `reloadOnce`, once nothing would be lost by it. */
+/** The app's own answers whether something is going on that a reload would lose, wherever in it that is (data/store.jsx: files not sent). */
+const goingOn = new Set();
+/** A page that reloads itself waits while `going()` says so. Returns what takes that back. */
+export function reloadWaitsFor(going) {
+  goingOn.add(going);
+  return () => void goingOn.delete(going);
+}
+/** Somebody is writing in `el` now: it has the cursor, and the page is in sight. */
+const writingIn = (el) => el === document.activeElement && document.visibilityState === "visible";
+/**
+ * What a reload would lose (`goingOn`, and the words in any field but a chat's box, whose words are kept: data/unsent.js), or whom it would
+ * take the cursor from: somebody writing in a chat's box.
+ */
+const atWork = () =>
+  [...goingOn].some((going) => going()) || [...document.querySelectorAll(FIELDS)].some((el) => el.value !== "" && (!el.closest(".composer") || writingIn(el)));
+/** `reloadOnce`, once nothing would be lost by it and nobody be interrupted. */
 async function reloadWhenFree(deps) {
   while (atWork()) await nextChance(ASK_AT_MOST_MS);
   return reloadOnce(deps);

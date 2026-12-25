@@ -763,6 +763,34 @@ describe("an album whose answer is lost, or refused", () => {
     expect(env.last(D1).waits).toBe(true);
   });
 
+  it("a file of it that went up again takes back what the line broke before: another that breaks later has its tries anew", async () => {
+    const env = await loaded({ sendAlbum: vi.fn() });
+    const files = await stagedDone(env, D1, ["a", "b"]);
+    const stale = new Set(files.map((f) => f.id));
+    env.api.sendAlbum.mockImplementation(async (_id, body) => {
+      throw apiError(400, "attachment_unavailable", null, { ids: body.attachmentIds.filter((x) => stale.has(x)).map((id) => ({ id, state: "expired" })) });
+    });
+    void env.actions.sendStaged(D1, "");
+    await settle();
+    for (let i = 0; i < UPLOADS_AGAIN; i += 1) {
+      env.up.fail(2 + 2 * i, lost());
+      env.up.fail(3 + 2 * i, lost());
+      await settle();
+      env.timers.advance(60_000);
+      await settle();
+    }
+    // (The last try the two have together: one goes up, the other breaks.)
+    const at = 2 + 2 * UPLOADS_AGAIN;
+    expect(env.up.calls).toHaveLength(at + 2);
+    env.up.finish(at, ATT(9, { name: "a" }));
+    env.up.fail(at + 1, lost());
+    await settle();
+    expect(env.last(D1).waits).toBe(true);
+    env.timers.advance(60_000);
+    await settle();
+    expect(env.up.calls.slice(at + 2).map((c) => c.file.name)).toEqual(["b"]);
+  });
+
   it("attachment_unavailable with a sent file: failed and told; the refusal's ids are kept; 编辑 returns the rest; 删除 removes it", async () => {
     const env = await loaded({ sendAlbum: vi.fn() });
     const files = await stagedDone(env, D1, ["a", "b", "c"]);

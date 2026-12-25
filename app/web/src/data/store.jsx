@@ -3,6 +3,8 @@ import React, { createContext, useContext, useEffect, useMemo, useReducer, useSt
 import * as routes from "../api/routes.js";
 import { navAtStart } from "../state/location.js";
 import { reducer } from "../state/reducer.js";
+import { hasUnsentFiles } from "../state/selectors.js";
+import { reloadWaitsFor } from "../staleChunk.js";
 import { createActions } from "./actions.js";
 import { createOrder } from "./order.js";
 import { forgetOthersUse } from "./othersUseCache.js";
@@ -381,6 +383,9 @@ export function StoreProvider({ children, initialState, dataLayer }) {
     const handle = window.setTimeout(() => dispatch({ type: "toast/clear", id }), state.toast.undo ? 8000 : 4200);
     return () => window.clearTimeout(handle);
   }, [state.toast]);
+
+  // (The files not sent, of the chats that are not open too: a page that would reload itself waits for them.)
+  useEffect(() => reloadWaitsFor(() => hasUnsentFiles(state)), [state]);
 
   const value = useMemo(
     () => ({ state, dispatch, actions: layer.actions, start: layer.start, stop: layer.stop, onSignedOut: layer.onSignedOut }),

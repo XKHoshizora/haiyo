@@ -41,7 +41,7 @@ function open() {
 }
 /** A file of the page's fails: a script, a style. */
 const fails = (tag, attributes) => win.dispatchEvent(Object.defineProperty(new Event("error"), "target", { value: Object.assign(document.createElement(tag), attributes) }));
-const script = () => fails("script", { type: "module" });
+const script = () => fails("script", { type: "module", src: "https://haiyo.test/assets/index-a.js" });
 const pass = (ms) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
@@ -70,7 +70,8 @@ describe("the page's own files do not come", () => {
 
   it.each([
     ["the script", script],
-    ["a style", () => fails("link", { rel: "stylesheet" })],
+    ["a style", () => fails("link", { rel: "stylesheet", href: "https://haiyo.test/assets/index-a.css" })],
+    ["the script in development", () => fails("script", { type: "module", src: "https://haiyo.test/src/main.jsx" })],
   ])("%s, and the server answers (a page from before a deployment): after two seconds it loads itself again, and says nothing", async (_what, fail) => {
     fail();
     expect(state()).toBe("failed");
@@ -79,6 +80,19 @@ describe("the page's own files do not come", () => {
     await pass(1);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(state()).toBe("failed");
+  });
+
+  it.each([
+    ["an extension's script", "script", { src: "chrome-extension://abc/assets/a.js" }],
+    ["a translator's script", "script", { src: "https://translate.test/assets/element.js" }],
+    ["a script of an address that only begins as ours", "script", { src: "https://haiyo.test.example/assets/a.js" }],
+    ["a script of ours that is no part of the app", "script", { src: "https://haiyo.test/cdn-cgi/beacon.js" }],
+    ["a script with no address", "script", {}],
+    ["an extension's style", "link", { rel: "stylesheet", href: "chrome-extension://abc/assets/a.css" }],
+  ])("%s does not come: that is not the page's own, and nothing is asked, said or loaded again", async (_what, tag, attributes) => {
+    fails(tag, attributes);
+    await pass(60_000);
+    expect([state(), fetch.mock.calls.length, reload.mock.calls.length]).toEqual(["", 0, 0]);
   });
 
   it("the server does not answer: one line says so, with a button; it is asked again, less often each time, and loaded once it answers", async () => {
@@ -158,6 +172,19 @@ describe("the page's own files do not come", () => {
     await pass(60_000);
     expect(reload).not.toHaveBeenCalled();
     expect(state()).toBe("said");
+  });
+
+  it("a tab whose storage is full: it can be read, and takes nothing more; the line with its button is said, and the button works", async () => {
+    kept.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    open();
+    script();
+    await pass(60_000);
+    expect(reload).not.toHaveBeenCalled();
+    expect([state(), line()]).toEqual(["said", "没能打开，请检查网络后重新加载"]);
+    button().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it("another page answers in its place (a hotel's sign-in), or a service that is starting: that is no answer", async () => {

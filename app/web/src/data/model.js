@@ -1495,7 +1495,7 @@ export function markFailed(state, clientTxn, error, { lost, askedAt, cut } = {})
   return settleUnsent({ ...state, pending: { ...state.pending, [clientTxn]: { ...entry, afterSeq: Math.max(p.afterSeq, askedAt) } } }, p.conversationId);
 }
 
-/** The person sends it again themselves: what the line broke of its uploads before that counts no more. */
+/** The person sends it again themselves, or a file of it went up: what the line broke of its uploads before that counts no more. */
 export function forgetCuts(state, clientTxn) {
   const p = state.pending[clientTxn];
   return p?.cut ? { ...state, pending: { ...state.pending, [clientTxn]: { ...p, cut: 0 } } } : state;
@@ -1742,7 +1742,8 @@ export function replaceAlbumIds(state, clientTxn, replaced) {
   const p = state.pending[clientTxn];
   if (!p?.attachments) return state;
   const attachments = p.attachments.map((a) => (replaced.has(a.id) ? { ...a, id: replaced.get(a.id).id, inline: Boolean(replaced.get(a.id).inline) } : a));
-  return { ...state, pending: { ...state.pending, [clientTxn]: { ...p, attachments } } };
+  const next = { ...state, pending: { ...state.pending, [clientTxn]: { ...p, attachments } } };
+  return replaced.size > 0 ? forgetCuts(next, clientTxn) : next;
 }
 
 /**

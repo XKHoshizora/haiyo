@@ -970,6 +970,18 @@ describe("the words in the composer when the page is loaded again", () => {
     expect((await loaded({ storage })).view().staged[D1].notice.text).toBe("2 个附件已失效，请重新选择文件");
   });
 
+  it("…each as its own answer comes: one that never does keeps nothing back", async () => {
+    const storage = memoryStorage();
+    const first = await loaded({ storage });
+    first.actions.stage(D1, ["a.jpg", "b.pdf", "c.pdf"].map((name) => fakeFile(name, 100)));
+    await settle();
+    for (const i of [0, 1, 2]) first.up.finish(i);
+    await settle();
+    const again = await loaded({ storage, api: { attachmentThere: (id) => (id === ATT(1).id ? never() : Promise.resolve(false)) } });
+    expect(again.view().staged[D1].items.map((i) => i.name)).toEqual(["a.jpg"]);
+    expect(again.view().staged[D1].notice.text).toBe("2 个附件已失效，请重新选择文件");
+  });
+
   it("sent or deleted, they do not", async () => {
     const storage = memoryStorage();
     const first = await loaded({ storage, api: { sendMessage: vi.fn(async () => ({ message: wire(D1, 4, ME_ID, "在写") })) } });
