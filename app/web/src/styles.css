@@ -1546,6 +1546,7 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 }
 .member-body { flex: 1; min-width: min(180px, 100%); display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .member-body small, .member-body p { font-size: 13px; color: var(--ink-2); }
+.member-body > .tag { align-self: flex-start; }
 .member-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 /* A model row of the provider form: 高级 / 移除 stay beside the name when the panel opens; an open 高级 is shown pressed, its panel inset. */
 .member-rows li:has(.member-actions > [aria-expanded]) { align-items: flex-start; }

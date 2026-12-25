@@ -109,8 +109,6 @@
   .member-open { min-height: 44px; }
   .find-agent .btn, .person-sheet .btn, .social-share .btn { min-height: 44px; }
 }
-/* An Agent's face on its own (a sheet's while its card is asked, or one not to be found by me): the tag keeps its size, as in the card. */
-.agent-found-head .member-body > .tag { align-self: flex-start; }
 
 /* ───────── errands (托办): the three cards in the owner's own conversation (W1, W2, W5), design A (2026-11-30): "like a message waiting to be
    sent". Each sits in the Agent's bubble column (past the 40px avatar and the 14px gap of `.msg`), as wide as a bubble may be (`.msg-main`:

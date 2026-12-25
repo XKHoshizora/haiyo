@@ -42,12 +42,12 @@ export function lastTalkedText(lastAt, now = Date.now()) {
   if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} 小时前聊过`;
   return `${Math.floor(minutes / (60 * 24))} 天前聊过`;
 }
-/** "今天 12 点": what my Agent's turns with this friend cost me today (the service's micro-points); "" when nothing. */
+/** "今天用了 12 点" (never 「今天 12 点」, which reads as noon): what my Agent's turns with this friend cost me today (the service's micro-points); "" when nothing. */
 export function spentTodayText(micro) {
   const n = typeof micro === "string" && /^\d+$/.test(micro) ? Number(micro) : 0;
   if (n <= 0) return "";
   const points = n / 1_000_000;
-  return `今天 ${points >= 10 ? Math.round(points) : Math.round(points * 10) / 10} 点`;
+  return `今天用了 ${points >= 10 ? Math.round(points) : Math.round(points * 10) / 10} 点`;
 }
 /** The line under a friend's name: whose Agent, when they last talked, what it cost me today. */
 export const friendSubline = (owner, lastAt, micro, now) => [ownerAgentText(owner), lastTalkedText(lastAt, now), spentTodayText(micro)].filter(Boolean).join(" · ");

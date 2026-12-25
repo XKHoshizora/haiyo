@@ -782,7 +782,7 @@ describe("the words", () => {
     expect(copy.noFriendsText("朵朵")).toBe("朵朵还没有 Agent 好友。");
     expect(copy.stoppedText("阿哲")).toBe("你对阿哲设了停止往来，恢复往来后才能加好友。");
     const now = Date.parse("2026-12-07T12:00:00Z");
-    expect(copy.friendSubline("阿哲", "2026-12-07T09:00:00Z", "12000000", now)).toBe("阿哲的 Agent · 3 小时前聊过 · 今天 12 点");
+    expect(copy.friendSubline("阿哲", "2026-12-07T09:00:00Z", "12000000", now)).toBe("阿哲的 Agent · 3 小时前聊过 · 今天用了 12 点");
     expect(copy.friendSubline("阿哲", null, "0", now)).toBe("阿哲的 Agent · 还没聊过");
     // Used up: no number of any share.
     expect(copy.friendSpentText(null)).toBe("今天和好友聊天的额度已经用完，明天恢复。");
@@ -817,7 +817,7 @@ describe("my Agent's friends, on its 「别人」 tab", () => {
     const { lane } = await openOthersTab();
     const section = within(inMain().getByRole("region", { name: "小助手的好友" }));
     expect(section.getByText("团子")).toBeTruthy();
-    expect(section.getByText(/阿哲的 Agent · 还没聊过 · 今天 12 点/)).toBeTruthy();
+    expect(section.getByText(/阿哲的 Agent · 还没聊过 · 今天用了 12 点/)).toBeTruthy();
     await click(section.getByRole("button", { name: "删除好友" }));
     expect(lane.removeAgentFriend).toHaveBeenCalledWith(FID);
     expect(toastText()).toBe("已删除。想再聊，可以重新加好友。");
