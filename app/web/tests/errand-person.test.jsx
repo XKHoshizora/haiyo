@@ -535,6 +535,8 @@ describe("A's preview card for a friend", () => {
     ["unreachable", "联系不上小安，这次已结束。"],
     ["declined_by_person", "小安没有回答。"],
     ["no_reply", "小安还没回复，这次已结束。"],
+    // (The friend answered, then ended the question: the line under other talk says who, as the card would.)
+    ["ended_other", "小安结束了这次提问。"],
     // (One life §1, §4: a supplement not yet posted when the card closed — a plain sentence, never the code.)
     ["supplement_unsent", "小助手还没发出的补充没有发给小安。"],
   ]) {
@@ -549,6 +551,11 @@ describe("A's preview card for a friend", () => {
       expect(li(3)).toBeNull();
     });
   }
+
+  it("the line of a question the friend ended, where no card held here can name them: nobody is named, and no gap stands for the name", async () => {
+    await openAX([ASK, wire(A1, 3, ME_ID, "晚上吃什么"), lineMsg(4, "ended_other")]);
+    expect(li(4).textContent).toBe("对方结束了这次对话。");
+  });
 });
 
 describe("a conversation with no person errand is drawn as before", () => {

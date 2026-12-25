@@ -3,7 +3,8 @@
 // opens, no mention chip), so that nothing Y wrote can act or pass for X's own words. The activity line is AgentChatBits.jsx's `activityLine`.
 import React from "react";
 import { useStore } from "../data/store.jsx";
-import { LINE_CODES, endReportLabel, lineText, reportLabel } from "../data/errandCopy.js";
+import { LINE_CODES, endReportLabel, lineText, personClosedText, reportLabel } from "../data/errandCopy.js";
+import { isPersonCard } from "../data/personErrand.js";
 import { ThreadLink, cardNames, endingOnCard, errandCardOf, toldByLine } from "./ErrandCard.jsx";
 import { receivedEnding, receivedNames } from "./ErrandReceivedCard.jsx";
 
@@ -57,7 +58,9 @@ export function ErrandLine({ msg, conv }) {
   const { state } = useStore();
   const code = msg.system.card.code;
   const card = errandCardOf(conv, msg.system.errandId);
-  const text = namesY(card) || NAMELESS.has(code) ? lineText(code, cardNames(state, conv, card)) : msg.text;
+  // (A friend asked is named wherever the card would name them: 「{P} 结束了这次提问。」 stands here once the card says only that it is over.)
+  const words = namesY(card) && isPersonCard(card) ? personClosedText : lineText;
+  const text = namesY(card) || NAMELESS.has(code) ? words(code, cardNames(state, conv, card)) : msg.text;
   // The question may be the only part of the errand on this page. Its own wire names the thread, even for a
   // same-owner visit where there is no received card at all. Older notices can still use the card held here.
   const thread = code === "asks_you" ? msg.system.card.conversationId ?? errandCardOf(conv, msg.system.errandId, "errand_received")?.conversationId
