@@ -667,7 +667,7 @@ describe("every other model", () => {
     expect(shown(call, w.seeded)).toEqual([...w.seeded.values()]);
     expect(call.system).not.toContain(HEADING);
 
-    await say(w.owner, w.conv, "看看这个", await upload(w.owner, w.conv, "长文.txt", "一段很长的文字".repeat(1_300)));
+    await say(w.owner, w.conv, "看看这个", await upload(w.owner, w.conv, "长文.txt", "一段很长的文字".repeat(1_290)));
     call = await reply();
     expect(turnsOf(call)).toContain("一段很长的文字");
     expect(call.system).toContain(HEADING);

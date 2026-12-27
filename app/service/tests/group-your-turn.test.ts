@@ -89,7 +89,7 @@ describe("its place in what fits", () => {
     const shown = texts(plan);
     expect(shown).toHaveLength(2);
     expect(shown[0]).toMatch(/^…长+$/);
-    expect(shown[1]).toBe(line("甲"));
+    expect(shown[1]).toBe(closing[0]!.text);
     expect(shown.reduce((sum, text) => sum + minimalTokens(says(text)), 0)).toBeLessThanOrEqual(budget);
   });
 
