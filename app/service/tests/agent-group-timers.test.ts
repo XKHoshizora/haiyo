@@ -177,6 +177,29 @@ describe("setting one", () => {
     expect((await timersOf(w.ids[0]!))[0]).toMatchObject({ said: "二十分钟后提醒我出门", said_seqs: [String(mine)] });
   });
 
+  it("what it only said it had set, in an answer to its owner and to somebody else at once, it sets in the turn after: that one still answers both", async () => {
+    const w = await group(1, true);
+    judged({}, [w.names[0]!]);
+    const mine = await say(w.owner, w.id, "二十分钟后提醒我出门");
+    const theirs = await say(w.other, w.id, "明天会下雨吗？");
+    judged({ unkept_b: 1 });
+    await turn("设好了，到时候叫你。明天不下雨。");
+    expect(await timersOf(w.ids[0]!)).toEqual([]);
+    expect((await row(w.id)).causes[w.ids[0]!]).toMatchObject({ seq: theirs, spoke: true, older: { seq: mine, spoke: true } });
+    judged();
+    gateway.callTools([{ name: TIMER, input: CALL }]);
+    gateway.reply("现在真的设好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.agentWorker.idle();
+    await app.friends.idle();
+    const call = gateway.calls.at(-1)!;
+    expect([toolsOf(call).includes(TIMER), ...[OWNER_SPEAKS, "真人，就是你的主人", FRIEND_NO_COMMIT].map((words) => call.system.includes(words))]).toEqual([true, true, false, false]);
+    expect(await timersOf(w.ids[0]!)).toMatchObject([{ said: "二十分钟后提醒我出门", said_seqs: [String(mine)], state: "on" }]);
+    // Both are answered: nothing is asked of it again.
+    expect((await row(w.id)).waiting).toEqual([]);
+    expect((await linesOf(w.id)).slice(-2).map((l) => l.text)).toEqual(["设好了，到时候叫你。明天不下雨。", "现在真的设好了。"]);
+  });
+
   it("a yes a line later is about what the owner had asked this Agent: their earlier line and its question are read with it", async () => {
     const w = await group();
     judged({}, [w.names[0]!]);

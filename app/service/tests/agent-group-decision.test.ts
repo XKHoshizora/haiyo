@@ -464,4 +464,7 @@ it("an Agent back for what it announced loses that place when a person speaks, a
   const after = (cause: GroupCause) => placesAfter({ seq: 9, person: true, picks: [], wrote: null }, { waiting: ["b"], causes: { b: cause } }, new Set());
   expect(after(back)).toMatchObject({ waiting: [], causes: {} });
   expect(after({ ...back, older: first })).toMatchObject({ waiting: ["b"], causes: { b: first } });
+  // Two lines it answered in one turn are both answered, and what lies under them is not.
+  expect(after({ ...back, older: { ...first, spoke: true } })).toMatchObject({ waiting: [], causes: {} });
+  expect(after({ ...back, older: { ...first, spoke: true, older: { ...first, seq: 2 } } })).toMatchObject({ waiting: ["b"], causes: { b: { ...first, seq: 2 } } });
 });

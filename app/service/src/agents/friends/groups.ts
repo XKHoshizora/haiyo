@@ -87,7 +87,9 @@ export interface GroupCause {
    * back leaves the other standing (`skipGroupHead`). What whoever asked the newer one cannot see, for having come in since, is answered in a
    * turn of its own after it (`queueGroup`). */
   older?: GroupCause;
-  /** It has answered and is back for what it announced (`finishSpeaking`). To the person that was its answer: their next line ends the turn. */
+  /** It has answered this line and is back for what it announced (`finishSpeaking`). To the person that was its answer: their next line ends the
+   * turn. Every line that turn answered has it, so what it announced is done for each of them (its own owner's among them: exchange.ts); an
+   * `older` line without it is still owed an answer (`owedOf`). */
   spoke?: true;
 }
 
@@ -114,6 +116,15 @@ const chainOf = (cause: GroupCause | null | undefined): GroupCause[] => (cause ?
 export const answeredBy = (wrote: Iterable<GroupCause | null>): Set<number> => new Set([...wrote].flatMap(seqsOf));
 
 export const seqsOf = (cause: GroupCause | null | undefined): number[] => chainOf(cause).map((c) => c.seq);
+
+/** What a place still owes an answer to: of an Agent back for what it announced, the lines it has not answered yet (`spoke`). */
+const owedOf = (cause: GroupCause | undefined): GroupCause | undefined => (cause?.spoke ? owedOf(cause.older) : cause);
+
+/** `cause` once its turn has spoken, every line of it answered, with what the Agent still owes (`left`) under it. */
+const spoken = (cause: GroupCause, left: GroupCause | undefined): GroupCause => {
+  const older = cause.older ? spoken(cause.older, left) : left;
+  return { ...cause, spoke: true, ...(older ? { older } : {}) };
+};
 
 /** What is left of a place without the lines `gone`; nothing is left without any. */
 function without(cause: GroupCause | null | undefined, gone: ReadonlySet<number>): GroupCause | undefined {
@@ -424,7 +435,7 @@ function answersAfter(
   const owed = line.quiet ? [] : line.person ? before.waiting.filter((agent) => {
     const cause = before.causes?.[agent];
     // Back for what it announced, it has answered what it was asked, but not what it could not see then.
-    const asked = cause?.spoke ? cause.older : cause, gone = over(asked);
+    const asked = owedOf(cause), gone = over(asked);
     const left = gone.size ? without(asked, gone) : asked;
     if (!owesPerson(left)) return false;
     if (left && left !== cause) changed[agent] = left;
@@ -934,20 +945,23 @@ export async function groupPosted(t: Tx, config: Config, run: { id: string; conv
 }
 
 /** A yes spends no waiting place. Put back only the speaker and the reason for that
- * turn (`spoke`: it has answered) on top of what it has not answered yet (`groupPosted`), without revisiting a single other member's debt. The regular keeper then makes
+ * turn, all it answered (`spoken`), on top of what it has not answered yet (`groupPosted`), without revisiting a single other member's debt. The regular keeper then makes
  * the run, including its checks for membership, pace and the appropriate owner's share.
  * On refusal roll back the attempted handoff so the keeper's decision stands. */
 export async function finishSpeaking(t: Tx, config: Config, run: { id: string; conversationId: string; agentId: string }, revision: number, seq: number) {
-  await t.query("savepoint speaker");
-  const restored = await t.query(
-    `update agent_groups g set waiting = array_prepend(r.agent_id, array_remove(g.waiting, r.agent_id)), turn_at = now(), judge_at = null,
-            causes = case when r.group_cause is null then g.causes else g.causes || jsonb_build_object(r.agent_id::text, (r.group_cause - 'older') || '{"spoke": true}'
-              || jsonb_strip_nulls(jsonb_build_object('older', g.causes -> r.agent_id::text))) end
-       from agent_runs r where r.id = $1 and g.conversation_id = r.conversation_id and g.revision = $2
-        and not g.fused and g.judge_at is null and g.judged_seq = $3`,
+  const place = (await t.query<{ cause: GroupCause | null; left: GroupCause | null }>(
+    `select r.group_cause as cause, g.causes -> r.agent_id::text as left from agent_runs r join agent_groups g on g.conversation_id = r.conversation_id
+      where r.id = $1 and g.revision = $2 and not g.fused and g.judge_at is null and g.judged_seq = $3 for update of g`,
     [run.id, revision, seq],
+  )).rows[0];
+  if (!place) return null;
+  await t.query("savepoint speaker");
+  await t.query(
+    `update agent_groups set waiting = array_prepend($2::uuid, array_remove(waiting, $2::uuid)), turn_at = now(), causes = causes || $3::jsonb
+      where conversation_id = $1`,
+    [run.conversationId, run.agentId, JSON.stringify(place.cause ? { [run.agentId]: spoken(place.cause, place.left ?? undefined) } : {})],
   );
-  const result = restored.rowCount ? await queueGroup(t, config, run.conversationId, null) : null;
+  const result = await queueGroup(t, config, run.conversationId, null);
   if (result && "queued" in result) return result.queued;
   await t.query("rollback to savepoint speaker");
   return null;

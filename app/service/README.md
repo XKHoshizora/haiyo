@@ -7052,7 +7052,8 @@ a block or a bar as it stands at admission, before each guard call and at the po
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
 `each` where the person's line asked each for an answer of their own, `discuss` where it asked them to talk something over, `named` where it names this Agent or is said to nobody else, `older` where the Agent already owed a person an answer when this
-line was said to it too, and `spoke` on the turn in which it does what it has just announced. A timer's moment is `why` `timed` with the
+line was said to it too, and `spoke` on every line it has just answered, in the turn in which it does what it announced for them (an `older`
+one without it is still owed an answer). A timer's moment is `why` `timed` with the
 timer's id and the moment, and never a word of what was asked.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`, and `timed` for a moment. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
