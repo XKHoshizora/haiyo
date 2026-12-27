@@ -12,11 +12,12 @@ import { closeAllSockets, connect, type Push } from "./helpers/ws.ts";
 /**
  * Lane B, B5a: `placeOf` at every run site and in the hub. A social conversation (`agent_social`) is a place of its own: the run of an
  * Agent there is told to its owner as a run and to every other current member (the visitor) as a state, never as the run; whoever asked for
- * it, the visitor, is told beside it which one to stop, may stop it, and is told that it was; the visitor reads `GET …/runs`; the owner stops and dismisses by the group path (as an observer, a current member); retry is 404; the visitor's
+ * it, the visitor, is told beside it which one to stop (another one, when the system tries it again), may stop it, and is told that it was; the visitor reads `GET …/runs`; the owner stops and dismisses by the group path (as an observer, a current member); retry is 404; the visitor's
  * message that waited for a reply under way gets a reply of its own, its caller the visitor, in lane `others`.
  */
 const gateway = scriptedGateway();
-const { app, db } = useApp({ env: SITE_ENV, models: gateway, agentWorker: false, config: SOCIAL_ON });
+// (A reply that failed for a passing reason is tried again here, as it is on the site.)
+const { app, db } = useApp({ env: { ...SITE_ENV, AGENTS: JSON.stringify({ autoRetryDelaysMs: [20_000] }) }, models: gateway, agentWorker: false, config: SOCIAL_ON });
 afterEach(async () => {
   await closeAllSockets();
 });
@@ -146,6 +147,9 @@ describe("whoever asked for an answer may stop it, in that chat", () => {
     expect(sent.status).toBe(201);
     return sent.json.message.seq as number;
   };
+  /** The replies there, oldest first. */
+  const runsHere = async (w: Awaited<ReturnType<typeof world>>) =>
+    (await db.query<{ id: string; status: string; auto_attempt: number; calls: number[] }>("select id, status, auto_attempt, call_seqs::int[] as calls from agent_runs where conversation_id = $1 order by created_at, id", [w.conv])).rows;
 
   it("while it is being written: what was written stands, marked stopped, and its owner is charged as for any; the chat goes on", async () => {
     const w = await world();
@@ -186,6 +190,63 @@ describe("whoever asked for an answer may stop it, in that chat", () => {
     expect(await readRuns(w.v, w.conv)).toEqual([stopped]);
     expect(await readRuns(w.owner, w.conv)).toEqual([{ agentId: w.agent.id, run: { id: answer.id, status: "stopped", retryable: false }, after: seq }]);
     expect(await app.agentWorker.runOnce()).toBe(false);
+  });
+
+  it.each([
+    ["while it waits", false],
+    ["while it is being written", true],
+  ] as const)("tried again by the system after a passing failure: they are told which one it is now, as its owner is, and stop that one %s", async (_when, writing) => {
+    const w = await world();
+    const [owner, visitor] = [await connect(app, w.owner), await connect(app, w.v)];
+    await say(w, "讲个长故事", "stop5");
+    gateway.fail("provider_unavailable", { status: 503 });
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const [first, again] = await runsHere(w);
+    expect([first, again]).toMatchObject([{ status: "failed", auto_attempt: 0 }, { status: "queued", auto_attempt: 1 }]);
+    const told = async () => {
+      await app.realtime.idle();
+      return runPushes(visitor.events, w.conv).map((e) => [e.state, e.answer]);
+    };
+    const replying = (run: { id: string }) => ["replying", { id: run.id, status: "replying" }];
+    // Queued and claimed, then the one made in its place; that the first failed is told to nobody.
+    expect(await told()).toEqual([replying(first!), replying(first!), replying(again!)]);
+    expect(runPushes(owner.events, w.conv).map((e) => [e.run.id, e.run.status])).toEqual([[first!.id, "queued"], [first!.id, "running"], [again!.id, "queued"]]);
+    const runId = again!.id;
+    if (writing) {
+      // (Its wait is over.)
+      await db.query("update agent_runs set not_before = now() where id = $1", [runId]);
+      const hold = gateway.hangAfter("abc", "", { inputTokens: 40, outputTokens: 1 });
+      const working = app.agentWorker.runOnce();
+      await hold.reached;
+      expect((await stop(w.v, w.conv, runId)).status).toBe(200);
+      expect(await working).toBe(true);
+    } else expect((await stop(w.v, w.conv, runId)).status).toBe(200);
+    expect((await runsHere(w)).map((r) => [r.id, r.status])).toEqual([[first!.id, "failed"], [runId, "stopped"]]);
+    expect((await told()).slice(3)).toEqual([...(writing ? [replying(again!)] : []), [null, { id: runId, status: "stopped" }]]);
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    // Nothing for one no model was asked for; else what its vendor said it read, and the one token it wrote.
+    const { rows } = await db.query("select owner_id, outcome, input_tokens::int as input, output_tokens::int as output, cost_micro::int as cost from usage_records where run_id = $1", [runId]);
+    expect(rows).toEqual(writing ? [{ owner_id: w.owner.id, outcome: "stopped", input: 40, output: 1, cost: 42 }] : []);
+  });
+
+  it("what they asked next, already waiting, is taken when they stop the first", async () => {
+    const w = await world();
+    const visitor = await connect(app, w.v);
+    await say(w, "讲个长故事", "stop6");
+    const hold = gateway.hangAfter("很久很久以前");
+    const working = app.agentWorker.runOnce();
+    await hold.reached;
+    const next = await say(w, "先说在不在", "stop7");
+    expect((await runsHere(w)).map((r) => r.status)).toEqual(["running"]);
+    const [{ answer }] = await readRuns(w.v, w.conv);
+    expect((await stop(w.v, w.conv, answer.id)).status).toBe(200);
+    expect(await working).toBe(true);
+    const [first, second] = await runsHere(w);
+    expect([first, second]).toMatchObject([{ id: answer.id, status: "stopped" }, { status: "queued", calls: [next] }]);
+    expect(await readRuns(w.v, w.conv)).toEqual([{ agentId: w.agent.id, state: "replying", answer: { id: second!.id, status: "replying" } }]);
+    gateway.reply("在。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect((await visitor.next((e) => e.type === "message" && e.message.text === "在。")).message.stopped).toBeUndefined();
   });
 
   it("nobody else, and no run they did not ask for: each is the 404 of a run that does not exist", async () => {
