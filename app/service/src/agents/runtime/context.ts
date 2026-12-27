@@ -691,7 +691,8 @@ export class ContextPlan {
     // bound is on the promise only: if everything fits as before, nothing is thrown out for being over that line.
     if (floor) {
       // The system's own last line (a timer's moment, what the Agent announced and did not do) is what the turn is about, and is in no
-      // exchange: before any of them, so that it is never cut from its front, which would take off that it is the system's.
+      // exchange: before any of them, so that it is not cut from its front, which would take off that it is the system's. (One longer than
+      // the whole budget still is: `keepNewest`.)
       const word = last?.created && !last.closes ? minimalTokens(last, ratio) : 0;
       if (word > 0 && word <= this.left) {
         this.left -= word;

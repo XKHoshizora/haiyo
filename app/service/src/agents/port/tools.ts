@@ -374,7 +374,9 @@ export const toolsMethods = {
     // A round has completed (the worker asks before each call after the first, once the round's results are assembled): the model is
     // handed a result of it — of a tool run here, or one the worker made itself (a malformed call's error, a repeat's or a cap's note) —
     // so it counts for `ask_agent`'s "after a tool result of an earlier round" (fix round 1, ruling h), whatever went through `tool` —
-    // but a round whose calls all gave the site's own words (`ToolOutcome.ours`): nobody's words in them could ask for an errand.
+    // but a round whose calls all gave the site's own words (`ToolOutcome.ours`): nobody's words in them could ask for an errand. That is all
+    // the rule is for: other people's words never start one. The error the worker writes itself for a malformed call beside them is the site's
+    // own words as well, and changes nothing; a round of such calls alone, none of which came through `tool`, counts as it always did.
     const flags = this.flags.get(run.id);
     // Discarding a draft costs a call but gives the model no new tool results. Counting it as a round would make
     // a first ask_agent call too late and change what the reply can do with a web result.

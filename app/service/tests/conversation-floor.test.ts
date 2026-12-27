@@ -120,25 +120,26 @@ it("the system's own last line, which is in no exchange, is set aside before any
   expect(full.build().tokens).toBe(minimalTokens(entry("user")));
 });
 
-it("a PDF or a recording is taken only where the line that would stand in its place fits too", () => {
+it("a PDF is taken only where the line that would stand in its place fits too, and a recording gives none of its name's room away", () => {
   const name = `${"名".repeat(100)}.pdf`;
-  const pdf = { type: "pdf" as const, data: new Uint8Array(10) };
-  const clip = { type: "audio" as const, mime: "audio/wav" as const, data: new Uint8Array(10), windowTokens: 1, billableTokens: 1 };
-  for (const [content, file] of [[pdf, { id: "1", image: false, name }], [clip, { id: "1", image: false, name, audio: true as const }]] as const) {
-    const entries = [{ ...entry("user"), attachment: file }];
-    const takes = (spare: number) => {
-      const plan = new ContextPlan(entries, minimalTokens(entries[0]!) + spare);
-      if (!plan.offer(0, content)) return null;
-      const part = plan.build().messages[0]!.parts.at(-1)!;
-      return part.type === "file" ? part.instead! : part.type === "audio" ? part.label : "";
-    };
-    const line = takes(1000)!;
-    expect(line.length).toBeGreaterThan(name.length);
-    const more = estimateTokens(line) - (minimalTokens(entries[0]!) - minimalTokens(entry("user")));
-    expect([takes(more), more > 0 ? takes(more - 1) : null]).toEqual([line, null]);
-  }
+  const entries = [{ ...entry("user"), attachment: { id: "1", image: false, name } }];
+  const takes = (spare: number) => {
+    const plan = new ContextPlan(entries, minimalTokens(entries[0]!) + spare);
+    if (!plan.offer(0, { type: "pdf", data: new Uint8Array(10) })) return null;
+    const part = plan.build().messages[0]!.parts.at(-1)!;
+    return part.type === "file" ? part.instead! : "";
+  };
+  const line = takes(1000)!;
+  expect(line.length).toBeGreaterThan(name.length);
+  const more = estimateTokens(line) - (minimalTokens(entries[0]!) - minimalTokens(entry("user")));
+  expect([takes(more), more > 0 ? takes(more - 1) : null]).toEqual([line, null]);
+  // The recording costs less than its name, which is sent in its place where the vendor refuses it: nothing older takes what that saves.
+  const heard = [...pair(), { ...entry("user"), attachment: { id: "1", image: false, name, audio: true as const } }];
+  const plan = new ContextPlan(heard, minimalTokens(heard[2]!) + minimalTokens(heard[1]!) + minimalTokens(heard[0]!) - 1);
+  expect(plan.offer(0, { type: "audio", mime: "audio/wav", data: new Uint8Array(10), windowTokens: 1, billableTokens: 1 })).toBe(true);
+  plan.keepOlder();
+  expect(plan.shownAt()).toEqual([2]);
 });
-
 it("counts a replay with its answer before the file takes room and sends the facts beside it", () => {
   const answer = entry("assistant");
   const call = { type: "tool-call" as const, name: "search_messages", id: "1", input: {} };

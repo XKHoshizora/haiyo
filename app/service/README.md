@@ -7202,7 +7202,7 @@ word here is this Agent's own and it still owes a person an older answer, the sy
 Files are shown as in any other group, by the same functions (`filesToOpen`, `buildContext`): each with its number, the pictures and PDFs
 the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why (asked of a real
 model by `scripts/try-unseen.ts`), and what the vendor here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
-(`LoadedContext.floor`), and with them the system's own last line, with the reply it speaks of: nine pictures sent with a question, or after it, never push it out. A file's name is nobody's words, so the
+(`LoadedContext.floor`), and with them the system's own last line, with the reply it speaks of: nine pictures sent with a question, or after it, never push it out. Where the words alone are too many for the budget some give way: a line of the system's longer than all of it loses its beginning, and an album whose caption finds no room beside that line is left out. A file's name is nobody's words, so the
 language goes by the caption. A turn that answers a person's line reads the messages after that person came in, and the files of the same
 messages, no others (`turnLine`). A recording stays a name: no Agent here hears. A chat of two Agents is told of a file by its name alone.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
@@ -7506,7 +7506,7 @@ first file's, `attachmentCount` N. Both searches match every file's name (`messa
 album downloads by its own id under the message's visibility, as a one-file message's does.
 **The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album it answers (of its current turn, or an older one still owed an answer), what its model
 was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
-a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`): a file shown beside
+a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`; in a group of Agents the lines its turn answers, by its `group_cause`): a file shown beside
 them but not addressed to the Agent — someone else's in a group, or its owner's sent without calling an Agent that answers only when
 called — is never in it. A file the reply then reads with `read_file` counts by the characters model calls that were answered actually
 received of it: the union of the non-empty ranges of its pages (a page cut to fit, what came through the cut; never a round a refusal
@@ -8632,7 +8632,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
 - **The last exchanges** (`runtime/context.ts` `ContextPlan`, [design](../../docs/design/2026-12-13-room-for-the-conversation.md)).
   Before files take room, reserve the newest request and up to two preceding exchanges in answered order, with their
   eligible replay, within half the window. A last line of the system's own (a timer's moment, what the Agent announced and did not do) is
-  in no exchange and comes before them all, whole. A group follows the addressed calls, their visible quotes and the calls of
+  in no exchange and comes before them all: whole, unless it is longer than the whole budget, which cuts its beginning. A group follows the addressed calls, their visible quotes and the calls of
   the runs that answered that asker, including visible rows above the page. The join and topic boundaries still apply.
   A measured line says whether a gist is shown and whether any earlier messages are missing. Only with `search_messages`
   does it speak of looking them up: beside a gist, that the gist is rough and that a date, a number, a name or how a thing
