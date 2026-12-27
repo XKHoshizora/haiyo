@@ -186,7 +186,8 @@ export const eachQuestion = (wording: EachWording = EACH_WORDING, key = EACH): Q
  * nobody is missing when one stays silent. As a question that one answer settles it got one answer and no discussion, for after that answer
  * nearly nobody has something new enough to say (`groupAddsAt`). Whoever it is said to is found as for `EACH` and speaks in turn, each
  * having read those before. Unlike one asked for each, it is a question put to all of them: it reaches six (`GROUP_OPTIONS`), words that only
- * end the exchange end it (groups.ts `placesAfter`), and an Agent that clearly has nothing new (`newAt`) gives its place up (`nothingToAdd`).
+ * end the exchange end it (groups.ts `placesAfter`), and once two have spoken (`oneVoice`) an Agent that clearly has nothing new (`newAt`)
+ * gives its place up (`nothingToAdd`).
  *
  * `DISCUSSION`: the wording and the two numbers belong together and are set by one measurement (scripts/calibrate-group-follow.ts --discuss;
  * docs/acceptance/agent-friends/groups.md). `at` null: the question is not asked, and neither is it while `groupEachAt` is null.

@@ -25,7 +25,7 @@ import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, closes, decideLine, DISCUSSION, DISCUSS, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
-import { answeredBy, answeredLine, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
+import { answeredBy, answeredLine, oneVoice, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
 import { saidOnce, spokenSince, wantsOf, yourTurn } from "../src/agents/friends/said-before.ts";
 import { contextBudget, ContextPlan, type ContextAttachment, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
@@ -268,6 +268,7 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
     const redundant = new Set<string>();
     for (const { agent, x, origin, discuss } of placesToCheck({ seq: line.seq, person, picks, options, answers }, before)) {
       const question = lines.find((l) => l.seq === origin)!;
+      if (discuss && oneVoice(lines.filter((l) => l.agent && l.seq > origin).map((l) => ({ id: l.who, wrote: l.wrote ?? null })), origin)) break;
       const again = decisionLines(transcript([...lines.filter((l) => l.seq !== origin), question]), SHOWN)!;
       const still = await ask(groupState(facts, watchers, again, x), [waitingQuestion(x)]);
       const gives = nothingToAdd(still, rules, discuss);

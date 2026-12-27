@@ -494,6 +494,12 @@ export function answeredLine(since: ReadonlyArray<Named & { wrote: GroupCause | 
   return [...new Map(kept.map(({ id, name, handle }) => [id, { id, name, handle }])).values()];
 }
 
+/** Whether fewer than two Agents have had their say in the discussion line `seq` asked for, by the lines `since`. One voice is none: whether the
+ * next has anything new to say is not asked yet. (Of four asked over a holiday's plans, one answered and the other three gave their places up;
+ * 2026-12-27.) */
+export const oneVoice = (since: ReadonlyArray<{ id: string; wrote: GroupCause | null; unkept?: boolean }>, seq: number): boolean =>
+  new Set(since.filter((l) => !l.unkept && seqsOf(l.wrote).includes(seq)).map((l) => l.id)).size < 2;
+
 /** `answeredLine`, from what is stored. */
 export const whoAnswered = async (q: Queryable, id: string, seq: number, self: string): Promise<Named[] | null> =>
   answeredLine(await writtenSince(q, id, seq), seq, self);
@@ -652,7 +658,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     // without undoing an earlier no.
     for (const { agent, x, origin, discuss } of checks) {
       const question = byLine.get(origin);
-      if (!question || await reserve(newest.owner, 1) !== null) break;
+      if (!question || (discuss && oneVoice(await writtenSince(db, id, origin), origin)) || await reserve(newest.owner, 1) !== null) break;
       const answer = await askFriendJudge(deps, groupState(room, watchers, question, x), [waitingQuestion(x)]);
       if (!nothingToAdd(answer, config.friends, discuss)) break;
       redundant.add(agent);

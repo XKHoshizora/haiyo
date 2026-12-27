@@ -377,11 +377,12 @@ it.each([
   }
 });
 
-// To the first answer the others have hardly anything new (0.9): that ends a question, and not a discussion.
+// To the first answer the others have hardly anything new (0.9): that ends a question, and not a discussion. One voice is no discussion, so
+// the second speaks unasked, and only from the third on is one with clearly nothing new passed over.
 it.each([
   ["the question is not asked", null, 0.9, 1, 2],
-  ["they are to talk it over", 0.5, 0.9, 3, 2],
-  ["they are to talk it over and have clearly nothing new", 0.5, 0.1, 1, 2],
+  ["they are to talk it over", 0.5, 0.9, 3, 1],
+  ["they are to talk it over and have clearly nothing new", 0.5, 0.1, 2, 1],
 ] as const)("asked to talk something over, three Agents where %s", async (_, at, left, speakers, checks) => {
   const { id, owner, ids, members } = await makeGroup(3);
   const was = DISCUSSION.at;
@@ -402,7 +403,7 @@ it.each([
     // Whoever is next is asked with everything said before it in the room.
     const again = judge.calls.slice(later).filter((c) => c.questions[0]!.key === "adds_waiting").map((c) => JSON.parse(c.state) as { x: string; earlier: Array<{ text: string }> });
     expect(again).toHaveLength(checks);
-    if (speakers === 3) expect(again.map((s) => [s.x, s.earlier.map((l) => l.text)])).toEqual([[members[1]!.name, ["第1种看法。"]], [members[2]!.name, ["第1种看法。", "第2种看法。"]]]);
+    if (at !== null) expect(again.map((s) => [s.x, s.earlier.map((l) => l.text)])).toEqual([[members[2]!.name, ["第1种看法。", "第2种看法。"]]]);
     const runs = await db.query("select triggered_by, group_cause -> 'discuss' as discuss from agent_runs where conversation_id = $1", [id]);
     expect(runs.rows).toEqual(Array(speakers).fill({ triggered_by: "human", discuss: at === null ? null : true }));
   } finally {

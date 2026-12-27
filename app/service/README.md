@@ -7076,8 +7076,8 @@ for the line and reserves any increase before asking.
 answer. A question of its own, beside `each` in the same request, tells such a line (`DISCUSSION` in `friends/group-decision.ts`: its wording and two
 numbers, set by one measurement and no setting: `at` 0.5, `newAt` 0.8; at `null` the question is not asked). At or above `at` the line is said to
 whoever `groupEachAt` finds, up to six and those called, and they speak in turn, each having read those before. Their places (`discuss` in the cause) are
-checked below against `newAt`, a clear no, instead of `groupAddsAt`; words that end the exchange end them once somebody has spoken; and an
-addition waits until all have had their turn. A line that asks for one from each as well goes by `each`.
+checked below against `newAt`, a clear no, instead of `groupAddsAt`, and not before two of them have spoken, as one voice is no discussion
+(`oneVoice`); words that end the exchange end them once somebody has spoken; and an addition waits until all have had their turn. A line that asks for one from each as well goes by `each`.
 
 All four scores are greater than zero and at most one. Observation emits `group_talk_observed` with `candidates`,
 `would_speak` (extra speakers from additions alone), `closing` (boolean) and `dropped` (earlier places removed).
