@@ -96,7 +96,7 @@ describe("when a group gains its Agents", () => {
       expect(sent.map((m) => m.role)).toEqual(["user"]);
       expect(sent[0]!.parts.length).toBe(1);
       const part = sent[0]!.parts[0]!;
-      expect(part.type === "text" && part.text === statement).toBe(true);
+      expect(part.type === "text" && part.text.replace(/^〔\w+ 系统〕(.*)$/s, "（系统：$1）") === statement).toBe(true);
     }
     expect((await db.query<{ text: string }>(
       "select body ->> 'text' as text from messages where conversation_id = $1 and kind = 'text' and sender_id = $2",

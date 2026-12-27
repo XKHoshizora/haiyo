@@ -100,7 +100,7 @@ describe("the bench of a file sent again and of permissions where none can be gi
     }
     for (const s of OPENED) {
       const r = await unopenedRequest(s);
-      expect([s.id, r.messages.flatMap((m) => m.parts).every((p) => p.type === "text"), textsOf(r)]).toEqual([s.id, true, [`[文件 〔f1〕：${s.name}]${s.how === "locked" ? notShownSuffix("pdf_locked") : PDF_NOT_OPENED}`, s.ask]]);
+      expect([s.id, r.messages.flatMap((m) => m.parts).every((p) => p.type === "text"), textsOf(r)]).toEqual([s.id, true, [...(s.how === "locked" ? [`[文件 〔f1〕：${s.name}]${notShownSuffix("pdf_locked")}`] : [`[文件 〔f1〕：${s.name}]`, PDF_NOT_OPENED]), s.ask]]);
     }
     for (const t of TURNS) expect(toldRequest(t).tools!.filter((x) => x.name === MAY_TELL)).toEqual([mayTellSpec]);
   });

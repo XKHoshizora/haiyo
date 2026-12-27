@@ -128,6 +128,7 @@ const rows: Row[] = [
   ["peer introduction others intro", "IntroFixture", G, Y, "no: no peer", Y, Y],
   ["peer field", "FieldFixture", G, "no: intro only", "no: no peer", Y, Y],
   ["speakerLabel scene labelName OPEN SEPARATOR CLOSE", "只有带暗记", "no: one speaker", Y, Y, Y, Y],
+  ["systemLabel SYSTEM_LABEL_IS", "系统〕的，是系统给你的提示", "no: one speaker", Y, Y, Y, Y],
   ["CALLED", "叫你，你才回复", G, Y, G, G, "no: keeper decides"],
   ["UNASKED_PASSAGE", UNASKED_PASSAGE, G, "no: called", G, G, "no: called"],
   ["TOLD_NO_TOOLS", TOLD_NO_TOOLS, G, "no: direct call", G, G, S],
@@ -157,6 +158,7 @@ const rows: Row[] = [
   ["onboarding", "你还没有人格设定", "no: configured", O, O, O, O],
   ["toolsPassage offered ACTIONS webOf askOf drawOf noFileOf consultOf", "光说要做不会有结果", Y, Y, Y, P, Y],
   ["toolsPassageOf webToolsPassage noFilePassage SOCIAL_SEARCH_ONLY", "search_messages", Y, Y, Y, P, T],
+  ["READ_FILE_DOES", "图片和 PDF 不用它，能给你看的已经附在消息里", Y, Y, Y, P, Y],
   ["SOCIAL_WHEN_TO_USE following isGroup isSocial", "不要为了闲聊去查", Y, Y, Y, P, Y],
   ["GUIDE_WHEN", GUIDE_WHEN, Y, Y, Y, P, Y],
   ["CONSULT_ALSO", CONSULT_ALSO, noErrand, noErrand, noErrand, noErrand, noErrand],
@@ -175,7 +177,7 @@ const rows: Row[] = [
   ["choice instruction", "只有调用 offer_choices", Y, Y, S, P, T],
   ["poll instruction", "只有调用 start_poll", G, Y, S, P, T],
   // (Last of the messages, in both kinds of group: group-your-turn.test.ts.)
-  ["yourTurn", c => JSON.stringify(c.messages).includes(yourTurn(["同名"])[0]!.text.split("。")[0]!), G, "no: no other Agent has spoken", G, G, "no: no other Agent has spoken"],
+  ["yourTurn", c => JSON.stringify(c.messages).includes(yourTurn(["同名"])[0]!.text.split("。")[0]!.slice("（系统：".length)), G, "no: no other Agent has spoken", G, G, "no: no other Agent has spoken"],
   ["current_time", tool("current_time"), Y, Y, Y, P, Y],
   // (P: only a person asks how the app works.)
   ["app_guide", tool("app_guide"), Y, Y, Y, P, Y],

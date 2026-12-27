@@ -311,8 +311,8 @@ describe("in a group, the model is shown who speaks", () => {
     // Its roster has the same labels: its owner, then who spoke, the latest first — the member named as the owner too.
     const roster = [`- 〔${m} owen（@owen）｜你的主人〕　主人（owen（@owen））`, `- 〔${m} mia｜群成员〕　mia（@mia）`, `- 〔${m} 二号｜Agent〕　二号（@owen.second_bot）`, `- 〔${m} owen（@ned）｜群成员〕　owen（@ned）`];
     expect(call.system).toContain(rosterBlock(roster));
-    // In the system text the mark is where it says so and on the roster's lines, and nowhere else.
-    expect(call.system.split(m).length - 1).toBe(2 + roster.length);
+    // In the system text the mark is where it says so (of the labels, and of the system's own) and on the roster's lines, and nowhere else.
+    expect(call.system.split(m).length - 1).toBe(3 + roster.length);
     // The owner's other Agent was shown the owner's message as its owner's, too.
     const secondCall = gateway.calls[first]!;
     const s = markOf(secondCall);
