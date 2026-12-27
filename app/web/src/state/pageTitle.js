@@ -1,6 +1,7 @@
 // What the page a person is on is called: the tab's title (`document.title`, also each history entry's name) and what a screen
 // reader hears when the page changes without the focus moving. Front-loaded — the page first, then where it is, then the product:
-// 「小安 · 消息 · Haiyo」, 「模型供应商 · 设置 · Haiyo」. Made from the names the pages already show, nothing new.
+// 「小安 · 消息 · Haiyo」, 「模型供应商 · 设置 · Haiyo」. Made from the names the pages already show, nothing new. (The number of unread messages is
+// put before the tab's title where it is written, ui/routeFocus.js: it is no part of the page's name.)
 import { titled } from "../brand.js";
 import { convTitle, entity, nameOf } from "./selectors.js";
 

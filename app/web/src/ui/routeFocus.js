@@ -13,13 +13,42 @@
 // And whenever something the focus was on is removed from under it (a row that went with an action, a list that re-sorted), the
 // focus goes to the same element if it was only moved, else to the nearest place left of where it was — never <body>.
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { PRODUCT_NAME } from "../brand.js";
 import { anchorsOf, focusBox, focusOn, focusView, lost, neighboursOf, restoreFocus } from "./focusRules.js";
 
 /**
- * In the signed-in shell: `where` {key, path, pane, overlay, toWrite} is what is drawn (`toWrite`: how many chats were opened to be written in,
- * state/reducer.js), `label` what the page is called, `title` the tab's title, `toBox` whether such a chat's box takes the cursor here. Returns the ref of the announcer (`<p aria-live="polite">`, drawn by the shell, written here only).
+ * The tab's title: the page's, with the number of unread messages in front of it while there are any, 「(3) 小安 · 消息 · Haiyo」. The number is of
+ * the tab alone: what is announced is the page's name (below), and the browser's history names its entries without it.
  */
-export function useRouteFocus({ where, label, title, toBox }) {
+function useTabTitle(title, unread) {
+  const shown = unread > 0 ? `(${unread}) ${title}` : title;
+  const now = useRef(shown);
+  const page = useRef(title);
+  // An entry keeps the title it is left with. (A layout effect: the history's own, state/appHistory.js, writes the next entry after it.)
+  useLayoutEffect(() => {
+    if (page.current !== title) document.title = page.current;
+    page.current = title;
+  }, [title]);
+  useEffect(() => {
+    now.current = shown;
+    document.title = shown;
+  }, [shown]);
+  // Back at an entry, a browser shows the title it kept for it, and hears of `document.title` only when that changes: it is said again.
+  useEffect(() => {
+    const again = () => {
+      document.title = PRODUCT_NAME;
+      document.title = now.current;
+    };
+    window.addEventListener("popstate", again);
+    return () => window.removeEventListener("popstate", again);
+  }, []);
+}
+
+/**
+ * In the signed-in shell: `where` {key, path, pane, overlay, toWrite} is what is drawn (`toWrite`: how many chats were opened to be written in,
+ * state/reducer.js), `label` what the page is called, `title` the tab's title, `unread` the number in front of it, `toBox` whether such a chat's box takes the cursor here. Returns the ref of the announcer (`<p aria-live="polite">`, drawn by the shell, written here only).
+ */
+export function useRouteFocus({ where, label, title, unread = 0, toBox }) {
   const announcer = useRef(null);
   const before = useRef(null);
   /** The control of the list the focus was last on (a row): where Back from a page returns it. */
@@ -29,9 +58,7 @@ export function useRouteFocus({ where, label, title, toBox }) {
   /** What the person pressed with last: "mouse", "touch", "pen", or null for a key. A device may have them all (a tablet with a mouse). */
   const pressedBy = useRef(null);
 
-  useEffect(() => {
-    document.title = title;
-  }, [title]);
+  useTabTitle(title, unread);
 
   useEffect(() => {
     /** What had the focus last, and where it sat, for when it is removed from under the focus. */
