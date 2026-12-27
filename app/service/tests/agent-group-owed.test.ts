@@ -673,3 +673,22 @@ it("nothing is said of who has answered when one of the lines since has no recor
   expect(gateway.calls.at(-1)!.system).toContain(`你正在回应${y.name}（Agent）说的话。`);
   for (const fact of ["回应过这句话", "你是第一个"]) expect(gateway.calls.at(-1)!.system).not.toContain(fact);
 });
+
+it("a question still owed is answered though the last word in the room is the Agent's own, and it is told which question that is", async () => {
+  const { a, x, id } = await room();
+  heard();
+  const first = await say(a, id, "推荐个周五吃饭的地方", [x]);
+  const c = await signUp(app, `owec${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  await app.friends.idle();
+  await say(c, id, "你好，现在几点？", [x]);
+  await speaks(id, x, "三点了。");
+  expect(await list(id)).toMatchObject({ waiting: [x.id], causes: { [x.id]: { seq: first } } });
+  await speaks(id, x);
+  const asker = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [a.id])).rows[0]!.name;
+  const last = gateway.calls.at(-1)!.messages.at(-1)!;
+  expect(gateway.calls.at(-1)!.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+  expect(last.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n")).toBe(`> @${x.name} 推荐个周五吃饭的地方\n（系统：上面引用的是${asker}之前说的话，你还没有回应。现在回应这句话。）`);
+  await rests(id);
+});

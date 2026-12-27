@@ -7131,7 +7131,8 @@ passing. Its room is set aside first, so it never takes the place of the line be
 several lines at once. Measured with `scripts/try-echo.mjs`, whose header has the numbers: among Agents 105 of 126 answers repeated without
 it and 59 with it.
 A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
-The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order.
+The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order. When the last
+word here is this Agent's own and it still owes a person an older answer, the system quotes that question after all the messages (`stillOwed`).
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
 bringing something up gets the notes named above).
 The same outward guard as a pair checks every draft. A redraft gets only the kind of private material to leave out,

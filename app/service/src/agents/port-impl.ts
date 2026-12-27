@@ -119,7 +119,7 @@ import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
 import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, whoAnswered, type FriendTurn, type GroupCause } from "./friends/groups.ts";
-import { saidOnce, spokenSince, yourTurn } from "./friends/said-before.ts";
+import { saidOnce, spokenSince, stillOwed, yourTurn } from "./friends/said-before.ts";
 import { besideNote } from "./runtime/beside.ts";
 import { tapNote } from "./tools/ask.ts";
 import { siteDateTime } from "./tools/clock.ts";
@@ -1197,6 +1197,10 @@ export class DbAgentPort implements AgentPort {
       finishAction(entries, places);
     }
     if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
+    // The last word is the Agent's own, and a person's older question still waits for it (somebody who came in later was answered first,
+    // friends/groups.ts `queueGroup`): it is told which, last, as nothing else here asks it anything.
+    const reminder = answer && !cause?.spoke && entries.at(-1)?.role === "assistant" ? stillOwed(answer.as, answer.said) : null;
+    if (reminder) entries.push(reminder);
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     // An answer to one line, no redraft and nothing it announced: what other Agents have just said is no news to anybody.
@@ -1208,8 +1212,9 @@ export class DbAgentPort implements AgentPort {
     // words at all. Keep the newest suffix that fits after them, once and in order. If even those
     // alone are too long they get the usual treatment of the newest messages, including the minimum.
     const owed = new Set(answer ? seqsOf(cause) : []);
-    // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers.
-    const pins = entries.flatMap((e, i) => (e.closes || owed.has(places[i]!) ? [i] : []));
+    // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers. So is the one that brings an
+    // older question back.
+    const pins = entries.flatMap((e, i) => (e.closes || e === reminder || owed.has(places[i]!) ? [i] : []));
     const history = (budget: number) => {
       let room = pins.reduce((left, i) => left - minimalTokens(entries[i]!, planned), budget);
       for (let i = entries.length - 1; i > (pins[0] ?? i); i--) {
