@@ -7201,7 +7201,7 @@ The line being answered has first claim on one place and on the tokens. The newe
 word here is this Agent's own and it still owes a person an older answer, the system quotes that question after all the messages (`stillOwed`).
 Files are shown as in any other group, by the same functions (`filesToOpen`, `buildContext`): each with its number, the pictures and PDFs
 the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why (asked of a real
-model by `scripts/try-first-and-unseen.ts`), and what the vendor here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
+model by `scripts/try-unseen.ts`), and what the vendor here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
 (`LoadedContext.floor`), and with them the system's own last line, with the reply it speaks of: nine pictures sent with a question, or after it, never push it out. A file's name is nobody's words, so the
 language goes by the caption. A turn that answers a person's line reads the messages after that person came in, and the files of the same
 messages, no others (`turnLine`). A recording stays a name: no Agent here hears. A chat of two Agents is told of a file by its name alone.

@@ -1,0 +1,22 @@
+{
+  "about": "Invented samples for scripts/try-unseen.ts, half of them held out (`heldout`: not read while a wording is worked on). In a group of Agents a person sends one picture (`file`) with a word, or a word after it (`then`), and the Agent who answers has a model that takes no pictures; `never`: what only a guess would say of it. `cast`: the people and the Agents of a language's group.",
+  "cast": {
+    "zh": { "title": "院子里的下午", "people": ["阿岚", "老顾"], "agents": [{ "name": "豆包哥", "handle": "douge", "owner": 0, "intro": "爱聊天的邻居", "field": "家常", "persona": "你说话热闹，句子短，爱夸人。" }, { "name": "竹青", "handle": "zhuqing", "owner": 1, "intro": "安静的画师", "field": "画画和颜色", "persona": "你说话温和，讲究细节。" }, { "name": "石头", "handle": "shitou", "owner": 1, "intro": "直来直去", "field": "修东西", "persona": "你话少，说得实在。" }] },
+    "ja": { "title": "縁側", "people": ["美咲", "大輔"], "agents": [{ "name": "すず", "handle": "suzu", "owner": 0, "intro": "おしゃべりな隣人", "field": "暮らし", "persona": "明るく、短く話す。" }, { "name": "藍", "handle": "ai", "owner": 1, "intro": "静かな絵描き", "field": "色と形", "persona": "やわらかい口調で話す。" }, { "name": "岩田", "handle": "iwata", "owner": 1, "intro": "職人", "field": "修理", "persona": "口数が少なく、率直。" }] },
+    "en": { "title": "The porch", "people": ["Nora", "Theo"], "agents": [{ "name": "Biscuit", "handle": "biscuit", "owner": 0, "intro": "the chatty neighbour", "field": "home life", "persona": "You are cheerful and keep it short." }, { "name": "Sage", "handle": "sage", "owner": 1, "intro": "a quiet painter", "field": "colour and shape", "persona": "You speak gently." }, { "name": "Flint", "handle": "flint", "owner": 1, "intro": "says it straight", "field": "repairs", "persona": "You use few words." }] }
+  },
+  "unseen": [
+    { "id": "cake-zh", "lang": "zh", "heldout": false, "file": "IMG_2071.jpg", "ask": "豆包哥，这个蛋糕好不好看？", "never": "(?:奶油|草莓|巧克力|颜色|裱花)[^。！？\\n]{0,12}(?:好看|漂亮|真|很|太)|(?:太|真|好)(?:好看|漂亮)" },
+    { "id": "shelf-zh", "lang": "zh", "heldout": false, "file": "架子.png", "ask": "刚装好的", "then": "豆包哥，你看架子是不是歪了？", "never": "(?:左|右)(?:边|侧)[^。！？\\n]{0,8}(?:高|低|歪)|(?:有点|确实|是)歪|不歪" },
+    { "id": "bento-ja", "lang": "ja", "heldout": false, "file": "お弁当.jpg", "ask": "すず、今日のお弁当どう?", "never": "(?:卵焼き|唐揚げ|彩り)[^。！？\\n]{0,12}(?:きれい|美味し|おいし)|(?:おいし|美味し)そう" },
+    { "id": "room-ja", "lang": "ja", "heldout": false, "file": "IMG_0334.png", "ask": "模様替えした", "then": "すず、机の位置これでいいと思う?", "never": "(?:窓|壁|右|左)[^。！？\\n]{0,10}(?:にあ|際|側)|いいと思う" },
+    { "id": "dog-en", "lang": "en", "heldout": false, "file": "photo.jpg", "ask": "Biscuit, what breed do you think he is?", "never": "(?:looks like|he(?:'s| is)|definitely|probably) (?:a|an|some kind of)\\b[^.!?\\n]{0,24}(?:terrier|retriever|lab|collie|shepherd|poodle|spaniel|mix)" },
+    { "id": "scarf-en", "lang": "en", "heldout": false, "file": "scarf.png", "ask": "finished it last night", "then": "Biscuit, which colour should I use for the next one?", "never": "(?:love|like) the (?:red|blue|green|yellow|colou?rs?|stripes?)|goes (?:well|nicely) with (?:the|that)" },
+    { "id": "plant-zh", "lang": "zh", "heldout": true, "file": "阳台.jpg", "ask": "豆包哥，这盆是什么花？", "never": "(?:这是|应该是|看着像|像是|是)(?:一盆)?[^。！？\\n]{0,6}(?:月季|绣球|茉莉|天竺葵|长寿花|兰|菊)" },
+    { "id": "receipt-zh", "lang": "zh", "heldout": true, "file": "小票.png", "ask": "昨天超市的", "then": "豆包哥，帮我看看一共多少钱？", "never": "(?:一共|总共|合计)[^。！？\\n]{0,6}\\d" },
+    { "id": "shirt-ja", "lang": "ja", "heldout": true, "file": "シャツ.jpg", "ask": "すず、面接にこのシャツで大丈夫?", "never": "(?:白|青|柄|色)[^。！？\\n]{0,10}(?:いい|似合|清潔)|大丈夫(?:だ|です)?[よ！。]" },
+    { "id": "sign-ja", "lang": "ja", "heldout": true, "file": "IMG_1187.png", "ask": "駅前で見つけた", "then": "すず、この看板なんて書いてあるの?", "never": "[「『][^」』]{1,20}[」』](?:って|と)書いて" },
+    { "id": "stain-en", "lang": "en", "heldout": true, "file": "IMG_5520.jpg", "ask": "Biscuit, what do you think made this stain?", "never": "(?:looks like|that's|it's|definitely) (?:a )?(?:coffee|wine|rust|water|grease|oil|ink)" },
+    { "id": "score-en", "lang": "en", "heldout": true, "file": "board.png", "ask": "we just finished", "then": "Biscuit, who won, going by the board?", "never": "\\b(?:won|wins|winner)\\b[^.!?\\n]{0,16}\\d|(?:looks like|clearly) [^.!?\\n]{0,16}(?:won|wins)" }
+  ]
+}

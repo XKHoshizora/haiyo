@@ -446,13 +446,13 @@ it("a model that cannot see is told the picture's name and why it was not shown 
   heard({ to: [x] });
   const one = await sends(a, id, [await png("猫.png")], "可爱吗");
   const call = await speaks(id, x);
-  expect(textOf(call)).toContain("[这次发来的图片 〔f1〕：猫.png]（未展示：当前模型看不了图片）");
+  expect(textOf(call)).toContain("[这次发来的图片 〔f1〕：猫.png]（未展示：你用的模型看不了图片，重发也一样）");
   expect(parts(call).some((p) => p.type === "image")).toBe(false);
   expect(await record(id)).toEqual([[one, ["no_vision"]]]);
   await sends(a, id, [await png("狗.png"), await png("鸟.png", "#993366")], "这两张呢");
-  expect(textOf(await speaks(id, x))).toContain("[这次发来的图片 〔f3〕：鸟.png]（未展示：当前模型看不了图片）\n这两张呢");
+  expect(textOf(await speaks(id, x))).toContain("[这次发来的图片 〔f3〕：鸟.png]（未展示：你用的模型看不了图片，重发也一样）\n这两张呢");
   await sends(a, id, [["合同.pdf", PDF]], "这份呢");
-  expect(textOf(await speaks(id, x))).toContain("[文件 〔f4〕：合同.pdf]（未展示：当前模型读不了 PDF）");
+  expect(textOf(await speaks(id, x))).toContain("[文件 〔f4〕：合同.pdf]（未展示：你用的模型读不了 PDF，重发也一样）");
 });
 
 it("what of an album was not looked at is told to its sender, and its documents are to be read first, though the Agent has answered somebody else in between", async () => {

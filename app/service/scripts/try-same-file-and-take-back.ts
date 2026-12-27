@@ -70,7 +70,7 @@ async function pdfOf(markdown: string): Promise<Pdf> {
 }
 
 /** The owner's own chat with `lines`, oldest first; `place` puts each file into the plan, the newest first as the service does. */
-export function chat(lines: Sent["lines"], place: (plan: ContextPlan, slot: number) => void): Request {
+function chat(lines: Sent["lines"], place: (plan: ContextPlan, slot: number) => void): Request {
   let n = 0;
   const entries = lines.map(([by, text]): ContextEntry =>
     by === "file" ? { role: "user", text: "", attachments: [{ id: `file-${++n}`, name: text, image: false, ref: `〔f${n}〕` }] } : { role: by === "you" ? "assistant" : "user", text, attachments: [] });

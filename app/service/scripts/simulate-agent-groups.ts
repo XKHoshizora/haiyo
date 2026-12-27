@@ -149,7 +149,7 @@ export function plan(rooms: readonly Room[], count: number, seed: number): Play[
 
 // ───────── one turn, as the service would ask for it
 
-/** `wrote`: what the turn was for, when an Agent wrote it. `files`: pictures sent with it, to a model that takes none (scripts/try-first-and-unseen.ts). */
+/** `wrote`: what the turn was for, when an Agent wrote it. `files`: pictures sent with it, to a model that takes none (scripts/try-unseen.ts). */
 export interface Line { seq: number; who: string; agent: boolean; name: string; handle: string; text: string; wrote?: GroupCause; files?: ContextAttachment[] }
 export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; tools: readonly ToolSpec[]; refs: RunRefs; mark: string; now: Date }
 
