@@ -139,6 +139,72 @@ it("--each --blind sends the service's own questions about every line and counts
   expect(await run(() => 1, () => 1)).toMatchObject({ ok: false, short: 0, astray: 14, crowded: 24, loose: 16 });
 });
 
+// ───────── --discuss
+
+type DiscussLine = { id: string; cast: string; class: string; message: string; to?: string[] };
+const discussFile = JSON.parse(readFileSync(new URL("../calibration/group-discuss.json", import.meta.url), "utf8")) as { lines: DiscussLine[]; rounds: Array<{ id: string; cast: string; message: string; x: string; new: boolean }> };
+const wantsTalk = new Set(["discuss", "ideas", "debate", "chat", "some"]);
+/** `discuss_zh` tells them apart, `discuss_en` hears a discussion everywhere, `each_several` nowhere, and `each_zhDiscuss` no longer hears one from each. */
+const discussJudge = () => scriptedJudge().answer((state, questions) => {
+  const { latest, x } = JSON.parse(state) as { latest: { text: string }; x: string };
+  if (questions[0]!.key === "adds_waiting") return { adds_waiting: discussFile.rounds.find((r) => r.message === latest.text && r.x === x)!.new ? 0.8 : 0.4 };
+  const line = discussFile.lines.find((l) => l.message === latest.text), talk = !!line && wantsTalk.has(line.class);
+  const each = Number(wantsEach.has(eachFile.lines.find((l) => l.message === latest.text)?.class ?? ""));
+  return Object.fromEntries(questions.map((q) => [q.key, q.key === "discuss_zh" ? (talk ? 0.8 : 0.2) : q.key === "discuss_en" ? 1 : q.key === "each_zhDiscuss" ? (talk ? 0.8 : 0.2) : q.key.startsWith("each_") ? each
+    : q.key.startsWith("addressed_") ? (talk && (!line.to || line.to.includes(x)) ? 0.7 : 0.3) : 0]));
+});
+
+it("--discuss measures every candidate in one request on the new lines, and passes none that makes an old line worse", async () => {
+  const judge = discussJudge();
+  let under = 0, most = 0;
+  const counting = { ask: async (...args: Parameters<typeof judge.ask>) => { most = Math.max(most, ++under); await new Promise((r) => setTimeout(r, 1)); under--; return judge.ask(...args); } };
+  const rows: Record<string, any>[] = [];
+  expect(await calibrate(["--discuss", "--tune"], (r) => rows.push(r), () => counting)).toBe(true);
+  expect(most).toBe(8);
+  const first = judge.calls.filter((c) => c.questions.some((q) => q.key === "closing"));
+  // Forty-eight new lines, and the sixty and hundred and twenty old ones; the twelve rounds are asked one question each.
+  expect(first).toHaveLength(228);
+  for (const c of first) expect(c.questions.map((q) => q.key).filter((k) => /^(each|discuss)/.test(k))).toEqual(["each_zh", "each_zhDiscuss", "each_several", "discuss_zh", "discuss_en"]);
+  expect(judge.calls.filter((c) => c.questions[0]!.key === "adds_waiting")).toHaveLength(12);
+  expect(rows[0]).toMatchObject({ event: "group_discuss_today", at: 0.6, missed: 24, crowded: 0, met: false });
+  const chosen = Object.fromEntries(rows.filter((r) => r.event === "group_discuss_chosen").map((r) => [r.candidate, r]));
+  expect(chosen.discuss_zh).toMatchObject({ chosen: { at: 0.5, errors: 0, steps: 12 }, missed: 0, short: 0, astray: 0, crowded: 0, loose: 0, lost: 0, worse: [], met: true });
+  expect(chosen.discuss_en).toMatchObject({ chosen: null, crowded: 17, loose: 7, met: false });
+  expect(chosen.discuss_en.old).toMatchObject({ each_crowded: 17, each_loose: 14 });
+  expect(chosen.each_several.chosen).toBeNull();
+  // Right about every new line, and no longer about the old ones.
+  expect(chosen.each_zhDiscuss).toMatchObject({ chosen: null, missed: 0, crowded: 0, old: { each_missed: 24 }, was: { each_missed: 0 }, met: false });
+  expect(rows.at(-1)).toMatchObject({ event: "group_discuss_new_chosen", chosen: { at: 0.6, repeats: 0, steps: 8 }, wrong: [] });
+  // Counts, and ids of the tuning half alone.
+  const said = JSON.stringify(rows);
+  for (const { message } of [...discussFile.lines, ...discussFile.rounds]) expect(said.includes(message)).toBe(false);
+  const heldout = new Set(eachFile.casts.filter((c) => c.heldout).map((c) => c.id));
+  for (const l of [...discussFile.lines, ...discussFile.rounds]) if (heldout.has(l.cast)) expect(said.includes(l.id)).toBe(false);
+});
+
+it("--discuss is no pass with a call lost, and its held-out half is judged at one candidate and its numbers", async () => {
+  const offline = vi.fn(() => { throw new Error("unexpected judge"); });
+  const emit = vi.fn();
+  expect(await calibrate(["--discuss", "--check"], emit, offline)).toBe(true);
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ event: "group_discuss_check", lines: 96, heldout: 48, rounds: 24 }));
+  for (const args of [["--heldout"], ["--heldout", "--at", "0.5", "--wording", "zh"], ["--tune", "--new", "0.5"], ["--heldout", "--at", "0.5", "--new", "2"], ["--each", "--check"]]) {
+    await expect(calibrate(["--discuss", ...args], () => {}, offline)).rejects.toThrow(/Use --check/);
+  }
+  expect(offline).not.toHaveBeenCalled();
+  const judge = discussJudge();
+  const run = async (args: string[], asked: { ask: typeof judge.ask } = judge) => {
+    const rows: Record<string, any>[] = [];
+    return { ok: await calibrate(["--discuss", "--heldout", "--wording", "discuss_zh", ...args], (r) => rows.push(r), () => asked), rows };
+  };
+  const right = await run(["--at", "0.5", "--new", "0.6"]);
+  expect([right.ok, right.rows.map((r) => [r.event, r.at, r.met])]).toEqual([true, [["group_discuss_today", 0.6, false], ["group_discuss_heldout", 0.5, true], ["group_discuss_new_heldout", 0.6, true]]]);
+  // A number that takes a place from somebody with something to say is no pass either.
+  expect((await run(["--at", "0.5", "--new", "0.9"])).rows.at(-1)).toMatchObject({ silenced: 6, met: false });
+  let calls = 0;
+  const lost = await run(["--at", "0.5", "--new", "0.6"], { ask: async (...args) => (++calls === 2 ? Promise.reject(new Error("down")) : judge.ask(...args)) });
+  expect([lost.ok, lost.rows[1]!.lost, JSON.stringify(lost.rows).includes("down")]).toEqual([false, 1, false]);
+});
+
 it("sweeps tuning twice and evaluates the disjoint held-out half only at the chosen threshold", async () => {
   const judge = scriptedJudge().answer(() => ({ follow: 0.7 }));
   const rows: Record<string, unknown>[] = [];
