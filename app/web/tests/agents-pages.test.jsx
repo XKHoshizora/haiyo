@@ -2443,6 +2443,18 @@ describe("where an Agent replies (batch 2C)", () => {
     expect(chatTitle() === "周末小组").toBe(true);
   });
 
+  it.each([
+    ["open", true, "还在谈 · 已向你汇报"],
+    ["over", true, "已结束 · 已告诉你"],
+    ["over", false, "已结束 · 还没告诉你"],
+  ])("最近做了什么 says of a visit that is %s (told: %s): %s", async (state, reported, words) => {
+    const getAgentActivity = vi.fn(async () => ({ items: [{ at: at(1), kind: "errand", direction: "outgoing", other: "对方", state, reported, threadId: G1 }], next: null }));
+    await openAgents({ agents: [live()], api: { getAgentActivity } });
+    await openRow("小助手");
+    await click(inMain().getByRole("tab", { name: "最近做了什么" }));
+    expect(inMain().getAllByRole("listitem")[0].textContent).toContain(words);
+  });
+
   it("最近做了什么 can retry a failed read and says when there is nothing to list", async () => {
     const getAgentActivity = vi.fn().mockRejectedValueOnce(apiError(500)).mockResolvedValue({ items: [], next: null });
     await openAgents({ agents: [live()], api: { getAgentActivity } });

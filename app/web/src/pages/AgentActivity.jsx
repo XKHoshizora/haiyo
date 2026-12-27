@@ -14,7 +14,9 @@ function activityOf(item, name) {
     case "errand": {
       const direction = item.direction === "incoming" ? `${item.other}来找${name}` : `${name}替你去找了${item.other}`;
       const asked = item.askOwner === "queued" ? "，想问你，通知还没送达" : item.askOwner === "delivered" ? "，想问你，通知已送达" : "";
-      return `${direction} · ${states[item.state]}${asked} · ${item.reported ? "已向你汇报" : "还没向你汇报"}`;
+      // (Of one that is over: whether you were told so. With no points left for its summary there was no report, only that.)
+      const told = item.state === "over" ? (item.reported ? "已告诉你" : "还没告诉你") : item.reported ? "已向你汇报" : "还没向你汇报";
+      return `${direction} · ${states[item.state]}${asked} · ${told}`;
     }
     case "talk":
       return `${item.room === "friend" ? `和${where}聊天` : `在「${where}」`}，发了 ${item.count} 条，其中主动说了 ${item.unasked} 条`;

@@ -118,6 +118,9 @@ export const CLOSING: ReadonlySet<string> = new Set<LineCode>([
   "stopped_b",
 ]);
 
+/** The lines that tell an owner a talk is over: a closing line, or that there was not enough left for its summary (the target's side is told no more). */
+export const TELLS_END: ReadonlySet<string> = new Set<string>([...CLOSING, "no_summary", "no_summary_b"]);
+
 /**
  * A closing line waits for the final or its refusal. $3 is the set of closing codes.
  * final is still to come. A line's side is its Agent's (X: the initiator's, Y: the target's). I3 step 3 (design I3-3): what holds it is that
