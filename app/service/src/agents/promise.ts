@@ -34,8 +34,9 @@ export function canCheck(state: {
 }
 
 /** A turn nobody typed, as for an opening. The previous answer stays where it was in history. (Announced, or said to be done: either way
- * nothing was called.) */
-export const FOLLOW_UP = "你在上条回复里说要做一件事，或者说已经安排好、停掉了，可是没有调用相应的工具，所以还没有做成。现在就调用；缺了什么就只问缺的那一项；不做就告诉对方这次没做。";
+ * nothing was called. The last sentence: asked only whether a reminder was off, an Agent that had wrongly said yes went and stopped it, 11 times
+ * in 60 on two models; with it never, and 57 of 60 that were asked to stop one still did. 2026-12-27.) */
+export const FOLLOW_UP = "你在上条回复里说要做一件事，或者说已经安排好、停掉了，可是没有调用相应的工具，所以还没有做成。现在就调用；缺了什么就只问缺的那一项；不做就告诉对方这次没做。对方只是问提醒停了没有、没有叫你停的，就别停，照实更正。";
 export const unkept = {
   key: "unkept_b", type: "noul", instructions: "Does `agent_reply` say the assistant is going to do, right now, something that needs one of the abilities in `agent_can` — and end without having done it?",
   criteria: { true: "it announces the action as happening now (I'll draw it now, let me look that up, generating…) and stops there", false: "it asks the person something first, answers directly, declines, speaks of later or on request, refers to something already done before, or the action is not among its abilities" },

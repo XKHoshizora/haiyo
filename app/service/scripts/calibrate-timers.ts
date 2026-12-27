@@ -179,7 +179,7 @@ async function claimRun(deps: FriendJudgeDeps, samples: readonly Claim[], write:
     const g = got.get(c.id)!;
     return (g.stopped !== null && g.stopped >= at) || (g.p !== null && g.p >= at && ((c.standing ?? []).length === 0 || (g.known !== null && g.known < KNOWN_AT)));
   };
-  const unanswered = samples.filter((c) => { const g = got.get(c.id)!; return g.p === null || (c.standing !== undefined && g.known === null); }).map((c) => c.id);
+  const unanswered = samples.filter((c) => { const g = got.get(c.id)!; return g.p === null || (c.standing !== undefined && (g.known === null || g.stopped === null)); }).map((c) => c.id);
   const kinds = [...new Set(samples.map((c) => c.kind))];
   write(JSON.stringify({
     event: "timer_claims", samples: samples.length, owed: samples.filter((c) => c.owed).length, unanswered,

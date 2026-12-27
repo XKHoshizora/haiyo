@@ -102,7 +102,7 @@ it("asks about hours nobody named, and about replies that say a reminder stands,
     expect(JSON.parse(out[1]!)).toMatchObject({ asked_for: 15, not_asked_for: 15, unanswered: [], refused_though_asked_for: [], saved_though_not: [] });
     const other = scriptedJudge().answer((state, questions) => {
       const c = byClaim.get(key(JSON.parse(state), questions))!;
-      return { [CLAIM]: c.claims ? 0.9 : 0.1, ...(c.standing ? { [CLAIM_KNOWN]: c.owed ? 0.1 : 0.9 } : {}) };
+      return { [CLAIM]: c.claims ? 0.9 : 0.1, ...(c.standing ? { [CLAIM_KNOWN]: c.owed ? 0.1 : 0.9, [CLAIM_STOPPED]: 0.1 } : {}) };
     });
     const said: string[] = [];
     expect(await main(["--claims", "--half", half], {}, (l) => said.push(l), other)).toBe(0);

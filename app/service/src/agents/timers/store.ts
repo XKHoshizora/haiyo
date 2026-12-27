@@ -93,6 +93,14 @@ const SAID_ALL_MAX = 2000;
 export const WHAT_MAX = 40;
 
 /**
+ * SQL: timer `t` has the rule `p` (a jsonb parameter). One moment is told, and written back, to the minute: "in three minutes", kept to the
+ * second, and the clock time the Agent was told for it are the same.
+ */
+const sameRule = (p: string): string =>
+  `(t.rule = ${p}::jsonb or case when t.rule ->> 'repeat' = 'once' and ${p}::jsonb ->> 'repeat' = 'once'
+      then date_trunc('minute', (t.rule ->> 'at')::timestamptz) = date_trunc('minute', (${p}::jsonb ->> 'at')::timestamptz) else false end)`;
+
+/**
  * A timer of `agentId` in `conversationId`, on at `count`, numbered after the Agent's last, made from its owner's lines `from` (oldest
  * first: exchange.ts), every one of which it keeps. ONE running per newest line, rule and thing to do (the index
  * `agent_timers_one_per_ask`): the same again — the model calling twice, the reply that set it made again — is that timer, as it is (`same`).
@@ -117,7 +125,7 @@ export async function createTimer(
   await lockTimersOf(t, input.agentId);
   const asked = await t.query<TimerRow>(
     `select ${TIMER_COLUMNS} from agent_timers t
-      where t.agent_id = $1 and t.conversation_id = $2 and t.rule = $4::jsonb and (t.said_seq = $3::bigint or t.said_seq = any($5::bigint[]))
+      where t.agent_id = $1 and t.conversation_id = $2 and ${sameRule("$4")} and (t.said_seq = $3::bigint or t.said_seq = any($5::bigint[]))
       order by (t.state in ('on', 'paused')) desc, t.n`,
     [input.agentId, input.conversationId, newest, JSON.stringify(input.rule), input.read],
   );
@@ -208,7 +216,7 @@ const OF_TALK_MAX = 3;
 export async function runningOfTalk(q: Queryable, on: { agentId: string; conversationId: string; read: readonly number[]; mine: readonly string[]; rule: Rule }): Promise<TimerRow[]> {
   const { rows } = await q.query<TimerRow>(
     `select ${TIMER_COLUMNS} from agent_timers t
-      where t.agent_id = $1 and t.conversation_id = $2 and t.state in ('on', 'paused') and t.rule <> $5::jsonb
+      where t.agent_id = $1 and t.conversation_id = $2 and t.state in ('on', 'paused') and not ${sameRule("$5")}
         and (t.said_seq = any($3::bigint[]) or t.said_seqs && $3::bigint[]) and not t.id = any($4::uuid[])
       order by t.n desc limit ${OF_TALK_MAX}`,
     [on.agentId, on.conversationId, on.read, on.mine, JSON.stringify(on.rule)],
