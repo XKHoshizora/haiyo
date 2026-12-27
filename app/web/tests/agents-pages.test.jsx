@@ -2548,6 +2548,20 @@ describe("the Agent's page", () => {
     expect(chatTitle()).toBe("小助手");
   });
 
+  it("发消息, its page's main button, is the way into its chat with the cursor in the box; a paused one keeps it", async () => {
+    for (const paused of [false, true]) {
+      await openAgents({ agents: [{ ...live(), paused }] });
+      await openRow("小助手");
+      const buttons = [...document.querySelectorAll(".main-col .head-actions button")];
+      expect(buttons.map((b) => b.textContent.trim())).toEqual(["发消息", "编辑", paused ? "恢复全部会话" : "暂停全部会话"]);
+      expect(buttons.map((b) => b.classList.contains("btn-primary"))).toEqual([true, false, false]);
+      await click(buttons[0]);
+      expect(sectionShown()).toContain("消息");
+      expect(chatTitle()).toBe("小助手");
+      expect(document.activeElement).toBe(screen.getByLabelText("消息内容"));
+      cleanup();
+    }
+  });
   it("pause and resume toggle the tag and call their routes", async () => {
     const pauseAgent = vi.fn(async () => ({ ...live(), paused: true }));
     const resumeAgent = vi.fn(async () => ({ ...live(), paused: false }));
@@ -2604,7 +2618,7 @@ describe("the Agent's page", () => {
     expect(rowNames()).toEqual(["厨师", "小助手"]);
     expect(rowOf("小助手").querySelector(".tag").textContent).toBe("已删除");
     expect(document.querySelector(".main-col .profile-head h2").textContent).toContain("已删除");
-    for (const name of [/编辑/, /暂停/, /恢复/, /删除 Agent/]) expect(inMain().queryByRole("button", { name })).toBeNull();
+    for (const name of [/发消息/, /编辑/, /暂停/, /恢复/, /删除 Agent/]) expect(inMain().queryByRole("button", { name })).toBeNull();
     await click(inMain().getByRole("tab", { name: "参与的会话" }));
     await click(inMain().getByRole("button", { name: "进入查看" }));
     expect(chatTitle()).toBe("小助手");
