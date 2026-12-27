@@ -263,10 +263,19 @@ async function exchange(method, path, body, options) {
  * of `path` → true (2xx), false (404), null (anything else: not known — signed out, offline, a passing failure).
  */
 export async function headExists(path) {
+  const res = await headOf(path);
+  if (res?.ok) return true;
+  return res?.status === 404 ? false : null;
+}
+/** What kind of file that is (its `Content-Type`), or null when it is not there for me or not known. */
+export async function headType(path) {
+  const res = await headOf(path);
+  return res?.ok ? res.headers.get("content-type") : null;
+}
+/** The answer to a HEAD of `path`, or null when none came. */
+async function headOf(path) {
   try {
-    const res = await fetch(path, { method: "HEAD", credentials: "same-origin" });
-    if (res.ok) return true;
-    return res.status === 404 ? false : null;
+    return await fetch(path, { method: "HEAD", credentials: "same-origin" });
   } catch {
     return null;
   }

@@ -9,6 +9,7 @@ import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { ReportModal } from "./ReportModal.jsx";
 import { NewTopicModal } from "./AgentChatBits.jsx";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
+import { FaceButton } from "./FaceButton.jsx";
 import { AgentLook, lookAgentOf } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import { ChatChoices, SidePanel } from "./SidePanel.jsx";
@@ -46,6 +47,7 @@ export function DetailsPanel({ conv }) {
   // The Agent this conversation's picture is of, and its look (形象, design 2026-12-07 §3): it takes the 64px avatar's place.
   const lookAgent = lookAgentOf(state, conv);
   const look = lookAgent ? lookRevisionFor(state, lookAgent) : 0;
+  const pictured = pictureConv(state, conv);
   // Whom this conversation's title names, when it is someone I may give a 备注名 (a direct chat's other person; the Agent I talk to in a
   // social conversation): their 备注名 row under the title, and their own name under it while the title is mine for them.
   const named = conv.type === "human" ? other : visitorOf;
@@ -56,7 +58,9 @@ export function DetailsPanel({ conv }) {
         {look > 0 ? (
           <AgentLook agentId={lookAgent} name={nameOf(state, lookAgent)} revision={look} mine={isMyAgent(state, lookAgent)} />
         ) : (
-          <ConvAvatar conv={pictureConv(state, conv)} size={64} />
+          <FaceButton id={otherMember(pictured)} name={nameOf(state, otherMember(pictured))}>
+            <ConvAvatar conv={pictured} size={64} />
+          </FaceButton>
         )}
         <strong>{convTitle(state, conv)}</strong>
         {named && <RealNameLine id={named} />}

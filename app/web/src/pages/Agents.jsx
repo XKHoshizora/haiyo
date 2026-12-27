@@ -28,6 +28,7 @@ import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers, TIMERS, TimersPage, TimersRow } from "./TimersPage.jsx";
 import { AgentOthersChats, AgentOthersTab } from "./AgentOthers.jsx";
 import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
+import { FaceButton } from "./FaceButton.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, MessageCircle, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
@@ -862,7 +863,9 @@ function AgentDetail({ agent }) {
         <ChevronLeft size={20} aria-hidden="true" /> 返回我的 Agent
       </button>
       <header className="profile-head">
-        <Avatar id={agent.id} size={84} />
+        <FaceButton id={agent.id} name={agent.name}>
+          <Avatar id={agent.id} size={84} />
+        </FaceButton>
         <div className="grow">
           <p className="eyebrow">我的 Agent</p>
           <h2>
