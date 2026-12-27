@@ -76,7 +76,7 @@ describe("a face that opens large", () => {
     expect(await tapFace("小安", document.querySelector(".side-hero"))).toBe(avatarUrl(ANN, 1));
   });
 
-  it("the letter drawn without a picture opens nothing; one never changed is not even asked about", async () => {
+  it("the letter drawn without a picture opens nothing; asked about at version 0 too, which may be old: whoever asks to be my friend may have chosen a picture since", async () => {
     const avatarChosen = chosen();
     await open({ avatarChosen });
     await goContacts();
@@ -88,8 +88,8 @@ describe("a face that opens large", () => {
     await open({ avatarChosen: again, versions: { [ANN]: 0 } });
     await goContacts();
     await openRow("小安");
-    expect(again).not.toHaveBeenCalled();
-    expect(faces()).toEqual([]);
+    expect(again.mock.calls).toEqual([[avatarUrl(ANN)]]);
+    expect(await tapFace("小安")).toBe(avatarUrl(ANN));
   });
 
   it("my Agent's picture on its page", async () => {

@@ -7,13 +7,13 @@ import { avatarSrc } from "../ui/primitives.jsx";
 import { SingleImageViewer } from "../ui/ImageViewer.jsx";
 
 /**
- * The address of the picture of `id` (a person, an Agent), or null while it has none or that is not known. An avatar never changed is the
- * letter (its version is 0); any other is asked about — a new name makes a new version too. While a new version is asked about the one
- * before stands.
+ * The address of the picture of `id` (a person, an Agent), or null while it has none or that is not known. The service is asked, whatever
+ * the version: a new name makes a new version too, and the one held here may be old (not everyone whose card I can open is one whose
+ * changes I am told of). While a new version is asked about the one before stands.
  */
 function useChosenPicture(id) {
   const { state, actions } = useStore();
-  const src = id && state.avatarVersions?.[id] !== 0 ? avatarSrc(state, id) : null;
+  const src = id ? avatarSrc(state, id) : null;
   const [chosen, setChosen] = useState(null);
   useEffect(() => {
     if (!src) {
