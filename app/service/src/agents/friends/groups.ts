@@ -533,8 +533,8 @@ const asking = new Map<string, Promise<Verdict | null>>();
  * `PROACTIVE.transcriptMessages`: how far back a decision looks, also here.
  *
  * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it, one that
- * was on its way when it went counts for nothing, and it makes no place, but it is settled like any other line, so whoever still owes an
- * earlier one goes on. An Agent's line where a person has asked
+ * was on its way when it went counts for nothing, and it neither makes a place nor ends one, a person's too; but it is settled like any other
+ * line, so whoever still owes an earlier one goes on. An Agent's line where a person has asked
  * for quiet (`start_due_at` null until one writes again) is settled in the same way: a timer's moment comes there, and nobody takes it up.
  *
  * Only a newer LINE supersedes the question, never a notice. A changed audience invalidates a draft but does not unask the question.
@@ -691,7 +691,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       // when nothing was said since (that says what they are for) and nobody owes a person an answer already, who then sees them too.
       const picks = line.human && !line.text.trim() && line === newest && !current.overtaken && !verdict.picks.length
         && !waiting.some((agent) => owesPerson(causes[agent])) ? bestSuited(verdict.options, verdict.answers) : verdict.picks;
-      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdict.quiet, settled: verdict.closing ? settled : undefined, picks, wrote: line.wrote }, { waiting, causes }, line === newest && !gone.has(line.seq) ? redundant : new Set());
+      // (One taken back leaves the list as it was. A person's line ends what Agents asked of each other: not one nobody can read any more.)
+      const after = gone.has(line.seq) ? { waiting, causes: {}, dropped: 0 }
+        : placesAfter({ seq: line.seq, person: line.human, quiet: verdict.quiet, settled: verdict.closing ? settled : undefined, picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
       waiting = after.waiting.filter((agent) => (since.get(agent) ?? Infinity) < line.seq);
       causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([agent]) => waiting.includes(agent)));
       dropped += after.dropped;

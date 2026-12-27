@@ -7071,7 +7071,7 @@ answer). One put to an Agent by name (`called`, `named`), or to each of them, st
 places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
 answers both in one turn, and neither another Agent's line nor the check below takes that place away. A line that is recalled or removed takes
 only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Taken back while
-it is still being judged, it asks for nothing and ends nothing, a wish for quiet too. Whoever asked the
+it is still being judged, it asks for nothing and ends nothing, neither by a wish for quiet nor as a person's line does: whoever waits, waits on. Whoever asked the
 newer line may have come in after the older one was said, and the turn reads only what they can see (`causeLine`). Then it is about the
 newer one alone (the run's `group_cause`), and the older one goes back behind the others once that turn has ended (`groupPosted`,
 `skipGroupHead`). An answer already posted counts as given: an Agent interrupted while it
