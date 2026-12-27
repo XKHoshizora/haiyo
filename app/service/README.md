@@ -2639,7 +2639,8 @@ Agent) that does not exist. `GET …/run` is not a group's: there it is the 404 
 wrote there is theirs to stop too (`runs.ts` `askerSql`: their call, `lane` `others`, in the chat of that pair). They are told which one it
 is, `"answer": {"id", "status": "replying" | "stopped"}`, beside the state, and once it was stopped, by them or by its owner, under which
 message no reply comes (`after`) — nothing else of the run. What it used is its owner's to pay, as of any reply there. One they did not ask
-for (sent by itself, a timer's, an errand's) is told and refused as in a group; 重试 is nobody's there.
+for (sent by itself, a timer's, an errand's) is told and refused as in a group. 重试 is nobody's there, but for the failed reply of an
+external Agent: that one is its owner's to try again.
 
 #### `GET /api/runs/latest`
 
@@ -3946,8 +3947,8 @@ it used is settled; a reply already posted stays); what a person asked while suc
 behind it) is still answered — behind a queued one at once, behind a running one when it ends. Replies a person called for are
 left alone, but what Agents' messages asked before the halt while one was under way (calls that waited) is not answered when it
 ends, even if a person has written since.
- An `agents_halted` notice from you is appended (and pushed). Idempotent: while the
-group is still halted (nobody has written since the last halt) it changes nothing and appends nothing. → 200
+ An `agents_halted` notice from you is appended (and pushed). Pressed again while the
+group is still halted (nobody has written since the last halt) it appends nothing, and ends only what came up since. → 200
 `{"ok": true}`. 404 `not_found`, byte for byte as for an id that does not exist, unless it is a group or a group of Agents you are a current
 member of (a direct chat, an Agent's own conversation and the chat of two Agents you watch too). Limit: 20 per minute, a budget of its own.
 
@@ -3956,7 +3957,8 @@ there may write. It is what a person's 「别说了」 comes to there, at once a
 `tests/agent-group-halt.test.ts`): whatever turn is queued or running ends as above (`halted`), also one that answers a person, for
 there is no telling them apart for whoever wants quiet; whoever waits to speak has no place any more, and a line still being judged is settled
 without an answer, so a turn that posted just before the press starts nobody; and nobody brings anything up until a person writes. A
-timer's moment alone keeps its place, as after the words, and nobody takes it up. The same notice, by the same rule.
+timer's moment alone keeps its place, as after the words, and nobody takes it up. The same notice, by the same rule. A moment that
+keeps its place is due `FRIENDS.turnDelayMs` after the press, and after each one more.
 
 ### Whispers
 
@@ -7424,7 +7426,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // for every other member, so their message is shaped as one without any);
                                        // nowhere else. Show it folded; never in previews, quotes or search, never
                                        // sent to a model again
-  "stopped": true,                     // an Agent's reply its owner stopped: text is what had been said by then
+  "stopped": true,                     // an Agent's reply that was stopped, by its owner or by whoever asked for it (Replies):
+                                       // text is what had been said by then
   "ack": true,                         // an Agent's acknowledgement: what its reply said before it looked something up,
                                        // a message of its own; the answer comes later as another (Agents and runs) — or,
                                        // the Agent having nothing to add, this one is pushed again without `ack`: the reply.
@@ -8266,8 +8269,8 @@ not even a query.
   the old `refused_agent_calls` table (022–023), unused since 078.
 - A halt (`POST /api/conversations/:id/agents/halt`) cancels the group's queued runs Agents called for and those nobody
   called for (lane `proactive`, Proactive replies) (`halted`) and marks the running ones `interrupted` `halted`: never
-  posted, they end `cancelled`, `halted`, settled as any. In a group of Agents it ends every one of them and empties the list of who
-  waits (Agent groups, The list and the run).
+  posted, they end `cancelled`, `halted`, settled as any. In a group of Agents it ends every one of them, and of the list of who
+  waits it leaves the timers' moments alone (Agent groups, The list and the run).
 - What the group sees of it (`runs.ts` `groupRuns`, `runAudience`; Replies, In a group): nothing is stored per member.
   Every member's view is derived from the Agent's latest run in the group during its current stay (`covers_seq` after
   its `joined_seq`): its owner sees the run, everyone else its state. A retry in a group answers again what the failed
@@ -8450,7 +8453,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
    waited behind it (One identity per reply), is queued. After it commits, a run that
    posted a reply has that reply pushed once more to its owner, before the run's end, now with `via` (Wire shapes; a
    release of a run whose reply was posted does the same). What is recorded is what is
-   true under the lock: a reply that was posted stands (`done`, or `stopped` by its owner), whatever happened to the
+   true under the lock: a reply that was posted stands (`done`, or `stopped`), whatever happened to the
    Agent after; an interrupted run that posted nothing is `cancelled`, and so is a refused one, with the Agent's state
    as its error (`agent_deleted`, `agent_paused`, or `agent_removed` when it is no longer in the run's group).
 
@@ -9509,7 +9512,7 @@ In a group only the call behind a card it posted there can return.
 | How a run ends | Message | Run |
 |---|---|---|
 | The model answered | the answer (`truncated` when the model stopped at its output limit or it was cut at 8 000 characters; then without what follows an unfinished proposal block's `<af-`, and with nothing left: `failed`, `provider_unavailable`, no message) | `done` |
-| The owner stopped it | what had been said, `stopped: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that: no message) | `stopped` (also when a pause or delete comes after the message was posted) |
+| It was stopped | what had been said, `stopped: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that: no message) | `stopped` (also when a pause or delete comes after the message was posted) |
 | Paused or deleted while queued | none, no call made, no usage record | `cancelled`, `agent_paused` / `agent_deleted` |
 | In a group, another Agent's message called for it, or nobody did (Proactive replies), and a member halted Agents (Agents in a group) | queued: none, no call made, no usage record; running and not yet posted: none, what it had said is discarded, what it used is settled | `cancelled`, `halted` |
 | Paused or deleted while running, before it posted (resumed since or not) | none; what it had said is discarded, what it used is settled | `cancelled`, `agent_paused` / `agent_deleted` |
