@@ -155,7 +155,7 @@ export function retag(tags, edit) {
   return { kept, removed, broken };
 }
 
-/** Deletions that took tags, kept so undo can bring them back: the newest this many. */
+/** Deletions that took tags, kept so undo can bring them back, and picks, kept so undo can take them back: the newest this many. */
 const REMOVALS_KEPT = 20;
 
 /**
@@ -174,7 +174,9 @@ const REMOVALS_KEPT = 20;
  * - undo or redo putting back exactly a text that a deletion took, where it took it, brings back the tags it held; and
  *   an undo or redo that puts back, at its place, the text of a tag one dropped (a pick undone, then redone) brings
  *   that tag back (`removals`, moved with every later edit; found in the browser on a real undo/redo);
- * - a tag being picked (`picking`: `{id, start, length, text}`) is added once the text holds it at its place.
+ * - a tag being picked (`picking`: `{id, start, length, text}`) is added once the text holds it at its place; an undo that gives back
+ *   the very text it was picked in (kept with the removals, `{at, was}`) takes the pick back too, also where the name that was typed
+ *   only goes on after the tag (`@小安`, picked for 「@小安同学」).
  * Returns `{ text, tags, removals, caret, picked, added, removed }`: `caret` null unless the text was rewritten,
  * `picked` whether `picking` was added, `added` and `removed` the tags' texts for the screen reader.
  */
@@ -190,7 +192,8 @@ export function afterEdit(state, value, { hint = null, composing = false, histor
   const touched = before.tags.filter(inside);
   const broken = [];
   // (Tags an undo or redo landed inside: dropped, the text left as the browser made it, remembered for the redo.)
-  const dropped = history ? touched.filter((t) => !t.broken) : [];
+  const unpicked = history ? (before.removals ?? []).findLast((r) => r.was === value) : undefined;
+  const dropped = history ? before.tags.filter((t) => !t.broken && (touched.includes(t) || t.start === unpicked?.at)) : [];
   if (touched.length > 0 && history) {
     // nothing rewritten
   } else if (touched.length > 0 && !composing) {
@@ -209,13 +212,13 @@ export function afterEdit(state, value, { hint = null, composing = false, histor
     }
   }
   const { kept, removed } = retag(
-    before.tags.filter((t) => !touched.includes(t)),
+    before.tags.filter((t) => !touched.includes(t) && !dropped.includes(t)),
     edit,
   );
   const delta = edit.inserted.length - (edit.end - edit.start);
   let removals = [];
   for (const r of before.removals ?? []) {
-    if (r.at <= edit.start) removals.push(r);
+    if (r.was !== undefined || r.at <= edit.start) removals.push(r);
     else if (r.at >= edit.end) removals.push({ ...r, at: r.at + delta });
   }
   const back = [];
@@ -230,7 +233,7 @@ export function afterEdit(state, value, { hint = null, composing = false, histor
     const putAt = [edit.start, edit.start + edit.inserted.length];
     for (const r of [...removals].reverse()) {
       if (back.length > 0) break;
-      if (text.slice(r.at, r.at + r.text.length) !== r.text || !(putAt[0] < r.at + r.text.length && putAt[1] > r.at)) continue;
+      if (r.was !== undefined || text.slice(r.at, r.at + r.text.length) !== r.text || !(putAt[0] < r.at + r.text.length && putAt[1] > r.at)) continue;
       removals = removals.filter((o) => o !== r);
       back.push(...r.tags.map((t) => ({ id: t.id, start: r.at + t.offset, length: t.length })));
     }
@@ -246,12 +249,13 @@ export function afterEdit(state, value, { hint = null, composing = false, histor
   for (const t of dropped) {
     removals.push({ at: t.start, text: before.text.slice(t.start, t.start + t.length), tags: [{ id: t.id, offset: 0, length: t.length }] });
   }
-  removals = removals.slice(-REMOVALS_KEPT);
   let picked = false;
   if (picking && text.slice(picking.start, picking.start + picking.length) === picking.text) {
     picked = true;
     back.push({ id: picking.id, start: picking.start, length: picking.length });
+    removals.push({ at: picking.start, was: before.text });
   }
+  removals = removals.slice(-REMOVALS_KEPT);
   // (No limit here: tags over MENTION_LIMIT — a deletion put back, a refill — are the composer's to turn into plain
   // text without their "@", `capped`, never left as a typed `@name` to be read at send. Fix round 2, M-7.)
   const whole = mentionsIn(text, [...kept.filter((t) => !t.broken), ...back].sort((a, b) => a.start - b.start), Infinity);
