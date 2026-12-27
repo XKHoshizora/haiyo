@@ -49,7 +49,8 @@ export const copyAction = (dispatch, words) => ({
 
 /**
  * What a menu offers for words: 复制 all of them (`copied`), and 选择文字 for a part of them — the store's layer (pages/PickWords.jsx
- * `PickWordsHost`) with these words as they are now: what is written or read after does not change them under the finger. `seq` of `conversationId`: the message they are of. `drawn`: `{by: "agent" | "person", text, mentions}`, as its bubble draws
+ * `PickWordsHost`) with these words as they are now: what is written or read after does not change them under the finger. `seq` of `conversationId`: the message they are of
+ * (null: a reply still being written). `drawn`: `{by: "agent" | "person", text, mentions}`, as its bubble draws
  * them; without it they are plain text there too. `lines`: what the message's cards say, there to be selected with its words (ui/cardLines.js); 复制 is
  * the message's own words, so with none of its own (`copied` "") only 选择文字 is offered.
  */

@@ -19,12 +19,14 @@ import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
 import { PictureWaitBox } from "../ui/PictureWait.jsx";
 import { TypingStatus } from "../ui/AiTypingIndicator.jsx";
+import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
 import { firstChars } from "../ui/graphemes.js";
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
 import { useJumpTo } from "./useJumpTo.js";
+import { copiedText, wordActions } from "./messageActions.js";
 import { PROVIDERS_PAGE, agentLevel, hasBalance, modelKey, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
@@ -366,11 +368,12 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * across its words when they change); the dots alone where what it does is said above it. A picture being drawn (`image`) gets its
  * waiting box above the words, where the stored reply has its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then
  * says it is drawing, and with nothing written yet there is no bubble under it — the box is the one sign of the wait (owner, round 5);
- * words written before it stay in their bubble. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that
+ * words written before it stay in their bubble. Its menu (a finger can select nothing in a bubble) has 复制 and 选择文字 for the words that came
+ * by the time it opens. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that
  * ends without one fails its loader, and the box stays: the failed card, until the stored reply carries it on.
  */
 export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null, activity = null }) {
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   const run = finishing ? finishing.run : conv.run;
   const stream = finishing ? finishing.stream : conv.stream;
   const text = stream?.text ?? "";
@@ -401,13 +404,16 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   else if (run.again && !reasoning) status = TRYING_AGAIN;
   else if (thinking) status = thinkingStatus(seconds);
   const waiting = <Writing status={status} />;
+  const menu = useBubbleMenu(() =>
+    text.trim() ? wordActions(dispatch, { conversationId: conv.id, seq: null, copied: copiedText(state, { text, from: conv.agentId }), drawn: { by: "agent", text } }) : [],
+  );
   return (
     <li className="msg theirs streaming" aria-busy="true">
       {/* (No name over it, as over the Agent's messages in its own conversation, a chat between two — state/social.js `isPairChat`: the
           message that takes its place sits where it is. A screen reader hears whose it is.) */}
       <span className="sr-only">{nameOf(state, conv.agentId)}</span>
       <Avatar id={conv.agentId} size={40} />
-      <div className="msg-main">
+      <div className="msg-main" {...menu.bind}>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
         {picture.shown && <PictureWaitBox drawKey={run.id} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={run.progress ?? null} failed={picture.failed} canRetry />}
         {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
@@ -448,6 +454,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <StopButton key={run.id} conversationId={conv.id} runId={run.id} disabled={Boolean(finishing)} onStopping={(on) => setStopped(on ? run.id : null)} />
         </div>
       </div>
+      {menu.element}
     </li>
   );
 }

@@ -5,7 +5,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
-import { A1, AG1, ANN, BO, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 import { click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { E1, QUESTION, openPersonChat, personFixtures } from "./person-errand.js";
 import { album, storedPdf, storedPng } from "./albums.js";
@@ -259,6 +259,37 @@ describe("the layer", () => {
       cleanup();
       installBrowser();
     }
+  });
+});
+
+describe("a reply still being written", () => {
+  const R1 = "00000000-0000-4000-8000-0000000000e1";
+  it("has the words that came by then: held with a finger, 复制 takes them and 选择文字 shows them, and what comes after changes nothing in it", async () => {
+    const { transport } = await openAgentChat([wire(A1, 1, ME_ID, "排一下行程")]);
+    const writeText = clipboard();
+    const run = (status) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, status) });
+    const delta = async (text) => {
+      await push(transport, { type: "delta", conversationId: A1, runId: R1, text });
+      await elapse(1000);
+    };
+    const writing = () => document.querySelector("li.streaming .bubble");
+    await run("running");
+    await hold(writing());
+    expect(screen.queryByRole("menu")).toBeNull(); // (nothing is written yet)
+    await delta("周六去**西湖**");
+    await hold(writing());
+    expect(labels()).toEqual(["复制", "选择文字"]);
+    await click(screen.getByRole("menuitem", { name: "复制" }));
+    expect(writeText.mock.lastCall).toEqual(["周六去**西湖**"]);
+    await pick(writing());
+    expect(words().querySelector("strong").textContent).toBe("西湖");
+    await delta("，周日去苏州");
+    expect(words().textContent).toBe("周六去西湖");
+    // The message stored meanwhile takes the bubble's place; the layer stays.
+    await push(transport, { type: "message", message: wire(A1, 2, AG1, "周六去**西湖**，周日去苏州") });
+    await run("done");
+    expect(document.querySelector("li.streaming")).toBeNull();
+    expect(words().textContent).toBe("周六去西湖");
   });
 });
 
