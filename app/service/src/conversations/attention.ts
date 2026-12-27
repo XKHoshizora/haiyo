@@ -34,7 +34,7 @@ export const alertSeatsSql = alertSeats("(ms.left_seq is null or m.seq <= ms.lef
  * what is added to the icon. A call is a stored mention of this person, once even if named twice. */
 export const mutedSql = (seat: "me" | "ms" | "r"): string => `coalesce((to_jsonb(${seat}) ->> 'muted')::boolean, false)`;
 
-/** 标为未读 and 不显示该聊天 (NNN), read the same way: the mark, and the seq the chat was taken off the list at (null: it is on it). */
+/** 标为未读 and 不显示该聊天 (189), read the same way: the mark, and the seq the chat was taken off the list at (null: it is on it). */
 export const markedUnreadSql = (seat: "me"): string => `coalesce((to_jsonb(${seat}) ->> 'marked_unread')::boolean, false)`;
 export const hiddenSeqSql = (seat: "me"): string => `(to_jsonb(${seat}) ->> 'hidden_seq')::bigint`;
 

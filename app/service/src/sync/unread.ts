@@ -7,18 +7,28 @@ import { notAcknowledgement, notDesk } from "../messages/model.ts";
 type Switches = Partial<Pick<Config, "social" | "friends" | "errands">>;
 
 /**
+ * What is new to somebody: something said, or a notice from another that counts as unread, for the current membership me ($1 the reader) of
+ * conversation c. A system card counts only where the client draws it for this person, under the same switches as the rest of sync.
+ * One rule for the unread count and for what brings a chat back that was taken off the list; the web has the same one (data/model.js `noticeCounts`).
+ */
+function newsSql(config: Switches): string {
+  const notices = [
+    config.social?.enabled ? "c.type = 'agent' and m.body ->> 'event' = 'persona_fact'" : null,
+    config.social && groupsOn({ ...config, social: config.social }) ? "m.body ->> 'event' = 'agent_pulled' and m.body ->> 'ownerId' = ($1::uuid)::text" : null,
+    config.errands?.enabled ? "c.type = 'agent' and m.body ->> 'event' in ('errand_received', 'errand_line', 'errand_vault')" : null,
+  ].filter((x) => x !== null);
+  return `(m.kind <> 'system'${notices.length ? ` or (m.sender_id <> $1 and ((${notices.join(") or (")})))` : ""})`;
+}
+
+/**
  * The unread messages of conversation c for the current membership me ($1 the reader), as counted both here and when the client
  * refreshes a single conversation. Whispers have their own count and live outside messages. A desk reply leaves the marker where
- * it was (moving it would pass over earlier unread replies), so the mark on the message itself matters. A system card counts
- * only where the client draws it for this person, under the same switches as the rest of sync.
+ * it was (moving it would pass over earlier unread replies), so the mark on the message itself matters.
  */
 function unreadMessagesSql(config: Switches): string {
   return `from messages m ${VISIBLE_JOIN}
            where m.conversation_id = c.id and not (m.body @> '{"removed":true}') and m.seq > ${unreadAfterSql("me")} and m.sender_id <> $1 and ${notAcknowledgement("m")} and ${notDesk("m")}
-             and (m.kind <> 'system'
-                  ${config.social?.enabled ? "or (c.type = 'agent' and m.body ->> 'event' = 'persona_fact')" : ""}
-                  ${config.social && groupsOn({ ...config, social: config.social }) ? "or (m.body ->> 'event' = 'agent_pulled' and m.body ->> 'ownerId' = ($1::uuid)::text)" : ""}
-                  ${config.errands?.enabled ? "or (c.type = 'agent' and m.body ->> 'event' in ('errand_received', 'errand_line', 'errand_vault'))" : ""})`;
+             and ${newsSql(config)}`;
 }
 
 /**
@@ -40,15 +50,16 @@ const counted = `(c.type <> 'agent' or not exists (
                      where ac.conversation_id = c.id and a.deleted_at is not null))
              and me.role = 'speaker'`;
 
-/**
- * What one chat adds to the number. One marked by hand (标为未读) is as a chat with one unread message, whatever my seat in it; so a muted one
- * adds nothing for the mark. One taken off the list (不显示该聊天) adds nothing while it is off it: until something is said after the seq it was
- * taken off at, or a notice comes that counts as unread. The web draws its list by the same rule (data/viewmodel.js `offList`).
- */
+/** What one chat adds to the number. One marked by hand (标为未读) counts at least one, whatever my seat in it; muted, it adds nothing for the mark. */
 const adds = `greatest(case when not (${counted}) then 0 when ${mutedSql("me")} then u.mentions else u.n end,
                           case when ${markedUnreadSql("me")} and not ${mutedSql("me")} then 1 else 0 end)`;
-const onList = `(${hiddenSeqSql("me")} is null or u.latest > ${hiddenSeqSql("me")}
-                    or exists (select 1 from messages m where m.conversation_id = c.id and m.seq > ${hiddenSeqSql("me")} and m.kind <> 'system'))`;
+
+/**
+ * The seq I took chat c off my list at (不显示该聊天), while it is off it; null once anything new to me came after that seq, whether I read it
+ * since or not. Off the list, a chat adds nothing to the number.
+ */
+export const offListSeqSql = (config: Switches): string =>
+  `case when ${hiddenSeqSql("me")} is not null and not exists (select 1 from messages m where m.conversation_id = c.id and m.seq > ${hiddenSeqSql("me")} and ${newsSql(config)}) then ${hiddenSeqSql("me")} end`;
 
 /**
  * The two tab numbers together (web state/selectors.js unreadTotal and waitingForMe). One statement even without sync's snapshot:
@@ -61,7 +72,7 @@ const onList = `(${hiddenSeqSql("me")} is null or u.latest > ${hiddenSeqSql("me"
  * between Agent friends have their own list, outside 通讯录's number, even though a new one can ring the phone too.
  */
 export const unreadTotalSql = (config: Switches, entries: boolean): string =>
-  `select coalesce(sum(${adds}) filter (where ${onList}), 0)
+  `select coalesce(sum(${adds}) filter (where ${offListSeqSql(config)} is null), 0)
             + (select count(*) from friend_requests r where r.to_id = $1 and r.status = 'pending' and r.expires_at > now())
             ${config.social?.enabled ? `+ (select count(*) from principals p
                  join agents a on a.principal_id = p.id and a.deleted_at is null
@@ -69,7 +80,7 @@ export const unreadTotalSql = (config: Switches, entries: boolean): string =>
                 where p.owner_id = $1 and not exists (select 1 from agents s where s.principal_id = r.subject_id and s.deleted_at is not null))` : ""} as total
             ${entries ? ", jsonb_object_agg(c.id, jsonb_build_object('unread', u.n, 'latest', u.latest, 'mentions', u.mentions)) as counts" : ""}
        from memberships me join conversations c on c.id = me.conversation_id
-       cross join lateral (select count(*) as n, ${mentions} as mentions, max(m.seq) as latest ${unreadMessagesSql(config)}) u
+       cross join lateral (select count(*) as n, ${mentions} as mentions ${entries ? ", max(m.seq) as latest" : ""} ${unreadMessagesSql(config)}) u
       where me.principal_id = $1 and me.left_seq is null and (${markedUnreadSql("me")} or c.seq > ${unreadAfterSql("me")} ${entries ? "" : `and ${counted}`})`;
 
 export async function unreadTotal(q: Queryable, me: string, config: Switches, entries = false): Promise<{ total: number; byConversation?: Record<string, Reading> }> {

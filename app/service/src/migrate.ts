@@ -198,7 +198,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "177_words_locked":
     "177's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 177 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 176.",
   "189_chat_row":
-    "NNN's Down drops memberships.marked_unread and hidden_seq. Which chats each person marked unread by hand is forgotten, and those they took off their list are on it again. Nothing else changes. Undo before 188.",
+    "189's Down drops memberships.marked_unread and hidden_seq. Which chats each person marked unread by hand is forgotten, and those they took off their list are on it again. Nothing else changes. Undo before 188.",
   "188_report_handled": "188's Down turns every report closed as handled into one closed as dismissed: which of them had been justified is forgotten. Undo before 187.",
   "187_open_copies": "187's Down puts message_cards.search_text back, empty, as nothing has written it since 178. The ask records in the old form (names in errand_marks.key) that 187 deleted do not come back; nothing read them. Undo before 186.",
   "186_others_level_follows": "186's Down gives every Agent whose replies to other people follow its own thinking level 不思考 for them again. Undo before 185.",

@@ -9,9 +9,9 @@ import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
 import { directRefusal, directStandingSql, toldRefusal, type DirectStanding } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
-import { attentionAfterSql, hiddenSeqSql, markedUnreadSql, mutedSql, removedSql } from "../conversations/attention.ts";
+import { attentionAfterSql, markedUnreadSql, mutedSql, removedSql } from "../conversations/attention.ts";
 import { takenOutSql, type TakenOut } from "../conversations/taken-out.ts";
-import { readingSql, unreadTotalSql, type Reading } from "./unread.ts";
+import { offListSeqSql, readingSql, unreadTotalSql, type Reading } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
 
 /** What sync and catch-up read by: the site models' labels (messages), the site's time zone and `WHISPERS` (whispers). */
@@ -96,7 +96,7 @@ export interface SyncConversation {
   pinned?: true;
   /** My own mark (标为未读): in my list the chat reads as one with an unread message, until I open it. */
   markedUnread?: true;
-  /** I took the chat off my list (不显示该聊天) when it had come to this seq: it is off while nothing was said after it. */
+  /** I took the chat off my list (不显示该聊天) when it had come to this seq. Only while it is off it: until something is said there, or a notice comes that counts as unread. */
   hiddenSeq?: number;
   /** Direct chats: how far the other party has read; Agent conversations: how far the Agent has (it reads when it starts a reply). */
   peerReadSeq?: number;
@@ -329,7 +329,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
             ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${PINNED} as pinned, ${removedSql("me")} as removed,
-            ${markedUnreadSql("me")} as marked_unread, ${hiddenSeqSql("me")} as hidden_seq,
+            ${markedUnreadSql("me")} as marked_unread, ${offListSeqSql(config)} as hidden_seq,
             ${all ? "" : `(${readingSql(config)}) as reading,`}
             (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
                from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
