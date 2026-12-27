@@ -335,11 +335,19 @@ it.each(["pause", "leave"] as const)("an Agent stopped or taken out while the ne
   await rests(id);
 });
 
-it.each(["a question", "a call", "a wish for quiet", "words that end the exchange"] as const)("%s taken back while it is judged is as if it had not been said", async (what) => {
+it.each(["a question", "a call", "a wish for quiet", "words that end the exchange", "a remark while one Agent waits to answer another"] as const)("%s taken back while it is judged is as if it had not been said", async (what) => {
   const { a, x, y, z, id } = await room();
-  heard({ to: [x, y] });
+  const between = what === "a remark while one Agent waits to answer another";
+  heard({ to: between ? [x] : [x, y] });
   const question = await say(a, id, "大家推荐个周五吃饭的地方");
   if (what === "words that end the exchange") await speaks(id, x, undefined, 1);
+  if (between) {
+    expect(await app.friends.tick()).toBe(1);
+    heard({ to: [y] });
+    gateway.reply("火锅吧。你说呢？");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.friends.idle();
+  }
   const before = await list(id);
   let release!: () => void, begun!: () => void;
   const delay = new Promise<void>((resolve) => { release = resolve; }), started = new Promise<void>((resolve) => { begun = resolve; });
@@ -362,8 +370,8 @@ it.each(["a question", "a call", "a wish for quiet", "words that end the exchang
     held.mockRestore();
   }
   expect(await list(id)).toEqual(before);
-  expect(before.waiting).toEqual(what === "words that end the exchange" ? [y.id] : [x.id, y.id]);
-  expect(before.causes[y.id]).toMatchObject({ seq: question });
+  expect(before.waiting).toEqual(between || what === "words that end the exchange" ? [y.id] : [x.id, y.id]);
+  expect(before.causes[y.id]).toMatchObject(between ? { writer: "agent", asked: [question] } : { seq: question, writer: "person" });
 });
 
 it("an Agent interrupted while it does what it has just announced does not answer the same question a second time; whoever waits behind it does", async () => {

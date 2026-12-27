@@ -494,8 +494,8 @@ describe("at its moment", () => {
     }
   });
 
-  it("a timer stopped or changed while its reply is being written is not said in its old words: other words come at once, another time then", async () => {
-    for (const how of ["stop", "words", "time"] as const) {
+  it("a timer stopped while its reply is being written is not said; one given other words then says this moment as it was asked for", async () => {
+    for (const how of ["stop", "words"] as const) {
       const w = await group();
       const { timer } = await asked(w);
       await moment(timer);
@@ -503,24 +503,17 @@ describe("at its moment", () => {
       const held = gateway.hang();
       const writing = app.agentWorker.runOnce();
       await held.reached;
-      const done = how === "stop" ? await api(app, w.owner, "POST", `/api/timers/${timer.id}/stop`)
-        : await api(app, w.owner, "PATCH", `/api/timers/${timer.id}`, how === "words" ? { what: "带上雨伞" } : { time: "23:59", date: "2099-01-01" });
+      const done = how === "stop" ? await api(app, w.owner, "POST", `/api/timers/${timer.id}/stop`) : await api(app, w.owner, "PATCH", `/api/timers/${timer.id}`, { what: "带上雨伞" });
       expect(done.status).toBe(200);
       held.release("该出门了。");
       await writing;
       await app.friends.idle();
-      expect((await linesOf(w.id)).map((l) => l.text)).not.toContain("该出门了。");
+      expect((await linesOf(w.id)).at(-1)!.text).toBe(how === "stop" ? "好，到时候叫你。" : "该出门了。");
       await moment(timer, 1000);
-      if (how === "words") {
-        expect(lastOf((await turn("别忘了雨伞。")).call)).toContain("带上雨伞");
-        await moment(timer, 2000);
-      }
       expect(await app.friends.tick()).toBe(0);
-      expect(await timersOf(w.ids[0]!)).toMatchObject([{ state: { stop: "stopped", words: "done", time: "on" }[how], missed: null }]);
-      expect((await linesOf(w.id)).at(-1)!.text).toBe(how === "words" ? "别忘了雨伞。" : "好，到时候叫你。");
+      expect(await timersOf(w.ids[0]!)).toMatchObject([{ state: how === "stop" ? "stopped" : "done", missed: null }]);
     }
   });
-
   it("its owner stopping the reply ends that moment: it is not made again", async () => {
     const w = await group();
     const { timer } = await asked(w);

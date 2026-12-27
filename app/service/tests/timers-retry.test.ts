@@ -20,15 +20,20 @@ const gateway = scriptedGateway();
 const judge = scriptedJudge();
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 500, dailyLimit: 1000 };
 const NOW = new Date("2026-12-16T06:05:00Z");
+/** The clock of what an owner does with a timer: each test begins at `NOW`. */
+let now = NOW;
 const { app, db } = useApp({
   env: { ...SITE_ENV, SITE_TIMEZONE: "Asia/Shanghai", JUDGE: JSON.stringify(JUDGE), AGENTS: JSON.stringify({ autoRetryDelaysMs: [0, 0] }) },
   models: gateway,
   judge,
   agentWorker: false,
   tools: true,
-  timersNow: () => NOW,
+  timersNow: () => now,
 });
-beforeEach(() => judge.answer(() => ({ [TIMER_QUESTION.key]: 0.95 })));
+beforeEach(() => {
+  now = NOW;
+  judge.answer(() => ({ [TIMER_QUESTION.key]: 0.95 }));
+});
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
   (gateway.calls as ModelCall[]).length = 0;
@@ -320,8 +325,6 @@ describe("its owner sees to the timer while its reply is being written", () => {
     };
     return { ...w, done, timer: (await page(w)).id as string };
   }
-  const change = async (w: { owner: Actor; timer: string }, body: Record<string, unknown>) =>
-    expect((await api(app, w.owner, "PATCH", `/api/timers/${w.timer}`, body)).status).toBe(200);
 
   it("stopped: nothing is posted, and nothing comes after", async () => {
     const w = await writing("trt_w_stop");
@@ -333,45 +336,43 @@ describe("its owner sees to the timer while its reply is being written", () => {
     expect(await app.timers.tick(NEXT_NINE)).toBe(0);
   });
 
-  it("given other words: they are what is said, at once, and only they", async () => {
-    const w = await writing("trt_w_words");
-    await change(w, { what: "喝一杯水" });
-    await w.done("药了。");
-    expect(await posted(w)).toEqual([]);
-    expect(await app.timers.tick(new Date(NINE.getTime() + 5_000))).toBe(1);
-    gateway.reply("喝水啦。");
-    expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(JSON.stringify(gateway.calls.at(-1)!.messages.at(-1))).toContain("喝一杯水");
-    expect(await posted(w)).toEqual(["喝水啦。"]);
-    expect(await page(w)).toMatchObject({ state: "on", missed: null, next: "2026-12-17T13:00:00.000Z" });
+  it("changed, its words or its time: this moment is said as it was asked for, and the change counts from the next one on", async () => {
+    for (const [name, body, next] of [["trt_w_words", { what: "喝一杯水" }, "2026-12-17T13:00:00.000Z"], ["trt_w_time", { time: "21:30" }, "2026-12-17T13:30:00.000Z"]] as const) {
+      const w = await writing(name);
+      now = new Date(NINE.getTime() + 2_000);
+      expect((await api(app, w.owner, "PATCH", `/api/timers/${w.timer}`, body)).status).toBe(200);
+      await w.done("药了。");
+      expect(await posted(w)).toEqual(["该吃药了。"]);
+      expect(await page(w)).toMatchObject({ state: "on", missed: null, next });
+      expect(await app.timers.tick(new Date(NINE.getTime() + 3_600_000))).toBe(0);
+      expect(await app.timers.tick(new Date(Date.parse(next) + 1_000))).toBe(1);
+      gateway.reply("到点了。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(JSON.stringify(gateway.calls.at(-1)!.messages.at(-1))).toContain("what" in body ? body.what : "吃药");
+      expect(await posted(w)).toEqual(["该吃药了。", "到点了。"]);
+      // (The next round's passes look at every timer: this one is done with.)
+      expect((await api(app, w.owner, "POST", `/api/timers/${w.timer}/stop`, {})).status).toBe(200);
+      now = NOW;
+    }
   });
 
-  it.each([
-    ["later the same day", "22:00", "2026-12-16T14:00:00.000Z"],
-    ["earlier", "20:00", "2026-12-17T12:00:00.000Z"],
-  ])("moved to a time %s: it comes then, and not now", async (_when, time, next) => {
-    const w = await writing(`trt_w_${time.slice(0, 2)}`);
-    await change(w, { time });
-    await w.done("药了。");
-    expect(await posted(w)).toEqual([]);
-    expect(await page(w)).toMatchObject({ state: "on", missed: null, next });
-    expect(await app.timers.tick(new Date(NINE.getTime() + 5_000))).toBe(0);
-    expect(await app.timers.tick(new Date(Date.parse(next) + 1_000))).toBe(1);
-    gateway.reply("该吃药了。");
+  it("stopped while the owner's own 重试 of it is being written: that was asked for, and is said", async () => {
+    const w = await owned("trt_w_retry");
+    await sets(w, "每天晚上九点提醒我吃药", PILLS);
+    expect(await app.timers.tick(NINE)).toBe(1);
+    gateway.fail("provider_unavailable", { status: 400 });
     expect(await app.agentWorker.runOnce()).toBe(true);
+    const [failed] = await runsOf(w.agent.id);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/retry`, { runId: failed!.id })).status).toBe(201);
+    const held = gateway.hangAfter("该吃");
+    const run = app.agentWorker.runOnce();
+    await held.reached;
+    expect((await api(app, w.owner, "POST", `/api/timers/${(await page(w)).id}/stop`, {})).status).toBe(200);
+    held.release("药了。");
+    expect(await run).toBe(true);
     expect(await posted(w)).toEqual(["该吃药了。"]);
-  });
-
-  it("changed back before it is posted, or nothing of it changed: it is said as it is", async () => {
-    const w = await writing("trt_w_same");
-    await change(w, { what: "喝一杯水" });
-    await change(w, { what: "吃药" });
-    await w.done("药了。");
-    expect(await posted(w)).toEqual(["该吃药了。"]);
-    expect(await page(w)).toMatchObject({ state: "on", next: "2026-12-17T13:00:00.000Z" });
   });
 });
-
 describe("the moment a timer says it stops, its answers unread", () => {
   /** Three answers left unread, then the moment that stops it — whose reply failed for a passing reason, its retry queued. */
   async function stopping(name: string) {
@@ -402,6 +403,18 @@ describe("the moment a timer says it stops, its answers unread", () => {
     expect((await api(app, w.owner, "POST", `/api/timers/${w.timer}/resume`, {})).status).toBe(200);
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect((await runsOf(w.agent.id)).at(-1)).toMatchObject({ status: "cancelled", error: null });
+    expect((await posted(w)).length).toBe(3);
+    expect(await page(w)).toMatchObject({ state: "on", missed: null });
+  });
+
+  it("nor when 继续 is pressed while it is being written", async () => {
+    const w = await stopping("trt_unread_late");
+    const held = gateway.hangAfter("我先");
+    const run = app.agentWorker.runOnce();
+    await held.reached;
+    expect((await api(app, w.owner, "POST", `/api/timers/${w.timer}/resume`, {})).status).toBe(200);
+    held.release("停下啦。");
+    expect(await run).toBe(true);
     expect((await posted(w)).length).toBe(3);
     expect(await page(w)).toMatchObject({ state: "on", missed: null });
   });
