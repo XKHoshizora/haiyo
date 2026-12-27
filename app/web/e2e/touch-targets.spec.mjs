@@ -15,7 +15,7 @@ test.beforeEach(async () => {
 });
 
 for (const width of [320, 390]) {
-  test(`at ${width} px a reminder's 改 and 停掉, a block of code's 复制 and the model's name each take a finger`, async ({ people }) => {
+  test(`at ${width} px a reminder's 改 and 停掉, a block of code's 复制, the answer's own and the model's name each take a finger`, async ({ people }) => {
     const ann = await people.member("Ann", { contextOptions: { viewport: { width, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
     const agent = await agentApi(ann, { name: `朵朵${uniq(4)}` });
     const chat = await openChat(ann.page, agent.name);
@@ -26,7 +26,7 @@ for (const width of [320, 390]) {
     const reply = agentMessagesWith(chat, `好，下周一开始。${tag}`);
     await expect(reply.locator(".timer-line").getByRole("button")).toHaveText(["改", "停掉"]);
 
-    const small = { 改: reply.getByRole("button", { name: "改" }), 停掉: reply.getByRole("button", { name: "停掉" }), 复制: reply.getByRole("button", { name: "复制" }) };
+    const small = { 改: reply.getByRole("button", { name: "改" }), 停掉: reply.getByRole("button", { name: "停掉" }), 复制: reply.locator(".md-code").getByRole("button", { name: "复制" }), 复制整条: reply.getByRole("button", { name: "复制整条消息" }) };
     // (Under 340 px the header has the Agent's name alone.)
     if (width >= 340) small.model = chat.locator(".chat-head .ams-trigger");
     for (const [name, control] of Object.entries(small)) {

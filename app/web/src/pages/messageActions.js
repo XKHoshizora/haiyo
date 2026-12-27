@@ -39,7 +39,7 @@ export async function copyText(text) {
   return done;
 }
 
-/** 复制 in a message's menu: puts `words` on the clipboard and says whether it worked. */
+/** 复制 in a message's menu, and under an Agent's answer (Messages.jsx): puts `words` on the clipboard and says whether it worked. */
 export const copyAction = (dispatch, words) => ({
   id: "copy",
   label: "复制",
@@ -92,6 +92,9 @@ export const replyTarget = (msg) => {
   return msg;
 };
 
+/** `msg` as what it says: a text itself, of a file or a picture (there the name is `text`, the mentions are its caption's: `replyTarget`) what is said beside it. */
+export const wordsOf = (msg) => (msg.kind === "text" ? msg : { ...msg, text: msg.caption ?? "" });
+
 /** The reply chip and both pending and delivered quotes draw mentions before adding file labels. */
 export function quoteWords(state, quote) {
   const words = drawnTextOf(state, quote);
@@ -136,8 +139,7 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
   });
   if (onReply && canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   // (A message an operator removed has nothing left to quote or copy.)
-  // (Of a file or a picture the name is `text` and the mentions are its caption's: `replyTarget`.)
-  const said = msg.kind === "text" ? msg : { ...msg, text: msg.caption ?? "" };
+  const said = wordsOf(msg);
   const spoken = plainText(state, said).trim() !== "";
   if (MESSAGE_KINDS.has(msg.kind) && !msg.removed && (spoken || lines.above.length + lines.below.length > 0)) {
     const by = drawnBy(state, conv, msg);

@@ -872,6 +872,14 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 6px; font-size: 12px;
   border: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.7); opacity: 0;
 }
+/* 复制 under an Agent's answer: always in sight, so quieter than 回复 beside it, and no taller than the line it stands in. */
+.msg-copy { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0; border: 0; background: none; font-size: 12px; color: inherit; white-space: nowrap; }
+@media (hover: hover) { .msg-copy:hover { color: var(--purple-text); } }
+/* (A finger's 44px: most of it goes down, over the gap to the next message, for over it may stand what is pressed itself.) */
+@media (pointer: coarse), (max-width: 480px) {
+  .msg-copy { position: relative; height: 22px; }
+  .msg-copy::after { content: ""; position: absolute; inset: -4px -8px -18px 0; }
+}
 /* Mine: the control sits left of the receipt and takes no room, so 已读 stays under the bubble's right edge. */
 .msg.mine .msg-foot { position: relative; justify-content: flex-end; }
 .msg.mine .msg-offers { justify-content: flex-end; }
@@ -1232,7 +1240,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .diagram pre code { font-family: Consolas, monospace; }
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 /* None of them is the message's words: a selection that goes over one does not take it. */
-.cite, .md-copy, .diagram-tools .btn { -webkit-user-select: none; user-select: none; }
+.cite, .md-copy, .msg-copy, .diagram-tools .btn { -webkit-user-select: none; user-select: none; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
 /* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; the

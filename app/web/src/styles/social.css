@@ -118,8 +118,8 @@
 .msg-memory.errand-row { align-self: stretch; align-items: flex-start; max-width: 100%; padding-left: 54px; min-width: 0; }
 .errand-row > .errand-face, .errand-row > .errand-hint { width: min(calc((100% + 54px) * 0.72), 760px); max-width: 100%; }
 @media (max-width: 860px) { .errand-row > .errand-face, .errand-row > .errand-hint { width: min(calc((100% + 54px) * 0.82), 760px); } }
-/* The message just above a card or an errand's line (the Agent's bubble before its card, the report before 已办完): on touch its foot holds
-   nothing drawn when it holds only the clipped 回复 control (styles.css `.msg-action`), yet it kept its 18px and the column's 5px gap —
+/* The message just above a card or an errand's line: on touch its foot holds nothing drawn when it holds only the clipped 回复 control
+   (styles.css `.msg-action`; an answer with words has its 复制 there), yet it kept its 18px and the column's 5px gap —
    dead room between the model line and the card. Such a foot gives up its box (the control, still focusable, shows when focused), so the
    card or line follows at the list's own gap (12px). */
 @media (pointer: coarse) {

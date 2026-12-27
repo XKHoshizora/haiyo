@@ -32,7 +32,7 @@ import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
-import { canReply, messageActions, quoteWords, replyTarget } from "./messageActions.js";
+import { canReply, copiedText, copyAction, messageActions, quoteWords, replyTarget, wordsOf } from "./messageActions.js";
 import { useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
@@ -53,7 +53,7 @@ import { ShownNotes } from "./ShownNotes.jsx";
 import { UsedNotes } from "./UsedNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
 import { CitesContext } from "../ui/cites.jsx";
-import { Reply, RotateCw, FileText, ImageOff, Check, CircleAlert } from "../icons.js";
+import { Reply, RotateCw, FileText, ImageOff, Check, CircleAlert, Copy } from "../icons.js";
 import { OTHERS_NOTICE_LINK } from "../data/othersCopy.js";
 
 /**
@@ -810,6 +810,13 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
               {r.text}
             </span>
           ))}
+          {/* (An Agent's answer is copied more than anything else of a chat, and a finger finds no hover: in sight, and the menu has it too. Named
+              in full for a screen reader: a block of code in the answer has a 复制 of its own.) */}
+          {agent && !msg.removed && wordsOf(msg).text?.trim() && (
+            <button type="button" className="msg-copy" aria-label="复制整条消息" onClick={() => copyAction(dispatch, copiedText(state, wordsOf(msg))).run()}>
+              <Copy size={13} aria-hidden="true" /> 复制
+            </button>
+          )}
           {onReply && canReply(msg) && (
             <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(replyTarget(msg))}>
               <Reply size={15} aria-hidden="true" /> 回复
