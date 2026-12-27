@@ -694,12 +694,12 @@ function saidBy(err: unknown): { status: unknown; words: unknown } {
 /**
  * Whether a request that failed before the vendor began may have failed for its system turn (`lastSystemWords`), whatever it says: relays
  * name such a refusal in as many ways as there are, or not at all, and some wrap it in a 500. Not where the status or the words have a
- * meaning of their own that a turn less would not change. A model known (`known`) to take one is doubted for a refusal alone.
+ * meaning of their own that a turn less would not change. So too at a model that has taken one: a relay may have changed the route behind it.
  */
-function mayBeSystemTurn(err: unknown, known: boolean): boolean {
+function mayBeSystemTurn(err: unknown): boolean {
   const { status, words } = saidBy(err);
   if (typeof status !== "number" || OWN_MEANING.has(status) || (typeof words === "string" && TOO_LONG.test(words.slice(0, REFUSAL_CHARS)))) return false;
-  return (status >= 400 && status < 500) || (!known && (status === 500 || status === 502));
+  return (status >= 400 && status <= 500) || status === 502;
 }
 
 function apiFailure(err: unknown): APICallError | undefined {
@@ -1680,8 +1680,8 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
     let ownTurn = lastSystemWords(call) !== null && !systemTurns.refuses(modelId);
     /** They had a turn of their own in this call, and stand under their label now. */
     let relabelled = false;
-    /** This request is the one made in place of one with such a turn, by a model not known to take it: an answer to it says that it does not. */
-    let doubted = false;
+    /** This request is the one made in place of one with such a turn: an answer to it says that a model never seen to take one does not. */
+    let instead = false;
     /**
      * The latest request answered (`answered`): the call's own listener is told, and its one change is kept — a field it left
      * out, for the hour (`Refusals`), a recording refused as such, for the route (`refusedAudio`). A lowered replay or dropped
@@ -1741,7 +1741,7 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
             // Only a request that differs in the hints alone can say they were at fault. A later success,
             // with a shorter replay or without the tools, cannot. A vendor that began took the request as it was.
             if (hints || unhinted) caches.learned(modelId, !unhinted);
-            if (ownTurn || doubted) systemTurns.learned(modelId, ownTurn);
+            if (ownTurn || (instead && !systemTurns.takes(modelId))) systemTurns.learned(modelId, ownTurn);
             if (event.usage !== null) call.onBegun?.(event.usage);
             if (call.cachePrefix !== undefined) reported = event.usage;
             continue;
@@ -1774,14 +1774,13 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
         if (content !== null) throw new ModelError(content.code, content.status);
         // A turn of their own for the system's words only makes an answer better. Where the request with one fails, the call begins again
         // as if there had been none: that request counts for nothing, and whatever follows goes as it always has.
-        doubted = ownTurn && !systemTurns.takes(modelId);
-        if (ownTurn && !begun && !started && !call.signal.aborted && mayBeSystemTurn(err, !doubted)) {
+        instead = ownTurn && !begun && !started && !call.signal.aborted && mayBeSystemTurn(err);
+        if (instead) {
           ownTurn = false;
           relabelled = true;
           budget.left += 1;
           continue;
         }
-        doubted = false;
         /** Another request may still be sent for this call: not after it was stopped, and `MAX_SENDS` at most in all. */
         const another = !call.signal.aborted && budget.left > 0;
         const dropPdfs = (): void => {

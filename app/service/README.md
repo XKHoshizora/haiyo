@@ -7241,9 +7241,10 @@ from each (`each`), and it asks for this Agent's own in the form that was asked 
 could answer, called or not, while there is a number to hold them to.
 Claude Haiku, from 5.5, is sent that line as a system turn among the conversation's own (`asSystem`, `src/models/gateway.ts`
 `lastSystemWords`): under a label in the person's turn it now and then took it for somebody posing as the system, and told the room that it
-would not obey. Any other model reads it under the system's label there; they hardly ever do that. So does an upstream that fails a request with
-such a turn: the call begins again without it, as if that request had not been sent (it does not count among the call's sends), and one that
-then answers, and had never taken such a turn, is sent none for six hours.
+would not obey. Any other model reads it under the system's label there; they hardly ever do that. Where an upstream answers a request with
+such a turn with an error (4xx, 500, 502; not a refused key, no money, a wait or a length), the call begins again without it, as if that
+request had not been sent (it does not count among the call's sends). One that then answers, and had never taken such a turn, is sent none for
+six hours.
 Its room is set aside first, so it never takes the place of the line being answered. An ordinary group's reply gets it too
 (Agents in a group), in the first wording. Not in a chat of two Agents, an opening, a start, a redraft, a reply that does what it announced, or one that answers
 several lines at once. Measured with `scripts/try-echo.mjs`, whose header has the numbers: among Agents 105 of 126 answers repeated without

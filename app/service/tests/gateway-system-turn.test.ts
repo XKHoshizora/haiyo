@@ -145,16 +145,32 @@ describe("a request with a system turn that fails", () => {
     expect(turns()).toEqual([OWN]);
   });
 
-  it("at a model that has taken one, still gets its answer from a refusal, which says nothing of the next; and a fault is a fault", async () => {
-    const upstreamId = "provider:turn-known";
+  // A relay may have several routes behind one model: the reply is answered whichever it meets, and one that failed says nothing of the next.
+  it.each([400, 500])("(%i) at a model that has taken one is answered all the same, and the next call has such a turn again", async (status) => {
+    const upstreamId = `provider:turn-known-${status}`;
     await answered(call({ upstreamId }));
-    stub.reset();
-    refusing((_, nth) => (nth === 0 ? NOTHING_NAMED : null));
+    refusing((b) => (holdsTurn(b) ? { status, body: NOTHING_NAMED.body } : null));
+    for (let i = 0; i < 2; i++) {
+      stub.requests.length = 0;
+      expect(await answered(call({ upstreamId }))).toBe(CANNED_TEXT);
+      expect(turns()).toEqual([OWN, UNDER_LABEL]);
+    }
+  });
+
+  it("does not make the model one that takes none when another call's turn is taken before this one is answered", async () => {
+    const upstreamId = "provider:turn-two";
+    let failed = false;
+    stub.answer((req, res) => {
+      if (holdsTurn(req.body) && failed) return answerCanned(req, res);
+      if (!holdsTurn(req.body)) return void answered(call({ upstreamId })).then(() => answerCanned(req, res));
+      failed = true;
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "upstream error" } }));
+    });
     expect(await answered(call({ upstreamId }))).toBe(CANNED_TEXT);
-    expect(turns()).toEqual([OWN, UNDER_LABEL]);
+    expect(turns()).toEqual([OWN, UNDER_LABEL, OWN]);
     stub.reset();
-    refusing(() => ({ status: 500, body: { error: { message: "upstream error" } } }));
-    await expect(answered(call({ upstreamId }))).rejects.toMatchObject({ code: "provider_unavailable", upstreamStatus: 500 });
+    await answered(call({ upstreamId }));
     expect(turns()).toEqual([OWN]);
   });
 
