@@ -98,7 +98,7 @@ export const FAILED_AS: Readonly<Record<PageFailure, string>> = {
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
-    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 不用它读。一次读一部分：没读完会给 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {
@@ -118,7 +118,7 @@ export const fileSpec: ToolSpec = {
 export const albumFileSpec: ToolSpec = {
   ...fileSpec,
   description:
-    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 或 files 的 ref，照抄；只写 f1、f2 也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 或 files 的 ref，照抄；只写 f1、f2 也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 不用它读。一次读一部分：没读完会给 next，用 from 接着读。",
 };
 
 interface FileInput {

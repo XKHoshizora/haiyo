@@ -107,7 +107,7 @@ describe("a file read_file can open is labelled with the way to it", { timeout: 
     expect(shownIn(call!)).toEqual(labels);
     expect(OPEN_FIRST).toBe("（这里只有文件名，先用 read_file 读内容）");
     // Nothing else the model is told says otherwise: the tool is no longer said to read "text files" alone.
-    expect(call!.system).toContain("read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）");
+    expect(call!.system).toContain("read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 不用它，能给你看的已经附在消息里）");
     expect(call!.tools!.find((t) => t.name === READ_FILE)!.description).toContain("Word、Excel、CSV 和 PPT 能读");
 
     const captioned = await owned("cafcaption");

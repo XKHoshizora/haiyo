@@ -83,6 +83,13 @@ async function turn(text: string, calls: Array<Record<string, unknown>> = []) {
 }
 const toolsOf = (call: ModelCall) => (call.tools ?? []).map((t) => t.name);
 const lastOf = (call: ModelCall) => call.messages.at(-1)!.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("");
+/** What a call was shown of the chat, each turn's words in order, and the mark of its labels (the system text names it). */
+const shownTo = (call: ModelCall) => call.messages.map((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""));
+const markOf = (call: ModelCall) => {
+  const mark = shownTo(call).join("\n").match(/〔(\S+) /)![1]!;
+  expect(call.system).toContain(mark);
+  return mark;
+};
 const row = async (id: string) =>
   (await db.query<{ waiting: string[]; causes: Record<string, GroupCause>; fused: boolean; turn_at: Date | null; start_due_at: Date | null }>("select * from agent_groups where conversation_id = $1", [id])).rows[0]!;
 const timersOf = async (agentId: string) =>
@@ -210,8 +217,11 @@ describe("at its moment", () => {
     expect((await row(w.id)).waiting).toEqual([w.ids[0]]);
     judged({}, [w.names[1]!]);
     const { call } = await turn("该出门了。");
+    // In the system's voice as everything of the service's own in a chat with marked labels: under its label, never in bare brackets.
+    expect(lastOf(call).startsWith(`〔${markOf(call)} 系统〕主人在 `)).toBe(true);
+    expect(lastOf(call)).not.toContain("（系统：");
     expect(lastOf(call)).toContain("让你定时做「出门」（定时 1），当时的原话是：「二十分钟后提醒我出门」。");
-    expect(lastOf(call)).toContain("就做「出门」这一件事：直接说要说的，不用解释这是按时发的，也不用每次打招呼。");
+    expect(lastOf(call)).toMatch(/就做「出门」这一件事：直接说要说的，不用解释这是按时发的，也不用每次打招呼。$/);
     expect(toolsOf(call)).not.toContain(TIMER);
     expect(await runsOf(w.id)).toMatchObject([{ agent_id: w.ids[0], status: "done", lane: "own", caller_id: null, timed: { id: timer.id, at: timer.next_at!.toISOString() } }]);
     expect((await wire(w.owner, w.id)).at(-1)).toMatchObject({ senderId: w.ids[0], text: "该出门了。", timed: { id: timer.id } });
@@ -224,6 +234,35 @@ describe("at its moment", () => {
     expect(toolsOf((await turn("路上小心。")).call)).not.toContain(TIMER);
     expect(await app.friends.tick()).toBe(0);
     expect((await linesOf(w.id)).map((l) => l.text)).toEqual(["二十分钟后提醒我出门", "好，到时候叫你。", "该出门了。", "路上小心。"]);
+  });
+
+  it("its Agent's later answers see what such a line came of, before it and under the system's label; the owner's words in it only where the asker can read them", async () => {
+    const w = await group();
+    const { timer } = await asked(w);
+    const late = await signUp(app, `gt${++n}`);
+    await befriend(app, w.owner, late);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.id}/members`, { principalId: late.id })).status).toBeLessThan(300);
+    await moment(timer);
+    judged({}, [w.names[1]!]);
+    await turn("该出门了。");
+    // Another Agent sees the line alone: what it came of is the business of who said it.
+    judged();
+    const theirs = shownTo((await turn("路上小心。")).call).join("\n");
+    expect(theirs).toContain("该出门了。");
+    expect(theirs).not.toContain("定的时间");
+    const factIn = async (who: Actor, text: string) => {
+      judged({}, [w.names[0]!]);
+      await say(who, w.id, text);
+      judged();
+      const { call } = await turn("嗯。");
+      const shown = shownTo(call), all = shown.join("\n");
+      expect(all.match(/定的时间/g)).toHaveLength(1);
+      expect(all).not.toContain("（系统：");
+      expect(all.indexOf("定的时间")).toBeLessThan(all.indexOf("该出门了。"));
+      return all.slice(all.indexOf(`〔${markOf(call)} 系统〕到了主人 `)).split("该出门了。")[0]!.trim();
+    };
+    expect(await factIn(w.owner, "刚才那句是什么？")).toMatch(/^〔\S+ 系统〕到了主人 \S+ 定的时间 .+：「二十分钟后提醒我出门」$/);
+    expect(await factIn(late, "刚才那句是什么呀？")).toMatch(/^〔\S+ 系统〕到了主人 \S+ 定的时间 .+，下面是你按时发的。$/);
   });
 
   it("one that repeats comes at its next moment too, once each", async () => {

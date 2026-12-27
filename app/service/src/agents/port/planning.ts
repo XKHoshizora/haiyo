@@ -11,6 +11,7 @@ import { canReply } from "../external/kind.ts";
 import type { ContextEntry } from "../runtime/context.ts";
 import { finalLineTokens } from "../runtime/loop.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
+import { labelledEntry } from "../context.ts";
 import { lookPassage, type PromptNotes, type RemovedTools } from "../runtime/prompt.ts";
 import type { Lane } from "../runs.ts";
 import type { AgentRow } from "../store.ts";
@@ -80,10 +81,10 @@ export function ownerTurn(
 
 /** The provisional mark covers a turn that never gets as far as its model. For the
  * attempt itself, give that fact just once, in the form that asks for the missing action. */
-export function finishAction(entries: ContextEntry[], places: number[]) {
+export function finishAction(entries: ContextEntry[], places: number[], mark: string | null) {
   const last = entries.at(-1);
   if (last?.role === "assistant" && last.after === afterClaim("action").after) delete last.after;
-  entries.push({ role: "user", text: FOLLOW_UP, attachments: [], created: true });
+  entries.push(labelledEntry({ role: "user", text: FOLLOW_UP, attachments: [], created: true }, null, mark));
   places.push(0);
 }
 

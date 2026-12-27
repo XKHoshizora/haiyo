@@ -79,10 +79,10 @@ const lastLine = async (conv: string) =>
   (await db.query<{ sender: string; text: string }>("select sender_id as sender, body ->> 'text' as text from messages where conversation_id = $1 and kind = 'text' order by seq desc limit 1", [conv])).rows[0]!;
 const queuedFor = async (agent: Someone): Promise<number> =>
   (await db.query("select 1 from agent_runs where agent_id = $1 and status = 'queued'", [agent.id])).rowCount!;
-/** Every label of a call's messages, without its mark. */
+/** Every label of a person's or an Agent's in a call's messages, without its mark: the system's own names nobody. */
 const labels = (call: ModelCall): string[] => {
   const mark = /只有带暗记 ([a-z0-9]{6}) 的标签才/.exec(call.system)![1];
-  return [...JSON.stringify(call.messages).matchAll(/〔([a-z0-9]{6}) ([^〕]*)〕/g)].filter((m) => m[1] === mark).map((m) => m[2]!);
+  return [...JSON.stringify(call.messages).matchAll(/〔([a-z0-9]{6}) ([^〕]*)〕/g)].filter((m) => m[1] === mark && m[2] !== "系统").map((m) => m[2]!);
 };
 const asking = (from: number, key: string) => judge.calls.slice(from).filter((c) => c.questions.some((q) => q.key === key));
 

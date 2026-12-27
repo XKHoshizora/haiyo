@@ -88,7 +88,7 @@ describe("when a group gains its Agents", () => {
       const turn = gateway.calls.at(-1)!;
       expect(sent.map((m) => m.role)).toEqual(["user"]);
       const part = sent[0]!.parts[0]!;
-      expect(sent[0]!.parts.length === 1 && part.type === "text" && part.text === "（系统：群里还没有人说话。）").toBe(true);
+      expect(sent[0]!.parts.length === 1 && part.type === "text" && /^〔\w+ 系统〕群里还没有人说话。$/.test(part.text)).toBe(true);
       expect(turn.system.includes("还没有人说话") && turn.system.includes("其他成员") && turn.system.includes("旁观")).toBe(true);
       expect(turn.tools?.map((t) => t.name).sort()).toEqual(["current_time", "read_file", "search_web"]);
       expect(["current_time", "read_file", "search_web"].every((name) => turn.system.includes(name))).toBe(true);
@@ -148,7 +148,7 @@ describe("when a group gains its Agents", () => {
       const messages = stub.requests[0]!.body.messages;
       expect(messages.length).toBe(2);
       expect(messages[0].role === "system" && [a, b].every((m) => messages[0].content.includes(m.name))).toBe(true);
-      expect(messages[1].role === "user" && messages[1].content === "（系统：群里还没有人说话。）").toBe(true);
+      expect(messages[1].role === "user" && /^〔\w+ 系统〕群里还没有人说话。$/.test(messages[1].content)).toBe(true);
       expect((await db.query("select 1 from messages where conversation_id = $1 and kind = 'text' and sender_id = $2", [id, a.id])).rowCount).toBe(1);
     } finally {
       stream.mockRestore();

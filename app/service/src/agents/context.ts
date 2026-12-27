@@ -32,6 +32,7 @@ import {
   shownAppellation,
   speakerLabel,
   speakerRole,
+  systemLabel,
   systemTokens,
   withoutMark,
   withSummary,
@@ -1420,13 +1421,16 @@ const unreadCoverage = (run: ContextRun, found: ReadonlyArray<{ seq: number; att
  * the run's `mark` (`speakerLabel`; a quote goes on the next line) — an album's label is its `lead` instead, shown before its
  * files (design 2026-12-01 §6.2); with no speaker or no mark, `entry` as it is. The one
  * rule of it: what a reply is shown (`shown`) and what the rolling summary weighs a message it replaces as
- * (agents/summary/job.ts) are both this. `as`: what `callName` calls them (absent: by name alone).
+ * (agents/summary/job.ts) are both this. `as`: what `callName` calls them (absent: by name alone). What the system itself puts among
+ * them (`created`) gets the system's own label, in place of the brackets it stands in where there is no mark.
  */
 export function labelledEntry(
   entry: ContextEntry,
   speaker: (Pick<Speaker, "name" | "handle" | "role"> & { quoted: boolean; called?: boolean; as?: string }) | null,
   mark: string | null,
 ): ContextEntry {
+  if (mark !== null && entry.created) return { ...entry, text: bySystem(entry.text, mark),
+    ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: bySystem(entry.cardFact.brief, mark) } } : {}) };
   if (speaker === null || mark === null) return entry;
   const { name, handle, as = labelName(name, handle), role, quoted, called } = speaker;
   const label = speakerLabel(mark, as, role, called === true);
@@ -1436,6 +1440,12 @@ export function labelledEntry(
   const prefix = label + (quoted ? "\n" : "");
   return { ...entry, ...others, text: prefix + entry.text,
     ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: prefix + entry.cardFact.brief } } : {}) };
+}
+
+/** The system's words under its label: before the note itself, so after what the note quotes. */
+function bySystem(text: string, mark: string): string {
+  const open = "（系统：", at = text.search(/^（系统：/m), label = systemLabel(mark);
+  return at < 0 || !text.endsWith("）") ? label + text : text.slice(0, at) + label + text.slice(at + open.length, -1);
 }
 
 /** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded). */
@@ -1869,7 +1879,7 @@ export async function loadContext(
   // (An old message a call quotes, brought back from before the page, was not said just now.)
   const spoken = ordered.filter((l) => ordinary.has(l)).map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
-  const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last];
+  const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last.map((e) => labelledEntry(e, null, mark))];
   let entries = asShown();
   /** The place of the newest message somebody wrote, and the older words that may go before it (`olderWords`); "": none. */
   const newest = ordered.findLastIndex((l) => l.entry.role === "user" && !l.entry.created);

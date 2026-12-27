@@ -2,7 +2,7 @@ import { lockAccount } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
-import { attachmentsOf, type AttachmentRef, type Mention, type MessageBody } from "../../messages/model.ts";
+import { attachmentsOf, notAcknowledgement, postingRun, type AttachmentRef, type Mention, type MessageBody } from "../../messages/model.ts";
 import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
@@ -10,6 +10,7 @@ import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { loadQuotes, ownFilesSql, refusedThere } from "../context.ts";
 import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
 import { lockAgent } from "../store.ts";
+import { timedOf, type Timed } from "../timers/words.ts";
 import type { RunRefs } from "../tools/refs.ts";
 
 // Agent friends, step A (design §3.1, §4): the turns of a friend chat. Nothing makes an Agent speak there but a turn written on the
@@ -136,6 +137,8 @@ export interface ChatLine {
   seq: number;
   senderId: string;
   unkept?: unknown;
+  /** In a group, of a line of this Agent's own that a timer made: the fact it was made from. */
+  timed: Timed | null;
   /** The writer's kind never changes with a later departure, or with who fits on the turn's short roster. */
   agent: boolean;
   name: string;
@@ -168,11 +171,13 @@ export interface ChatLine {
 export async function chatLines(
   q: Queryable, conversationId: string, agentId: string, limit: number, answered: readonly number[] = [], after = 0, group?: { route: string },
 ): Promise<ChatLine[]> {
-  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null; own_files?: string[] | null };
+  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null; own_files?: string[] | null; timed?: unknown };
   const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
                           p.display_name as name, ${handleOf("p")} as handle, m.body, m.mentions${group ? `,
-                          case when m.kind = 'file' then ${ownFilesSql("m")} end as own_files` : ""}
-                     from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
+                          case when m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
+                          case when ${notAcknowledgement("m")} then r.timed end as timed` : ""}
+                     from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id${group ? `
+                     left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}` : ""}
                     where m.conversation_id = $2 and m.kind in ('text', 'file') and m.removed_at is null and m.seq > $4::bigint${group ? `
                       and (m.seq = any($5::bigint[]) or not m.seq <@ ${refusedThere("$6")})` : ""}`;
   const more = group ? [[...answered], group.route] : [];
@@ -193,7 +198,7 @@ export async function chatLines(
     const replyTo = r.body.replyToSeq ?? null;
     const said = typeof r.body.text === "string" ? r.body.text : "";
     const sent = group || files.length === 0 ? "" : `（发了文件：${names.join("、")}）`;
-    return { seq: Number(r.seq), senderId: r.sender_id, ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
+    return { seq: Number(r.seq), senderId: r.sender_id, timed: timedOf(r.timed ?? null), ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
       withQuote: (words, refs) => withQuote(words, replyTo, refs), files: group ? files : [], own: new Set(r.own_files ?? []),
       fileNames: [...names, ...(replyTo === null ? [] : quotedFiles.get(replyTo) ?? []).map((a) => a.name)],
       mentions: r.mentions, quote: quoteFor(replyTo), text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
