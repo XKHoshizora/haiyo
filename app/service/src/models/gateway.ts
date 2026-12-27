@@ -480,13 +480,12 @@ const PROTOCOL_OPTIONS: Readonly<Record<Protocol, ProviderOptions>> = {
  * Responses call asks for at any level but `none` (`reasoning.summary: "auto"`); `tools`, the tool definitions of a
  * call with `tools` (and the protocol's choice field the SDK sends with them). An upstream that refuses one — a 400 or
  * 422 whose body names it — is asked once more without it, and once that is answered its later calls leave it out
- * (`Refusals`); and `note`, the system's last words as a turn of the system's own (`lastSystemWords`), which are sent in the person's turn
- * under their label where that is refused. Tools are never taken for refused on a call with `steps` (an earlier round of the same answer was sent
+ * (`Refusals`). Tools are never taken for refused on a call with `steps` (an earlier round of the same answer was sent
  * them: such a call always sends them, and a 400 to it is the call's failure), nor by a body that speaks of the
  * request's length (leaving the tools out may only have made it fit); a remembered refusal of them is forgotten after an
  * hour, as every other (`ROUTE_MEMORY_MS`).
  */
-export type OptionalField = "effort" | "thinking" | "summary" | "tools" | "note";
+export type OptionalField = "effort" | "thinking" | "summary" | "tools";
 /**
  * How a refusal names each field: what a 400's or 422's body is looked through for (its first `REFUSAL_CHARS`). Tools
  * are named as such ("tools", "tool_choice", "tool_use", "tool_calls") by most, "function calling" by some (Gemini),
@@ -498,7 +497,6 @@ const NAMES: Readonly<Record<OptionalField, RegExp>> = {
   thinking: /thinking/i,
   summary: /summary/i,
   tools: /\btools?\b|tool_(?:use|choice|calls?)|function.?call|tool_?config|function_?declarations|工具|函数调用|函數調用/i,
-  note: /\brole\b|\bsystem[ ._-]?(?:message|role|turn)s?\b|["'`]system["'`]|系统(?:消息|角色)/i,
 };
 /**
  * A body that speaks of the request's length: never a refusal of tools, whatever else it names. Only the context's
@@ -580,7 +578,6 @@ function optionalFields(call: ModelCall, left: ReadonlySet<OptionalField>): Opti
   if (chatSwitch && (call.reasoning !== "none" || !left.has("effort"))) fields.push("thinking");
   if (call.protocol === "openai_responses" && call.reasoning !== "none" && !left.has("summary")) fields.push("summary");
   if (offersTools(call) && (laterRound(call) || !left.has("tools"))) fields.push("tools");
-  if (!left.has("note") && lastSystemWords(call) !== null) fields.push("note");
   return fields;
 }
 
@@ -638,6 +635,7 @@ export class Refusals {
  * Whether each model takes cache hints, by upstream, interface and model (one key can lead to several models), in this process. A
  * hint is an optimisation: what is learned here decides only whether to send hints, and whether a failure can be their fault. A
  * refusal is forgotten as one of the tools is, so that one bad answer of a relay does not switch caching off until the next deploy.
+ * Whether each takes a system turn after a person's (`lastSystemWords`) is kept in another of these.
  */
 export class PromptCaches {
   private readonly known = new Map<string, { takes: boolean; at: number }>();
@@ -679,15 +677,29 @@ const SPEAKS_OF_CACHING = /cache[_ ]?control|prompt[_ -]?cach|\bcach(?:e|ed|ing)
  * a 5xx, and each of those tries stays one request), and a route that has answered hints keeps them.
  */
 function hintsAt(err: unknown, known: boolean): "refused" | "maybe" | null {
-  // An `error` event of a stream it had accepted is an object of the adapter's own, with the status its type stands for.
-  const answer = apiFailure(err);
-  const event = record(err);
-  const status = answer?.statusCode ?? event?.statusCode;
+  const { status, words } = saidBy(err);
   if (typeof status === "number" && BUSY_STATUS.has(status)) return null;
-  const words = answer?.responseBody ?? event?.message;
   const refusal = typeof status === "number" && status >= 400 && status < 500;
   if (typeof words === "string" && SPEAKS_OF_CACHING.test(words.slice(0, REFUSAL_CHARS)) && (refusal || !known)) return "refused";
   return refusal && !known && !OWN_MEANING.has(status) ? "maybe" : null;
+}
+
+/** An upstream's failure: its status and its words. An `error` event of a stream it had accepted is an object of the adapter's own, with
+ * the status its type stands for. */
+function saidBy(err: unknown): { status: unknown; words: unknown } {
+  const answer = apiFailure(err), event = record(err);
+  return { status: answer?.statusCode ?? event?.statusCode, words: answer?.responseBody ?? event?.message };
+}
+
+/**
+ * Whether a request that failed before the vendor began may have failed for its system turn (`lastSystemWords`), whatever it says: relays
+ * name such a refusal in as many ways as there are, or not at all, and some wrap it in a 500. Not where the status or the words have a
+ * meaning of their own that a turn less would not change. A model known (`known`) to take one is doubted for a refusal alone.
+ */
+function mayBeSystemTurn(err: unknown, known: boolean): boolean {
+  const { status, words } = saidBy(err);
+  if (typeof status !== "number" || OWN_MEANING.has(status) || (typeof words === "string" && TOO_LONG.test(words.slice(0, REFUSAL_CHARS)))) return false;
+  return (status >= 400 && status < 500) || (!known && (status === 500 || status === 502));
 }
 
 function apiFailure(err: unknown): APICallError | undefined {
@@ -1031,9 +1043,9 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
   };
   const probe = createProviderProbe(guardedFetch({ ...guard, ...PROBE_GUARD }));
   const refusals = new Refusals();
-  const caches = new PromptCaches();
+  const caches = new PromptCaches(), systemTurns = new PromptCaches();
   return {
-    stream: (call, opening) => streamCall(call, (sent) => keyBound(silenceAllowed(call, sent), call.keyOrigins), refusals, caches, opening),
+    stream: (call, opening) => streamCall(call, (sent) => keyBound(silenceAllowed(call, sent), call.keyOrigins), refusals, caches, systemTurns, opening),
     async listModels(p) {
       try {
         return await probe.listModels(p);
@@ -1171,19 +1183,19 @@ function toModelMessages(messages: ModelCall["messages"], native: Protocol | nul
 }
 
 /**
- * The Claude models that take a system turn among the conversation's own (Anthropic's page on mid-conversation system messages, read
- * 2026-12-27): Opus from 4.8, Sonnet and Haiku from 5.5, every Fable and Mythos. Later ones are taken to: one that does not refuses it
- * and is asked again without (`OptionalField`).
+ * Haiku from 5.5: the one that needs it (`lastSystemWords`). Opus from 4.8, Sonnet from 5.5, Fable and Mythos take a system turn among the
+ * conversation's own as well (Anthropic's page on mid-conversation system messages, read 2026-12-28), but hardly ever mistake the label (0 to
+ * 2 of 48), and Sonnet 5.6 can get a sum wrong with such a turn right after the question, by the same page. Later ones are taken to take it.
  */
-const TAKES_SYSTEM_TURNS = /\bclaude-(?:opus-(?:4[.-][89]|[5-9])|(?:sonnet|haiku)-(?:5[.-][5-9]|[6-9])|(?:fable|mythos)-\d)(?!\d)/i;
+const TAKES_SYSTEM_TURNS = /\bclaude-haiku-(?:5[.-][5-9]|[6-9])(?!\d)/i;
 
 /**
  * The system's own words at the very end of the call (`asSystem`), where they can go as the system's: a turn of its own after what
  * somebody wrote. Standing in that person's turn, under whatever label, they are now and then taken for somebody's who poses as the
- * system: the Agent tells the whole room that it will not obey, and having said so once goes on saying it (Haiku 5.5, 17 of 216 answers
- * in a chat that held such lines; as a system turn 9 of 360, and with no such words at all 3 of 144; 2026-12-28). GPT did it in 0 of 144,
- * so it is sent what it was. Null: there are none, the protocol or the model has no such place, or nothing of anybody's stands before them
- * (the vendor takes a system turn after a person's alone).
+ * system: the Agent tells the whole room that it will not obey, and having said so once goes on saying it (Haiku 5.5, 23 of 72 answers
+ * in a chat where it had; as a system turn 5 of 72, and with no such words at all 7 of 72; 2026-12-28, docs/acceptance/agent-friends/groups.md).
+ * Null: there are none, the model is not one of those, or nothing of anybody's stands before them (the vendor takes a system turn after a
+ * person's alone).
  */
 function lastSystemWords(call: Pick<ModelCall, "protocol" | "model" | "messages">): string | null {
   if (call.protocol !== "anthropic" || !TAKES_SYSTEM_TURNS.test(call.model)) return null;
@@ -1628,7 +1640,7 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * What a vendor counted as it broke off (an OpenAI-compatible stream that ends without its finish) goes with the failure either way
  * (`attempt`). Who pays for it is the caller's to say.
  */
-async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalField[]) => typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
+async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalField[]) => typeof globalThis.fetch, refusals: Refusals, caches: PromptCaches, systemTurns: PromptCaches, opening?: (tools: boolean) => void): AsyncGenerator<ModelEvent> {
   /** What the vendor reported for the attempt that failed after it began, kept on a deployment that caches prompts alone (off: as before). */
   let reported: ModelUsage | null = null;
   /** Text or thinking came. A tool call opened or half written is nothing a person got, and the reply is tried again by itself after it. */
@@ -1640,7 +1652,7 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
     // alone, with the same bound and eviction as the other fields. No upstream id: remember nothing.
     const modelId = call.upstreamId === undefined ? undefined : JSON.stringify([call.upstreamId, call.protocol, call.baseUrl, call.model]);
     const effortId = modelId === undefined ? undefined : `${modelId}\0effort:${call.reasoning}`;
-    for (const field of ["thinking", "note"] as const) if (refusals.of(modelId).has(field)) left.add(field);
+    if (refusals.of(modelId).has("thinking")) left.add("thinking");
     if (refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
@@ -1664,6 +1676,12 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
     let hints = call.protocol === "anthropic" && !caches.refuses(modelId) ? call.cachePrefix : undefined;
     /** This request is the one made in place of a hinted one that failed: the same in everything but the hints. */
     let unhinted = false;
+    /** The system's last words go as a turn of the system's own (`lastSystemWords`), until a request with one fails. */
+    let ownTurn = lastSystemWords(call) !== null && !systemTurns.refuses(modelId);
+    /** They had a turn of their own in this call, and stand under their label now. */
+    let relabelled = false;
+    /** This request is the one made in place of one with such a turn, by a model not known to take it: an answer to it says that it does not. */
+    let doubted = false;
     /**
      * The latest request answered (`answered`): the call's own listener is told, and its one change is kept — a field it left
      * out, for the hour (`Refusals`), a recording refused as such, for the route (`refusedAudio`). A lowered replay or dropped
@@ -1676,12 +1694,12 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
         return;
       }
       if (changed === null || changed === "replay" || changed === "hints") return;
-      refusals.add(changed === "effort" ? effortId : changed === "thinking" || changed === "note" ? modelId : call.upstreamId, changed);
+      refusals.add(changed === "effort" ? effortId : changed === "thinking" ? modelId : call.upstreamId, changed);
     };
     for (;;) {
       const sent = optionalFields(call, left);
       const fetch = fetchFor(sent);
-      if (!retry && !lowered && !omitted && !unhinted && !pdfsOut) opening?.(sent.includes("tools"));
+      if (!retry && !lowered && !omitted && !unhinted && !pdfsOut && !relabelled) opening?.(sent.includes("tools"));
       const toolsRefused = offersTools(call) && !sent.includes("tools");
       const native = sendsReplay(call, sent, lowered);
       let started = false;
@@ -1716,13 +1734,14 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
       if (budget.left <= 0) throw new ModelError("provider_unavailable");
       budget.left -= 1;
       try {
-        for await (const event of attempt(call, hints ? sendHinted : send, left, native, hints)) {
+        for await (const event of attempt(call, hints ? sendHinted : send, left, native, hints, ownTurn)) {
           if (!started && !begun && hasAudio(call)) call.onAudioSent?.();
           if (event.type === "begun") {
             begun = true;
             // Only a request that differs in the hints alone can say they were at fault. A later success,
             // with a shorter replay or without the tools, cannot. A vendor that began took the request as it was.
             if (hints || unhinted) caches.learned(modelId, !unhinted);
+            if (ownTurn || doubted) systemTurns.learned(modelId, ownTurn);
             if (event.usage !== null) call.onBegun?.(event.usage);
             if (call.cachePrefix !== undefined) reported = event.usage;
             continue;
@@ -1753,6 +1772,16 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
       } catch (err) {
         const content = call.signal.aborted ? null : contentRefusal(err, started);
         if (content !== null) throw new ModelError(content.code, content.status);
+        // A turn of their own for the system's words only makes an answer better. Where the request with one fails, the call begins again
+        // as if there had been none: that request counts for nothing, and whatever follows goes as it always has.
+        doubted = ownTurn && !systemTurns.takes(modelId);
+        if (ownTurn && !begun && !started && !call.signal.aborted && mayBeSystemTurn(err, !doubted)) {
+          ownTurn = false;
+          relabelled = true;
+          budget.left += 1;
+          continue;
+        }
+        doubted = false;
         /** Another request may still be sent for this call: not after it was stopped, and `MAX_SENDS` at most in all. */
         const another = !call.signal.aborted && budget.left > 0;
         const dropPdfs = (): void => {
@@ -1826,7 +1855,7 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
         }
         // An explicit refusal of the effort needs the same request without that field. Lowering a
         // replay first would spend a request on unrelated history and leave the refused value in it.
-        if (native && !started && another && rejected(err) && !refuses(err, "effort") && !(sent.includes("note") && refuses(err, "note"))) {
+        if (native && !started && another && rejected(err) && !refuses(err, "effort")) {
           lowered = true;
           changed = alone(true) ? "replay" : null;
           yield { type: "replay_lowered" };
@@ -1847,11 +1876,6 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
         // After a recording was replaced it is not tried: that request already changed something else.
         if (refused === undefined && !started && !retry && omitted === null && !call.signal.aborted && offSent(sent) && !refusals.tookOff(effortId) && namesNothing(err, call.model)) {
           refused = "effort";
-          guessed = true;
-        }
-        // So can one that knows no system turn among the conversation's own. The same words then go in the person's turn, as to any model.
-        if (refused === undefined && !started && !retry && omitted === null && !call.signal.aborted && sent.includes("note") && namesNothing(err, call.model)) {
-          refused = "note";
           guessed = true;
         }
         if (refused === undefined && withPdf !== null) {
@@ -1884,9 +1908,10 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
  * null when the SDK found it invalid — not JSON, or a tool the call did not offer) and never run; the finish names the
  * calls and carries the round's assistant turn (`assistantTurn`), which the SDK hands over (`onStepEnd`) before it
  * gives the finish. `native`: an earlier reply's tool use goes in the protocol's own form (`sendsReplay`); else lowered. `hints`:
- * where this request tells Anthropic to cache (`ModelCall.cachePrefix`); none, the request says nothing of caching.
+ * where this request tells Anthropic to cache (`ModelCall.cachePrefix`); none, the request says nothing of caching. `ownTurn`: the
+ * system's last words go as a system turn (`lastSystemWords`), not under their label in the person's.
  */
-async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: ReadonlySet<OptionalField>, native = false, hints?: ModelCall["cachePrefix"]): AsyncGenerator<AttemptEvent> {
+async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: ReadonlySet<OptionalField>, native = false, hints?: ModelCall["cachePrefix"], ownTurn = false): AsyncGenerator<AttemptEvent> {
   // Ends the upstream request however this iterator ends: finished, failed, stopped, or left early by its reader.
   const own = new AbortController();
   const tap = call.protocol === "openai_chat" ? new ChatReasoningTap() : null;
@@ -1929,7 +1954,7 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
     const audio = call.protocol === "openai_responses" && (off || hasAudio(call)) ? new Map<string, string>() : undefined;
     const send = audio ? responsesFetch(fetch, audio, off) : tap ? chatFetch(fetch, tap, thinking, off && saysChatOff(call), chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
     const wire = native && tools !== undefined ? call.protocol : null;
-    const words = sent.includes("note") ? lastSystemWords(call) : null;
+    const words = ownTurn ? lastSystemWords(call) : null;
     const said = words === null ? call.messages : [...call.messages.slice(0, -1), { ...call.messages.at(-1)!, parts: call.messages.at(-1)!.parts.slice(0, -1) }];
     const conversation = toModelMessages(said, wire, audio, tools !== undefined);
     // Never in this answer's own rounds (`steps`): they are still growing, and the next reply shows them in another form.
