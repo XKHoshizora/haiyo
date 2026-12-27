@@ -428,15 +428,19 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if (!name) return;
     if (mention.among) {
       // The name is written already: it becomes that one's tag where it stands, and the caret stays where the words go on.
-      const tag = { id, start: mention.start, length: mention.end - mention.start };
-      const { text: was, tags: held, removals } = current.current;
-      const next = rewritten(was, [...held, tag], t => t === tag ? `@${name}` : was.slice(t.start, t.start + t.length));
       const { end } = selection.current;
-      if (next.text !== was) caretAfter.current = end >= mention.end ? end + next.text.length - was.length : end;
       // (The same name once more in the text is another question; the other names asked about stay asked about.)
       asked.current.delete(mention.query);
-      setDraft({ ...next, removals });
-      setTold(`已提到 ${name}`);
+      if (name === mention.query) {
+        const { text: was, tags: held, removals } = current.current;
+        setDraft({ text: was, tags: [...held, { id, start: mention.start, length: name.length + 1 }].sort((a, b) => a.start - b.start), removals });
+        setTold(`已提到 ${name}`);
+      } else {
+        // (What is written was my 备注名 for them: their own name in its place is an edit like any, and undo gives back what I typed.)
+        picking.current = { id, start: mention.start, length: name.length + 1, text: `@${name}` };
+        insert(`@${name}`, mention);
+        caretAfter.current = end >= mention.end ? end + name.length - mention.query.length : end;
+      }
       setMention(null);
       return;
     }

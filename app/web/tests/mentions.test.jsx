@@ -257,6 +257,42 @@ describe("a name that several here are called, typed by hand", () => {
     expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "@安 你呢", mentions: [{ id: ANN, start: 0, length: 2 }] });
   });
 
+  it("the 备注名 it was written by comes back with an undo, and is asked about again", async () => {
+    const { api } = await openApp({ principals: [principal(ME_ID, "me_one", "Mei"), { ...principal(ANN, "ann", "安"), remark: "小暖" }, principal(BO, "bo", "小暖")] });
+    await openChat("周末小组");
+    // (What a browser keeps to undo: its own edits, and nothing that is set from outside.)
+    const undone = [];
+    const edited = (value, inputType) => {
+      input().setRangeText(value.text, value.start, value.end, "end");
+      input().dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
+    };
+    document.execCommand = vi.fn((command, _ui, text) => {
+      const { selectionStart: start, selectionEnd: end, value } = input();
+      undone.push({ text: value.slice(start, end), start, end: start + text.length });
+      edited({ text, start, end }, command);
+      return true;
+    });
+    try {
+      edit("@小暖 你呢");
+      press("Enter");
+      fireEvent.click(screen.getAllByRole("option").find((o) => o.querySelector("small").textContent === "@ann"));
+      expect(input().value).toBe("@安 你呢");
+      expect(chips()).toEqual(["@安"]);
+      expect([input().selectionStart, input().selectionEnd]).toEqual([5, 5]);
+      expect(undone).toHaveLength(1);
+      act(() => edited(undone.pop(), "historyUndo"));
+      expect(input().value).toBe("@小暖 你呢");
+      expect(chips()).toEqual([]);
+      // (The caret stands behind the name again: the @ list is open, as when it was typed.)
+      press("Escape");
+      press("Enter");
+      expect(api.sendMessage).not.toHaveBeenCalled();
+      expect(heading()).toBe("这里有 2 个“小暖”，选一个");
+    } finally {
+      delete document.execCommand;
+    }
+  });
+
   it.each(["`@小暖` 是代码", "看 https://x.org/@小暖", "x@小暖"])("not asked in code, in an address or inside a longer word: 「%s」", async (text) => {
     const { api } = await openApp({ principals: TWO });
     await openChat("周末小组");
