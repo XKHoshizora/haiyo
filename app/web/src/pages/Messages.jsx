@@ -671,6 +671,8 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   const named = !isPairChat(conv) && !mine;
   // (And a reply a timer made: its mark 「定时」 says it came by itself.)
   const timed = agent && Boolean(msg.timed);
+  // Where a timer can be set: my Agent's own chat and any group, one of Agents too, also for whoever only watches it.
+  const keepsTimers = conv.type === "agent" || conv.type === "group" || conv.social?.kind === "group";
   const meta = named || desk || thread || supervisor || timed;
   const who = mine ? "你" : senderName(state, msg.from);
   return (
@@ -718,8 +720,8 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} remembered={msg.remembered === true} msg={msg} conv={conv} onJump={onJump} />}
         {/* Timers (pages/Timers.jsx): the line under the reply that set or changed one, and under each reply one made while it still runs. */}
-        {agent && msg.timers && (conv.type === "agent" || conv.type === "group") && <TimerLines ids={msg.timers} conv={conv} />}
-        {agent && msg.timed && (conv.type === "agent" || conv.type === "group") && <TimerLines ids={[msg.timed.id]} conv={conv} running />}
+        {agent && msg.timers && keepsTimers && <TimerLines ids={msg.timers} conv={conv} />}
+        {agent && msg.timed && keepsTimers && <TimerLines ids={[msg.timed.id]} conv={conv} running />}
         {/* What my own Agent's reply to someone else could refer to of my notes (ring 1b): mine alone, folded. */}
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {/* 用上了: the newly learned note this reply of my own Agent was the first to use (mine alone, in my own conversation with it). */}

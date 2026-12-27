@@ -61,7 +61,7 @@ import type { AgentRow } from "../store.ts";
 import { queueClamp } from "../../errands/basis.ts";
 import { takeFinals } from "../../errands/engine.ts";
 import { endErrand } from "../../errands/store.ts";
-import { turnSpeaks, type FriendTurn } from "../friends/groups.ts";
+import { turnLine, turnSpeaks, type FriendTurn } from "../friends/groups.ts";
 import { tellFriendSpent } from "../friends/spent.ts";
 import type { ErrandRow } from "../../errands/types.ts";
 import type { RunMoney, RunFlags, FirstPlan, PlanRetry, StepPending, ErrandNext, Recorded } from "./types.ts";
@@ -769,7 +769,7 @@ export const beginMethods = {
           // ended unseen (each leaves `running` in a transaction that takes that lock): `claimNext` passes it over until
           // one of them has, and the owner's younger replies on the same source behind it. Its assignment is as it was (its mark
           // keeps a call of its identity from being folded into it: runs.ts `pairOf`).
-          if (ownerGroup) await t.query("update agent_runs set lane = 'proactive' where id = $1", [run.id]);
+          if (ownerGroup) await t.query("update agent_runs set lane = $2 where id = $1", [run.id, state.lane]);
           await t.query("update agent_runs set status = 'queued', started_at = null, held_back_by = $2::uuid[], held_back_on = $3 where id = $1", [run.id, err.behind, costsNothing(resolved.price) ? null : err.on]);
 
           const queued = await t.query<RunRow>(`select ${RUN_COLUMNS} from agent_runs r where r.id = $1`, [run.id]);
@@ -847,7 +847,7 @@ export const beginMethods = {
           claims: async () => {
             const room = mine.place === "own" ? null : run.conversationId;
             const [coming, { zone }, line] = await Promise.all([
-              comingTimers(db, run.agentId, room, CLAIM_STANDING_MAX + 1), ownerClock(db, run.ownerId), room === null ? null : askerLine(db, run.id),
+              comingTimers(db, run.agentId, room, CLAIM_STANDING_MAX + 1), ownerClock(db, run.ownerId), room === null ? null : (mine.place === "group" ? askerLine : turnLine)(db, run.id),
             ]);
             // Only where each of them may be named: a group's as `timer` shows them there (tool.ts `shown`).
             const named = coming.flatMap(({ what, rule, said_seqs }) => {

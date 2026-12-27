@@ -98,9 +98,10 @@ export interface AgentPortDeps {
   friends?: Pick<FriendsWorker, "wake" | "posted" | "checking"> | null;
   /**
    * Timers (agents/timers): whom to tell after a commit that changed a timer of a conversation (announce.ts), and the clock the `timer`
-   * tool counts by (default the port's). None: nobody is told.
+   * tool counts by (default the port's). `ended`: a timer's reply has ended, after that commit (their worker looks soon). None: nobody is
+   * told.
    */
-  timers?: { changed: (conversationId: string) => void; now?: () => Date };
+  timers?: { changed: (conversationId: string) => void; ended?: () => void; now?: () => Date };
 }
 
 /**
@@ -127,7 +128,7 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; choices?: boolean; poll?: boolean; tapOnly?: boolean; /** The tap answers the Agent's question about a message its owner typed: `timer` may complete what that message asked for. */ continues?: true; /** The owner named one of their friends in what they wrote last: `may_tell` (agents/tell). */ tell?: true; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** Its model may make Office files. */ office?: boolean },
+    where: { place: Place; choices?: boolean; poll?: boolean; tapOnly?: boolean; /** The tap answers the Agent's question about a message its owner typed: `timer` may complete what that message asked for. */ continues?: true; /** The owner named one of their friends in what they wrote last: `may_tell` (agents/tell). */ tell?: true; activity?: true; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean; /** A timer's own reply: no `timer` (agents/timers). */ timed?: true; /** A turn of a group of Agents that answers its Agent's own owner: `timer` there too. */ timer?: true; /** Its model may make Office files. */ office?: boolean },
   ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[]; statusOf?: StatusOf };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }

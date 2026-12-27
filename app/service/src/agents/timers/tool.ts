@@ -1,5 +1,6 @@
 import type { Db } from "../../db.ts";
 import { askerLine } from "../context.ts";
+import { turnLine } from "../friends/groups.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { askFriendJudge, reserveFriendCalls, type FriendJudgeDeps } from "../friends/judge.ts";
@@ -12,9 +13,9 @@ import { couldRead, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQue
  * `timer` (design 2026-12-16, step 2 as built): the Agent sets, lists, changes and stops what it does at a set time, for its owner.
  *
  * - Who: `set`, `change` and `stop` act only when the reply answers a message its owner TYPED (exchange.ts `ownerExchange`: in the owner's
- *   own chat every message of theirs, the words typed with a photo or a file too; in a group the owner's own call — never what a file
- *   holds, a relay or someone else's call the owner retried); a tap on the Agent's own options only as their answer to its question about
- *   what they typed.
+ *   own chat every message of theirs, the words typed with a photo or a file too; in a group the owner's own call; in a group of Agents
+ *   the owner's lines that caused this turn — never what a file holds, a relay or someone else's call the owner retried); a tap on the
+ *   Agent's own options only as their answer to its question about what they typed.
  *   Anyone else's request is answered `owner_only`: nothing is done, and the Agent says so in its own words. `list` reads only.
  * - Whether: before a timer is saved (`set`, `change`), the site's decision model is asked ONE question about the timer proposed itself
  *   — what is to be done, and when — against that message and the short exchange it closes (`TIMER_QUESTION`: the owner's own lines just
@@ -41,7 +42,7 @@ import { couldRead, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQue
  *   facts, not words: the rule and ISO instants with their offset. A `once` already past is not set (`past`). `change` changes WHEN only;
  *   what is done changes only by the owner's words: the Agent stops the old one and sets a new one.
  * - Who reads: in a group, a timer's note is told only of timers the reply's strictest reader could see being asked for (context.ts
- *   `askerLine`): as the people there are shown it.
+ *   `askerLine`; in a group of Agents friends/groups.ts `turnLine`): as the people there are shown it.
  *
  * Nothing here logs the owner's sentence, the rule or the note: counts and outcome classes only (none at all, today).
  */
@@ -60,14 +61,14 @@ export interface TimerScope {
   agentId: string;
   ownerId: string;
   conversationId: string;
-  /** The reply's place: its Agent's own conversation, or a group (the tool is offered nowhere else). */
-  place: "own" | "group";
+  /** The reply's place: its Agent's own conversation, a group, or a group of Agents (`social`; the tool is offered nowhere else). */
+  place: "own" | "group" | "social";
 }
 
 type Input = Record<string, unknown>;
 
 /** What the model is told when its input does not make a rule (a note, never a sentence to repeat). */
-const NEED = {
+export const NEED = {
   do: "do 要写 set、list、change 或 stop。",
   repeat: "repeat 要写 once、daily、weekly 或 monthly。",
   time: "time 要写成 HH:MM（24 小时制）。",
@@ -81,7 +82,7 @@ const NEED = {
 const WHEN = ["repeat", "date", "time", "in_minutes", "weekdays", "day"] as const;
 
 /** What a call is for. Left out, it is what the rest says: a number and a new time change that timer, a task is one to set. */
-const doingOf = (ask: Input): unknown => ask.do ?? (ask.number !== undefined ? (WHEN.some((k) => ask[k] !== undefined) ? "change" : undefined) : ask.what !== undefined ? "set" : undefined);
+export const doingOf = (ask: Input): unknown => ask.do ?? (ask.number !== undefined ? (WHEN.some((k) => ask[k] !== undefined) ? "change" : undefined) : ask.what !== undefined ? "set" : undefined);
 
 /**
  * The rule `input` makes, over `base` (a change: what is not written stays as it was), counted from `asked` — the owner's message's own
@@ -122,7 +123,7 @@ export function ruleFrom(input: Input, base: Rule | null, zone: string, asked: D
 }
 
 /** The rule as the model is told it: facts, no words (a once by its instant on the owner's clock). */
-const ruleFact = (rule: Rule, zone: string) => (rule.repeat === "once" ? { repeat: "once", at: isoIn(new Date(rule.at), zone) } : rule);
+export const ruleFact = (rule: Rule, zone: string) => (rule.repeat === "once" ? { repeat: "once", at: isoIn(new Date(rule.at), zone) } : rule);
 
 /**
  * What the model is told of a timer: its number, its rule, what (only when the reply's strictest reader could see it asked for: every line
@@ -192,7 +193,7 @@ export async function timerTool(deps: TimerToolDeps, scope: TimerScope, input: u
   // From the owner's own chat: every one of the Agent's timers in a room it is still in; from a group: that group's, each note only as
   // the reply's strictest reader may know it.
   const room = scope.place === "own" ? null : scope.conversationId;
-  const line = room === null ? null : await askerLine(db, scope.runId);
+  const line = room === null ? null : await (scope.place === "group" ? askerLine : turnLine)(db, scope.runId);
   /** `row` as the model is told it, its number one it may use from here on. */
   const tell = (row: TimerRow) => {
     listed.add(row.n);

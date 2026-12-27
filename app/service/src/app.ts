@@ -1119,6 +1119,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const memory = deps.memory;
   // Agent friends' worker (src/agents/friends/worker.ts) is built right after the port it announces through; the port wakes it by name.
   let friendsWorker: FriendsWorker | null = null;
+  // (Timers' worker too: it is woken once a timer's reply has ended.)
+  let timersWorker: TimersWorker | null = null;
   // Who sees a conversation's timers is told when they change (src/agents/timers/announce.ts): by the tool, the routes and the worker.
   const timersChanged = (conversationId: string): void => announceTimers(deps.db, app.realtime, app.log, conversationId);
   const agentPort = createAgentPort({
@@ -1161,7 +1163,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       return options.tools === false ? null : deps.pictures;
     },
     firstPicture: (runId) => finishFirstLooks(app, runId),
-    timers: { changed: timersChanged, ...(options.timersNow ? { now: options.timersNow } : {}) },
+    timers: { changed: timersChanged, ended: () => timersWorker?.wake(), ...(options.timersNow ? { now: options.timersNow } : {}) },
   });
   const agentWorker = createAgentWorker({
     port: agentPort,
@@ -1208,15 +1210,17 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.addHook("onClose", async () => friends.stop());
   // Timers' worker (src/agents/timers/worker.ts): at a timer's moment, its reply, announced through the port. Its timer starts once the
   // app is ready (what a restart left due fires then, once, late); closing the app stops it and waits for the pass under way.
-  const timers = createTimersWorker({
+  timersWorker = createTimersWorker({
     db: deps.db,
     config,
     log: app.log,
     announce: (run) => agentPort.announce(run),
     changed: timersChanged,
+    placed: () => friends.wake(),
     pollMs: config.agentTimersPollMs,
     background: options.timersTimer !== false,
   });
+  const timers = timersWorker;
   app.decorate("timers", timers);
   app.addHook("onReady", async () => timers.start());
   app.addHook("onClose", async () => timers.stop());

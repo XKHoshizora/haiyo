@@ -377,12 +377,12 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const sending = where.errand === undefined;
       const activity = where.activity && where.place === "own" && sending;
       // Timers (agents/timers, design 2026-12-16 step 2): `timer`, after those, in the Agent's own conversation and in a group — never in a
-      // social conversation, an errand's turn or a timer's own reply (`where.timed`) — and only where the site has a decision model, which
-      // the tool asks before it saves one. A tap alone offers it only where it answers the Agent's question about what the owner typed
-      // (`where.continues`); the tool itself checks the owner's words (timers/tool.ts). Its count is the reply's round cap alone, and
-      // nothing is shown while it runs.
+      // social conversation (but a group of Agents, for an answer to the Agent's own owner: `where.timer`), an errand's turn or a timer's
+      // own reply (`where.timed`) — and only where the site has a decision model, which the tool asks before it saves one. A tap alone
+      // offers it only where it answers the Agent's question about what the owner typed (`where.continues`); the tool itself checks the
+      // owner's words (timers/tool.ts). Its count is the reply's round cap alone, and nothing is shown while it runs.
       const words = sending && (!where.tapOnly || where.continues === true) && where.timed !== true;
-      const timer = words && (where.place === "own" || where.place === "group") && deps.judge != null;
+      const timer = words && (where.place === "own" || where.place === "group" || where.timer === true) && deps.judge != null;
       // Who may be told what (agents/tell): `may_tell`, in the Agent's own conversation alone, where its owner has just named one of their
       // friends (`where.tell`), under the same conditions — but without a decision model too: taking back asks nobody, and of a new one
       // the tool itself says that it cannot be noted now.

@@ -187,7 +187,8 @@ const rows: Row[] = [
   ["send_file", tool("send_file"), Y, Y, Y, P, T],
   ["generate_image", tool("generate_image"), Y, Y, O, P, T],
   ["my_activity", tool("my_activity"), Y, O, O, P, T],
-  ["timer", tool("timer"), Y, Y, S, P, T],
+  // (In a group of Agents for an answer to its own owner alone: agent-group-timers.test.ts.)
+  ["timer", tool("timer"), Y, Y, S, P, Y],
   // (Offered since the question holds what its owner calls a friend: 「time」, below.)
   ["may_tell", tool("may_tell"), Y, "no: own chat only", O, P, T],
   ["offer_choices", tool("offer_choices"), Y, Y, S, P, T],

@@ -350,6 +350,34 @@ export async function timerReaders(q: Queryable, conversationId: string): Promis
   return rows.map((r) => r.id);
 }
 
+/** `Timed.version` of `timer`'s words at the moment `at`: that of its last run when they are the same words still, else this moment. */
+async function versionAt(t: Tx, timer: TimerRow, at: Date): Promise<string | undefined> {
+  const { rows } = await t.query<{ timed: unknown }>(
+    `select r.timed from agent_runs r where r.agent_id = $1 and r.conversation_id = $2 and r.triggered_by = 'timed' and r.timed ->> 'id' = $3
+      order by r.created_at desc limit 1`,
+    [timer.agent_id, timer.conversation_id, timer.id],
+  );
+  const last = timedOf(rows[0]?.timed);
+  return last === null || last.what === timer.what ? last?.version : at.toISOString();
+}
+
+/** What a run made from `timer`'s moment `at` carries (`agent_runs.timed`), queued at `now`. `stop`: it is to say that the timer stops. */
+export async function timedAt(t: Tx, timer: TimerRow, at: Date, now: Date, stop = false): Promise<Timed> {
+  const version = await versionAt(t, timer, at);
+  return {
+    id: timer.id,
+    n: timer.n,
+    said: timer.said,
+    saidSeqs: timer.said_seqs,
+    what: timer.what,
+    setAt: timer.created_at.toISOString(),
+    at: at.toISOString(),
+    firedAt: now.toISOString(),
+    ...(stop ? { stop: true as const } : {}),
+    ...(version !== undefined ? { version } : {}),
+  };
+}
+
 /**
  * Whether the moment `timed` came of has its answer in `conversationId`: some attempt at it posted its reply. A moment is answered once: its
  * owner's 重试 finds nothing to retry (runs.ts `retryRun`), and an attempt that waited ends quietly (`timedToAnswer`).
