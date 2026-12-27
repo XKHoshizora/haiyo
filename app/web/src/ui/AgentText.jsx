@@ -350,17 +350,17 @@ function StreamTail({ source, from = 0, to = source.length, epoch = 0, fences = 
 /**
  * What of `source` (up to `to`) comes after a drawn `tree`, made of its beginning (`text`; both null and "": none is drawn): `goesOn`, the
  * words that go on in the tree's last block, put into the place the tree keeps for them there (`endNode`, `endRef`: `Rich`'s) — nothing of
- * the tree is drawn again for them, and it stays there when there are none: a selection may end in it —, and `after`, where what comes under the tree begins. While the tree is not in the page (its chunk
- * is on its way, or could not be loaded: its text is there plain) everything comes right after it.
+ * the tree is drawn again for them, and it stays there when there are none: a selection may end in it —, and `after`, where what comes under the tree begins (what is in neither waits for the next
+ * tree: growingEnd.js). While the tree is not in the page (its chunk is on its way, or could not be loaded: its text is there plain) everything comes right after it.
  */
 function useRest(tree, text, source, to, epoch = 0, fences = NO_IDS) {
   const [place, setPlace] = useState(null);
   const end = useMemo(() => (tree ? growingEnd(tree, text) : null), [tree, text]);
-  const rest = tree && place ? splitRest(end, source, text.length, to, fences) : { after: text.length };
+  const rest = tree && (place || end?.node === null) ? splitRest(end, source, text.length, to, fences) : { after: text.length };
   return {
     endNode: end?.node ?? null,
     endRef: setPlace,
-    goesOn: end && place ? createPortal(<PlainTail source={source} from={rest.from} to={rest.until} epoch={epoch} />, place, "goes-on") : null,
+    goesOn: end?.node && place ? createPortal(<PlainTail source={source} from={rest.from} to={rest.until} epoch={epoch} />, place, "goes-on") : null,
     after: rest.after,
   };
 }

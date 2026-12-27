@@ -184,6 +184,18 @@ describe("a reply being written", () => {
       ["code", "```js\nconst a", " = 1;\nconst b", "pre code", "const a = 1;\nconst b"],
       ["code, at a new line", "```js\nconst a\n", "const b", "pre code", "const a\nconst b"],
       ["code whose first line is still written", "```j", "s\nconst a", "pre code", "const a"],
+      ["a formula being written, at a new line", "$$\na\n", "b", "p", "$$\na\nb"],
+      ["a formula being written, after a blank line in it", "$$\na\n", "\nb", "p", "$$\na\n\nb"],
+      // What is no word of the block waits for the next tree, which shows it as what it is.
+      ["the next row of a table", "|一|二|\n|-|-|\n|1|2|", "\n|3", "tr:last-child td:last-child", "2"],
+      ["the rest of a row", "|一|二|\n|-|-|\n|1|", "2|\n|3|4|", "tr:last-child td", "1"],
+      ["a new point", "- 雨伞\n- 充电", "器\n- 外套", "li:last-child", "充电器"],
+      ["the mark of a new point", "- 雨伞\n- 充电", "器\n-", "li:last-child", "充电器"],
+      ["the number of a new point", "1. 雨伞\n2. 充电", "器\n3", "li:last-child", "充电器"],
+      ["a new point after a blank line", "- 一\n\n- 二", "号\n\n- 三", "li:last-child p", "二号"],
+      ["a point inside a point", "- 要带", "的\n  1. 雨伞\n  2. 外套", "li", "要带的"],
+      ["the first point after a sentence", "要带", "：\n- 雨伞", "p", "要带："],
+      ["a line that begins with a number or a dash", "- 一", "\n2 号\n-3 度", "li", "一\n2 号\n-3 度"],
     ])("%s", async (_what, text, more, where, whole) => {
       const { container } = await grown(text, more);
       expect(container.querySelector(`.md ${where}`).textContent).toBe(whole);
@@ -199,7 +211,8 @@ describe("a reply being written", () => {
       ["the words after closed code", "```\nconst a\n```", "\n然后", "pre code", "const a\n", "然后"],
       ["the words after code whose closing line was half written", "```\nconst a\n``", "`\n然后", "pre code", "const a\n``", "然后"],
       ["the words after indented code", "看：\n\n    const a", "\n\n然后", "pre code", "const a\n", "然后"],
-      ["the next row of a table", "|一|二|\n|-|-|\n|1|2|", "\n|3", "td:last-child", "2", "|3"],
+      ["the words after a table", "|一|二|\n|-|-|\n|1|2|", "\n|3|4|\n\n然后", "td:last-child", "2", "然后"],
+      ["a paragraph after a point, and the points after that", "- 一", "\n\n然后：\n- 二", "li", "一", "然后：\n- 二"],
     ])("under it: %s", async (_what, text, more, where, whole, below) => {
       const { container } = await grown(text, more);
       expect(container.querySelector(`.md ${where}`).textContent).toBe(whole);

@@ -8,12 +8,15 @@ const BLANK_LINE = /\n[^\S\n]*\n/;
 const LINE_END = /\n/;
 const CLOSING_LINE = /\n[ \t>]*(?:`{3,}|~{3,})[^\S\n]*(?:\n|$)/;
 const FENCE = /`{3}|~{3}/;
+/** A line that begins a point of a list, or may once it is written on: nothing on it yet, a mark, a number. */
+const POINT = /\n[ \t>]*(?:$|(?:[-*+]|\d{1,9}[.)])(?=[ \t\n]|$)|\d{1,9}$)/;
 const LINES = { p: BLANK_LINE, h1: LINE_END, h2: LINE_END, h3: LINE_END, h4: LINE_END, h5: LINE_END, h6: LINE_END };
 
 /**
  * Of a checked tree (markdownTree.js) made of `text`, the block that is still being written: `node`, that element of the tree; `from`, where
  * in the text the words begin that it does not hold yet (`opening`: code whose first line may still be written — they begin after it); and
- * `over`, what ends it. Null where the tree ends in something words cannot go on in: a table, a formula, code that is closed or indented.
+ * `over`, what ends it. A table is written on too, but by rows, not words: `node` is null. Null where the tree ends in something nothing is
+ * added to: a formula, code that is closed or indented.
  */
 export function growingEnd(tree, text) {
   let end = text.length;
@@ -32,7 +35,12 @@ export function growingEnd(tree, text) {
       if (CLOSING_LINE.test(text.slice(text.lastIndexOf("\n", end - 1), end))) return null;
       return { node: code, from: text.endsWith("\n") ? text.length - 1 : text.length, over: CLOSING_LINE };
     }
-    if (LINES[last?.tag]) return { node: last, from: end, over: LINES[last.tag] };
+    if (last?.tag === "table") return { node: null, from: end, over: BLANK_LINE };
+    if (LINES[last?.tag]) {
+      // (A formula still open is its source, with the line break it ends in for now.)
+      const words = last.children?.at(-1);
+      return { node: last, from: typeof words === "string" ? end + words.length - words.trimEnd().length : end, over: LINES[last.tag] };
+    }
     return holder?.tag === "li" ? { node: holder, from: end, over: BLANK_LINE } : null;
   }
 }
@@ -50,7 +58,8 @@ function nextLine(source, at, to) {
 /**
  * `source` up to `to`, from where the tree's text (its first `length` characters) is over, in two: `from`–`until` go on in the block
  * being written (`end`: `growingEnd` of the tree), and what begins at `after` comes under the tree. A card (`fences`,
- * display-fences.mjs) is a block of its own.
+ * display-fences.mjs) is a block of its own. The rows of a table, and a new point of a list with what follows it, are neither words of that
+ * block nor anything under it: they are in no part, and shown by the next tree.
  */
 export function splitRest(end, source, length, to, fences) {
   if (!end) return { from: length, until: length, after: nextLine(source, length, to) };
@@ -59,7 +68,16 @@ export function splitRest(end, source, length, to, fences) {
   const line = end.over === CLOSING_LINE ? Math.max(source.lastIndexOf("\n", from - 1), 0) : from;
   const over = end.over.exec(source.slice(line, to));
   const card = fences.find(({ start }) => start >= from)?.start ?? to;
-  if (!over || line + over.index >= card) return { from, until: Math.min(card, to), after: Math.min(card, to) };
-  const ends = line + over.index;
-  return { from, until: Math.max(from, ends), after: nextLine(source, end.over === CLOSING_LINE ? ends + over[0].length : ends, to) };
+  let until = Math.min(card, to);
+  let after = until;
+  if (over && line + over.index < card) {
+    const ends = line + over.index;
+    until = Math.max(from, ends);
+    after = nextLine(source, end.over === CLOSING_LINE ? ends + over[0].length : ends, to);
+  }
+  if (end.node === null) return { from, until: from, after };
+  const point = end.over === BLANK_LINE ? POINT.exec(source.slice(from, to)) : null;
+  // (One further down, under another block, is that block's.)
+  if (point && from + point.index < after) return { from, until: Math.min(until, from + point.index), after: to };
+  return { from, until, after };
 }
