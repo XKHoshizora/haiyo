@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// 选择文字 in a message's menu, on a touch screen: a finger's long press on a bubble is the app's own menu, so nothing in a bubble can be
-// selected there. The item shows that message's words alone, as its bubble draws them, in a layer where the phone's own selection works.
+// 选择文字 in a message's menu: that message's words alone, as its bubble draws them, in a layer to select a part of them. On a touch screen
+// it is the only way (a finger's long press on a bubble is the app's own menu); with a mouse the bubble itself can be swept as well.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
@@ -91,24 +91,18 @@ const reply = (seq = 2, extra = {}) =>
   });
 
 describe("when it is offered", () => {
-  it("to a finger that holds a message with words, right after 复制; not to a mouse", async () => {
+  it("right after 复制, whatever opened the menu: a finger's hold, a right-click, the keyboard", async () => {
     await openGroupChat([wire(G1, 1, ANN, "周六去爬山")]);
     await hold(bubble(1));
     expect(labels()).toEqual(["回复", "复制", "选择文字", "举报"]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    await rightClick(bubble(1));
-    expect(labels()).toEqual(["回复", "复制", "举报"]);
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    // (The keyboard's way to the menu is a mouse's screen as well.)
     fireEvent.keyDown(li(1).querySelector(".msg-action"), { key: "F10", shiftKey: true });
-    expect(labels()).toEqual(["回复", "复制", "举报"]);
-  });
-
-  it("on a touch screen however the menu was opened: a bubble there takes no selection from anything", async () => {
-    window.matchMedia = (query) => ({ matches: query === "(pointer: coarse)", addEventListener() {}, removeEventListener() {} });
-    await openGroupChat([wire(G1, 1, ANN, "周六去爬山")]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "举报"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await rightClick(bubble(1));
     expect(labels()).toEqual(["回复", "复制", "选择文字", "举报"]);
+    await click(screen.getByRole("menuitem", { name: "选择文字" }));
+    expect(words().textContent).toBe("周六去爬山");
   });
 
   it("stays in the open menu when 撤回 leaves it (its two minutes are over)", async () => {

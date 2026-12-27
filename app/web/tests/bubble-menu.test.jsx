@@ -413,7 +413,6 @@ describe("a message's menu in a conversation", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const a = document.querySelector(".bubble a.said-link");
     const labels = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent);
-    // (选择文字 is a finger's alone: tests/pick-words.test.jsx.)
     await hold(a);
     expect(labels()).toEqual(["回复", "复制", "选择文字", "复制链接", "撤回"]);
     // (The release of the hold opens nothing.)
@@ -427,7 +426,7 @@ describe("a message's menu in a conversation", () => {
     fireEvent.pointerDown(a, { pointerId: 2, pointerType: "mouse", button: 2 });
     const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
     act(() => void a.dispatchEvent(event));
-    expect([event.defaultPrevented, labels()]).toEqual([true, ["回复", "复制", "复制链接", "撤回"]]);
+    expect([event.defaultPrevented, labels()]).toEqual([true, ["回复", "复制", "选择文字", "复制链接", "撤回"]]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     // Beside the link it is the message's menu as it was.
     await act(async () => vi.advanceTimersByTimeAsync(1100));

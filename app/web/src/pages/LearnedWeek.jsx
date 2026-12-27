@@ -39,7 +39,7 @@ export function LearnedWeek({ msg, conv }) {
   const toggle = useGrowOnOpen(open);
   const card = cardOf(msg.system);
   // (A message's own menu: on a touch screen a bubble's text cannot be selected.)
-  const menu = useBubbleMenu((link, touch) => wordActions(dispatch, touch, { conversationId: conv.id, seq: msg.seq, copied: card.text }), () => msg.atTitle || null);
+  const menu = useBubbleMenu(() => wordActions(dispatch, { conversationId: conv.id, seq: msg.seq, copied: card.text }), () => msg.atTitle || null);
   if (card === null) return null;
   // One that cannot be named is 「Agent」.
   const name = entity(state, msg.system.actorId)?.name || "Agent";

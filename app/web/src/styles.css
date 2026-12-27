@@ -1801,7 +1801,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .modal-steady > .modal-body { flex: 1; }
 /* A line about what is chosen, over the buttons. */
 .modal-steady > .modal-foot > p { flex: 1 1 100%; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
-/* 选择文字 (pages/PickWords.jsx): a message's words at their bubble's size, for the phone's own selection — which a bubble on a touch screen takes none of. */
+/* 选择文字 (pages/PickWords.jsx): a message's words at their bubble's size, to select from — which a bubble on a touch screen lets nobody do. */
 .pick-words {
   font-size: 16px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; cursor: text;
   -webkit-touch-callout: default; -webkit-user-select: text; user-select: text;

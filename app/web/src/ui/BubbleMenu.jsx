@@ -6,7 +6,6 @@ import { createPortal } from "react-dom";
 import { serverNow } from "../api/serverClock.js";
 import { isEscape } from "./keys.js";
 import { usePhotoSaves } from "./photoSave.js";
-import { coarsePointer } from "./pointer.js";
 
 /** How long a finger rests on a bubble before the menu opens (ms), and how far it may wander (px) before it is a scroll. */
 export const HOLD_MS = 450;
@@ -182,9 +181,8 @@ const rectOf = (el) => {
 };
 
 /**
- * The gestures of one message. `getActions(link, touch)` is asked when the menu is about to open (none: nothing opens and the browser's
- * own menu stays); `link`: the address of the link it was opened on, else null; `touch`: a finger held it, or the screen is a touch screen —
- * where a long press is this menu, so the words cannot be selected in the bubble. Spread `bind` on the message's container and draw `element` anywhere.
+ * The gestures of one message. `getActions(link)` is asked when the menu is about to open (none: nothing opens and the browser's
+ * own menu stays); `link`: the address of the link it was opened on, else null. Spread `bind` on the message's container and draw `element` anywhere.
  */
 export function useBubbleMenu(getActions, getNote = () => null) {
   const [shown, setShown] = useState(null);
@@ -220,7 +218,7 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     const until = shown?.actions.find((a) => a.expiresAt)?.expiresAt;
     if (!until) return;
     const expiry = setTimeout(() => {
-      const actions = get.current(shown.link, shown.touch);
+      const actions = get.current(shown.link);
       if (actions.length) setShown({ ...shown, actions });
       else close();
     }, Math.max(0, until - serverNow()));
@@ -234,16 +232,15 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     [close],
   );
 
-  const open = (target, anchor, returnTo, at = returnTo, held = false) => {
+  const open = (target, anchor, returnTo, at = returnTo) => {
     const link = linkAt(at);
-    const touch = held || coarsePointer();
-    const actions = get.current(link, touch);
+    const actions = get.current(link);
     if (!actions || actions.length === 0) return false;
     if (closeOpen && closeOpen !== close) closeOpen({ restore: false });
     closeOpen = close;
     const list = target.closest("[data-testid=message-list]");
     const bounds = list ? rectOf(list) : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const state = { link, touch, actions, note: noteOf.current(), anchor: anchor ?? rectOf(target), bounds, returnTo };
+    const state = { link, actions, note: noteOf.current(), anchor: anchor ?? rectOf(target), bounds, returnTo };
     openRef.current = state;
     setShown(state);
     return true;
@@ -270,7 +267,7 @@ export function useBubbleMenu(getActions, getNote = () => null) {
       clearTimeout(timer.current);
       timer.current = setTimeout(() => {
         press.current = null;
-        if (open(target, null, target, pressedOn, true)) {
+        if (open(target, null, target, pressedOn)) {
           heldAt.current = Date.now();
           swallow.current = true;
         }

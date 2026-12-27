@@ -58,8 +58,8 @@ describe("the guide's text", () => {
     }
   });
 
-  it("says how a part of a message is copied, on a phone and on a computer", () => {
-    expect(guideText(ON)).toMatch(/只要其中几个字，手机上点「选择文字」，电脑上直接拖选/);
+  it("says how a part of a message is copied: from the menu anywhere, and with a mouse in the message itself", () => {
+    expect(guideText(ON)).toContain("只要其中几个字，点「选择文字」，电脑上也可以直接拖选。");
   });
 
   it("takes its numbers from where they are kept", () => {

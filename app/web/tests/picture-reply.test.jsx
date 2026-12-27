@@ -90,7 +90,7 @@ describe("the views built from the wire", () => {
     const view = toView(model([drawn(1, "画好了", 1), drawn(2, "", 2)]), { now: Date.now() });
     const state = { people: {}, agents: { [AG1]: { name: "小助手" } }, account: { id: ME_ID } };
     const [a, b] = view.convs[A1].messages;
-    expect(messageActions({ state, dispatch: () => {}, msg: a, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "copy", "save"]);
+    expect(messageActions({ state, dispatch: () => {}, msg: a, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "copy", "pick", "save"]);
     expect(messageActions({ state, dispatch: () => {}, msg: b, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "save"]);
   });
 
@@ -574,15 +574,15 @@ describe("the picture's original, as the vendor made it", () => {
     const state = { people: {}, agents: { [AG1]: { name: "小助手" } }, account: { id: ME_ID } };
     const [a, b] = viewOf([withOriginal(1, 1), drawn(2, "旧的一张", 2)]);
     const actions = messageActions({ state, dispatch: () => {}, msg: a, onReply: () => {} });
-    expect(actions.map((x) => x.id)).toEqual(["reply", "copy", "save", "original"]);
-    expect(actions[3].label).toBe("下载原图");
-    expect(messageActions({ state, dispatch: () => {}, msg: b, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "copy", "save"]);
+    expect(actions.map((x) => x.id)).toEqual(["reply", "copy", "pick", "save", "original"]);
+    expect(actions.at(-1).label).toBe("下载原图");
+    expect(messageActions({ state, dispatch: () => {}, msg: b, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "copy", "pick", "save"]);
     // It is the browser's own download: a same-origin link to the route, with `download`, pressed — nothing fetched into memory.
     const pressed = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function press() {
       pressed.push({ href: this.getAttribute("href"), download: this.getAttribute("download") });
     });
-    actions[3].run();
+    actions.at(-1).run();
     expect(pressed).toEqual([{ href: `/api/pictures/${idOf(1)}/original`, download: "图片原图.png" }]);
   });
 

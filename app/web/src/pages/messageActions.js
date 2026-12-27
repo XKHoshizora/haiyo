@@ -48,14 +48,13 @@ export const copyAction = (dispatch, words) => ({
 });
 
 /**
- * What a menu offers for words: 复制 all of them (`copied`) and, where the bubble takes no selection (`touch`: ui/BubbleMenu.jsx), 选择文字 —
- * the store's layer (pages/PickWords.jsx `PickWordsHost`) with these words as they are now: what is written or read after does not change them
- * under the finger. `seq` of `conversationId`: the message they are of. `drawn`: `{by: "agent" | "person", text, mentions}`, as its bubble draws
+ * What a menu offers for words: 复制 all of them (`copied`), and 选择文字 for a part of them — the store's layer (pages/PickWords.jsx
+ * `PickWordsHost`) with these words as they are now: what is written or read after does not change them under the finger. `seq` of `conversationId`: the message they are of. `drawn`: `{by: "agent" | "person", text, mentions}`, as its bubble draws
  * them; without it they are plain text there too.
  */
-export const wordActions = (dispatch, touch, { conversationId, seq, copied, drawn = null }) => [
+export const wordActions = (dispatch, { conversationId, seq, copied, drawn = null }) => [
   copyAction(dispatch, copied),
-  ...(touch ? [{ id: "pick", label: "选择文字", icon: TextSelect, run: () => dispatch({ type: "words/open", words: { conversationId, seq, copied, drawn } }) }] : []),
+  { id: "pick", label: "选择文字", icon: TextSelect, run: () => dispatch({ type: "words/open", words: { conversationId, seq, copied, drawn } }) },
 ];
 
 /**
@@ -119,12 +118,12 @@ export function lookFromMessageAgent(state, conv, msg) {
 }
 
 /**
- * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text, or what is said beside a picture or a file), 选择文字 (the same words, `touch`), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
+ * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text, or what is said beside a picture or a file), 选择文字 (the same words), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
  * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
  * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it (null: nothing can be written here, so nothing is quoted); `dispatch`
  * shows the toast; `actions` is the store's (设为形象 is one).
  */
-export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null, touch = false }) {
+export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null }) {
   const out = [];
   // Asked at the tap, too: a menu may have been open while hello answered. Only the picture and its original can go to Photos;
   // a file's 下载 (and an album's list of files) stays the browser's own download.
@@ -138,7 +137,7 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
   const said = msg.kind === "text" ? msg : { ...msg, text: msg.caption ?? "" };
   if (MESSAGE_KINDS.has(msg.kind) && !msg.removed && plainText(state, said).trim() !== "") {
     const by = drawnBy(state, conv, msg);
-    out.push(...wordActions(dispatch, touch, { conversationId: conv?.id, seq: msg.seq, copied: copiedText(state, said), drawn: by && { by, text: said.text, mentions: said.mentions } }));
+    out.push(...wordActions(dispatch, { conversationId: conv?.id, seq: msg.seq, copied: copiedText(state, said), drawn: by && { by, text: said.text, mentions: said.mentions } }));
   }
   if (link) out.push({ ...copyAction(dispatch, link), id: "copy-link", label: "复制链接", icon: Link });
   if (msg.kind === "image" && msg.src) out.push(picture("save", "保存图片", Download, msg.src, msg.text, msg.attachment?.mime));

@@ -448,7 +448,7 @@ test("desktop: the 回复 button shows on hover and the right-click menu opens (
   await item.locator(".bubble").click({ button: "right" });
   const menu = page.getByRole("menu", { name: "消息操作" });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["回复", "复制", "举报"]); // (Bo's message: someone else's ends its menu with 举报, migration 150)
+  await expect(menu.getByRole("menuitem")).toHaveText(["回复", "复制", "选择文字", "举报"]); // (Bo's message: someone else's ends its menu with 举报, migration 150)
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "复制" })).toBeFocused();
   await page.keyboard.press("Escape");

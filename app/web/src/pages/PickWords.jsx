@@ -1,5 +1,5 @@
-// 选择文字 (a message's menu, on a touch screen): the words of one message, to select a part of them. A finger's long press on a bubble is the
-// app's own menu, so a bubble there takes no selection; here a long press is the phone's, with its handles and its own 拷贝. They are drawn as
+// 选择文字 (a message's menu): the words of one message, to select a part of them. A finger's long press on a bubble is the app's own menu, so
+// a bubble on a touch screen takes no selection; here a long press is the phone's, with its handles and its own 拷贝. They are drawn as
 // the bubble draws them (the same Markdown and mentions), but no link, mention or citation in them opens: a press on words only ever selects.
 import React, { useEffect, useRef } from "react";
 import { useStore } from "../data/store.jsx";
