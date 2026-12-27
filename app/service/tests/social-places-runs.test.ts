@@ -203,13 +203,12 @@ describe("whoever asked for an answer may stop it, in that chat", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     const [first, again] = await runsHere(w);
     expect([first, again]).toMatchObject([{ status: "failed", auto_attempt: 0 }, { status: "queued", auto_attempt: 1 }]);
-    const told = async () => {
-      await app.realtime.idle();
-      return runPushes(visitor.events, w.conv).map((e) => [e.state, e.answer]);
-    };
+    const told = () => runPushes(visitor.events, w.conv).map((e) => [e.state, e.answer]);
     const replying = (run: { id: string }) => ["replying", { id: run.id, status: "replying" }];
     // Queued and claimed, then the one made in its place; that the first failed is told to nobody.
-    expect(await told()).toEqual([replying(first!), replying(first!), replying(again!)]);
+    await visitor.next((e) => e.type === "run" && e.answer?.id === again!.id);
+    expect(told()).toEqual([replying(first!), replying(first!), replying(again!)]);
+    await owner.next((e) => e.type === "run" && e.run?.id === again!.id);
     expect(runPushes(owner.events, w.conv).map((e) => [e.run.id, e.run.status])).toEqual([[first!.id, "queued"], [first!.id, "running"], [again!.id, "queued"]]);
     const runId = again!.id;
     if (writing) {
@@ -222,7 +221,8 @@ describe("whoever asked for an answer may stop it, in that chat", () => {
       expect(await working).toBe(true);
     } else expect((await stop(w.v, w.conv, runId)).status).toBe(200);
     expect((await runsHere(w)).map((r) => [r.id, r.status])).toEqual([[first!.id, "failed"], [runId, "stopped"]]);
-    expect((await told()).slice(3)).toEqual([...(writing ? [replying(again!)] : []), [null, { id: runId, status: "stopped" }]]);
+    await visitor.next((e) => e.type === "run" && e.answer?.status === "stopped");
+    expect(told().slice(3)).toEqual([...(writing ? [replying(again!)] : []), [null, { id: runId, status: "stopped" }]]);
     expect(await app.agentWorker.runOnce()).toBe(false);
     // Nothing for one no model was asked for; else what its vendor said it read, and the one token it wrote.
     const { rows } = await db.query("select owner_id, outcome, input_tokens::int as input, output_tokens::int as output, cost_micro::int as cost from usage_records where run_id = $1", [runId]);
