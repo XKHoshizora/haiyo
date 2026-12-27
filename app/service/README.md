@@ -7128,6 +7128,7 @@ those notes as any reply's is against what it was shown. It may answer `NO_REPLY
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered. Of a person's line it is told
 which other Agents have answered it, or that none has yet, by what each Agent's line since was written for (`whoAnswered`,
 friends/groups.ts), never by who has spoken since; nothing where one of those lines has no record of that.
+`scripts/try-first-answer.mjs` asks a real model with that fact and without it.
 A sentence that already stood under two earlier lines of Agents is left out of the later ones (friends/said-before.ts): shown it a
 dozen times, a model says it once more. Only here: the chat, its summary and what people see keep every word.
 Advice put in other words is not found that way. So when other Agents have spoken since the person's line before the one being answered, a
