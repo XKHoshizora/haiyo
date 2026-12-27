@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { labelledEntry } from "../src/agents/context.ts";
-import { spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
+import { sentAlone, spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
 import { ContextPlan, fitsWhole, holdsNewest, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { queueRun } from "../src/agents/runs.ts";
 import { lockConversation } from "../src/conversations/store.ts";
@@ -72,6 +72,13 @@ describe("who has spoken since", () => {
     expect(spokenSince([p(1), a(2, null), p(3)], 3)).toEqual([]);
     expect(spokenSince([a(2, "甲")], 1)).toEqual([]);
     expect(yourTurn([])).toEqual([]);
+  });
+
+  it("a line of files alone is named as what it is, not as something said", () => {
+    const image = { image: true }, file = { image: false };
+    expect([sentAlone("", [image, image]), sentAlone(" ", [image, file]), sentAlone("看看", [image]), sentAlone("", [])]).toEqual(["图片", "文件", "", ""]);
+    expect(yourTurn(["甲", "乙"], "图片")[0]!.text).toBe("（系统：轮到你说了，只说刚发来的图片。大家都看到了甲、乙刚说的，不用再说一遍。）");
+    expect(yourTurn([], "文件")).toEqual([]);
   });
 });
 

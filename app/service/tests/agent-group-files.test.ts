@@ -200,6 +200,25 @@ it("files without a word are taken up by the one Agent they suit best, unless so
   expect(await list(id)).toMatchObject({ waiting: [z.id], causes: { [z.id]: { seq: text.json.message.seq } } });
 });
 
+it("whoever takes up a file without a word is told that the file is what to speak of, not what was said before it", async () => {
+  const { a, x, y, z, id } = await room();
+  heard({ to: [x] });
+  await sends(a, id, [await png()]);
+  await speaks(id, x, "图上是一只猫。");
+  heard({ to: [z] });
+  await sends(a, id, [["合同.pdf", PDF]]);
+  const pdf = textOf(await speaks(id, z)).split("\n").at(-1);
+  expect(pdf).toMatch(/^〔\w{6} 系统〕轮到你说了，/);
+  expect(pdf).toContain(`只说刚发来的文件。大家都看到了${x.name}刚说的，不用再说一遍。`);
+  heard({ to: [x] });
+  await sends(a, id, [await png(), await png("IMG_2.png")]);
+  expect(textOf(await speaks(id, x))).toContain("只说刚发来的图片。");
+  // With words, those are answered.
+  heard({ to: [y] });
+  await sends(a, id, [await png()], "这是哪儿？");
+  expect(textOf(await speaks(id, y))).toContain("只回答眼前这句话。");
+});
+
 it("a picture sent while a line before it is being decided is a newer line: each is decided once, in the order they were said", async () => {
   const { a, b, x, y, id } = await room();
   const held: Array<() => void> = [];
