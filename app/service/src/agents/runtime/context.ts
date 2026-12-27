@@ -148,9 +148,10 @@ export interface ContextEntry {
   created?: true;
   /**
    * The last entry, a word of the system's about the message being answered (agents/friends/said-before.ts `yourTurn`). Its room is set
-   * aside and nothing else changes: the newest message is still the one somebody wrote (`ContextPlan`, `holdsNewest`).
+   * aside and nothing else changes: the newest message is still the one somebody wrote (`ContextPlan`, `holdsNewest`). What it holds is
+   * the words alone, with nothing to say whose they are, for a model that is given them as the system's (models/gateway.ts `asSystem`).
    */
-  closes?: true;
+  closes?: string;
 }
 
 /** What an attachment is shown as instead of its name: an image, a PDF, or the text of a file (cut already). */
@@ -412,7 +413,7 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
 /** The newest message of a call, the tokens it takes whole, and those the system's last word takes beside it (`ContextEntry.closes`). */
 function newestOf(entries: readonly ContextEntry[], ratio: number): { newest: ContextEntry; whole: number; beside: number } | null {
   const last = entries.at(-1);
-  const newest = entries.findLast((e) => e.role === "user" && e.closes !== true);
+  const newest = entries.findLast((e) => e.role === "user" && !e.closes);
   return newest === undefined ? null : { newest, whole: minimalTokens(newest, ratio), beside: last?.closes ? minimalTokens(last, ratio) : 0 };
 }
 
@@ -1145,7 +1146,7 @@ export class ContextPlan {
       } else {
         if (!cut && entry.cardFact && cards.has(entry.cardFact.seq)) {
           parts.push({ type: "text", text: before + entry.cardFact.brief, whenLowered: text });
-        } else if (text !== "") parts.push({ type: "text", text });
+        } else if (text !== "") parts.push({ type: "text", text, ...(entry.closes ? { asSystem: entry.closes } : {}) });
         if (files[0]) {
           // (A numbered picture shown as image content: its label, then the image — `fileParts`.)
           const made = fileParts(files[0], contents[0] ?? null, notes[0]);

@@ -887,7 +887,7 @@ describe("an Agent's reply that mentions another Agent", () => {
           { type: "text", text: `〔${m} mia｜群成员〕@helper_bot 请找人查一下` },
           { type: "text", text: `〔${m} 小助手｜Agent〕@other_bot 帮忙查一下明天的天气` },
           // (The one who called it has just spoken: friends/said-before.ts.)
-          { type: "text", text: labelledEntry(yourTurn(["小助手"])[0]!, null, m).text },
+          { type: "text", text: labelledEntry(yourTurn(["小助手"])[0]!, null, m).text, asSystem: yourTurn(["小助手"])[0]!.closes },
         ],
       },
     ]);

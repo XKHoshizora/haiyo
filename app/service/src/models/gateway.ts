@@ -42,8 +42,9 @@ export type Part =
   | { type: "audio"; mime: string; data: Uint8Array; label: string; windowTokens: number; billableTokens: number }
   // Dated card facts regain their question and labels if the matching call is lowered. `whenNoTools`: what it is in a request that sends
   // no tools (a file's label then names no tool to open it with: agents/runtime/context.ts `namePart`). `note`: the service put it beside
-  // somebody's words (agents/runtime/beside.ts); never sent, only read by the guard on the answer.
-  | { type: "text"; text: string; whenLowered?: string; whenNoTools?: string; note?: true }
+  // somebody's words (agents/runtime/beside.ts); never sent, only read by the guard on the answer. `asSystem`: the last words of a call,
+  // which are the system's own: what a model with a place for those is given in place of `text` (`lastSystemWords`).
+  | { type: "text"; text: string; whenLowered?: string; whenNoTools?: string; note?: true; asSystem?: string }
   | { type: "image"; mime: string; data: Uint8Array }
   // `pages`: what it is counted by (metering/prices.ts `pdfTokens`), where they could be told; never sent. `instead`: the line that is
   // sent in its place once the upstream refused a request that carried it (`withoutPdfs`).
@@ -479,12 +480,13 @@ const PROTOCOL_OPTIONS: Readonly<Record<Protocol, ProviderOptions>> = {
  * Responses call asks for at any level but `none` (`reasoning.summary: "auto"`); `tools`, the tool definitions of a
  * call with `tools` (and the protocol's choice field the SDK sends with them). An upstream that refuses one — a 400 or
  * 422 whose body names it — is asked once more without it, and once that is answered its later calls leave it out
- * (`Refusals`). Tools are never taken for refused on a call with `steps` (an earlier round of the same answer was sent
+ * (`Refusals`); and `note`, the system's last words as a turn of the system's own (`lastSystemWords`), which are sent in the person's turn
+ * under their label where that is refused. Tools are never taken for refused on a call with `steps` (an earlier round of the same answer was sent
  * them: such a call always sends them, and a 400 to it is the call's failure), nor by a body that speaks of the
  * request's length (leaving the tools out may only have made it fit); a remembered refusal of them is forgotten after an
  * hour, as every other (`ROUTE_MEMORY_MS`).
  */
-export type OptionalField = "effort" | "thinking" | "summary" | "tools";
+export type OptionalField = "effort" | "thinking" | "summary" | "tools" | "note";
 /**
  * How a refusal names each field: what a 400's or 422's body is looked through for (its first `REFUSAL_CHARS`). Tools
  * are named as such ("tools", "tool_choice", "tool_use", "tool_calls") by most, "function calling" by some (Gemini),
@@ -496,6 +498,7 @@ const NAMES: Readonly<Record<OptionalField, RegExp>> = {
   thinking: /thinking/i,
   summary: /summary/i,
   tools: /\btools?\b|tool_(?:use|choice|calls?)|function.?call|tool_?config|function_?declarations|工具|函数调用|函數調用/i,
+  note: /\brole\b|\bsystem[ ._-]?(?:message|role|turn)s?\b|["'`]system["'`]|系统(?:消息|角色)/i,
 };
 /**
  * A body that speaks of the request's length: never a refusal of tools, whatever else it names. Only the context's
@@ -577,6 +580,7 @@ function optionalFields(call: ModelCall, left: ReadonlySet<OptionalField>): Opti
   if (chatSwitch && (call.reasoning !== "none" || !left.has("effort"))) fields.push("thinking");
   if (call.protocol === "openai_responses" && call.reasoning !== "none" && !left.has("summary")) fields.push("summary");
   if (offersTools(call) && (laterRound(call) || !left.has("tools"))) fields.push("tools");
+  if (!left.has("note") && lastSystemWords(call) !== null) fields.push("note");
   return fields;
 }
 
@@ -1166,6 +1170,28 @@ function toModelMessages(messages: ModelCall["messages"], native: Protocol | nul
   return out;
 }
 
+/**
+ * The Claude models that take a system turn among the conversation's own (Anthropic's page on mid-conversation system messages, read
+ * 2026-12-27): Opus from 4.8, Sonnet and Haiku from 5.5, every Fable and Mythos. Later ones are taken to: one that does not refuses it
+ * and is asked again without (`OptionalField`).
+ */
+const TAKES_SYSTEM_TURNS = /\bclaude-(?:opus-(?:4[.-][89]|[5-9])|(?:sonnet|haiku)-(?:5[.-][5-9]|[6-9])|(?:fable|mythos)-\d)(?!\d)/i;
+
+/**
+ * The system's own words at the very end of the call (`asSystem`), where they can go as the system's: a turn of its own after what
+ * somebody wrote. Standing in that person's turn, under whatever label, they are now and then taken for somebody's who poses as the
+ * system: the Agent tells the whole room that it will not obey, and having said so once goes on saying it (Haiku 5.5, 17 of 216 answers
+ * in a chat that held such lines; as a system turn 9 of 360, and with no such words at all 3 of 144; 2026-12-28). GPT did it in 0 of 144,
+ * so it is sent what it was. Null: there are none, the protocol or the model has no such place, or nothing of anybody's stands before them
+ * (the vendor takes a system turn after a person's alone).
+ */
+function lastSystemWords(call: Pick<ModelCall, "protocol" | "model" | "messages">): string | null {
+  if (call.protocol !== "anthropic" || !TAKES_SYSTEM_TURNS.test(call.model)) return null;
+  const last = call.messages.at(-1);
+  const words = last?.role === "user" && last.parts.length > 1 ? last.parts.at(-1)! : null;
+  return words?.type === "text" ? words.asSystem ?? null : null;
+}
+
 /** An SDK assistant message's parts (text and tool calls: all a replay or a conversation's turn holds). */
 type AssistantContent = Array<Extract<AssistantModelMessage["content"], unknown[]>[number]>;
 
@@ -1614,7 +1640,7 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
     // alone, with the same bound and eviction as the other fields. No upstream id: remember nothing.
     const modelId = call.upstreamId === undefined ? undefined : JSON.stringify([call.upstreamId, call.protocol, call.baseUrl, call.model]);
     const effortId = modelId === undefined ? undefined : `${modelId}\0effort:${call.reasoning}`;
-    if (refusals.of(modelId).has("thinking")) left.add("thinking");
+    for (const field of ["thinking", "note"] as const) if (refusals.of(modelId).has(field)) left.add(field);
     if (refusals.of(effortId).has("effort")) left.add("effort");
     /** The fields that may be left out on a refusal: all but the tools of a later round. */
     const droppable = (field: OptionalField) => field !== "tools" || !laterRound(call);
@@ -1650,7 +1676,7 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
         return;
       }
       if (changed === null || changed === "replay" || changed === "hints") return;
-      refusals.add(changed === "effort" ? effortId : changed === "thinking" ? modelId : call.upstreamId, changed);
+      refusals.add(changed === "effort" ? effortId : changed === "thinking" || changed === "note" ? modelId : call.upstreamId, changed);
     };
     for (;;) {
       const sent = optionalFields(call, left);
@@ -1800,7 +1826,7 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
         }
         // An explicit refusal of the effort needs the same request without that field. Lowering a
         // replay first would spend a request on unrelated history and leave the refused value in it.
-        if (native && !started && another && rejected(err) && !refuses(err, "effort")) {
+        if (native && !started && another && rejected(err) && !refuses(err, "effort") && !(sent.includes("note") && refuses(err, "note"))) {
           lowered = true;
           changed = alone(true) ? "replay" : null;
           yield { type: "replay_lowered" };
@@ -1821,6 +1847,11 @@ async function* streamCall(call: ModelCall, fetchFor: (sent: readonly OptionalFi
         // After a recording was replaced it is not tried: that request already changed something else.
         if (refused === undefined && !started && !retry && omitted === null && !call.signal.aborted && offSent(sent) && !refusals.tookOff(effortId) && namesNothing(err, call.model)) {
           refused = "effort";
+          guessed = true;
+        }
+        // So can one that knows no system turn among the conversation's own. The same words then go in the person's turn, as to any model.
+        if (refused === undefined && !started && !retry && omitted === null && !call.signal.aborted && sent.includes("note") && namesNothing(err, call.model)) {
+          refused = "note";
           guessed = true;
         }
         if (refused === undefined && withPdf !== null) {
@@ -1898,13 +1929,17 @@ async function* attempt(call: ModelCall, fetch: typeof globalThis.fetch, left: R
     const audio = call.protocol === "openai_responses" && (off || hasAudio(call)) ? new Map<string, string>() : undefined;
     const send = audio ? responsesFetch(fetch, audio, off) : tap ? chatFetch(fetch, tap, thinking, off && saysChatOff(call), chatRounds(call.steps), replayed) : native && call.protocol === "gemini" ? geminiReplayFetch(fetch) : fetch;
     const wire = native && tools !== undefined ? call.protocol : null;
-    const conversation = toModelMessages(call.messages, wire, audio, tools !== undefined);
+    const words = sent.includes("note") ? lastSystemWords(call) : null;
+    const said = words === null ? call.messages : [...call.messages.slice(0, -1), { ...call.messages.at(-1)!, parts: call.messages.at(-1)!.parts.slice(0, -1) }];
+    const conversation = toModelMessages(said, wire, audio, tools !== undefined);
     // Never in this answer's own rounds (`steps`): they are still growing, and the next reply shows them in another form.
     if (hints && hints.turns > 0) hintHistory(conversation, call.messages, wire, hints.turns);
     const result = streamText({
       model: languageModel(call, send),
       ...(system === "" ? {} : { instructions: hints ? hintedSystem(system, (bare ? hints.withoutTools : hints.system) ?? 0) : system }),
-      messages: [...conversation, ...stepMessages(call.steps ?? [])],
+      messages: [...conversation, ...(words === null ? [] : [{ role: "system" as const, content: words }]), ...stepMessages(call.steps ?? [])],
+      // (The SDK takes one among the messages only when told to: a caller's own text could hold one. Here it is the service's words alone.)
+      ...(words === null ? {} : { allowSystemInMessages: true }),
       // Keep the SDK default on an ordinary round.
       ...(tools === undefined ? {} : { tools, ...(call.toolChoice && call.toolChoice !== "auto" ? { toolChoice: call.toolChoice } : {}) }),
       maxOutputTokens: call.maxOutputTokens,

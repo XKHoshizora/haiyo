@@ -82,6 +82,17 @@ describe("who has spoken since", () => {
     expect(yourTurn([], "文件")).toEqual([]);
   });
 
+  it("says the same words with nothing round them for a model that is given them as the system's own", () => {
+    for (const [e] of [yourTurn(["甲"]), yourTurn(["甲"], "图片"), yourTurn(["甲"], "", "talk"), yourTurn(["甲", "乙"], "", "each")]) {
+      expect(e!.closes).toMatch(/^轮到你说了，/);
+      expect(e!.text).toBe(`（系统：${e!.closes}）`);
+    }
+    const [e] = yourTurn(["甲"]);
+    const plan = new ContextPlan([{ role: "user", text: "〔M 小周〕去哪儿？", attachments: [] }, labelledEntry(e!, null, "M")], 10_000);
+    plan.keepOlder();
+    expect(plan.build().messages).toEqual([{ role: "user", parts: [{ type: "text", text: "〔M 小周〕去哪儿？" }, { type: "text", text: `〔M 系统〕${e!.closes}`, asSystem: e!.closes }] }]);
+  });
+
   it("asked to talk it over, the next one is asked for a view of its own; asked for one from each, for its own in the form that was asked for", () => {
     expect([{ discuss: true as const }, { each: true as const }, { each: true as const, discuss: true as const }, {}].map(wantsOf)).toEqual(["talk", "each", "each", "one"]);
     expect(yourTurn(["甲", "乙"], "", "talk")[0]!.text).toBe("（系统：轮到你说了，只说眼前这件事。这是想听你们几位都说说，大家都看到了甲、乙刚说的，不用再说一遍。规定了怎么答的，照着答就行；没规定的，别只说同意，说你自己想到的，或者哪一句你不赞成、为什么。）");

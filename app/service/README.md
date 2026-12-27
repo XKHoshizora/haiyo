@@ -4965,8 +4965,8 @@ on a 4xx other than 401, 403, 408 and 429:
    it names the model, must say
    the model is not supported, not found, not available or does not exist (in English or Chinese, or `无可用渠道`), must
    not speak of length or of media (image, vision, PDF, audio, video, file, attachment, 图片, 文件), and must not be a
-   rejection of an optional field (tools, thinking, the reasoning summary: those are handled as above, by asking again
-   without the field).
+   rejection of an optional field (tools, thinking, the reasoning summary, a system turn: those are handled as above, by asking
+   again without the field).
 
 It is checked first, before any retry inside the call (the replay lowered, a field left out): the answer that is a
 refusal ends the call at once, and nothing is lowered, left out or remembered for it. It is permanent: it never passes (Automatic retry), and nothing tries it again by itself. Where it
@@ -7239,6 +7239,10 @@ Agents (by name, as their labels have it) just said, and unless it is asked to s
 passing. It goes by what the person asked for (`wantsOf`): to talk something over (`GroupCause` `discuss`), and it asks for a view of its own; one
 from each (`each`), and it asks for this Agent's own in the form that was asked for. Both are asked about a person's line that two Agents or more
 could answer, called or not, while there is a number to hold them to.
+A Claude model that takes a system turn among the conversation's own is sent that line as one (`asSystem`, `src/models/gateway.ts`
+`lastSystemWords`): under a label in the person's turn it was now and then taken for somebody posing as the system, and the Agent told the
+room that it would not obey. Any other model, and an upstream that refuses such a turn (it is asked again, and remembered for the hour as a
+refused field is), reads it under the system's label there.
 Its room is set aside first, so it never takes the place of the line being answered. An ordinary group's reply gets it too
 (Agents in a group), in the first wording. Not in a chat of two Agents, an opening, a start, a redraft, a reply that does what it announced, or one that answers
 several lines at once. Measured with `scripts/try-echo.mjs`, whose header has the numbers: among Agents 105 of 126 answers repeated without

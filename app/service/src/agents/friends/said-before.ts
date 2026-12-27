@@ -84,15 +84,18 @@ export const wantsOf = (cause: { each?: true; discuss?: true }): "one" | "each" 
  * `wants`: what the line asked for (`wantsOf`). Told in a discussion to say only what is different and to be brief when nothing is, the later
  * ones said just that: 「我没有不同的看法」. Told to give a view of its own where each was to vote with one word, an Agent explained its vote
  * instead (both measured: scripts/try-echo.mjs --half discuss, --half form).
+ *
+ * `closes` is the same words for a model that has a place for the system's own (models/gateway.ts `asSystem`).
  */
-export const yourTurn = (names: readonly string[], alone: "" | "图片" | "文件" = "", wants: ReturnType<typeof wantsOf> = "one"): ContextEntry[] =>
-  names.length === 0 ? [] : [{
-    role: "user", attachments: [], created: true, closes: true,
-    text: alone ? `（系统：轮到你说了，只说刚发来的${alone}。大家都看到了${names.join("、")}刚说的，不用再说一遍。）`
-      : wants === "each" ? `（系统：轮到你说了，只回答眼前这句话。它要你们每位都给一份，${names.join("、")}已经给了：只给你自己的那一份，照它要的样子答，别的不用说。选得一样没关系，说出来的理由得是你自己的。）`
-      : wants === "talk" ? `（系统：轮到你说了，只说眼前这件事。这是想听你们几位都说说，大家都看到了${names.join("、")}刚说的，不用再说一遍。规定了怎么答的，照着答就行；没规定的，别只说同意，说你自己想到的，或者哪一句你不赞成、为什么。）`
-      : `（系统：轮到你说了，只回答眼前这句话。大家都看到了${names.join("、")}刚说的：要是这句话没让你再说一遍，就只说不一样的，没有不一样的就一句话带过。）`,
-  }];
+export function yourTurn(names: readonly string[], alone: "" | "图片" | "文件" = "", wants: ReturnType<typeof wantsOf> = "one"): ContextEntry[] {
+  if (names.length === 0) return [];
+  const said = names.join("、");
+  const words = alone ? `轮到你说了，只说刚发来的${alone}。大家都看到了${said}刚说的，不用再说一遍。`
+    : wants === "each" ? `轮到你说了，只回答眼前这句话。它要你们每位都给一份，${said}已经给了：只给你自己的那一份，照它要的样子答，别的不用说。选得一样没关系，说出来的理由得是你自己的。`
+    : wants === "talk" ? `轮到你说了，只说眼前这件事。这是想听你们几位都说说，大家都看到了${said}刚说的，不用再说一遍。规定了怎么答的，照着答就行；没规定的，别只说同意，说你自己想到的，或者哪一句你不赞成、为什么。`
+    : `轮到你说了，只回答眼前这句话。大家都看到了${said}刚说的：要是这句话没让你再说一遍，就只说不一样的，没有不一样的就一句话带过。`;
+  return [{ role: "user", attachments: [], created: true, closes: words, text: `（系统：${words}）` }];
+}
 
 /** What a message without a word of its own brought: pictures, or files of any other kind among them. "" when it has words. */
 export const sentAlone = (said: string, files: ReadonlyArray<{ image: boolean }>): "" | "图片" | "文件" =>
