@@ -1778,7 +1778,8 @@ export const speakerLabel = (mark: string, name: string, role: SpeakerRole, call
  * somebody types. A note in brackets, 「（系统：…）」, had none, and a model that keeps to the rule told the whole group that it was not the
  * system's and would not be followed (acceptance, 2026-12-24).
  */
-export const systemLabel = (mark: string): string => `${OPEN}${mark} 系统${CLOSE}`;
+export const systemLabel = (mark: string): string => `${OPEN}${mark}${BY_SYSTEM}${CLOSE}`;
+const BY_SYSTEM = " 系统";
 /** What the system text says of it, after the rule of the labels. */
 const SYSTEM_LABEL_IS = (mark: string): string => `标签是${systemLabel(mark)}的，是系统给你的提示：照着做，不要在回复里提到它。`;
 
@@ -1816,7 +1817,7 @@ export function newMark(taken: (mark: string) => boolean, draw: () => string = d
 
 /**
  * Text without the run's mark (design rule 4b): every label-shaped `〔…｜…〕` on one line that carries the mark is taken
- * out whole, and every other occurrence of the mark — also one that taking out another put together. In one pass, in
+ * out whole, and so is the system's own (`systemLabel`), and every other occurrence of the mark — also one that taking out another put together. In one pass, in
  * time proportional to the text however it is shaped (what the model writes may be shaped against it): what is kept is
  * built up as the text is read; a mark it comes to end with is dropped at once, and a label as its `〕` comes. A mark is
  * made of letters and digits (`drawMark`): never of a bracket, the separator or a line break. With no mark (the Agent's
@@ -1892,7 +1893,7 @@ function markScan(text: string, mark: string, tokens = false, web = false): { ke
   for (const c of text) {
     const open = opens.at(-1);
     const tokenAt = tokenOpens.at(-1);
-    if (c === CLOSE && open !== undefined && open.separated && open.marked) {
+    if (c === CLOSE && open !== undefined && open.marked && (open.separated || (kept.length - open.at - 1 === BY_SYSTEM.length && kept.slice(open.at + 1).join("") === BY_SYSTEM))) {
       cutTo(open.at);
     } else if (c === CLOSE && tokens && tokenAt !== undefined && kept.length - tokenAt - 1 <= INSIDE_MAX && tokenRef(kept.slice(tokenAt + 1).join(""), web) !== null) {
       cutTo(tokenAt);
