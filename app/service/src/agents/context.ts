@@ -1442,10 +1442,13 @@ export function labelledEntry(
     ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: prefix + entry.cardFact.brief } } : {}) };
 }
 
-/** The system's words under its label: before the note itself, so after what the note quotes. */
+/**
+ * The system's words under its label: before the note itself, so after what the note quotes. Only a line feed starts a line here, as in
+ * `quoteLines`: with any other line end, words somebody typed would be found first and get the label.
+ */
 function bySystem(text: string, mark: string): string {
-  const open = "（系统：", at = text.search(/^（系统：/m), label = systemLabel(mark);
-  return at < 0 || !text.endsWith("）") ? label + text : text.slice(0, at) + label + text.slice(at + open.length, -1);
+  const open = "（系统：", at = text.startsWith(open) ? 0 : text.indexOf(`\n${open}`) + 1, label = systemLabel(mark);
+  return !text.startsWith(open, at) || !text.endsWith("）") ? label + text : text.slice(0, at) + label + text.slice(at + open.length, -1);
 }
 
 /** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded). */
