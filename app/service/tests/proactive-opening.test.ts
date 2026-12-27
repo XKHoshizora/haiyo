@@ -90,8 +90,8 @@ describe("when a group gains its Agents", () => {
       const part = sent[0]!.parts[0]!;
       expect(sent[0]!.parts.length === 1 && part.type === "text" && part.text === "（系统：群里还没有人说话。）").toBe(true);
       expect(turn.system.includes("还没有人说话") && turn.system.includes("其他成员") && turn.system.includes("旁观")).toBe(true);
-      expect(turn.tools?.map((t) => t.name).sort()).toEqual(["current_time", "search_web"]);
-      expect(turn.system.includes("current_time") && turn.system.includes("search_web")).toBe(true);
+      expect(turn.tools?.map((t) => t.name).sort()).toEqual(["current_time", "read_file", "search_web"]);
+      expect(["current_time", "read_file", "search_web"].every((name) => turn.system.includes(name))).toBe(true);
     } else {
       expect(sent.map((m) => m.role)).toEqual(["user"]);
       expect(sent[0]!.parts.length).toBe(1);
