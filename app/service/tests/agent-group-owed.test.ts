@@ -689,6 +689,6 @@ it("a question still owed is answered though the last word in the room is the Ag
   const asker = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [a.id])).rows[0]!.name;
   const last = gateway.calls.at(-1)!.messages.at(-1)!;
   expect(gateway.calls.at(-1)!.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
-  expect(last.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n")).toBe(`> @${x.name} 推荐个周五吃饭的地方\n（系统：上面引用的是${asker}之前说的话，你还没有回应。现在回应这句话。）`);
+  expect(last.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n").replace(/^〔\w+ 系统〕/m, "〔M 系统〕")).toBe(`> @${x.name} 推荐个周五吃饭的地方\n〔M 系统〕上面引用的是${asker}之前说的话，你还没有回应。现在回应这句话。`);
   await rests(id);
 });

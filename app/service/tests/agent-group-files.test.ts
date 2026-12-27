@@ -306,7 +306,7 @@ it("whoever answers a picture sees it with its number, as this request's, and th
   expect(textOf(call)).toMatch(/你的主人〕What is this page about\?\n\[这次发来的图片 〔f1〕：年度报告第一页\.png\]\n<image>$/);
   // Its caption alone decides the language: the file's name is nobody's words.
   expect(call.system).toContain(REPLY_LANGUAGE_FOR.en);
-  expect(call.system).toContain("用 read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）");
+  expect(call.system).toContain("用 read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 不用它，能给你看的已经附在消息里）");
   expect(toolsOf(call)).toContain("read_file");
   expect(await record(id)).toEqual([[seq, ["shown"]]]);
 });
@@ -438,7 +438,7 @@ it("a picture without a word is still answered when the last word in the room is
   await say(c, id, "你好，现在几点？");
   await speaks(id, x, "三点了。");
   const call = await speaks(id, x);
-  expect(textOf(call)).toMatch(/> \[这次发来的图片 〔f1〕：图纸\.png\]\n（系统：上面引用的是.+之前说的话，你还没有回应。现在回应这句话。）$/);
+  expect(textOf(call)).toMatch(/> \[这次发来的图片 〔f1〕：图纸\.png\]\n〔\w+ 系统〕上面引用的是.+之前说的话，你还没有回应。现在回应这句话。$/);
   expect(parts(call).some((p) => p.type === "image")).toBe(true);
 });
 

@@ -179,7 +179,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const system = systemFor(true, mark);
   const refs = new RunRefs({}, false);
   reserveCitations(refs, system, entries.map((entry, i) => ({ entry, speaker: shown[i]! })));
-  if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq)));
+  if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq)).map((e) => labelledEntry(e, null, mark)));
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
   return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, tools: [clockSpec, fileSpec, ...(answering && !answering.agent ? [guideSpec] : [])], refs, mark };

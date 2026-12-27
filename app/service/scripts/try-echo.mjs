@@ -103,7 +103,7 @@ export function peopleTurn(room, lines, speaker, now, told = true) {
   const entries = lines.map((l) => l.who === speaker.id
     ? { role: "assistant", text: l.text, attachments: [] }
     : labelledEntry({ role: "user", text: l.text, attachments: [] }, { name: l.name, handle: l.handle, role: by(l.who).role, quoted: false }, mark));
-  if (told) entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : callName({ ...l, id: l.who }, scene.namesakes) })), lines.at(-1).seq)));
+  if (told) entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : callName({ ...l, id: l.who }, scene.namesakes) })), lines.at(-1).seq)).map((e) => labelledEntry(e, null, mark)));
   const context = new ContextPlan(entries, 12_000);
   context.keepOlder();
   return { system: systemFor(mark).text, messages: context.build().messages, mark };

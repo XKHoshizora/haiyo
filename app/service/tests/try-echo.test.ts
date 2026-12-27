@@ -53,7 +53,7 @@ describe("the arms", () => {
       const [today, turn] = ["today", "turn"].map((arm) => bench.turnOf(scene, arm) as Turn) as [Turn, Turn];
       expect(plain(turn)).toBe(plain(today));
       expect(said(turn).slice(0, -1)).toEqual(said(today));
-      expect(said(turn).at(-1)).toMatch(/^（系统：轮到你说了/);
+      expect(said(turn).at(-1)).toMatch(/^〔\w+ 系统〕轮到你说了/);
       expect(said(turn).at(-1)).not.toContain(scene.speaker);
       if (scene.room === "agents") expect(plain(turn, turn.withoutTools)).toBe(plain(today, today.withoutTools));
     }
@@ -94,7 +94,7 @@ describe("a run", () => {
     // A request without the line is answered with a repetition and the older matter, one with it with something new.
     const { code, out, calls, judge, dumped } = await tried(["--only", "wake-zh,fan-zh,loan-zh", "--runs", "2", "--at", "0.5,0.7"], (call) => {
       const s = [scene("wake-zh"), scene("fan-zh"), scene("loan-zh")].find((x) => call.system.startsWith(`你是「${x.speaker}」`))!;
-      return JSON.stringify(call.messages).includes("（系统：轮到你说了") && !s.wanted ? s.fresh : s.again;
+      return JSON.stringify(call.messages).includes(" 系统〕轮到你说了") && !s.wanted ? s.fresh : s.again;
     });
     expect(code, out).toBe(0);
     expect(calls).toHaveLength(2 * 3 * 2);

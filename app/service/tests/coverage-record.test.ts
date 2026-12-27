@@ -95,7 +95,7 @@ async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer 
  * (a model that did not find it there told people it could not read theirs), in exactly the 288 bytes of 40fd7def's (`BEFORE_ALBUMS`), so what a request reserves and holds for its tools has not moved.
  */
 const PLAIN_WORDING =
-  "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。";
+  "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，照抄；只写 f1 这样的编号也行）。Word、Excel、CSV 和 PPT 能读，图片和 PDF 不用它读。一次读一部分：没读完会给 next，用 from 接着读。";
 /** read_file's description at 40fd7def, before albums. */
 const BEFORE_ALBUMS =
   "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";

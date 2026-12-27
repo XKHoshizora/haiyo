@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { labelledEntry } from "../src/agents/context.ts";
 import { spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
 import { ContextPlan, fitsWhole, holdsNewest, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { queueRun } from "../src/agents/runs.ts";
@@ -27,7 +28,7 @@ const { app, db } = useApp({
 
 type Member = { id: string; name: string; handle: string; owner: Actor };
 let n = 0;
-const line = (...names: string[]) => yourTurn(names)[0]!.text;
+const line = (...names: string[]) => labelledEntry(yourTurn(names)[0]!, null, "M").text.replace("M ", "");
 const agentOf = async (owner: Actor, name: string): Promise<Member> => {
   const made = await mustCreateAgent(app, owner, { handle: `turns${++n}q`, name, proactive: true, model: { source: "site", id: "fast" } });
   return { id: made.id as string, name, handle: made.handle as string, owner };
@@ -142,7 +143,7 @@ describe("in a group of Agents", () => {
     const spoken: Member[] = [];
     for (let i = 0; i < 3; i++) {
       const { who, given } = await next(id, members, `去${i}号公园。`);
-      const own = given.filter((t) => t.startsWith("（系统：轮到你说了"));
+      const own = given.filter((t) => t.startsWith("〔系统〕轮到你说了"));
       expect(own).toEqual(i === 0 ? [] : [line(...spoken.map(shownAs))]);
       if (i > 0) expect(given.at(-1)).toBe(own[0]);
       spoken.push(who);
@@ -176,11 +177,11 @@ describe("in a group of Agents", () => {
     heard(members.slice(0, 2));
     await say(a, id, line("海盐"), members.slice(0, 2));
     const first = await next(id, members);
-    expect(first.given.filter((t) => t.startsWith("（系统：轮到你说了"))).toEqual([]);
+    expect(first.given.filter((t) => t.startsWith("〔系统〕轮到你说了"))).toEqual([]);
     expect(first.given.at(-1)).toContain(line("海盐"));
     expect(first.given.at(-1)).toMatch(/^〔/);
     const second = await next(id, members);
-    expect(second.given.filter((t) => t.startsWith("（系统：轮到你说了"))).toEqual([line(first.who.name)]);
+    expect(second.given.filter((t) => t.startsWith("〔系统〕轮到你说了"))).toEqual([line(first.who.name)]);
     expect(second.given.at(-1)).toBe(line(first.who.name));
   });
 
@@ -229,7 +230,7 @@ describe("in a group of people", () => {
     await say(owen, id, "你也说说。", [z]);
     const given = await replies("换硅脂。");
     expect(given.at(-1)).toBe(line(`同名（@${x.handle}）`));
-    expect(given.filter((t) => t.startsWith("（系统："))).toHaveLength(1);
+    expect(given.filter((t) => t.startsWith("〔系统〕"))).toHaveLength(1);
     // A line of a person's in between that called nobody: what came before it is no longer what has just been said.
     await say(owen, id, "我去吃饭了。");
     await say(mia, id, "要拆机吗？", [y]);

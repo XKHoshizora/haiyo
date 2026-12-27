@@ -412,7 +412,7 @@ describe("who", () => {
     await app.agentWorker.runOnce();
     const sent = textsOf(gateway.calls.at(-1)!).join("\n");
     expect(sent).toContain("九点了，大家打卡。");
-    expect(sent).toContain("（系统：到了主人");
+    expect(sent).toMatch(/^〔\w+ 系统〕到了主人/m);
     expect(sent).not.toContain("每晚九点提醒大家打卡");
   });
 });
