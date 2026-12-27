@@ -37,6 +37,7 @@ export {
   Lock,
   Menu,
   MessageCircle,
+  MessageCirclePlus,
   Minus,
   Paperclip,
   Pause,

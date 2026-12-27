@@ -13,7 +13,7 @@ import { providerAbilities } from "../data/model.js";
 import { ENDED_IN_GROUP, externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { notKeptLine } from "../data/memoryPhrases.js";
-import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
+import { agentDeleted, nameOf, ownerOf, publishBlock } from "../state/selectors.js";
 import { useUp } from "../state/appHistory.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
@@ -29,7 +29,7 @@ import { refusalText, settled, useAction, useNow } from "./useAction.js";
 import { useJumpTo } from "./useJumpTo.js";
 import { copiedText, wordActions } from "./messageActions.js";
 import { PROVIDERS_PAGE, agentLevel, hasBalance, modelKey, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
-import { RotateCw, Sparkles, Square, X } from "../icons.js";
+import { MessageCirclePlus, RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
 /** What a paused Agent's owner is told, in its chat and on its page: whom the pause covers, and that what came meanwhile stays unanswered. */
@@ -770,7 +770,7 @@ export function TopicDivider({ msg }) {
 }
 
 /** Asks before starting a new topic in the Agent's conversation; then the chat is shown where it began, without the panel it was asked in. */
-export function NewTopicModal({ conv, onClose }) {
+function NewTopicModal({ conv, onClose }) {
   const { state, actions } = useStore();
   const { busy, run } = useAction();
   const up = useUp();
@@ -800,6 +800,31 @@ export function NewTopicModal({ conv, onClose }) {
     >
       <p>{`之前的对话不会再发给${nameOf(state, conv.agentId)}，聊天记录仍然保留。`}</p>
     </Modal>
+  );
+}
+
+/**
+ * 开始新话题 in the chat with my Agent, until it is deleted: the first thing in its 会话资料 (DetailsPanel.jsx), and its icon in the chat's own head
+ * where that has the room (`inHead`: ChatView.jsx).
+ */
+export function NewTopic({ conv, inHead = false }) {
+  const { state } = useStore();
+  const [asking, setAsking] = useState(false);
+  if (conv.type !== "agent" || agentDeleted(state, conv)) return null;
+  const ask = () => setAsking(true);
+  return (
+    <>
+      {inHead ? (
+        <IconBtn label="开始新话题" className="boxed" onClick={ask}>
+          <MessageCirclePlus size={22} />
+        </IconBtn>
+      ) : (
+        <Btn onClick={ask}>
+          <MessageCirclePlus size={16} aria-hidden="true" /> 开始新话题
+        </Btn>
+      )}
+      {asking && <NewTopicModal conv={conv} onClose={() => setAsking(false)} />}
+    </>
   );
 }
 

@@ -217,7 +217,7 @@ test("an Agent's dialogs and the model picker's sheet at 402 px", async ({ peopl
   // 开始新话题, in the Agent conversation's 会话资料.
   const chat = await openChat(page, name);
   await chat.getByRole("button", { name: "会话资料" }).click();
-  const topic = page.getByRole("button", { name: "开始新话题" });
+  const topic = page.locator(".side-col").getByRole("button", { name: "开始新话题" });
   await contract(page, { open: () => topic.click(), dialog: page.getByRole("dialog", { name: "开始新话题" }), opener: topic, shot: "dialog-new-topic-402" });
   await page.getByRole("button", { name: "关闭", exact: true }).click();
 

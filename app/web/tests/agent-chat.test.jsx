@@ -32,6 +32,7 @@ import {
   wire,
 } from "./fixtures.js";
 import { click, dialog, elapse, flush, installBrowser, mainText, openApp, openInChat, push, toastText } from "./harness.jsx";
+import { ONE_COLUMN_MAX } from "../src/ui/breakpoints.js";
 import { checkedRow, confirmLevel, levelPill, levelSlider, pickerEmpty, pickerList, pickerPanel, pickerRow, pickerRows, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
 import { useWorkers } from "./markdown-worker.js";
 import { forgetRevealed, thinkingLine, thoughtFor, useThinkingSeconds } from "../src/pages/AgentChatBits.jsx";
@@ -2074,6 +2075,34 @@ describe("a new topic", () => {
     expect(divider.textContent).toBe("新话题");
   });
 
+  it("beside the list the chat's head has it too, by its icon, and asks the same; with 会话资料 open it is first there, and there alone", async () => {
+    const { api } = await openAgentChat();
+    const all = () => screen.getAllByRole("button", { name: "开始新话题" });
+    expect(all().map((b) => [Boolean(b.closest(".chat-head")), b.textContent])).toEqual([[true, ""]]);
+    await click(all()[0]);
+    expect(dialog().textContent).toContain("之前的对话不会再发给小助手，聊天记录仍然保留。");
+    await click(within(dialog()).getByRole("button", { name: "开始新话题" }));
+    expect([api.resetTopic.mock.calls, dialog(), storedLi(3).textContent]).toEqual([[[A1]], null, "新话题"]);
+
+    await openDetails();
+    expect(all().map((b) => Boolean(b.closest(".chat-head")))).toEqual([false]);
+    // The first thing that can be done there, not the last.
+    const inPanel = [...document.querySelectorAll(".side-col .side-hero, .side-col .side-hero ~ *")].flatMap((part) => [...part.querySelectorAll("button, input, select, a")]);
+    expect(inPanel[0]).toBe(all()[0]);
+  });
+
+  it("in one column the head has no room for it: 会话资料 has it", async () => {
+    window.matchMedia = (query) => ({ matches: query === `(max-width: ${ONE_COLUMN_MAX}px)`, addEventListener() {}, removeEventListener() {} });
+    try {
+      await openAgentChat();
+      expect(screen.queryByRole("button", { name: "开始新话题" })).toBeNull();
+      await openDetails();
+      expect(screen.getByRole("button", { name: "开始新话题" }).closest(".side-hero")).not.toBeNull();
+    } finally {
+      delete window.matchMedia;
+    }
+  });
+
   it("then the chat is shown at it: the panel that lies over the chat on a phone is gone, and the reader scrolled up is taken there", async () => {
     await openAgentChat();
     await openDetails();
@@ -2097,6 +2126,7 @@ describe("a new topic", () => {
     });
     expect(storedLi(3).classList.contains("msg-divider")).toBe(true);
     expect(storedLi(3).textContent).toBe("新话题");
+    expect(within(document.querySelector(".chat-head")).queryByRole("button", { name: "开始新话题" })).toBeNull();
     await openDetails();
     expect(within(document.querySelector(".side-col")).queryByRole("button", { name: "开始新话题" })).toBeNull();
   });

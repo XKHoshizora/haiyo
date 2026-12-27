@@ -34,6 +34,7 @@ import {
   ReplyStopped,
   HaltBar,
   IMAGE_HINT,
+  NewTopic,
   RunStatusLine,
   StreamBubble,
   arrivingPicture,
@@ -1078,6 +1079,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
           )}
         </div>
         <div className="chat-head-actions">
+          {/* (With 会话资料 open beside the chat it is the first thing there, and the head has less room.) */}
+          {!oneColumn && !about.open && <NewTopic conv={conv} inHead />}
           <IconBtn ref={searchButton} label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (searching ? closeSearch() : setSearching(true))}><Search size={22} /></IconBtn>
           <IconBtn label={about.label} className="boxed" aria-pressed={about.open} onClick={() => (about.open ? up() : dispatch({ type: "nav", patch: about.patch }))}><Menu size={22} /></IconBtn>
         </div>
