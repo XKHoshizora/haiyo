@@ -1101,6 +1101,8 @@ async function loadPage(
   // Two calls or more of its assignment: each is labelled as calling it (`speakerLabel` `called`), and kept whatever else is
   // left out (`ContextEntry.pinned`; T2 fix 1, F11). One needs neither: it is the newest message, always shown.
   const calls = run.group !== null && run.group.calls.length > 1 ? new Set(run.group.calls) : null;
+  // (A timer's answer answers no message: what it covers may be all from before a new topic, or nothing yet in a chat with no message. It
+  // stands where it was posted.)
   // The page as it was read before albums, inside: the oldest row of a full page (`more`) carries what of the current turn is older
   // (`unreadSql`), only when `unread` asks ($13).
   const { rows } = await q.query<MessageRow>(
@@ -1134,7 +1136,7 @@ async function loadPage(
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and m.removed_at is null and ($4::bigint is null or m.seq < $4::bigint)
         and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread(run, "m")}
-        and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
+        and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true or r.timed is not null)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
         and ($12::bigint[] is null or m.seq = any($12::bigint[]))${
