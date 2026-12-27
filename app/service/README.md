@@ -7201,8 +7201,8 @@ A person is labelled `你的主人`, `对方的主人` (an owner of another Agen
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order. When the last
 word here is this Agent's own and it still owes a person an older answer, the system quotes that question after all the messages (`stillOwed`).
 Files are shown as in any other group, by the same functions (`filesToOpen`, `buildContext`): each with its number, the pictures and PDFs
-the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why, and what the vendor
-here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
+the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why (asked of a real
+model by `scripts/try-first-and-unseen.ts`), and what the vendor here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
 (`LoadedContext.floor`), and with them the system's own last line, with the reply it speaks of: nine pictures sent with a question, or after it, never push it out. A file's name is nobody's words, so the
 language goes by the caption. A turn that answers a person's line reads the messages after that person came in, and the files of the same
 messages, no others (`turnLine`). A recording stays a name: no Agent here hears. A chat of two Agents is told of a file by its name alone.
@@ -9141,7 +9141,8 @@ what looks like one is what someone wrote.
   oldest's** (`withOldest`; all that hold the words as written match equally well, of parts those that are worth as much as the best): who
   said a thing first, and when, stands behind everything said of it since. So a search always looks back to the beginning, or for its 2 s,
   and then says so as above; the oldest is then that of what it looked at. The tool's description says that the last is the oldest, and so does
-  `note`, last of all it says, where others lie between (`同样符合的没列全，没列的在最后两条之间；最后一条是其中最早的。`); `where` only in the Agent's own conversation, for what
+  `note`, last of all it says, where others lie between (`同样符合的没列全，没列的在最后两条之间；最后一条是其中最早的。`;
+  `scripts/try-first-and-unseen.ts` asks a real model with it and without it); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
   200 around what matched, `…` where it was cut; `file` for a one-file message — and for an Agent's reply that carries a picture

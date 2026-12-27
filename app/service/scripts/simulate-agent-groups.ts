@@ -27,7 +27,7 @@ import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/fri
 import { candidates, closes, decideLine, DISCUSSION, DISCUSS, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
 import { answeredBy, answeredLine, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
 import { saidOnce, spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
-import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
+import { contextBudget, ContextPlan, type ContextAttachment, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
 import { agentGroupSystemText, DIAGRAM_LINE_GROUP, labelName, labelSafe, newMark, oneLine, speakerRole } from "../src/agents/runtime/prompt.ts";
@@ -149,8 +149,8 @@ export function plan(rooms: readonly Room[], count: number, seed: number): Play[
 
 // ───────── one turn, as the service would ask for it
 
-/** `wrote`: what the turn was for, when an Agent wrote it. */
-export interface Line { seq: number; who: string; agent: boolean; name: string; handle: string; text: string; wrote?: GroupCause }
+/** `wrote`: what the turn was for, when an Agent wrote it. `files`: pictures sent with it, to a model that takes none (scripts/try-first-and-unseen.ts). */
+export interface Line { seq: number; who: string; agent: boolean; name: string; handle: string; text: string; wrote?: GroupCause; files?: ContextAttachment[] }
 export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; tools: readonly ToolSpec[]; refs: RunRefs; mark: string; now: Date }
 
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
@@ -177,7 +177,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const entries = shown.map((l): ContextEntry => {
     if (l.who === speaker.id) return { role: "assistant", text: l.text, attachments: [] };
     const role = speakerRole(l.who, l.agent ? "agent" : "human", speaker.ownerId);
-    return labelledEntry({ role: "user", text: l.text, attachments: [] }, { name: l.name, handle: l.handle, quoted: false, role: role === "群成员" ? "对方的主人" : role }, mark);
+    return labelledEntry({ role: "user", text: l.text, attachments: l.files ?? [] }, { name: l.name, handle: l.handle, quoted: false, role: role === "群成员" ? "对方的主人" : role }, mark);
   });
   const system = systemFor(true, mark);
   const refs = new RunRefs({}, false);
@@ -185,6 +185,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq)).map((e) => labelledEntry(e, null, mark)));
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
+  for (const [slot, e] of entries.toReversed().entries()) for (const i of (e.attachments ?? []).keys()) context.omit(slot, i, "no_vision");
   return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, tools: [clockSpec, fileSpec, ...(answering && !answering.agent ? [guideSpec] : []), ...(answering?.who === speaker.ownerId ? [timerSpec] : [])], refs, mark, now };
 }
 
