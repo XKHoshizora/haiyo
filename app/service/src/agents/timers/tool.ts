@@ -68,7 +68,7 @@ export interface TimerScope {
 type Input = Record<string, unknown>;
 
 /** What the model is told when its input does not make a rule (a note, never a sentence to repeat). */
-const NEED = {
+export const NEED = {
   do: "do 要写 set、list、change 或 stop。",
   repeat: "repeat 要写 once、daily、weekly 或 monthly。",
   time: "time 要写成 HH:MM（24 小时制）。",
@@ -82,7 +82,7 @@ const NEED = {
 const WHEN = ["repeat", "date", "time", "in_minutes", "weekdays", "day"] as const;
 
 /** What a call is for. Left out, it is what the rest says: a number and a new time change that timer, a task is one to set. */
-const doingOf = (ask: Input): unknown => ask.do ?? (ask.number !== undefined ? (WHEN.some((k) => ask[k] !== undefined) ? "change" : undefined) : ask.what !== undefined ? "set" : undefined);
+export const doingOf = (ask: Input): unknown => ask.do ?? (ask.number !== undefined ? (WHEN.some((k) => ask[k] !== undefined) ? "change" : undefined) : ask.what !== undefined ? "set" : undefined);
 
 /**
  * The rule `input` makes, over `base` (a change: what is not written stays as it was), counted from `asked` — the owner's message's own
@@ -123,7 +123,7 @@ export function ruleFrom(input: Input, base: Rule | null, zone: string, asked: D
 }
 
 /** The rule as the model is told it: facts, no words (a once by its instant on the owner's clock). */
-const ruleFact = (rule: Rule, zone: string) => (rule.repeat === "once" ? { repeat: "once", at: isoIn(new Date(rule.at), zone) } : rule);
+export const ruleFact = (rule: Rule, zone: string) => (rule.repeat === "once" ? { repeat: "once", at: isoIn(new Date(rule.at), zone) } : rule);
 
 /**
  * What the model is told of a timer: its number, its rule, what (only when the reply's strictest reader could see it asked for: every line

@@ -36,6 +36,9 @@ import { fileSpec, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
 import { APP_GUIDE, GUIDE_PER_REPLY, guideSpec } from "../src/agents/tools/guide.ts";
 import { guideText } from "../src/agents/tools/guide-text.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
+import { doingOf, NEED, ruleFact, ruleFrom } from "../src/agents/timers/tool.ts";
+import { isoIn, momentAfter } from "../src/agents/timers/when.ts";
+import { TIMER, TIMER_NOTES, timerSpec } from "../src/agents/timers/words.ts";
 import { DEFAULT_TOOLS, friendsSchema, PROTOCOLS, type FriendsConfig, type Protocol } from "../src/config.ts";
 import { createJudge, type Answer, type Judge, type Question } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
@@ -148,12 +151,12 @@ export function plan(rooms: readonly Room[], count: number, seed: number): Play[
 
 /** `wrote`: what the turn was for, when an Agent wrote it. */
 export interface Line { seq: number; who: string; agent: boolean; name: string; handle: string; text: string; wrote?: GroupCause }
-export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; tools: readonly ToolSpec[]; refs: RunRefs; mark: string }
+export interface Turn { system: string; withoutTools: string; messages: ModelCall["messages"]; tools: readonly ToolSpec[]; refs: RunRefs; mark: string; now: Date }
 
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
- * with what it reads from the database. An Agent here has the clock, the file tool (nobody here
- * sends a file) and, answering a person, the app's guide; no web search, no look and no notes. `told` false: without the line
- * that names the Agents who have just spoken (scripts/try-echo.mjs). `fact` false: without who has answered the line (scripts/try-first-answer.mjs). */
+ * with what it reads from the database. An Agent here has the clock, the file tool (nobody here sends a file) and, answering a person, the
+ * app's guide, and answering its own owner, `timer`; no web search, no look and no notes. `told` false: without the line that names the
+ * Agents who have just spoken (scripts/try-echo.mjs). `fact` false: without who has answered the line (scripts/try-first-answer.mjs). */
 export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, told = true, fact = true): Turn {
   const seen = lines.slice(-GROUP_CONTEXT_MESSAGES);
   const words = once(seen);
@@ -182,7 +185,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq)).map((e) => labelledEntry(e, null, mark)));
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
-  return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, tools: [clockSpec, fileSpec, ...(answering && !answering.agent ? [guideSpec] : [])], refs, mark };
+  return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, tools: [clockSpec, fileSpec, ...(answering && !answering.agent ? [guideSpec] : []), ...(answering?.who === speaker.ownerId ? [timerSpec] : [])], refs, mark, now };
 }
 
 // ───────── one conversation
@@ -202,8 +205,8 @@ const bringsState = (earlier: ReadonlyArray<{ kind: string; text: string; who?: 
 export interface Models {
   /** One request to the judge; null: no answer, after every try. */
   ask(state: object, questions: readonly Question[]): Promise<ReadonlyMap<string, Answer> | null>;
-  /** One turn's words as they would be posted (`text` null: nothing to post); null: the call failed. */
-  speak(turn: Turn): Promise<{ text: string | null } | null>;
+  /** One turn's words as they would be posted (`text` null: nothing to post) and what it called on the way; null: the call failed. */
+  speak(turn: Turn): Promise<{ text: string | null; calls?: Called[] } | null>;
 }
 
 /** What follows one line of a person's: the Agent lines until nobody is chosen (`nobody`), the person writes again (`interrupted`), or it is
@@ -451,6 +454,23 @@ export function judgeAsks(judge: Judge, usage: Usage, wait: Wait = sleep): Model
   };
 }
 
+/** One call of a tool and what it was answered. */
+export interface Called { name: string; input: unknown; output: object }
+
+/** What `timer` answers here, where nothing is kept: the service's own reading of the call and count of its moment (timers/tool.ts), as if
+ * the decision model said that the owner asked for it. `n`: how many this turn has set. */
+export function timerAnswer(input: Record<string, unknown>, now: Date, n = 0): object {
+  const doing = doingOf(input), at = isoIn(now, ZONE);
+  if (doing === "list") return { timers: [], now: at };
+  if (doing !== "set") return doing === "change" || doing === "stop" ? { state: "which", timers: [], now: at, note: TIMER_NOTES.none } : { error: NEED.do };
+  const rule = ruleFrom(input, null, ZONE, now);
+  if (typeof rule === "string") return { error: rule };
+  if (typeof input.what !== "string" || input.what.trim() === "") return { error: NEED.what };
+  const next = momentAfter(rule, ZONE, now, null);
+  if (!next) return { state: "past", now: at, note: TIMER_NOTES.past };
+  return { state: "set", number: n + 1, rule: ruleFact(rule, ZONE), what: input.what.trim(), next: isoIn(next, ZONE), now: at, note: TIMER_NOTES.set };
+}
+
 export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, endpoint: Endpoint, usage: Usage, wait: Wait = sleep): Models {
   const round = chatRounds(gateway, usage, wait);
   return {
@@ -458,6 +478,12 @@ export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, 
     async speak(turn) {
       const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: { [CURRENT_TIME]: DEFAULT_TOOLS.timePerReply, [READ_FILE]: DEFAULT_TOOLS.filePerReply, [APP_GUIDE]: GUIDE_PER_REPLY } });
       const steps: NonNullable<ModelCall["steps"]> = [];
+      const calls: Called[] = [];
+      const answerOf = (call: { name: string; input: unknown }): object => {
+        if (call.name === TIMER) return timerAnswer(call.input as Record<string, unknown>, turn.now, calls.filter(({ output }) => (output as { state?: string }).state === "set").length);
+        if (call.name === APP_GUIDE) return { guide: guideText({ social: true, asks: true, office: true, pictures: false, web: false, timers: true }) };
+        return call.name === READ_FILE ? { error: NO_SUCH_FILE } : currentTime(turn.now, ZONE);
+      };
       let forced: keyof typeof FINAL_LINES | null = null;
       for (;;) {
         const done = await round({
@@ -467,13 +493,15 @@ export function realModels(judge: Judge, gateway: Pick<ModelGateway, "stream">, 
         });
         if (!done) return null;
         const { toolCalls, assistant, truncated } = done.finish;
-        if (!toolCalls.length || forced) return { text: turnText({ text: done.text, refs: turn.refs, truncated, stopped: false }, turn.mark) };
+        if (!toolCalls.length || forced) return { text: turnText({ text: done.text, refs: turn.refs, truncated, stopped: false }, turn.mark), calls };
         guard.roundDone();
         const results = toolCalls.map((call) => {
           const spec = turn.tools.find((t) => t.name === call.name);
-          if (!spec || !fitsSchema(call.input, spec.parameters)) return { id: call.id, name: call.name, output: { error: UNUSABLE } as object };
+          if (!spec || !fitsSchema(call.input, spec.parameters, spec.asWritten)) return { id: call.id, name: call.name, output: { error: UNUSABLE } as object };
           const admitted = guard.admit(call);
-          return { id: call.id, name: call.name, output: admitted === "run" ? (call.name === APP_GUIDE ? { guide: guideText({ social: true, asks: true, office: true, pictures: false, web: false, timers: true }) } : call.name === READ_FILE ? { error: NO_SUCH_FILE } : currentTime(new Date(), ZONE)) : { note: admitted === "repeat" ? REPEATED : OVER_CAP } };
+          const output: object = admitted === "run" ? answerOf(call) : { note: admitted === "repeat" ? REPEATED : OVER_CAP };
+          calls.push({ name: call.name, input: call.input, output });
+          return { id: call.id, name: call.name, output };
         });
         steps.push({ assistant, results });
         forced = guard.exhausted() ? "rounds" : guard.mustEnd() ? "repeat" : null;

@@ -7159,7 +7159,8 @@ those notes as any reply's is against what it was shown. It may answer `NO_REPLY
 
 **A timer's moment** (An Agent's timers; `tests/agent-group-timers.test.ts`). The timers' worker gives the timer's Agent a place (`placeMoment`), and
 the keeper makes the turn (`queueGroup`): the owner's own lane, planned like any turn here (`friendPlan`), with the fact of the timer as the
-last thing the model is sent (`timedTurn`), checked by the same guard before it is posted. It goes before what others wait to say, behind a
+last thing the model is sent (`timedTurn`), checked by the same guard before it is posted. That Agent's later turns are told, before such
+an earlier line of its own, whose moment it was (`timedHistory`), with the owner's words only where the one it answers could read them. It goes before what others wait to say, behind a
 turn under way and an earlier moment, and what its Agent still owed stays under it. It is nobody's answer, so no check asks whether it is
 still wanted. What people say meanwhile only puts it off, a request for quiet too: who asked to be woken at seven is woken, in a group that
 was told to be quiet an hour ago, after the fuse, and with nobody but a watching owner left. It lifts neither: nobody brings anything up by
@@ -7168,6 +7169,7 @@ any other, and the others may answer it by the same judgement.
 The Agent stopped here, paused or without a model: the moment passes and the timer remembers why (`missed`). The timer stopped or
 changed, or its line taken back, while the place waits: nothing is said. The owner's 停止 on that reply ends the moment. Where no model
 answered it is tried again after the waits of `AGENTS.autoRetryDelaysMs`, each time by a new place, then `missed` `failed`.
+`scripts/try-group-timers.mjs` asks a real model, in groups of three Agents, whether one is set when its owner asks, and only then.
 
 **What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered. Of a person's line it is told

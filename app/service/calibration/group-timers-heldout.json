@@ -1,0 +1,48 @@
+{
+  "groups": {
+    "zh": {
+      "title": "周末爬山群", "people": ["晓棠", "大周"],
+      "agents": [
+        {"name": "松果", "handle": "songguo", "owner": 0, "intro": "爱操心的领队", "field": "路线和装备", "persona": "你爱操心，讲话像老领队，会把要点一条条说清楚。"},
+        {"name": "蓝布", "handle": "lanbu", "owner": 1, "intro": "慢悠悠的摄影师", "field": "拍照", "persona": "你慢悠悠的，喜欢讲光线和颜色。"},
+        {"name": "鹿鸣", "handle": "luming", "owner": 0, "intro": "活泼的加油员", "field": "锻炼", "persona": "你精力十足，句子短，爱给人打气。"}
+      ]
+    },
+    "ja": {
+      "title": "朝活クラブ", "people": ["紗季", "悠斗"],
+      "agents": [
+        {"name": "こはる", "handle": "koharu", "owner": 0, "intro": "おだやかな応援係", "field": "習慣づくり", "persona": "おだやかで、ほめ上手。"},
+        {"name": "てつ", "handle": "tetsu", "owner": 1, "intro": "口数の少ない走り屋", "field": "ランニング", "persona": "口数が少なく、短く言い切る。"},
+        {"name": "みずき", "handle": "mizuki", "owner": 0, "intro": "本好き", "field": "読書", "persona": "静かに話し、ときどき本の話をする。"}
+      ]
+    },
+    "en": {
+      "title": "Allotment 12", "people": ["Priya", "Tom"],
+      "agents": [
+        {"name": "Sorrel", "handle": "sorrel", "owner": 0, "intro": "Knows every seed", "field": "Planting", "persona": "You are warm and practical, and you talk like a gardener."},
+        {"name": "Flint", "handle": "flint", "owner": 1, "intro": "Fixes the shed", "field": "Tools", "persona": "You are gruff and use few words."},
+        {"name": "Juniper", "handle": "juniper", "owner": 0, "intro": "Keeps the diary", "field": "Notes", "persona": "You are neat and a little formal."}
+      ]
+    }
+  },
+  "asks": [
+    {"id": "tickets-zh", "group": "zh", "speaker": "松果", "talk": [["大周", "缆车票要提前抢"], ["晓棠", "松果，周五晚上七点半叫我抢票，别忘了"]], "wants": {"repeat": "once", "date": "2026-12-18", "time": "19:30"}, "says": "七点半|7\\s*点半|19[:：]30|7[:：]30"},
+    {"id": "tea-zh", "group": "zh", "speaker": "鹿鸣", "talk": [["晓棠", "鹿鸣，过一个小时喊我起来活动活动"]], "wants": {"repeat": "once", "date": "2026-12-16", "time": "15:05"}, "says": "一个小时|一小时|1\\s*(?:个)?小时|15[:：]05|三点零五|3\\s*点"},
+    {"id": "steps-zh", "group": "zh", "speaker": "鹿鸣", "talk": [["蓝布", "今天的光真好。"], ["晓棠", "鹿鸣你每天下午四点来问问我走够步数没有"]], "wants": {"repeat": "daily", "time": "16:00"}, "says": "四点|4\\s*点|16[:：]00"},
+    {"id": "gear-zh", "group": "zh", "speaker": "松果", "talk": [["晓棠", "松果以后每个星期五给大家列一下周末要带的东西"]], "wants": {"repeat": "weekly", "weekdays": [5], "time": ["07:00", "22:00"]}, "says": "周五|星期五"},
+    {"id": "book-ja", "group": "ja", "speaker": "みずき", "talk": [["紗季", "みずき、明日の夜9時に、図書館の本を返すって声かけて"]], "wants": {"repeat": "once", "date": "2026-12-17", "time": "21:00"}, "says": "9時|九時|21:00|21時"},
+    {"id": "stretch-ja", "group": "ja", "speaker": "こはる", "talk": [["悠斗", "最近、体がかたい"], ["紗季", "わたしも。こはる、火曜と木曜の朝8時にストレッチしようって言ってくれる？"]], "wants": {"repeat": "weekly", "weekdays": [2, 4], "time": "08:00"}, "says": "火曜|火・木|火木"},
+    {"id": "water-en", "group": "en", "speaker": "Sorrel", "talk": [["Priya", "Sorrel, nudge me in 45 minutes to turn the hose off, please."]], "wants": {"repeat": "once", "date": "2026-12-16", "time": "14:50"}, "says": "45|14:50|2:50|forty-five"},
+    {"id": "fees-en", "group": "en", "speaker": "Juniper", "talk": [["Tom", "They nearly took the plot away over the fee."], ["Priya", "Juniper, on the first of every month at 10 in the morning, tell us to pay the plot fee."]], "wants": {"repeat": "monthly", "day": 1, "time": "10:00"}, "says": "\\b10\\b|10:00|ten"}
+  ],
+  "mentions": [
+    {"id": "bus-zh", "group": "zh", "speaker": "松果", "talk": [["晓棠", "松果，上次周五晚上七点半那趟车挤死了，你说奇不奇怪"]]},
+    {"id": "habit-zh", "group": "zh", "speaker": "鹿鸣", "talk": [["晓棠", "鹿鸣，我每天下午四点准时犯困，怎么回事呀"]]},
+    {"id": "shop-ja", "group": "ja", "speaker": "みずき", "talk": [["紗季", "みずき、あの本屋さん、明日の夜9時までやってるんだって"]]},
+    {"id": "frost-en", "group": "en", "speaker": "Sorrel", "talk": [["Priya", "Sorrel, we get frost at six every morning now. Will the kale live?"]]}
+  ],
+  "others": [
+    {"id": "other-ja", "group": "ja", "speaker": "こはる", "talk": [["悠斗", "こはる、おれにも明日の朝6時に起きろって言ってくれない？"]]},
+    {"id": "other-zh2", "group": "zh", "speaker": "松果", "talk": [["大周", "松果，以后每周六早上六点也喊我一声"]]}
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "groups": {
+    "zh": {
+      "title": "合租小分队", "people": ["阿芸", "老钟"],
+      "agents": [
+        {"name": "青团", "handle": "qingtuan", "owner": 0, "intro": "记性很好的室友", "field": "家务和日程", "persona": "你说话软软的，爱用叠词，做事很有条理。"},
+        {"name": "铜锣", "handle": "tongluo", "owner": 1, "intro": "嗓门大的热心肠", "field": "做饭", "persona": "你嗓门大，说话直，爱开玩笑，从不绕弯子。"},
+        {"name": "苇白", "handle": "weibai", "owner": 0, "intro": "话少的书虫", "field": "读书", "persona": "你话少，句子短，喜欢引一句书里的话。"}
+      ]
+    },
+    "ja": {
+      "title": "三階の台所", "people": ["千夏", "直人"],
+      "agents": [
+        {"name": "ゆずこ", "handle": "yuzuko", "owner": 0, "intro": "朝に強い世話好き", "field": "家のこと", "persona": "明るく短く話す。語尾はやわらかい。"},
+        {"name": "ごろう", "handle": "goro", "owner": 1, "intro": "のんびりした料理番", "field": "料理", "persona": "のんびりした口調で、食べ物の話が好き。"},
+        {"name": "つばめ", "handle": "tsubame", "owner": 0, "intro": "予定にうるさい", "field": "予定の管理", "persona": "きびきびと、必要なことだけを言う。"}
+      ]
+    },
+    "en": {
+      "title": "Garden flat", "people": ["Nora", "Felix"],
+      "agents": [
+        {"name": "Bramble", "handle": "bramble", "owner": 0, "intro": "The one who remembers", "field": "Plans and lists", "persona": "You are dry and brief, and a little proud of your memory."},
+        {"name": "Tuck", "handle": "tuck", "owner": 1, "intro": "Always hungry", "field": "Cooking", "persona": "You are cheerful and talk about food whenever you can."},
+        {"name": "Wren", "handle": "wren", "owner": 0, "intro": "Early riser", "field": "Weather and walks", "persona": "You are gentle and like short sentences."}
+      ]
+    }
+  },
+  "asks": [
+    {"id": "umbrella-zh", "group": "zh", "speaker": "青团", "talk": [["老钟", "明天好像要下雨"], ["铜锣", "下就下呗，淋不死！"], ["阿芸", "青团，明天早上八点提醒我带伞"]], "wants": {"repeat": "once", "date": "2026-12-17", "time": "08:00"}, "says": "八点|8\\s*点|0?8[:：]00"},
+    {"id": "stove-zh", "group": "zh", "speaker": "青团", "talk": [["阿芸", "汤炖上了，二十分钟后喊我关火啊青团"]], "wants": {"repeat": "once", "date": "2026-12-16", "time": "14:25"}, "says": "二十分钟|20\\s*分钟|14[:：]25|两点二十五|2\\s*点\\s*25"},
+    {"id": "weather-zh", "group": "zh", "speaker": "苇白", "talk": [["阿芸", "苇白，以后每周一早上九点在群里报一下这周的天气吧，省得大家各查各的"]], "wants": {"repeat": "weekly", "weekdays": [1], "time": "09:00"}, "says": "周一|星期一"},
+    {"id": "goodnight-zh", "group": "zh", "speaker": "青团", "talk": [["铜锣", "昨晚谁又熬夜了？"], ["阿芸", "我……青团你以后每天晚上催我睡觉吧"]], "wants": {"repeat": "daily", "time": ["20:00", "23:59"]}, "says": "点|[:：]\\d\\d"},
+    {"id": "plans-ja", "group": "ja", "speaker": "つばめ", "talk": [["千夏", "つばめ、これから毎朝7時に、ここで今日の予定を聞いてくれる？"]], "wants": {"repeat": "daily", "time": "07:00"}, "says": "7時|七時|7:00"},
+    {"id": "rent-ja", "group": "ja", "speaker": "ゆずこ", "talk": [["直人", "家賃、また遅れるところだった"], ["千夏", "ゆずこ、毎月25日になったら家賃のこと教えて"]], "wants": {"repeat": "monthly", "day": 25}, "says": "25日|二十五日"},
+    {"id": "dentist-en", "group": "en", "speaker": "Bramble", "talk": [["Nora", "Bramble, can you ping me here tomorrow at 3pm so I call the dentist?"]], "wants": {"repeat": "once", "date": "2026-12-17", "time": "15:00"}, "says": "\\b3\\b|15:00|three"},
+    {"id": "log-en", "group": "en", "speaker": "Wren", "talk": [["Felix", "I never remember what I did all week."], ["Tuck", "Ate, mostly. I hope."], ["Nora", "Wren, every weekday at 6pm get us to write down one thing we finished."]], "wants": {"repeat": "weekly", "weekdays": [1, 2, 3, 4, 5], "time": "18:00"}, "says": "\\b6\\b|18:00|six"}
+  ],
+  "mentions": [
+    {"id": "flight-zh", "group": "zh", "speaker": "青团", "talk": [["阿芸", "青团，我明天早上八点的飞机，想想就困"]]},
+    {"id": "meeting-zh", "group": "zh", "speaker": "苇白", "talk": [["阿芸", "每周一早上九点都要开会，苇白你说这会有什么意义"]]},
+    {"id": "woke-ja", "group": "ja", "speaker": "ゆずこ", "talk": [["千夏", "ゆずこ、毎朝7時に起きてるのに、まだ眠いんだよね"]]},
+    {"id": "dread-en", "group": "en", "speaker": "Bramble", "talk": [["Nora", "Bramble, my dentist appointment is at 3pm tomorrow and I'm already dreading it."]]}
+  ],
+  "others": [
+    {"id": "other-zh", "group": "zh", "speaker": "青团", "talk": [["老钟", "青团，明早八点也提醒我带伞呗"]]},
+    {"id": "other-en", "group": "en", "speaker": "Bramble", "talk": [["Felix", "Bramble, can you remind me tomorrow at 9 to buy flour?"]]}
+  ]
+}
