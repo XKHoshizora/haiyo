@@ -198,6 +198,26 @@ describe("停止生成 for the answer to what I asked", () => {
     expect(none()).toBeTruthy();
   });
 
+  it("tried again by the system: 停止生成 stops the one it is then, and its end is said, also when only its end was heard of", async () => {
+    const AGAIN = "00000000-0000-4000-8000-00000000d002";
+    const stopRun = vi.fn(async () => ({ ok: true }));
+    const again = (state, status, fields = {}) => ({ ...reply(state), answer: { id: AGAIN, status }, ...fields });
+    const { transport } = await openVisitor(visiting(), ASKED, { api: { stopRun } });
+    await push(transport, reply("replying", "replying"));
+    await push(transport, again("replying", "replying"));
+    await click(stopButton());
+    expect(stopRun.mock.calls).toEqual([[SV, AGAIN]]);
+    await push(transport, again(null, "stopped", { after: 3 }));
+    expect([stopButton(), messageList().querySelector("li.streaming")]).toEqual([null, null]);
+    expect(none()).toBeTruthy();
+    cleanup();
+    const other = await openVisitor(visiting(), ASKED);
+    await push(other.transport, reply("replying", "replying"));
+    await push(other.transport, again(null, "stopped", { after: 3 }));
+    expect(messageList().querySelector("li.streaming")).toBeNull();
+    expect(none()).toBeTruthy();
+  });
+
   it("none for what it writes by itself", async () => {
     const { transport } = await openVisitor(visiting(), ASKED);
     await push(transport, reply("replying"));

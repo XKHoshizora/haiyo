@@ -2564,8 +2564,8 @@ export function applyRun(state, conversationId, run, { ordered = true, since, af
   let next = run === null ? null : wireRun(run);
   if (next && next.status === "failed" && state.dismissed[conversationId] === next.id) next = null;
   if (!ordered && prev && !prev.joined && (next === null || next.id !== prev.id)) return state;
-  // (An older frame, as `runSlot` says: none ends while another is active.)
-  if (ordered && next && prev && next.id !== prev.id && isActive(prev.status) && !isActive(next.status)) return state;
+  // (An older frame, as `runSlot` says: none ends while another is active. One not known for sure gives way here too.)
+  if (ordered && next && prev && !prev.unknown && next.id !== prev.id && isActive(prev.status) && !isActive(next.status)) return state;
   const from = typeof since === "number" ? since : conv.lastSeq;
   let placed = false;
   if (next && prev && prev.id === next.id) {
@@ -2822,8 +2822,9 @@ function runSlot(prev, { run, asked, after, activity, progress }, ordered, from,
   if (!ordered && prev && !prev.joined && !prev.unknown && (next === null || next.id !== prevRun?.id)) return prev;
   // Nor does a push naming another run that has ended while the one held is queued or running: an Agent has at most one
   // reply queued or running in a conversation, and none ends while another is active, so that frame is older than what is
-  // held (a failed told reply's slot pushed again late, say). One held but not known for sure (`unknown`) gives way.
-  if (ordered && next && prevRun && !prev.unknown && next.id !== prevRun.id && isActive(prevRun.status) && !isActive(next.status)) return prev;
+  // held (a failed told reply's slot pushed again late, say). One held but not known for sure (`unknown`) gives way. And of the
+  // answer to what I asked (`asked`) a push says how the latest one stands as it is sent: never an older one.
+  if (ordered && next && !asked && prevRun && !prev.unknown && next.id !== prevRun.id && isActive(prevRun.status) && !isActive(next.status)) return prev;
   const slot = { run: next, ...(asked ? { asked: true } : {}) };
   if (prev?.dismissed) slot.dismissed = prev.dismissed;
   let placed = false;

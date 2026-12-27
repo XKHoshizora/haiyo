@@ -571,6 +571,8 @@ describe("the rules for runs known from an answer", () => {
     const finished = M.applyRun(loaded(), A1, runOf(R1, "done"));
     expect(M.markRunUnknown(finished, A1)).toBe(finished);
     expect(view(M.applyRun(s, A1, runOf(R1, "done"))).convs[A1].run).toMatchObject({ id: R1, status: "done" });
+    // Also the end of another reply, made meanwhile.
+    expect(view(M.applyRun(s, A1, runOf(R2, "failed", { error: "busy", retryable: true }))).convs[A1].run).toMatchObject({ id: R2, status: "failed" });
   });
 
   it("a buffered run push whose reply the snapshot already holds is posted at once (its since is the lastSeq before)", () => {
@@ -889,6 +891,18 @@ describe("an Agent's reply in a group (batch 2C)", () => {
       s = told(s, null);
       expect([shown(s), said(s)]).toEqual([[], []]);
       expect(shown(told(s, "replying"))).toEqual(replying());
+    });
+
+    it("tried again by the system, it is another one from then on, the one I can stop; its end is the last word, also when I never heard of it before", () => {
+      const first = told(inChat(), "replying", answer(R1, "replying"));
+      const again = told(first, "replying", answer(R2, "replying"));
+      expect(shown(again)).toEqual(replying(R2));
+      const over = { ...answer(R2, "stopped"), after: 2 };
+      // The connection broke, and the end of the second came before what was read of it a moment earlier.
+      const back = told(M.clearStreams(first), null, over);
+      for (const s of [told(again, null, over), told(first, null, over), back, read(back, { state: "replying", ...answer(R2, "replying") })]) {
+        expect([shown(s), said(s)]).toEqual([[], [OAG]]);
+      }
     });
 
     it("an answer that is neither being written nor stopped is none: the state alone counts, or nothing", () => {
