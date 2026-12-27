@@ -42,7 +42,7 @@ export interface GroupStartLease {
   conversationId: string;
   token: string;
   revision: number;
-  /** The group's latest text that still stands: what was taken back or removed asks nobody anything. Null: there is none. */
+  /** The group's latest line that still stands: what was taken back or removed asks nobody anything. Null: there is none. */
   line: Line | null;
   /** Since anybody last wrote, also what was taken back (`quietHours`), or since the group was made: never since a look, which moves. */
   quietHours: number;
@@ -50,8 +50,8 @@ export interface GroupStartLease {
   tried: number;
 }
 
-/** A text (`m`) that is still there to be read, neither taken back nor removed. */
-const STANDS = "m.kind = 'text' and m.removed_at is null";
+/** A line (`m`), words or files, that is still there to be read, neither taken back nor removed. */
+const STANDS = "m.kind in ('text', 'file') and m.removed_at is null";
 
 /**
  * Leases ONE group that is due, the longest quiet first, or none: open, no fuse, no line being judged, nobody on the waiting list, no
@@ -103,7 +103,7 @@ async function openersInARow(q: Queryable, id: string): Promise<number> {
   const { rows } = await q.query<{ opener: boolean; half: boolean }>(
     `select coalesce(r.group_cause ->> 'why' = 'start', false) as opener, r.follow_up_of is not null as half
        from messages m left join agent_runs r on r.conversation_id = m.conversation_id and r.agent_id = m.sender_id and r.id::text = m.client_txn
-      where m.conversation_id = $1 and m.kind = 'text' order by m.seq desc limit $2`, [id, BACK],
+      where m.conversation_id = $1 and m.kind in ('text', 'file') order by m.seq desc limit $2`, [id, BACK],
   );
   const end = rows.findIndex((r) => !r.opener);
   return rows.slice(0, end < 0 ? rows.length : end).filter((r) => !r.half).length;
@@ -117,7 +117,7 @@ export type GroupStarted = { opener: string } | { nobody: "ineligible" | "too_so
  * question: the group is due again after the same wait. Otherwise at most ONE call. Once the day has passed, no answer and "nobody" are
  * one more try of this quiet (`start_backoff`): the next look comes after twice the wait. So is an opener, and an answer to the last line.
  * Either is written as the one place on the group's waiting list, due now, only while the group is exactly the one that was judged: the
- * lease still this one, its revision, its latest text that stands, nobody waiting, no line being judged. The keeper's own pass makes the run
+ * lease still this one, its revision, its latest line that stands, nobody waiting, no line being judged. The keeper's own pass makes the run
  * (`queueGroup`), with its checks for the Agent, the owner's pace and share. Every outcome releases the lease.
  */
 export async function decideGroupStart(deps: StartDeps, lease: GroupStartLease): Promise<GroupStarted> {

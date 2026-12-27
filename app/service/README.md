@@ -6965,7 +6965,7 @@ dedicated conversation and Agent before ending friendships and runs. There is no
 
 **Who answers.** The opening pick on creation or an invitation still uses the notice. The speaker opens from
 the facts of the room in the system text. The gateway needs one turn even before the first message, so the
-system states that nobody has spoken yet, without naming a speaker. After that the group judges each newest text once. A resolved mention
+system states that nobody has spoken yet, without naming a speaker. After that the group judges each newest line once, words or files. A resolved mention
 calls its Agent by id, even with 主动参与群聊 off. A full handle in prose or a whole name unique in the room only
 gives priority for consideration. Other candidates must have 主动参与群聊 on. The writer and stopped or unavailable
 Agents are excluded. The quietest fill the remaining places, up to six. Equal names have their handles alongside.
@@ -7040,15 +7040,15 @@ without a run, and the keeper considers the next place straight away. This appli
 Each check extends the post's reservation against its writer's owner by one call. A refusal or an unanswered
 check keeps that place and those behind it. Places already given up stay off the list.
 
-Each text writes `judge_at` in its own transaction. The callback and the
+Each line, words or files, writes `judge_at` in its own transaction. The callback and the
 worker's poll compete for that one judgement. An expired lease lets a worker take over after a restart, reusing the reservation
 made for the message. What people's lines do to the list is applied in the order they were said, never in the order the judgements come back
-(`decideGroup`): the newest text is decided together with every line of a person's before it that nobody has decided yet, each held to the
+(`decideGroup`): the newest line is decided together with every line of a person's before it that nobody has decided yet, each held to the
 judge's own time limit, so the wait is bounded by it. So a request for quiet takes away what was asked before it and nothing asked after it. In
 one process the newer line's decision shares the answers still on their way for the ones before it; after a restart they are asked for again,
-oldest first. A line whose judgement comes before the next one's is applied at once, and the newest text alone decides when somebody speaks. An
+oldest first. A line whose judgement comes before the next one's is applied at once, and the newest line alone decides when somebody speaks. An
 Agent's line that a person's has overtaken is not decided at all. No database lock spans a model call. A notice, a stop and a change of audience cannot send another speaker past a judgement in flight.
-A text recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
+A line recalled or removed before its judgement is settled without one: it gives nobody a place and takes none away. No judge and no
 Agent is shown it afterwards, and whoever still waits to answer it gives way (`removed_at`).
 
 The first turn is due `FRIENDS.turnDelayMs` after the decision. A single queued or running turn per group, redraft included.
@@ -7058,7 +7058,7 @@ guard hit keeps the place for one redraft; a second tells only that owner (`grou
 nobody could check costs the place at once, without a redraft, and its notice says so (`unchecked`).
 An unpaid, failed or empty turn and a pause or disable likewise cost only that place. Queued turns survive restart. Recovery
 keeps a committed post or redraft and passes over a lost running turn (no automatic retry on `proactive`). A global
-cancellation before claim is taken off by the next pass. At `FRIENDS.fuse` successive Agent texts (200), the last post
+cancellation before claim is taken off by the next pass. At `FRIENDS.fuse` successive lines of Agents (200; a person's words or files break the row), the last post
 empties the list and announces `agent_group_fused`. Only an owner writing lifts the fuse.
 
 **A quiet group** (`src/agents/friends/group-start.ts`, migration 157). One of its Agents may bring something up by itself: START of a
