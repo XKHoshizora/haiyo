@@ -1,5 +1,5 @@
-// The menu of a message bubble: a long-press on touch, a right-click or the context-menu key on desktop, as the mainstream
-// chat apps have it. `BubbleMenu` is the menu itself (an actions list: more can be added later), `useBubbleMenu` the
+// The menu of a message bubble, and of a chat's row in the list: a long-press on touch, a right-click or the context-menu key on desktop, as
+// the mainstream chat apps have it. `BubbleMenu` is the menu itself (an actions list: more can be added later), `useBubbleMenu` the
 // gestures that open it and what they must not do (select text, open the viewer or a mention card, follow a link).
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -16,6 +16,8 @@ export const SLOP = 10;
  * (each message's menu says its time in full). On a player a tap is its controls' and a finger that moves is scrubbing: only one that rests is ours.
  */
 const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .album-cell, .proposal-card, .errand-question, .msg-picture-note";
+/** What the menu of a message is opened on, the list it stays inside, and its name. */
+const MESSAGE = { targets: TARGETS, within: "[data-testid=message-list]", label: "消息操作" };
 const GAP = 6;
 const MARGIN = 8;
 
@@ -181,10 +183,10 @@ const rectOf = (el) => {
 };
 
 /**
- * The gestures of one message. `getActions(link)` is asked when the menu is about to open (none: nothing opens and the browser's
+ * The gestures of one message, or of one of whatever else has such a menu (`of`: as `MESSAGE`). `getActions(link)` is asked when the menu is about to open (none: nothing opens and the browser's
  * own menu stays); `link`: the address of the link it was opened on, else null. Spread `bind` on the message's container and draw `element` anywhere.
  */
-export function useBubbleMenu(getActions, getNote = () => null) {
+export function useBubbleMenu(getActions, getNote = () => null, of = MESSAGE) {
   const [shown, setShown] = useState(null);
   const get = useRef(getActions);
   get.current = getActions;
@@ -238,7 +240,7 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     if (!actions || actions.length === 0) return false;
     if (closeOpen && closeOpen !== close) closeOpen({ restore: false });
     closeOpen = close;
-    const list = target.closest("[data-testid=message-list]");
+    const list = target.closest(of.within);
     const bounds = list ? rectOf(list) : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     const state = { link, actions, note: noteOf.current(), anchor: anchor ?? rectOf(target), bounds, returnTo };
     openRef.current = state;
@@ -246,7 +248,7 @@ export function useBubbleMenu(getActions, getNote = () => null) {
     return true;
   };
   const hit = (e) => {
-    const target = e.target?.closest?.(TARGETS);
+    const target = e.target?.closest?.(of.targets);
     return target && e.currentTarget.contains(target) ? target : null;
   };
   const cancel = () => {
@@ -310,12 +312,12 @@ export function useBubbleMenu(getActions, getNote = () => null) {
       if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
       // (A key pressed in a layer this message opened — the file view — reaches here through React, not through the page: not ours.)
       if (!e.currentTarget.contains(e.target)) return;
-      const target = container.current?.querySelector(TARGETS);
+      const target = container.current?.querySelector(of.targets);
       if (!target) return;
       if (open(target, null, e.target)) e.preventDefault();
     },
   };
   // ('ref' is for the keyboard's way to a bubble; the rest spreads on the container.)
-  const element = shown ? <BubbleMenu key="menu" anchor={shown.anchor} bounds={shown.bounds} actions={shown.actions} note={shown.note} onClose={close} /> : null;
+  const element = shown ? <BubbleMenu key="menu" anchor={shown.anchor} bounds={shown.bounds} actions={shown.actions} note={shown.note} label={of.label} onClose={close} /> : null;
   return { bind, element };
 }

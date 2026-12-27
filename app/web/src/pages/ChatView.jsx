@@ -979,6 +979,15 @@ export function ChatView({ conv, covered = false, shown = true }) {
     return () => clearTimeout(timer);
   }, [conv.id, conv.unread, conv.hasNew, newestSeq, showHits, detached, firstRead, covered, attention, pane, actions]);
 
+  // 标为未读 ends once the chat is opened, on all of my devices: in view for that moment, wherever in it I am.
+  useEffect(() => {
+    if (!conv.marked || covered || !shown) return undefined;
+    const timer = setTimeout(() => {
+      if (inView()) actions.setUnread(conv.id, false).catch(() => {}); // (Not said: it stays marked, and the next look tries again.)
+    }, READ_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [conv.id, conv.marked, covered, shown, attention, actions]);
+
   // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
   const dropHandlers = {

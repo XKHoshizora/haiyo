@@ -137,6 +137,9 @@ export const getMessage = (conversationId, seq, { voters } = {}) => request("GET
 export const seenTakenOut = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/taken-out/seen`);
 export const setMute = (conversationId, muted) => request("PUT", `/api/conversations/${seg(conversationId)}/mute`, { muted });
 export const setPin = (conversationId, pinned) => request("PUT", `/api/conversations/${seg(conversationId)}/pin`, { pinned });
+export const setUnread = (conversationId, unread) => request("PUT", `/api/conversations/${seg(conversationId)}/unread`, { unread });
+/** `seq`: the newest one known here; null puts the chat back on the list. */
+export const setHidden = (conversationId, seq) => request("PUT", `/api/conversations/${seg(conversationId)}/hidden`, { seq });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 
 // ───────── push devices (the iOS app's shell: shell/push.js)

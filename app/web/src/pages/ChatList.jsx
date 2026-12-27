@@ -7,9 +7,10 @@ import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
 import { useOneColumn } from "../ui/pointer.js";
+import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { NetLine } from "../ui/NetLine.jsx";
 import { Pills } from "../ui/Pills.jsx";
-import { BellOff, Plus, Search, UserPlus, Users } from "../icons.js";
+import { Bell, BellOff, CheckCheck, EyeOff, MessageSquareDot, Pin, PinOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
 import { AccountLine, ChatHitsRow, hitsByChat, SearchFooter } from "./SearchHits.jsx";
@@ -62,6 +63,94 @@ function matches(state, conv, q, draft = "") {
 /** The hits of one chat stand in one row (`hitsByChat`). */
 const chatOf = (m) => m.conversationId;
 
+/** What a row's menu is opened on, and the list it stays inside (ui/BubbleMenu.jsx). */
+const ROW_MENU = { targets: ".row", within: ".rows", label: "会话操作" };
+
+/**
+ * One chat of the list, and its menu: what I choose about it for myself, which nobody else is told of. What a choice changes comes back from
+ * the service, as one made on another device of mine does. `draft`: what I typed there; `account`: the account name a search shows.
+ */
+function ChatRow({ c, draft, account }) {
+  const { state, dispatch, actions } = useStore();
+  const oneColumn = useOneColumn();
+  const open = state.nav.convId === c.id;
+  const unread = listUnread(state, c);
+
+  const choose = (what, save) => save().catch(() => dispatch({ type: "toast", text: `没能${what}，请重试。` }));
+  /** The chat is put aside: where it is open beside the list, it is closed (left open it would be read again at once). */
+  const putAside = () => {
+    if (open && !oneColumn) dispatch({ type: "nav", patch: { convId: null, view: "chat", detailsOpen: false, pane: "list" } });
+  };
+  const markRead = async () => {
+    if (c.marked) await actions.setUnread(c.id, false);
+    if ((c.unread > 0 || c.hasNew) && !(await actions.markRead(c.id, c.lastSeq)).ok) throw new Error("not read");
+  };
+  const markUnread = async () => {
+    await actions.setUnread(c.id, true);
+    putAside();
+  };
+  const hide = async () => {
+    await actions.setHidden(c.id, true);
+    dispatch({ type: "toast", text: "已从列表移除，有新消息时会再出现", undo: () => choose("放回列表", () => actions.setHidden(c.id, false)) });
+    // (The focus was given back to this row, which goes: on to its neighbour.)
+    const li = menu.bind.ref.current;
+    if (li?.contains(document.activeElement)) (li.nextElementSibling ?? li.previousElementSibling)?.querySelector(".row")?.focus({ preventScroll: true });
+    putAside();
+  };
+  const menu = useBubbleMenu(
+    () => [
+      c.pinned
+        ? { id: "pin", label: "取消置顶", icon: PinOff, run: () => choose("取消置顶", () => actions.setPin(c.id, false)) }
+        : { id: "pin", label: "置顶", icon: Pin, run: () => choose("置顶", () => actions.setPin(c.id, true)) },
+      c.muted
+        ? { id: "mute", label: "取消免打扰", icon: Bell, run: () => choose("取消免打扰", () => actions.setMute(c.id, false)) }
+        : { id: "mute", label: "消息免打扰", icon: BellOff, run: () => choose("打开免打扰", () => actions.setMute(c.id, true)) },
+      unread > 0 || c.hasNew
+        ? { id: "read", label: "标为已读", icon: CheckCheck, run: () => choose("标为已读", markRead) }
+        : { id: "read", label: "标为未读", icon: MessageSquareDot, run: () => choose("标为未读", markUnread) },
+      { id: "hide", label: "不显示该聊天", icon: EyeOff, run: () => choose("从列表移除", hide) },
+    ],
+    undefined,
+    ROW_MENU,
+  );
+
+  return (
+    <>
+      <li {...menu.bind}>
+        <button
+          type="button"
+          className={`row ${open ? "active" : ""}${c.pinned ? " pinned" : ""}${quiet(state, c) ? " quiet" : ""}`}
+          aria-current={open ? "true" : undefined}
+          onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}
+        >
+          <ConvAvatar conv={pictureConv(state, c)} size={48} />
+          <span className="row-body">
+            <span className="row-top">
+              <span className="row-name">{convTitle(state, c)}</span>
+              {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && (agentPaused(state, c) ? <Tag tone="muted">已暂停</Tag> : <Tag>Agent</Tag>)}
+              {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
+              {c.pinned && <span className="sr-only">已置顶</span>}
+              {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}
+              <time>{c.at}</time>
+            </span>
+            <AccountLine name={account} />
+            <span className="row-sub">
+              <span className="row-preview">{draft ? <><span className="row-draft">[草稿]</span> {draft}</> : lastPreview(state, c)}</span>
+              {unread > 0 && (c.muted
+                ? <span className="watch-dot" role="img" aria-label="有未读消息" title="有未读消息" />
+                : <span className="badge inline">{unread}</span>)}
+              {unread === 0 && c.hasNew && <span className="watch-dot" role="img" aria-label="有新动态" title="有新动态" />}
+              {/* My whispers there that wait for me (悄悄话): a small dot, gone once none is open and offering a button. */}
+              {c.openWhispers > 0 && <span className="whisper-dot" role="img" aria-label="有只给你的悄悄话" title="有只给你的悄悄话" />}
+            </span>
+          </span>
+        </button>
+      </li>
+      {menu.element}
+    </>
+  );
+}
+
 /** `shown`: on screen, not behind the page that was opened from it (a phone shows one at a time). */
 export function ChatList({ shown = true }) {
   const { state, dispatch, actions } = useStore();
@@ -92,7 +181,9 @@ export function ChatList({ shown = true }) {
 
   // Groups stay in this list even when I only watch. The social kind distinguishes a group of Agents
   // from a pair chat, which never belongs under 群聊 however many of their owners can read it.
+  // One I took off the list (不显示该聊天) is still found by a search.
   const rows = listedConvs(state)
+    .filter((c) => q || !c.offList)
     .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? isGroupConv(c) : true))
     .filter((c) => matches(state, c, q, drafts[c.id]));
   // (Only among what a search found: that is where one of several is looked for by a name.)
@@ -127,41 +218,12 @@ export function ChatList({ shown = true }) {
       <ul className="rows">
         {!q && <TakenOutLines />}
         {rows.map((c) => (
-          <li key={c.id}>
-            <button
-              type="button"
-              className={`row ${state.nav.convId === c.id ? "active" : ""}${c.pinned ? " pinned" : ""}${quiet(state, c) ? " quiet" : ""}`}
-              aria-current={state.nav.convId === c.id ? "true" : undefined}
-              onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}
-            >
-              <ConvAvatar conv={pictureConv(state, c)} size={48} />
-              <span className="row-body">
-                <span className="row-top">
-                  <span className="row-name">{convTitle(state, c)}</span>
-                  {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && (agentPaused(state, c) ? <Tag tone="muted">已暂停</Tag> : <Tag>Agent</Tag>)}
-                  {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
-                  {c.pinned && <span className="sr-only">已置顶</span>}
-                  {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}
-                  <time>{c.at}</time>
-                </span>
-                <AccountLine name={accounts[c.id]} />
-                <span className="row-sub">
-                  <span className="row-preview">{draftOn(c) ? <><span className="row-draft">[草稿]</span> {draftOn(c)}</> : lastPreview(state, c)}</span>
-                  {listUnread(state, c) > 0 && (c.muted
-                    ? <span className="watch-dot" role="img" aria-label="有未读消息" title="有未读消息" />
-                    : <span className="badge inline">{c.unread}</span>)}
-                  {c.hasNew && <span className="watch-dot" role="img" aria-label="有新动态" title="有新动态" />}
-                  {/* My whispers there that wait for me (悄悄话): a small dot, gone once none is open and offering a button. */}
-                  {c.openWhispers > 0 && <span className="whisper-dot" role="img" aria-label="有只给你的悄悄话" title="有只给你的悄悄话" />}
-                </span>
-              </span>
-            </button>
-          </li>
+          <ChatRow key={c.id} c={c} draft={draftOn(c)} account={accounts[c.id]} />
         ))}
         {/* (The empty state is for an answer that is really empty: until the first sync has answered the list is loading.) */}
         {rows.length === 0 && !state.loaded && !q && <LoadingRow />}
         {/* (No conversation at all: the two next steps, StartHere. A filter with nothing to show: says so. A search: 聊天记录's foot says it.) */}
-        {rows.length === 0 && state.loaded && !q && (state.order.length === 0 ? <StartHere line="还没有会话" inList /> : <li className="rows-empty">没有符合条件的会话</li>)}
+        {rows.length === 0 && state.loaded && !q && (state.order.length === 0 ? <StartHere line="还没有会话" inList /> : <li className="rows-empty">{filter === "all" && listedConvs(state).length > 0 ? "会话都已从列表移除，有新消息时会再出现" : "没有符合条件的会话"}</li>)}
         {q && (
           <>
             <li className="rows-label">聊天记录</li>

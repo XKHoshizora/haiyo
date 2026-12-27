@@ -1031,8 +1031,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   async function markRead(conversationId, seq) {
     const conv = getModel().conversations[conversationId];
     if (!conv) return { ok: false, error: { code: "not_found", reason: null, status: 0 } };
-    // A detached window is not the newest messages: nothing there says the newest were seen.
-    if (getModel().windows[conversationId]) return { ok: true, readSeq: conv.readSeq };
+    // A detached window is not the newest messages: nothing there says the newest were seen (`seq`: whoever asks says so).
+    if (seq === undefined && getModel().windows[conversationId]) return { ok: true, readSeq: conv.readSeq };
     const target = seq ?? conv.position;
     if (!Number.isSafeInteger(target) || target < 1 || target <= conv.readSeq) return { ok: true, readSeq: conv.readSeq };
     const token = tokenFor(conversationId);
@@ -2435,6 +2435,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       call(() => api.setMute(conversationId, muted), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     setPin: (conversationId, pinned) =>
       call(() => api.setPin(conversationId, pinned), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    /** 标为未读, or that mark taken off: mine alone, and it moves no read marker (`markRead` does). */
+    setUnread: (conversationId, unread) =>
+      call(() => api.setUnread(conversationId, unread), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    /** 不显示该聊天 (`hidden` false: back on the list). What was said that is not here yet is news: it is not taken off with the rest. */
+    setHidden: (conversationId, hidden) =>
+      call(() => api.setHidden(conversationId, hidden ? getModel().conversations[conversationId]?.position ?? 0 : null), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
