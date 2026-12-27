@@ -290,6 +290,7 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
   // before the text is measured, so that these pins go on saying that nothing else has moved. So are the memory passage's words of
   // 2026-12-24 on what is never kept (NEVER_KEPT), and those of 2026-12-25: the weeks around today's date (`weeksAround`), and that an
   // older open matter is let be (OLD_MATTER). The set-up's own words were changed that day: its question is asked once (it was 937 / 0b3812f1…).
+  // A group's say since 2026-12-27 what stands under the system's own label (SYSTEM_LABEL_IS; 39 characters more).
   const pinned: Record<string, [string, number, string]> = {
     ownNormal: [
       systemText({ name: "小帮手", persona: "你说话简短。", ownerAppellation: "老板", memory: true }, { displayName: "主人甲" }, NOW, "normal", TZ, notes, false).text,
@@ -301,9 +302,9 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
       1026,
       "d2ae152c2b09f719d04ed91673f743a431888fc3e4e4bbd562f99cdad5d8b12a",
     ],
-    groupAsked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, false).text, 1458, "ce7d6da0743914772c5ebc5e63662d48f3b5f5fb02cef349605847190e4a6a91"],
-    groupUnasked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", true, notes, false).text, 1476, "f21fa416d2383b5cd7db68cd3055fc78a18a0361dd06204cea744210f87aeba6"],
-    groupTold: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, "told").text, 1409, "4656e5dc716fa0297db283ddfa3f7038659721b4ce1d91b12b64223e2c8a650b"],
+    groupAsked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, false).text, 1497, "87d0f3ab0964a0c2751e93d4af67f67d9652d65b1ed7a3c8cba0997e12e76c93"],
+    groupUnasked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", true, notes, false).text, 1515, "2fee6e015464f0195e28cbfa29733679b699a7344210f289644d003741f9a93e"],
+    groupTold: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, "told").text, 1448, "7fc8cd8f0d3157103f51fcd5289509f4593d7624f5112836ec8a130ef8176160"],
   };
   for (const [name, [whole, length, sha]] of Object.entries(pinned)) {
     it(`${name}: byte for byte`, () => {
