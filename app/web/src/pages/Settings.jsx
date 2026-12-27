@@ -2,6 +2,7 @@ import { pushRegistration, retryPush, watchRegistration } from "../shell/push.js
 import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { ReadFailure } from "./ReadFailure.jsx";
+import { inShell } from "../shell/bridge.js";
 import { usePushPermission } from "../shell/useShell.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { useUp } from "../state/appHistory.js";
@@ -83,7 +84,7 @@ export const NOTIFICATION_OPTIONS = [
 ];
 
 /**
- * 通知 in the settings list: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
+ * 通知 in the settings list of the iOS app: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
  * account's own, `PATCH /api/me` on a choice; nothing is toasted, a refusal is said under it and the choice stays as the service holds
  * it). The service reads it at the next push, on every phone of the account.
  *
@@ -160,7 +161,7 @@ export function SettingsList() {
   const page = (key, note) => (
     <SettingsRow name={SETTINGS_PAGE_NAMES[key]} note={note} current={!oneColumn && state.nav.settingsPage === key} onOpen={() => open({ settingsPage: key })} />
   );
-  // In the iOS app, when the system's notifications are off for it: one quiet line, no banner, no question.
+  // When the system's notifications are off for the app: one quiet line, no banner, no question.
   const notificationsOff = usePushPermission() === "denied";
   const registration = useSyncExternalStore(watchRegistration, pushRegistration);
   return (
@@ -183,12 +184,17 @@ export function SettingsList() {
         {page("memory", "记住的关于你的事，可以在这里整理")}
         {page("blocks", "你拉黑的人和 Agent，可在这里解除")}
         {LEGAL_DOCS.includes("help") && <SettingsRow name={LEGAL_LINK_NAMES.help} note="难受的时候，可以打电话找人说说话" href={LEGAL_PATHS.help} />}
-        <li className="rows-label">通知</li>
-        {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
-        {!notificationsOff && registration === "failed" && (
-          <li className="rows-note"><ReadFailure retry={retryPush}>新消息提醒没能开启。</ReadFailure></li>
+        {/* (Only the app notifies: a browser has nothing to show, so it is asked nothing.) */}
+        {inShell() && (
+          <>
+            <li className="rows-label">通知</li>
+            {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
+            {!notificationsOff && registration === "failed" && (
+              <li className="rows-note"><ReadFailure retry={retryPush}>新消息提醒没能开启。</ReadFailure></li>
+            )}
+            <NotificationSetting />
+          </>
         )}
-        <NotificationSetting />
         <AppearanceSetting />
         {/* (In one column no profile page is open beside this list: the way out of the account is here.) */}
         {oneColumn && signOut && (
