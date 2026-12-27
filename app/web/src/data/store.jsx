@@ -59,7 +59,7 @@ export function emptyState(me = null) {
     toast: null,
     /** The report dialog open now (pages/ReportModal.jsx `ReportHost`): its target, or null. */
     reportTarget: null,
-    /** The message whose words are open to select from (pages/PickWords.jsx `PickWordsHost`): `{conversationId, seq, copied, drawn}`, or null. */
+    /** The message whose words are open to select from (pages/PickWords.jsx `PickWordsHost`): `{conversationId, seq, copied, drawn, above, below}`, or null. */
     pickedWords: null,
   };
 }

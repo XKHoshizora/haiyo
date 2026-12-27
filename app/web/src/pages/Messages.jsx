@@ -23,6 +23,7 @@ import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { CardMotion } from "../ui/DisplayCards.jsx";
 import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
 import { isSvgName } from "../ui/diagramSource.js";
+import { cardLines } from "../ui/cardLines.js";
 import { useGrowDuring, useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { PICTURE_SETTLE_MS } from "../ui/pictureTiming.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
@@ -591,7 +592,8 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   // (Its menu also says when it was sent, in full: the time is no longer over each message.)
-  const bubbleMenu = useBubbleMenu((link) => messageActions({ state, dispatch, actions, msg, conv, onReply, link }), () => msg.atTitle || null);
+  const row = useRef(null);
+  const bubbleMenu = useBubbleMenu((link) => messageActions({ state, dispatch, actions, msg, conv, onReply, link, lines: cardLines(row.current) }), () => msg.atTitle || null);
   // The persona aid's card (A8b): only in my own conversation with the Agent, and only when the service sent its `card` (to the owner alone).
   // Before the hidden test: the notice sentence of the event is not worded here (it has no line of its own), the card is the notice.
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
@@ -677,7 +679,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   const who = mine ? "你" : senderName(state, msg.from);
   return (
     // (`from-agent`: an Agent's message — said by the row itself, now that no tag over it says so in a chat between two.)
-    <li className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
+    <li ref={row} className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
       {/* (Who and when, for a screen reader, on every message: the face says neither, and the time is no longer drawn on it.) */}
       <span className="sr-only">{msg.atTitle ? `${who}，${msg.atTitle}` : who}</span>
       <SenderFace id={msg.from} conv={conv} name={who} onOpen={onOpenMember} />

@@ -952,51 +952,53 @@ export function ProposalCard({ msg, conv }) {
   const discard = () => decide("discard", actions.discardProposal(conv.agentId, p.id));
   // (The editor says its own refusal; a card that went stale or was superseded meanwhile closes it.)
   const confirmEdited = (edits) => pending("edit", actions.confirmProposal(conv.agentId, p.id, edits));
+  const title = `${nameOf(state, conv.agentId)}的新设定${decidable && !msg.text ? "（确认后生效）" : ""}`;
+  // (`data-line`: what 选择文字 shows of the card, ui/cardLines.js — the whole 人设, folded here or not.)
   return (
     <div className="card proposal-card">
-      <div className="card-head">
+      <div className="card-head" data-line={`${title} · ${label}`}>
         <Sparkles size={18} aria-hidden="true" />
-        <strong>{`${nameOf(state, conv.agentId)}的新设定${decidable && !msg.text ? "（确认后生效）" : ""}`}</strong>
+        <strong>{title}</strong>
         <Tag tone={tone}>{label}</Tag>
       </div>
       <dl className="mini-kv">
         {p.intro && (
-          <div>
+          <div data-line={`简介：${p.intro}`}>
             <dt>简介</dt>
             <dd>{p.intro}</dd>
           </div>
         )}
         {p.field && (
-          <div>
+          <div data-line={`擅长领域：${p.field}`}>
             <dt>擅长领域</dt>
             <dd>{p.field}</dd>
           </div>
         )}
         {p.appellation && (
-          <div>
+          <div data-line={`${nameOf(state, conv.agentId)}怎么称呼你：${p.keptAppellation ?? p.appellation}`}>
             <dt>{`${nameOf(state, conv.agentId)}怎么称呼你`}</dt>
             <dd>
               {p.keptAppellation ?? p.appellation}
-              {p.keptAppellation && <span className="field-hint">{`保留了你在资料里设的称呼，没有改成「${p.appellation}」。`}</span>}
+              {p.keptAppellation && <span className="field-hint" data-line="">{`保留了你在资料里设的称呼，没有改成「${p.appellation}」。`}</span>}
             </dd>
           </div>
         )}
-        <div>
+        <div data-line={persona ? `人设：${persona}` : undefined}>
           <dt>人设</dt>
           <dd className="proposal-persona">{folded === null || expanded ? persona : folded}</dd>
         </div>
         {about.length > 0 && (
           <div>
-            <dt>关于你</dt>
+            <dt data-line="关于你：">关于你</dt>
             <dd>
               <ul className="proposal-about" aria-label="关于你">
                 {about.map((item, i) => (
-                  <li key={i}>{item}</li>
+                  <li key={i} data-line="">{item}</li>
                 ))}
               </ul>
-              {open && <span className="field-hint">{aboutWhere(state, conv.agentId)}</span>}
+              {open && <span className="field-hint" data-line="">{aboutWhere(state, conv.agentId)}</span>}
               {notKept.map((n, i) => (
-                <span className="field-hint proposal-not-kept" key={i}>
+                <span className="field-hint proposal-not-kept" data-line="" key={i}>
                   {notKeptLine(n, aboutRoom(state, conv.agentId))}
                 </span>
               ))}
@@ -1012,7 +1014,7 @@ export function ProposalCard({ msg, conv }) {
       {p.status === "stale" && <Reason>配置已变更，请重新生成提议</Reason>}
       {/* Where the settings are changed is the interface's to say, in the interface's words: the Agent only says they are in effect. */}
       {p.status === "confirmed" && !publishBlock(state, conv) && (
-        <span className="field-hint proposal-in-effect">{`已生效。以后可以在${nameOf(state, conv.agentId)}的「资料」里点「编辑」修改。`}</span>
+        <span className="field-hint proposal-in-effect" data-line="">{`已生效。以后可以在${nameOf(state, conv.agentId)}的「资料」里点「编辑」修改。`}</span>
       )}
       {decidable && (
         <div className="card-actions">

@@ -145,14 +145,15 @@ function TimerLine({ timer }) {
   const group = timer.where?.own === false;
   return (
     <div className={`timer-line${on || paused ? "" : " timer-ended"}`} data-timer={timer.id} ref={line}>
-      <span className="timer-what">
+      {/* (`data-line`: what 选择文字 shows of the line, ui/cardLines.js.) */}
+      <span className="timer-what" data-line="">
         <b>{ruleText(timer.rule)}</b>
         {group && "（按主人时间）"}
         {timer.what ? ` · ${timer.what}` : null}
       </span>
-      {group && on && timer.next && <span className="muted">{`下次 ${dateTimeText(timer.next)}（本地时间）`}</span>}
-      {paused && timer.why === "unread" && <span className="muted">前几次都没看，先停了</span>}
-      {!on && !paused && <span className="muted">{endedText(timer)}</span>}
+      {group && on && timer.next && <span className="muted" data-line="">{`下次 ${dateTimeText(timer.next)}（本地时间）`}</span>}
+      {paused && timer.why === "unread" && <span className="muted" data-line="">前几次都没看，先停了</span>}
+      {!on && !paused && <span className="muted" data-line="">{endedText(timer)}</span>}
       {changing ? (
         <ChangeTime timer={timer} onDone={timeChanged} />
       ) : (

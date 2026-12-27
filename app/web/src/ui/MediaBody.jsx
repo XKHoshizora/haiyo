@@ -91,7 +91,7 @@ export function MediaBody({ msg, onOpen = null }) {
       )}
       </div>
       <p className="media-meta muted">
-        <span className="media-name">{msg.text}</span>
+        <span className="media-name" data-line="">{msg.text}</span>
         <a className="media-save" href={attachment.url} download={msg.text} aria-label={`下载 ${msg.text}，${formatSize(attachment.size)}`}>
           <Download size={14} aria-hidden="true" /> 下载
         </a>
