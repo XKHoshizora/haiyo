@@ -274,16 +274,21 @@ export const quiet = (state, conv) => conv.type === "agent" && (conv.hold?.kind 
 /** Whether the Agent of my own chat with it is paused: its record says so once it is read, until then the conversation's entry. */
 export const agentPaused = (state, conv) => conv.type === "agent" && Boolean((state.agents[conv.agentId] ?? conv.agent)?.paused);
 
-/** One rule for a row's number, the unread filter and the tab. An owner can watch either kind of group.
- * Pair observers still have their inside count, but no row here and no contribution to the icon. */
-export const listUnread = (state, conv) => conv && conv.myRole !== "observer" && !quiet(state, conv) ? conv.unread || 0 : 0;
+/** An owner can watch either kind of group. Pair observers still have their inside count, but no row here and no contribution to the icon. */
+const asksForMe = (state, conv) => Boolean(conv) && conv.myRole !== "observer" && !quiet(state, conv);
+
+/** One rule for a row's number, the unread filter and the tab. A chat I marked unread by hand (标为未读) reads as one with an unread message,
+ * whatever my seat in it. */
+export const listUnread = (state, conv) => Math.max(asksForMe(state, conv) ? conv.unread || 0 : 0, conv?.marked ? 1 : 0);
 
 export function unreadTotal(state) {
-  // The unread filter still finds the row with a dot. Only the tab and the icon count calls alone.
   return state.order.reduce((n, id) => {
     const conv = state.convs[id];
-    const unread = listUnread(state, conv);
-    return n + (unread && conv.muted ? conv.unreadMentions ?? 0 : unread);
+    // (Off my list, 不显示该聊天: a number nobody could find the chat of.)
+    if (!conv || conv.offList) return n;
+    // The unread filter still finds the row with a dot. Only the tab and the icon count calls alone.
+    if (conv.muted) return n + (asksForMe(state, conv) ? conv.unreadMentions ?? 0 : 0);
+    return n + listUnread(state, conv);
   }, 0);
 }
 
@@ -296,7 +301,8 @@ export function waitingForMe(state, now = Date.now()) {
   return incomingRequests(state).filter((r) => !isPast(r.expiresAt, now)).length + agentContactsOf(state).waiting.filter((w) => !isPast(w.until, now)).length;
 }
 
-/** Watched groups stay here. A pair I supervise is only on the Agent's page, under 参与的会话. */
+/** The chats of the list and its search, those I took off it too (`offList`). Watched groups stay here. A pair I supervise is only on the
+ * Agent's page, under 参与的会话. */
 export const listedConvs = (state) => state.order.map((id) => state.convs[id]).filter((c) => c && (!isObserved(c) || c.social?.kind === "group"));
 
 const WATCHED_OVER = "这段对话已结束，不能再发送消息。";

@@ -438,11 +438,21 @@ function advance(list, seq) {
  * my Agent, recorded in its conversation — I was there), nor one taken back. The service counts by the same rule (sync/unread.ts).
  */
 export const ERRAND_UNREAD = new Set(["errand_received", "errand_line", "errand_vault"]);
-const countsAsUnread = (m, meId, social, groups) =>
-  m.kind === "system"
-    ? (groups === true && m.system?.event === "agent_pulled" && m.system.ownerId === meId && m.system.actorId !== meId) ||
-      (social === true && m.system?.event === "persona_fact" && Boolean(m.system.card)) || (ERRAND_UNREAD.has(m.system?.event) && Boolean(m.system.card))
-    : !m.removed && m.ack !== true && m.desk !== true && m.senderId !== null && m.senderId !== meId;
+/** The notices among them (and somebody bringing an Agent of mine into a group, where the site has groups of Agents). */
+const noticeCounts = ({ system }, { me, socialOn, agentGroups }) =>
+  (agentGroups === true && system?.event === "agent_pulled" && system.ownerId === me?.id && system.actorId !== me?.id) ||
+  (socialOn === true && system?.event === "persona_fact" && Boolean(system.card)) || (ERRAND_UNREAD.has(system?.event) && Boolean(system.card));
+const countsAsUnread = (m, state) =>
+  m.kind === "system" ? noticeCounts(m, state) : !m.removed && m.ack !== true && m.desk !== true && m.senderId !== null && m.senderId !== state.me?.id;
+
+/**
+ * Whether a chat is off my list (不显示该聊天): I took it off at `hiddenSeq`, and nothing among the messages held here (`list`) came after that seq
+ * that was said, by anybody, me included, or is a notice that counts as unread — whether I read it since or not. Any other notice (the
+ * group's new name, somebody who joined) leaves it off. The service gives `hiddenSeq` by the same rule, only while the chat is off the list
+ * (sync/unread.ts); what is held here is what came since.
+ */
+export const isOffList = (conv, list, state) =>
+  Number.isSafeInteger(conv.hiddenSeq) && !list.some((m) => m.seq > conv.hiddenSeq && (m.kind !== "system" || noticeCounts(m, state)));
 
 // A pair an owner supervises still has its inside count. A group the owner watches has only the seq
 // of the last change. Keep that seq through an optimistic read: a failed request can bring the mark
@@ -452,7 +462,7 @@ const watchesGroup = (c) => c.myRole === "observer" && groupSeat(c);
 /** Where what can be new to me in a conversation begins: my stay in it, or what was already there when I was given a seat. */
 export const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
 const asksForAttention = (conv, m, state, read) =>
-  m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state.me?.id, state.socialOn, state.agentGroups);
+  m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state);
 
 // Re-reading the words here would let a change of handle move a call from one person to another.
 // Like the service, count a message only once.
@@ -572,6 +582,8 @@ function metadata(entry) {
     removed: entry.removed === true,
     muted: entry.muted === true,
     pinned: entry.pinned === true,
+    markedUnread: entry.markedUnread === true,
+    hiddenSeq: Number.isSafeInteger(entry.hiddenSeq) ? entry.hiddenSeq : null,
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,
     attentionAfterSeq: attentionAfter(entry),
@@ -1178,7 +1190,7 @@ export function applyCatchup(state, response) {
       const later = (next.messages[conv.id] ?? []).filter((m) => m.seq >= wire.seq);
       const from = wire.seq - 1;
       const fresh = groupSeat(conv) ? {
-        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, pinned: false, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
+        attentionAfterSeq: from, seatVersion: 1, readSeq: 0, serverReadSeq: 0, unread: 0, muted: false, pinned: false, markedUnread: false, hiddenSeq: null, unreadMentions: 0, watchSeq: 0, countedThrough: 0,
       } : {};
       next = startNewStay(putConversation(next, { ...conv, ...fresh, position: from, hasOlder: false }, later), conv.id);
     }

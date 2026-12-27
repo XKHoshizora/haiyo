@@ -9,9 +9,9 @@ import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
 import { directRefusal, directStandingSql, toldRefusal, type DirectStanding } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
-import { attentionAfterSql, mutedSql, removedSql } from "../conversations/attention.ts";
+import { attentionAfterSql, markedUnreadSql, mutedSql, removedSql } from "../conversations/attention.ts";
 import { takenOutSql, type TakenOut } from "../conversations/taken-out.ts";
-import { readingSql, unreadTotalSql, type Reading } from "./unread.ts";
+import { offListSeqSql, readingSql, unreadTotalSql, type Reading } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
 
 /** What sync and catch-up read by: the site models' labels (messages), the site's time zone and `WHISPERS` (whispers). */
@@ -94,6 +94,10 @@ export interface SyncConversation {
   unreadMentions?: number;
   /** My own choice, as `muted` is: this chat stands above the others in my list. */
   pinned?: true;
+  /** My own mark (标为未读): in my list the chat reads as one with an unread message, until I open it. */
+  markedUnread?: true;
+  /** I took the chat off my list (不显示该聊天) when it had come to this seq. Only while it is off it: until something is said there, or a notice comes that counts as unread. */
+  hiddenSeq?: number;
   /** Direct chats: how far the other party has read; Agent conversations: how far the Agent has (it reads when it starts a reply). */
   peerReadSeq?: number;
   /**
@@ -285,6 +289,8 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     removed: boolean;
     muted: boolean;
     pinned: boolean;
+    marked_unread: boolean;
+    hidden_seq: string | null;
     reading: Reading | null;
     agent_id: string | null;
     agent_paused: boolean | null;
@@ -323,6 +329,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             ac.agent_id, ag.paused as agent_paused, ag.deleted_at is not null as agent_deleted, agm.read_seq as agent_read_seq,
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
             ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${PINNED} as pinned, ${removedSql("me")} as removed,
+            ${markedUnreadSql("me")} as marked_unread, ${offListSeqSql(config)} as hidden_seq,
             ${all ? "" : `(${readingSql(config)}) as reading,`}
             (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
                from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
@@ -402,6 +409,8 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
       unread: watching ? 0 : reading?.unread ?? 0,
       ...(c.muted ? { muted: true as const, unreadMentions: watching ? 0 : reading?.mentions ?? 0 } : {}),
       ...(c.pinned ? { pinned: true as const } : {}),
+      ...(c.marked_unread ? { markedUnread: true as const } : {}),
+      ...(c.hidden_seq !== null ? { hiddenSeq: Number(c.hidden_seq) } : {}),
       ...(watching ? { watchSeq: reading?.latest ?? 0 } : {}),
       ...(c.type === "direct" && c.peer_read_seq !== null ? { peerReadSeq: Number(c.peer_read_seq) } : {}),
       ...(c.type === "agent" && c.agent_read_seq !== null ? { peerReadSeq: Number(c.agent_read_seq) } : {}),

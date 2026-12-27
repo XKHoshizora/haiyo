@@ -59,9 +59,11 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
 
   // This is a preference, including on a seat that can only watch. Publishing to the whole group
   // would tell everyone that the person changed something. Only their own sessions need a refresh.
-  const choose = async (req: FastifyRequest, id: string, choice: "muted" | "pinned", on: boolean) => {
+  const choose = async (req: FastifyRequest, id: string, choice: "muted" | "pinned" | "marked_unread" | "hidden_seq", value: boolean | number | null) => {
     const me = await requirePrincipal(req);
-    const changed = await db.query(`update memberships set ${choice} = $3 where conversation_id = $1 and principal_id = $2 and left_seq is null`, [id, me.id, on]);
+    // (Never past the chat's own newest: that would hide what is yet to be said.)
+    const chosen = choice === "hidden_seq" ? "case when $3::bigint is not null then least($3::bigint, (select seq from conversations where id = $1)) end" : "$3";
+    const changed = await db.query(`update memberships set ${choice} = ${chosen} where conversation_id = $1 and principal_id = $2 and left_seq is null`, [id, me.id, value]);
     if (!changed.rowCount) throw notFound();
     conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [me.id] }] }, req.log);
     return me;
@@ -80,6 +82,26 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     { schema: { params: idParams, querystring: empty, body: z.object({ pinned: z.boolean() }).strict(), response: { 200: ok } } },
     async (req) => {
       await choose(req, req.params.id, "pinned", req.body.pinned);
+      return { ok: true as const };
+    },
+  );
+  // (The read marker stays where it is, so the others' 已读 says what it said.)
+  api.put(
+    "/api/conversations/:id/unread",
+    { schema: { params: idParams, querystring: empty, body: z.object({ unread: z.boolean() }).strict(), response: { 200: ok } } },
+    async (req) => {
+      const me = await choose(req, req.params.id, "marked_unread", req.body.unread);
+      app.push.badgeMayHaveChanged(me.id, me.sessionId);
+      return { ok: true as const };
+    },
+  );
+  // (The seq comes from the page that asks: what was said since it last heard of the chat is news, and brings the chat back at once.)
+  api.put(
+    "/api/conversations/:id/hidden",
+    { schema: { params: idParams, querystring: empty, body: z.object({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable() }).strict(), response: { 200: ok } } },
+    async (req) => {
+      const me = await choose(req, req.params.id, "hidden_seq", req.body.seq);
+      app.push.badgeMayHaveChanged(me.id, me.sessionId);
       return { ok: true as const };
     },
   );

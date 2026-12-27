@@ -979,6 +979,23 @@ export function ChatView({ conv, covered = false, shown = true }) {
     return () => clearTimeout(timer);
   }, [conv.id, conv.unread, conv.hasNew, newestSeq, showHits, detached, firstRead, covered, attention, pane, actions]);
 
+  // 标为未读 ends once the chat is opened, on all of my devices: in view for that moment, wherever in it I am. Only a mark that was there when
+  // the chat came on screen: one made while it is on screen already (on my phone, say, while it stands open here) is not ended by that.
+  const openedMarked = useRef(false);
+  useEffect(() => {
+    openedMarked.current = shown && conv.marked;
+  }, [conv.id, shown]);
+  useEffect(() => {
+    if (!conv.marked) openedMarked.current = false;
+    if (!openedMarked.current || covered) return undefined;
+    const timer = setTimeout(() => {
+      if (!inView()) return;
+      // (Not said: it stays marked, and the next look tries again.)
+      actions.setUnread(conv.id, false).then(() => (openedMarked.current = false), () => {});
+    }, READ_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [conv.id, conv.marked, covered, shown, attention, actions]);
+
   // Files dropped anywhere on the chat are staged like picked ones (`stageAndSay`).
   const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
   const dropHandlers = {
