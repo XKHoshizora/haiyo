@@ -5,9 +5,10 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { setMermaidImport } from "../src/ui/mermaidRender.js";
 import { ANN, D1, ME_ID, direct, syncOf, wire } from "./fixtures.js";
-import { click, dialog, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { click, dialog, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FILE_ID = "00000000-0000-4000-8000-00000000f101";
@@ -67,6 +68,29 @@ describe("pictures made from source in a conversation", () => {
     expect(globalThis.fetch).toHaveBeenCalledWith(`/api/attachments/${FILE_ID}`, expect.objectContaining({ credentials: "same-origin" }));
     for (const blob of blobs) expect(blob.type).toBe("image/svg+xml");
     expect(document.querySelector("ol.messages svg:not(.lucide)")).toBeNull();
+  });
+
+  // (Its message's menu, as on any file card; a drawing in a text has its bubble's.)
+  it.each([
+    ["the right button on the drawing", (file) => fireEvent.contextMenu(file.querySelector(".diagram-open img"), { clientX: 50, clientY: 50 })],
+    ["the right button on its name", (file) => fireEvent.contextMenu(file.querySelector(".diagram-name"), { clientX: 50, clientY: 50 })],
+    ["the keyboard", (file) => fireEvent.keyDown(file.querySelector(".diagram-open"), { key: "ContextMenu" })],
+    ["a finger's hold on the drawing, which does not open it", async (file) => {
+      const drawing = file.querySelector(".diagram-open img");
+      fireEvent.pointerDown(drawing, { pointerType: "touch", clientX: 50, clientY: 50 });
+      await elapse(HOLD_MS);
+      fireEvent.pointerUp(drawing, { pointerType: "touch", clientX: 50, clientY: 50 });
+      fireEvent.click(drawing);
+      expect(document.querySelector(".viewer")).toBeNull();
+    }],
+  ])("an .svg file has its message's menu, by %s, and its name can be selected", async (_how, press) => {
+    await openApp({ sync: chat });
+    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+    await flush();
+    await press(item(2));
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["回复", "选择文字", "下载", "举报"]);
+    await click(screen.getByRole("menuitem", { name: "选择文字" }));
+    expect(document.querySelector(".pick-words").textContent).toBe("草图.svg");
   });
 
   // (A phone in a lift: what a picture is drawn with, or the file it is, did not come. A photo is asked for again then: attachments.test.jsx.)

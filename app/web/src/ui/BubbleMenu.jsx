@@ -11,11 +11,11 @@ import { usePhotoSaves } from "./photoSave.js";
 export const HOLD_MS = 450;
 export const SLOP = 10;
 /**
- * What a press may start on: the bubble of a text, a picture, a video or a recording, a file card and the preview under it, a picture of an
- * album — and what stands in for a bubble or under it: a reply's persona proposal card, its poll or choice, an errand's question card, the line left of a picture drawn again
+ * What a press may start on: the bubble of a text, a picture, a video or a recording, a file card and the preview under it, a file shown as the
+ * drawing it is, a picture of an album — and what stands in for a bubble or under it: a reply's persona proposal card, its poll or choice, an errand's question card, the line left of a picture drawn again
  * (each message's menu says its time in full). On a player a tap is its controls' and a finger that moves is scrubbing: only one that rests is ours.
  */
-const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .album-cell, .proposal-card, .choice-card, .errand-question, .msg-picture-note";
+const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .diagram-file, .album-cell, .proposal-card, .choice-card, .errand-question, .msg-picture-note";
 const GAP = 6;
 const MARGIN = 8;
 

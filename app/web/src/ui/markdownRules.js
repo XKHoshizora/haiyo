@@ -150,6 +150,6 @@ export const APP_CLASSES = new Set(
   timers-row timers-page timers-new timers-empty timer-cards timer-card timer-card-body timer-card-foot timer-words timer-when timer-when-fields timer-wrong timer-place timer-form timer-picks
   timer-lines timer-line timer-what timer-ended timer-acts timer-change
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
-  diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage
+  diagram diagram-file diagram-open diagram-tools diagram-name diagram-note diagram-stage
   first-new first-new-down pinned row-draft side-choices`.split(/\s+/),
 );
