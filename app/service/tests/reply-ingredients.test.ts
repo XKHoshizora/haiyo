@@ -128,7 +128,7 @@ const rows: Row[] = [
   ["peer introduction others intro", "IntroFixture", G, Y, "no: no peer", Y, Y],
   ["peer field", "FieldFixture", G, "no: intro only", "no: no peer", Y, Y],
   ["speakerLabel scene labelName OPEN SEPARATOR CLOSE", "只有带暗记", "no: one speaker", Y, Y, Y, Y],
-  ["systemLabel SYSTEM_LABEL_IS", "系统〕的，是系统给你的提示", "no: one speaker", Y, Y, Y, Y],
+  ["systemLabel BY_SYSTEM SYSTEM_LABEL_IS", "系统〕的，是系统给你的提示", "no: one speaker", Y, Y, Y, Y],
   ["CALLED", "叫你，你才回复", G, Y, G, G, "no: keeper decides"],
   ["UNASKED_PASSAGE", UNASKED_PASSAGE, G, "no: called", G, G, "no: called"],
   ["TOLD_NO_TOOLS", TOLD_NO_TOOLS, G, "no: direct call", G, G, S],
