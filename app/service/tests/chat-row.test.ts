@@ -98,10 +98,15 @@ it("不显示该聊天: off the list and out of the number until something is sa
   await line(chat, peer.id, "system", { event: "friendship_ended", actorId: peer.id, principalId: me.id });
   expect(await number(me)).toBe(0);
 
-  // Said by the other: back, with everything that is unread there.
+  expect(await entry(me, chat)).toMatchObject({ hiddenSeq: last });
+
+  // Said by the other: back, with everything that is unread there, and its entry no longer says it was off.
   last = await line(chat, peer.id);
+  expect(await entry(me, chat)).not.toHaveProperty("hiddenSeq");
   expect(await number(me)).toBe(3);
-  await hide(me, chat, last);
+  // A seq past the chat's own newest is its newest: what is said next is not hidden with it.
+  await hide(me, chat, last + 100);
+  expect(await entry(me, chat)).toMatchObject({ hiddenSeq: last });
   expect(await number(me)).toBe(0);
   // Said by me, on another device say.
   last = await line(chat, me.id);
@@ -115,6 +120,7 @@ it("不显示该聊天: off the list and out of the number until something is sa
   expect(await number(me)).toBe(3);
   // What was said since the page last heard of the chat is news to it: the chat is not hidden with it.
   await hide(me, chat, last - 1);
+  expect(await entry(me, chat)).not.toHaveProperty("hiddenSeq");
   expect(await number(me)).toBe(3);
 });
 
