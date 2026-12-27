@@ -31,6 +31,7 @@ export {
   ImageDown,
   ImageOff,
   ImagePlus,
+  Images,
   Info,
   Lightbulb,
   Link,

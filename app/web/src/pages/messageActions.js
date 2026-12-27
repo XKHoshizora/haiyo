@@ -4,8 +4,9 @@ import { isQuestionCard } from "../state/question.js";
 import { PROPOSAL_ONLY, albumWords, withPictureLabel } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
 import { serverNow } from "../api/serverClock.js";
-import { CircleAlert, Copy, Download, ImageDown, Link, Reply, TextSelect, Undo2, User } from "../icons.js";
+import { CircleAlert, Copy, Download, ImageDown, Images, Link, Reply, TextSelect, Undo2, User } from "../icons.js";
 import { shellOffers } from "../shell/bridge.js";
+import { canCopyPictures, copyPicture } from "../ui/copyPicture.js";
 import { savePicture } from "../ui/photoSave.js";
 
 /** A message's text as drawn, as plain text (the one function: state/selectors.js `drawnTextOf`, ui/drawnText.js). */
@@ -39,13 +40,11 @@ export async function copyText(text) {
   return done;
 }
 
+/** Says whether a copy worked (`copying`: resolves with that). */
+const sayCopied = async (dispatch, copying) => dispatch({ type: "toast", text: (await copying) ? "已复制" : "没能复制，请再试一次" });
+
 /** 复制 in a message's menu, and under an Agent's answer (Messages.jsx): puts `words` on the clipboard and says whether it worked. */
-export const copyAction = (dispatch, words) => ({
-  id: "copy",
-  label: "复制",
-  icon: Copy,
-  run: async () => dispatch({ type: "toast", text: (await copyText(words)) ? "已复制" : "没能复制，请再试一次" }),
-});
+export const copyAction = (dispatch, words) => ({ id: "copy", label: "复制", icon: Copy, run: () => sayCopied(dispatch, copyText(words)) });
 
 /**
  * What a menu offers for words: 复制 all of them (`copied`), and 选择文字 for a part of them — the store's layer (pages/PickWords.jsx
@@ -124,7 +123,7 @@ export function lookFromMessageAgent(state, conv, msg) {
 
 /**
  * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text, or what is said beside a picture or a file), 选择文字 (the same words, and
- * what its cards say: `lines`, ui/cardLines.js — a file's name, a poll), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
+ * what its cards say: `lines`, ui/cardLines.js — a file's name, a poll), 复制链接 (`link`: the menu was opened on one), 复制图片 (a picture, where the browser can: ui/copyPicture.js), 保存图片 (a picture), 设为形象 (my own Agent's
  * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
  * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it (null: nothing can be written here, so nothing is quoted); `dispatch`
  * shows the toast; `actions` is the store's (设为形象 is one).
@@ -146,6 +145,8 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
     out.push(...wordActions(dispatch, { conversationId: conv?.id, seq: msg.seq, copied: spoken ? copiedText(state, said) : "", drawn: spoken && by ? { by, text: said.text, mentions: said.mentions } : null, lines }));
   }
   if (link) out.push({ ...copyAction(dispatch, link), id: "copy-link", label: "复制链接", icon: Link });
+  const shown = msg.kind === "image" ? msg.src : msg.kind === "text" ? msg.picture?.url : null;
+  if (shown && canCopyPictures()) out.push({ id: "copy-picture", label: "复制图片", icon: Images, run: () => sayCopied(dispatch, copyPicture(shown)) });
   if (msg.kind === "image" && msg.src) out.push(picture("save", "保存图片", Download, msg.src, msg.text, msg.attachment?.mime));
   // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.
   if (msg.kind === "text" && msg.picture?.url) out.push(picture("save", "保存图片", Download, msg.picture.url, msg.picture.name, msg.picture.mime));
