@@ -2083,6 +2083,8 @@ button.viewer-original-btn { background: none; }
 .viewer-img[data-phase="loading"] { opacity: 0; }
 /* A picture made from source (ui/DiagramBlock.jsx) is drawn for the page's ground, not for the dark backdrop: on the page's surface. */
 .viewer-img[data-surface] { background: var(--surface-solid); }
+/* A face (pages/FaceButton.jsx): the circle its owner saw in 调整头像, as the small one is drawn (a picture not square: the middle of it). */
+.viewer-img[data-round] { aspect-ratio: 1; object-fit: cover; border-radius: 50%; }
 .viewer-img[data-scale]:not([data-scale="1"]) { cursor: grab; }
 .viewer-state { position: absolute; inset: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; pointer-events: none; color: var(--viewer-ink-2); }
 .viewer-state .btn { pointer-events: auto; color: var(--ink); }

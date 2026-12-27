@@ -1,5 +1,6 @@
 // The face at the head of a card or a page, shown large when it is tapped: a person's or an Agent's picture, a group's own. Only a picture
 // somebody chose: the letter the service draws for anyone without one opens nothing. Not in the rows of a list, where a tap opens the row.
+// Shown round, as it was chosen in 调整头像: the file is a square, whose corners lie outside the circle that dialog shows as the picture.
 import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { avatarSrc } from "../ui/primitives.jsx";
@@ -45,7 +46,7 @@ export function FaceButton({ id = null, src = null, name, children }) {
     <span className="face">
       {children}
       {picture && <button type="button" className="face-open" aria-label={`查看${text}`} onClick={(event) => setOpener(event.currentTarget)} />}
-      {picture && opener && <SingleImageViewer image={{ id: `face:${picture}`, src: picture, text, who: name }} opener={opener} onClose={() => setOpener(null)} />}
+      {picture && opener && <SingleImageViewer image={{ id: `face:${picture}`, src: picture, text, who: name, round: true }} opener={opener} onClose={() => setOpener(null)} />}
     </span>
   );
 }

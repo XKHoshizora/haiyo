@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, D1, G1, ME_ID, MODELS, agentConv, agentOf, agentPrincipal, direct, emptySocial, group, principal, syncOf, usageOf, wire } from "./fixtures.js";
 import { PEOPLE, button, click, dialog, flush, goContacts, inMain, installBrowser, openApp, push } from "./harness.jsx";
+import { rulesFor, stylesheet } from "./css-rules.js";
 import { avatarChosen, avatarUrl } from "../src/api/routes.js";
 
 beforeEach(installBrowser);
@@ -54,6 +55,7 @@ async function tapFace(name, root = document) {
   const face = within(root === document ? document.body : root).getByRole("button", { name: `查看${name}的头像` });
   await click(face);
   const src = shown();
+  expect(document.querySelector(".viewer .viewer-img").hasAttribute("data-round")).toBe(true);
   expect(within(document.querySelector(".viewer")).getByText(`${name}的头像`)).toBeTruthy();
   fireEvent.keyDown(window, { key: "Escape" });
   await flush();
@@ -116,6 +118,12 @@ describe("a face that opens large", () => {
     await click(button("群资料"));
     expect(document.querySelector(".side-hero .group-avatar")).toBeTruthy();
     expect(faces()).toEqual([]);
+  });
+
+  // Every face opened above carries `data-round` (tapFace): a person's, an Agent's and a group's are all chosen in the circle of 调整头像.
+  it("is shown as the circle it was chosen in: nothing of the square file outside it", () => {
+    const [round] = rulesFor(stylesheet(), ".viewer-img[data-round]", null);
+    expect(round?.decl).toMatchObject({ "border-radius": "50%", "aspect-ratio": "1", "object-fit": "cover" });
   });
 
   it("a picture changed while it is open is the one shown; one taken away closes it", async () => {
