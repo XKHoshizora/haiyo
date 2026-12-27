@@ -335,6 +335,37 @@ it.each(["pause", "leave"] as const)("an Agent stopped or taken out while the ne
   await rests(id);
 });
 
+it.each(["a question", "a call", "a wish for quiet", "words that end the exchange"] as const)("%s taken back while it is judged is as if it had not been said", async (what) => {
+  const { a, x, y, z, id } = await room();
+  heard({ to: [x, y] });
+  const question = await say(a, id, "大家推荐个周五吃饭的地方");
+  if (what === "words that end the exchange") await speaks(id, x, undefined, 1);
+  const before = await list(id);
+  let release!: () => void, begun!: () => void;
+  const delay = new Promise<void>((resolve) => { release = resolve; }), started = new Promise<void>((resolve) => { begun = resolve; });
+  const ask = judge.ask;
+  const held = vi.spyOn(judge, "ask").mockImplementation(async (...args) => {
+    begun();
+    await delay;
+    return ask(...args);
+  });
+  try {
+    heard(what === "a question" ? { to: [z] } : what === "a wish for quiet" ? { hush: 1 } : what === "words that end the exchange" ? { closing: 1 } : {});
+    const call = what === "a call" ? { mentions: [{ id: z.id, start: 0, length: z.name.length + 1 }] } : {};
+    const sent = await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: `@${z.name} 说错了`, clientTxn: `owed${++n}`, ...call });
+    expect(sent.status).toBe(201);
+    await started;
+    expect((await api(app, a, "POST", `/api/conversations/${id}/messages/${sent.json.message.seq}/recall`, {})).status).toBe(200);
+  } finally {
+    release();
+    await app.friends.idle();
+    held.mockRestore();
+  }
+  expect(await list(id)).toEqual(before);
+  expect(before.waiting).toEqual(what === "words that end the exchange" ? [y.id] : [x.id, y.id]);
+  expect(before.causes[y.id]).toMatchObject({ seq: question });
+});
+
 it("an Agent interrupted while it does what it has just announced does not answer the same question a second time; whoever waits behind it does", async () => {
   const { a, b, x, y, id } = await room();
   heard({ to: [x, y] });

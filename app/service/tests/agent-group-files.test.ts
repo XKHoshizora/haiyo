@@ -276,6 +276,24 @@ it("a picture taken back before it is judged asks nobody anything, and whoever s
   expect(await list(id)).toMatchObject({ waiting: [x.id], causes: { [x.id]: { seq: question } }, judged_seq: String(picture) });
 });
 
+it("a picture taken back while it is judged gives nobody a place", async () => {
+  const { a, y, id } = await room();
+  const real = judge.ask, held: Array<() => void> = [];
+  onTestFinished(() => { judge.ask = real; });
+  // Said to somebody by the judge's reading, or to nobody and then taken up by the one it suits best.
+  for (const to of [[y], []]) {
+    heard({ to });
+    judge.ask = async (...args) => { await new Promise<void>((go) => held.push(go)); return real.apply(judge, args); };
+    const picture = await posts(a, id, [await png()]);
+    await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
+    expect((await api(app, a, "POST", `/api/conversations/${id}/messages/${picture}/recall`, {})).status).toBe(200);
+    judge.ask = real;
+    for (const go of held.splice(0)) go();
+    await app.friends.idle();
+    expect(await list(id)).toMatchObject({ waiting: [], causes: {}, judged_seq: String(picture), judge_at: null });
+  }
+});
+
 it("a picture ends a quiet: the group has been quiet since it, it is the line whoever begins speaks after, and the days are counted afresh", async () => {
   const { a, x, y, z, id } = await room();
   heard({ closing: 1 });

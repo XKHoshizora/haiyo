@@ -7068,7 +7068,8 @@ the exchange (`groupClosingAt`) also end a question that was put to all of them 
 answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
 places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
 answers both in one turn, and neither another Agent's line nor the check below takes that place away. A line that is recalled or removed takes
-only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Whoever asked the
+only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Taken back while
+it is still being judged, it asks for nothing and ends nothing, a wish for quiet too. Whoever asked the
 newer line may have come in after the older one was said, and the turn reads only what they can see (`causeLine`). Then it is about the
 newer one alone (the run's `group_cause`), and the older one goes back behind the others once that turn has ended (`groupPosted`,
 `skipGroupHead`). An answer already posted counts as given: an Agent interrupted while it
