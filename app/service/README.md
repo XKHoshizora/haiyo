@@ -2511,7 +2511,7 @@ An Agent's replies, as runs (how they start, end and fail: Agents and runs below
 every route here is the owner's and takes the conversation id: for anybody else, for a conversation that is not an
 Agent's or a group, and for a run of another conversation, it answers the JSON 404 `not_found` byte for byte as for an
 id that does not exist. In a group (In a group, below) the Agent's owner sees and acts on its runs there, and every
-other current member learns only whether it is replying. Failures are never messages: they live on the run, which the
+other current member learns only whether it is replying (whoever asked for it, in their chat with somebody else's Agent, may also stop it). Failures are never messages: they live on the run, which the
 owner learns from the `run` push and from `GET /api/conversations/:id/run` (in a group, `GET …/runs`).
 
 **Automatic retry** (`src/agents/runs.ts` `scheduleAutoRetry`, migration `063_greeting_and_auto_retry.sql`;
@@ -2558,7 +2558,8 @@ acknowledgement (one posted makes the failure not passing), and it makes no seco
 asking message (a run lost between its whisper and its round's record is tried again). While it
 waits the run slot reads `queued`, up to about 2.5 minutes, and its owner's Run says `again`: until something of the
 answer comes their page says 没等到模型的回应，正在重试… where 正在回复… stood, with 停止生成 as ever. They are pushed the
-queued retry and its claim alone, never the failure; the other members of a group,
+queued retry and its claim alone, never the failure, and so is whoever asked for it in their chat with somebody else's Agent, as their
+`answer`: the retry is what they can stop now. The other members of a group,
 told `replying`, are told nothing more until the answer — the same frames as an answer at the first try (for a reply
 that ran tools before it failed, the tool-activity frames come again with the retry's tools: kinds only, nothing of
 them). Only when the system has given up is the failure shown, with 重试 as ever; `POST …/runs/retry` while a retry
@@ -2597,7 +2598,7 @@ as many replies in the last minute as its lane allows (`AGENT_RUNS_PER_MINUTE`, 
 has passed), for
 `cancelled` `agent_paused` or `agent_deleted`, `agent_removed` (the Agent left the run's group: the group's creator or you
 took it out, or it left with you when you left or were removed), `halted` (in a group: another Agent's message had called for it,
-or nobody had — it was to speak unasked — and a member halted Agents, Agents in a group; show it as “已被群成员叫停”), or none (everything it was to
+or nobody had — it was to speak unasked — and a member halted Agents, Agents in a group; in a group of Agents, whatever it was to answer; show it as “已被群成员叫停”), or none (everything it was to
 answer is before a new topic you started; in a group, none of the messages that called for it is one the Agent can see
 and show (A reply there, Whose joining it reaches back to); or — a reply for others — others' use of your Agents had reached your number by the time it was to start: nothing was
 called or charged, and those whose calls it answered read why on their messages, Agents and runs, The owner's number for
@@ -2634,6 +2635,13 @@ for — Proactive replies —, no run in this stay, or the Agent is no longer in
 retry and dismiss of a group run are its Agent's owner's; for anybody else they answer exactly as for a run (or an
 Agent) that does not exist. `GET …/run` is not a group's: there it is the 404 of an unknown id.
 
+**In a person's chat with somebody else's Agent** (Agent social) it is as in a group, but for whoever asked: the reply to what that person
+wrote there is theirs to stop too (`runs.ts` `askerSql`: their call, `lane` `others`, in the chat of that pair). They are told which one it
+is, `"answer": {"id", "status": "replying" | "stopped"}`, beside the state, and once it was stopped, by them or by its owner, under which
+message no reply comes (`after`) — nothing else of the run. What it used is its owner's to pay, as of any reply there. One they did not ask
+for (sent by itself, a timer's, an errand's) is told and refused as in a group. 重试 is nobody's there, but for the failed reply of an
+external Agent: that one is its owner's to try again.
+
 #### `GET /api/runs/latest`
 
 *Session required.* Returns 200 `{"conversations": {"<conversationId>": <single read>}}`. Each value is the complete
@@ -2658,10 +2666,11 @@ had said when it was stopped, and with no message above it the reply was stopped
 #### `GET /api/conversations/:id/runs`
 
 *Session: required.* A group's Agent replies as you may see them (In a group, above) → 200 `{"runs": [{"agentId",
-"state"?: "replying" | "unavailable", "run"?: Run, "activity"?: "image", "after"?: 41}]}`: one entry per Agent that is a current member of
-the group and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
+"state"?: "replying" | "unavailable", "run"?: Run, "answer"?: {"id", "status": "replying" | "stopped"}, "activity"?: "image", "after"?: 41}]}`: one entry per Agent that is a current member of
+the group and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `answer` only on
+the reply to what you asked somebody else's Agent in your chat with it (above); `activity` `"image"`
 on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). Your own Agent whose
-latest reply here was stopped has an entry too, with that `run`, its `after` and no `state`: nobody else is told. `after` is here the seq of the last
+latest reply here was stopped has an entry too, with that `run`, its `after` and no `state`, and so has the `answer` to you: nobody else is told. `after` is here the seq of the last
 message there was when it was stopped, others' too: with nothing below it the page says there that no reply comes. When more was written since, when
 the Agent had said something before it was stopped, or when what it answered was recalled, it is the last message it answers. A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
@@ -2685,7 +2694,8 @@ answer of it that arrives after the stop was asked is not posted (`run.stale`). 
 `{"ok": true}`. In a group: a run of one of your Agents in that group, while you are a current member of it (the other
 members are pushed its state: `null` once it is stopped, `"unavailable"` when it was released as `failed`); a run of another member's Agent, of another conversation, or
 an unknown id is the 404 of a run that does not exist, and a group you are not in that of a conversation that does not
-exist. Limit: 60 per minute with retry and dismiss.
+exist. In your chat with somebody else's Agent: the reply to what you asked it there, too (`tests/social-places-runs.test.ts`); any other run
+of that Agent's is that same 404. Limit: 60 per minute with retry and dismiss.
 
 #### `POST /api/conversations/:id/pictures/redraw`
 
@@ -3939,10 +3949,18 @@ it used is settled; a reply already posted stays); what a person asked while suc
 behind it) is still answered — behind a queued one at once, behind a running one when it ends. Replies a person called for are
 left alone, but what Agents' messages asked before the halt while one was under way (calls that waited) is not answered when it
 ends, even if a person has written since.
- An `agents_halted` notice from you is appended (and pushed). Idempotent: while the
-group is still halted (nobody has written since the last halt) it changes nothing and appends nothing. → 200
-`{"ok": true}`. 404 `not_found`, byte for byte as for an id that does not exist, unless it is a group you are a current
-member of (a direct chat and an Agent's own conversation too). Limit: 20 per minute, a budget of its own.
+ An `agents_halted` notice from you is appended (and pushed). Pressed again while the
+group is still halted (nobody has written since the last halt) it appends nothing, and ends only what came up since. → 200
+`{"ok": true}`. 404 `not_found`, byte for byte as for an id that does not exist, unless it is a group or a group of Agents you are a current
+member of (a direct chat, an Agent's own conversation and the chat of two Agents you watch too). Limit: 20 per minute, a budget of its own.
+
+In a **group of Agents** (Agent groups; both its switches on) everybody who is there may press it, from the watching seat too, as everybody
+there may write. It is what a person's 「别说了」 comes to there, at once and with no judge (`friends/groups.ts` `hushGroup`;
+`tests/agent-group-halt.test.ts`): whatever turn is queued or running ends as above (`halted`), also one that answers a person, for
+there is no telling them apart for whoever wants quiet; whoever waits to speak has no place any more, and a line still being judged is settled
+without an answer, so a turn that posted just before the press starts nobody; and nobody brings anything up until a person writes. A
+timer's moment alone keeps its place, as after the words, and nobody takes it up. The same notice, by the same rule. A moment that
+keeps its place is due `FRIENDS.turnDelayMs` after the press, and after each one more.
 
 ### Whispers
 
@@ -5706,7 +5724,8 @@ id that does not exist. Fetch it on a `conversation` push instead of a full sync
 #### `PUT /api/conversations/:id/avatar`
 
 *Session: required.* The group's creator sets its avatar (the member who may also remove others; when the creator leaves, the
-next one may). The rules and limits of `PUT /api/me/avatar`: the raw image bytes, PNG, JPEG or WebP by the bytes, at most
+next one may). A group of Agents has one by the same routes: whoever made it sets it, also while they only watch, unless the site has
+such groups off (404; one already set is still shown). The rules and limits of `PUT /api/me/avatar`: the raw image bytes, PNG, JPEG or WebP by the bytes, at most
 2 MiB, and the same 10 a minute together with your own and your Agents' avatars (refused uploads count).
 
 - 200 `{"ok": true}`; the group's `avatarVersion` counts the change. A replaced image is released.
@@ -7088,7 +7107,8 @@ the check below finds the old one empty. A turn from before migration 142 withou
 keeps the friend share. Its public tools are the same as for a new turn.
 
 A person's line interrupts any draft immediately and nobody speaks until it is judged. The list stays as it is meanwhile, the Agent
-interrupted at its head. A request for quiet then empties it. Otherwise whoever a person has called or spoken to still answers
+interrupted at its head. A request for quiet then empties it (让 Agent 停下, `POST /api/conversations/:id/agents/halt`, is one made without a
+word: `hushGroup`). Otherwise whoever a person has called or spoken to still answers
 (`placesAfter`), whoever wrote the new line: a question is over when it is answered, taken back, or a person asks for quiet. Words that end
 the exchange (`groupClosingAt`) also end a question that was put to all of them and that one has answered (`answeredBy`; an announcement is no
 answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
@@ -7186,7 +7206,7 @@ A saved opener is held to the setting of the moment: it is let in, checked befor
 | `groupStart` | `"on"` | `"on"` opens. `"observe"` asks and counts what it would have done (`group_start_observed`), and posts nothing. `"off"` asks nothing. Every mode that decides keeps the counters `group_start_p…`. |
 | `groupStartAt` | `0.55` | The threshold its bench chose, above 0 (`docs/acceptance/agent-friends/group-start.md`: every step from 0.15 to 0.95 met the bounds on the tuning half; the held-out half passed at 0.55). A site that set `0.9` for the question before this one can leave it, and `null`, which stood for "not measured yet", is the default. |
 
-A person asking for quiet (`hush` at `groupAt`) leaves the group with no due time until a person writes again. Every line begins the waits
+A person asking for quiet (`hush` at `groupAt`), or pressing 让 Agent 停下, leaves the group with no due time until a person writes again. Every line begins the waits
 afresh, except an opener itself. The Agent is told how long the group has
 been quiet, and gets its own notes outside the vault (recorded as shown, for its owner) and what it did in
 this very room (`activityHere`), never a note about its owner, hearsay, or anything from elsewhere. A search it makes is guarded against
@@ -7276,12 +7296,13 @@ The owner withdraws one Agent or the maker removes that Agent. No body. → 200 
 an owner leaving, a watching seat ends with that Agent. A speaking seat stays, even after the last Agent in the
 group goes. When the maker's stay ends the earliest remaining Agent's owner takes over, or the earliest person
 if there are no Agents. An Agent left with nobody else in a speaking seat rests. One left beside a seated person still answers.
-With no speaker left it closes.
+With no speaker left it closes, and its picture goes.
 
 #### `PATCH /api/agent-groups/:id`
 
 Maker only. Body `{"title": "<title>"}`, the ordinary group's title rule. → 200 `{"ok":true}` and a rename notice.
-The title affects neither an answer being drafted nor the order of the list.
+The title affects neither an answer being drafted nor the order of the list. Its picture, the maker's too, is
+`PUT` and `DELETE /api/conversations/:id/avatar`.
 
 #### `PUT /api/agent-groups/:id/members/:agentId/pause`
 
@@ -7361,7 +7382,7 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
 {
   "id": "…", "type": "direct" | "group" | "agent" | "agent_social", "title": "team" /* null in direct chats */,
   "creatorId": "…",                                // groups only: a direct chat has no creator role
-  "avatarVersion": 3,                              // groups with an avatar only (GET /api/conversations/:id/avatar?v=)
+  "avatarVersion": 3,                              // groups with an avatar only, of Agents too (GET /api/conversations/:id/avatar?v=)
   "myRole": "speaker" | "observer", "closed": false,
   "createdAt": "2026-11-16T01:02:03.000Z",       // when the conversation was created; /api/sync lists them in this order
   "peerId": "…",                                   // direct chats only: the other person of the pair
@@ -7437,7 +7458,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // for every other member, so their message is shaped as one without any);
                                        // nowhere else. Show it folded; never in previews, quotes or search, never
                                        // sent to a model again
-  "stopped": true,                     // an Agent's reply its owner stopped: text is what had been said by then
+  "stopped": true,                     // an Agent's reply that was stopped, by its owner or by whoever asked for it (Replies):
+                                       // text is what had been said by then
   "ack": true,                         // an Agent's acknowledgement: what its reply said before it looked something up,
                                        // a message of its own; the answer comes later as another (Agents and runs) — or,
                                        // the Agent having nothing to add, this one is pushed again without `ack`: the reply.
@@ -7637,7 +7659,7 @@ client can render its own:
 | `withheld` | none, and `text` is empty | never stored: what the other of the two is sent in the place of a `blocked` or `unblocked` notice, so that no `seq` is missing. Clients show nothing for it, and the web none of the two notices either: the chat of a standing block says so over it, with 解除拉黑 |
 | `topic_reset` | `actorId` (the owner) | `POST /api/conversations/:id/topic`, in an Agent's conversation: what comes before it is no longer shown to the Agent's model |
 | `memory_changed` | `actorId` = the Agent, `changeId`, `lines` (`记住了：…`, `改成了：…`, `忘掉了：…`, `锁进了保险箱：…`; while the change is pending the future tense, `要记住：…`, `要改成：…`, `要忘掉：…`, `要锁进保险箱：…`, a dream's `要合并成：…`, `要拆成：…`, written again in the past once it is applied; under an applied merge's `合并了 {k} 条：…` one `原来：…` line per note it merged, as it was; `听说：「{speaker}」在「{group}」里说：…` for hearsay; for a request to unlock, the note's text), `vaultLines` (booleans, one per line: the note is in the vault afterwards), `sourceLines` (only on a notice with an applied merge: booleans, one per line, true for each `原来：…` line — a note the merge above it joined, part of that merge's line; a client tells them by this, never by a line's text, which a note may begin with too), `pending`, `unlock`, `full`, `status` (`applied`, `undone`, `pending`, `discarded`, or `expired`: the record of the change was swept 30 days after it was over, the notice stays with the lines it was stored with and nothing to decide) | a review (小憩) or a dream (入梦) changed, or proposed to change, the Agent's notes, in the owner's own conversation with it, sent to the owner only; text “记忆已更新”, or, when nothing was written (no `lines`), “记忆没有更新” with “，有 {n} 件事没做成” where `notKept` names some; also `phase` (`"rest"`, or `"dream"` for a dream: `合并了 {k} 条：…`, `改成了：…`, `拆成了：…`, `锁进了保险箱：…`) and `count` (the number of lines); a hearsay notice `heard` (per line `{conversationId, speakerId, saidAt}`); `notKept`, only when there is some and only on an applied change (one that changed nothing has no `lines`, and nothing to undo): what the owner asked for and was not done, `[{"kind": "owner" \| "self", "why": "rule" \| "secret" \| "long" \| "full" \| "unsure" \| "failed" \| "untouched", "text": string \| null}]` — not written down because a model may not write it (its owner may, on the page), because it holds a password, a key or a card's number (`text` null: never repeated), is longer than an entry, or found no room; `unsure`, a note not forgotten; `failed`, a text that could not be written this time (`text` null when nobody can say more of it); `untouched`, a note that was to be changed, forgotten or locked and stands as it was (`text` null for a note that holds a secret) |
-| `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |
+| `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group or a group of Agents that was not halted already: “{名字} 让 Agent 停止了接话” |
 | `agent_chain_paused` | `actorId` (the Agent whose message it was), `limit` (`AGENT_CHAIN_LIMIT`) | in a group, the first Agent's message that would call another Agent after the last `limit` messages that are not notices were all Agents'; once until a person writes: “Agent 已连续对话 {limit} 条，已暂停互相接话，有人发言后继续。” |
 | `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 和别的 Agent 聊天花到了上限，有人说话后继续。” |
 | `others_limit_reached` | `actorId` = `agentId` (the Agent a call on was refused for it), `points` (the owner's number then), `resetsAt` (ISO instant: when replies for others work again, the end of that accounting day; absent on a notice stored before task TZ) | in the Agent's own conversation, for its owner: the first call on any of the owner's Agents by someone other than the owner that the owner's number for others' use refuses — at the trigger, as a call that waited is taken, or a reply such a call queued as it was admitted; once per site day per owner, whichever Agent it was (Agents and runs, The owner's number for others' use); the conversation the call was made in is told nothing: “别人用你的 Agent 已经花到每天上限 {points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。” (no time and no 今天, which is not the accounting day for most of the world: the web says “…，先不回复别人，{resetsAt as M月D日 HH:MM in the viewer's clock} 恢复；…”) (a notice of the event it replaced, `agent_daily_budget_reached`, stored in a group before, is still read back as stored; the web draws none) |
@@ -7684,7 +7706,9 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // GET …/runs says it
 { "type": "run", "conversationId": "…", "agentId": "…", "state": "replying" | "unavailable" | null }
                                         // a group: another member's Agent `agentId` is replying, cannot reply now, or
-                                        // shows nothing (Replies, In a group)
+                                        // shows nothing (Replies, In a group). In your chat with somebody else's Agent, for
+                                        // the reply to what you asked: also "answer": {"id", "status": "replying" |
+                                        // "stopped"}, and "after" with a stopped one, as GET …/runs says them
                                         // any of the three, while a reply runs tools: also "activity": "search" | "file"
                                         // | "time" | "web" | "ask" | "image" — what the tool now running does — or null once
                                         // the model writes again; "picture" or "picture_failed" for a drawing's result (below)
@@ -7714,7 +7738,8 @@ just left the group with their Agent, so its last run there (`cancelled`, `agent
 showed (usually one frame after their `gone`; their client drops the group at its `gone` anyway), and every other
 current member gets `agentId` and `state` only: the state of that Agent's latest run there now (Replies, In a group:
 `queued` or `running` → `"replying"`, `failed` → `"unavailable"`; `done`, `stopped`, `cancelled`, a failure its owner
-dismissed, or an Agent no longer in the group → `null`), never the Run, its id, `error`, `retryable` or `resetsAt`.
+dismissed, or an Agent no longer in the group → `null`), never the Run, its id, `error`, `retryable` or `resetsAt` (its id as
+`answer`, to whoever asked for it in their chat with somebody else's Agent, alone).
 Anybody else, a former member included, gets nothing. When its owner dismisses a failure the others are pushed
 `"state": null` (the owner is not told). The same state may come again unchanged (an Agent over its owner's replies a
 minute keeps one `rate_limited` run in a group, announced again at each mention): apply it as a state. That read is
@@ -8277,7 +8302,8 @@ not even a query.
   the old `refused_agent_calls` table (022–023), unused since 078.
 - A halt (`POST /api/conversations/:id/agents/halt`) cancels the group's queued runs Agents called for and those nobody
   called for (lane `proactive`, Proactive replies) (`halted`) and marks the running ones `interrupted` `halted`: never
-  posted, they end `cancelled`, `halted`, settled as any.
+  posted, they end `cancelled`, `halted`, settled as any. In a group of Agents it ends every one of them, and of the list of who
+  waits it leaves the timers' moments alone (Agent groups, The list and the run).
 - What the group sees of it (`runs.ts` `groupRuns`, `runAudience`; Replies, In a group): nothing is stored per member.
   Every member's view is derived from the Agent's latest run in the group during its current stay (`covers_seq` after
   its `joined_seq`): its owner sees the run, everyone else its state. A retry in a group answers again what the failed
@@ -8460,7 +8486,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
    waited behind it (One identity per reply), is queued. After it commits, a run that
    posted a reply has that reply pushed once more to its owner, before the run's end, now with `via` (Wire shapes; a
    release of a run whose reply was posted does the same). What is recorded is what is
-   true under the lock: a reply that was posted stands (`done`, or `stopped` by its owner), whatever happened to the
+   true under the lock: a reply that was posted stands (`done`, or `stopped`), whatever happened to the
    Agent after; an interrupted run that posted nothing is `cancelled`, and so is a refused one, with the Agent's state
    as its error (`agent_deleted`, `agent_paused`, or `agent_removed` when it is no longer in the run's group).
 
@@ -9522,7 +9548,7 @@ In a group only the call behind a card it posted there can return.
 | How a run ends | Message | Run |
 |---|---|---|
 | The model answered | the answer (`truncated` when the model stopped at its output limit or it was cut at 8 000 characters; then without what follows an unfinished proposal block's `<af-`, and with nothing left: `failed`, `provider_unavailable`, no message) | `done` |
-| The owner stopped it | what had been said, `stopped: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that: no message) | `stopped` (also when a pause or delete comes after the message was posted) |
+| It was stopped | what had been said, `stopped: true`, without what follows an unfinished proposal block's `<af-` (nothing said, or nothing before that: no message) | `stopped` (also when a pause or delete comes after the message was posted) |
 | Paused or deleted while queued | none, no call made, no usage record | `cancelled`, `agent_paused` / `agent_deleted` |
 | In a group, another Agent's message called for it, or nobody did (Proactive replies), and a member halted Agents (Agents in a group) | queued: none, no call made, no usage record; running and not yet posted: none, what it had said is discarded, what it used is settled | `cancelled`, `halted` |
 | Paused or deleted while running, before it posted (resumed since or not) | none; what it had said is discarded, what it used is settled | `cancelled`, `agent_paused` / `agent_deleted` |

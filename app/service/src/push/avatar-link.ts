@@ -181,7 +181,7 @@ async function subjectKey(q: Queryable, kind: AvatarKind, id: string): Promise<s
     kind === "p"
       ? `select p.avatar_key from principals p
           where p.id = $1 and not exists (select 1 from agents a where a.principal_id = p.id and a.deleted_at is not null)`
-      : `select c.avatar_key from conversations c where c.id = $1 and c.type = 'group' and c.closed_at is null`,
+      : `select c.avatar_key from conversations c where c.id = $1 and c.closed_at is null`,
     [id],
   );
   return rows[0]?.avatar_key ?? null;

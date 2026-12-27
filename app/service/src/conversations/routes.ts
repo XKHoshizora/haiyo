@@ -138,7 +138,7 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     },
   );
 
-  // The group's avatar: only the creator changes it. A change counts in the avatar budget (shared with a person's and an
+  // The group's avatar, a group of Agents' too: only the creator changes it. A change counts in the avatar budget (shared with a person's and an
   // Agent's avatars: every one is a blob write) and in the budget of the other group changes.
   const avatarLimit = avatarBudget(app);
   registerAvatarPut(app, "/api/conversations/:id/avatar", idParams, async (req, body) => {
@@ -146,10 +146,10 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     await changeLimit(req, me.id);
     await avatarLimit(req, me.id);
     const id = (req.params as { id: string }).id;
-    await assertMayChangeAvatar(db, id, me.id);
+    await assertMayChangeAvatar(db, id, me.id, groupsOn(app.deps.config));
     let change = null as Change | null;
     await storeAvatar(app, req.log, body, async (t, key) => {
-      const swapped = await swapGroupAvatar(t, id, me.id, key);
+      const swapped = await swapGroupAvatar(t, id, me.id, key, groupsOn(app.deps.config));
       change = swapped.change;
       return swapped.previous;
     });
@@ -164,7 +164,7 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
       await changeLimit(req, me.id);
       let change = null as Change | null;
       await dropAvatar(app, req.log, async (t) => {
-        const swapped = await swapGroupAvatar(t, req.params.id, me.id, null);
+        const swapped = await swapGroupAvatar(t, req.params.id, me.id, null, groupsOn(app.deps.config));
         change = swapped.change;
         return swapped.previous;
       });

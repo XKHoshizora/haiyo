@@ -1194,7 +1194,7 @@ export const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
 /**
  * One row of a group's Agent replies (model.js `groupRuns`), or null when there is nothing to show:
- * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at); a reply
+ * - `replying`: being written (its owner, and whoever asked for it in their chat with it, gets `run`, to stop it), and `activity` while its tool runs (what it looks at); a reply
  *   that draws also `reply: {key, since}` — what its picture's waiting box is kept by, and where the reply began (AgentChatBits);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
@@ -1212,12 +1212,12 @@ function groupRunRow(conversationId, agentId, slot, offersAt, agent = null, last
     // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began; known only from
     // an answer (after a reload: no place of its own), from the group's newest message, as its own chat's row does (AgentChatBits).
     const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : lastSeq } } : {};
-    if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply, ...(line ? { line } : {}) };
+    if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: slot.asked !== true, kind: "replying", run, ...activity, ...reply, ...(line ? { line } : {}) };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     if (line) return { agentId, mine: true, kind: "external", run, line };
     return null;
   }
-  // (Someone else's: no run id is ever sent — the conversation, the Agent and where its drawing was first seen stand for it.)
+  // (Someone else's, not for me to stop: no run id is ever sent — the conversation, the Agent and where its drawing was first seen stand for it.)
   const reply = slot.drew && typeof slot.replyFrom === "number" ? { reply: { key: `${conversationId}:${agentId}:${slot.replyFrom}`, since: slot.replyFrom } } : {};
   if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity, ...reply };
   if (slot.state === "unavailable") return { agentId, mine: false, kind: "unavailable" };
@@ -1290,7 +1290,7 @@ const stoppedUnsaid = (agentId, run, place, last) =>
   run?.status === "stopped" && !place.posted && typeof last?.seq === "number" && last.seq <= place.since && last.kind !== "system" && !last.removed && last.from !== agentId;
 
 /**
- * Whether Agents of the group are answering each other (not a reply a person asked for): the newest message is an
+ * Whether Agents of the group, an ordinary one or one of Agents, are answering each other (not a reply a person asked for): the newest message is an
  * Agent's (not a notice) and either its stored mentions (decided by the service when it was posted) mean another Agent
  * that is a member of the group now, or an Agent's reply is being written. An acknowledgement never decides it — it calls
  * nobody, and the reply it belongs to answers whatever came before it —: the newest message but acknowledgements is the
@@ -2024,8 +2024,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
         : null,
       /** [{agentId, mine, kind: "replying" | "status" | "unavailable", run?, activity?}] (`groupRunRow`); empty but in a group. */
       agentRuns: agentRuns.map((row) => ({ ...row, agentId: alias(row.agentId) })),
-      agentsTalking: conv.type === "group" && agentsTalking(model, conv, held, agentRuns),
-      /** My Agents whose stopped reply left nothing here (`stoppedUnsaid`): the page says so in its place. */
+      agentsTalking: (conv.type === "group" || (agentGroup && model.agentGroups === true)) && agentsTalking(model, conv, held, agentRuns),
+      /** My Agents, or the one I asked, whose stopped reply left nothing here (`stoppedUnsaid`): the page says so in its place. */
       stopped,
       /** My whispers here (悄悄话), ascending by where they sit: [{id, afterSeq, kind, text, actions, status, createdAt, agentId}]. */
       whispers,
@@ -2033,7 +2033,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       openWhispers: whispers.filter((w) => w.status === "open" && w.actions.length > 0).length,
       title: direct ? null : conv.title,
       /** A group's own picture (its URL, versioned), or null: the composite of its members then shows as it always did. */
-      avatar: conv.type === "group" && conv.avatarVersion !== null && conv.avatarVersion !== undefined ? groupAvatarUrl(conv.id, conv.avatarVersion) : null,
+      avatar: conv.avatarVersion !== null && conv.avatarVersion !== undefined ? groupAvatarUrl(conv.id, conv.avatarVersion) : null,
       members,
       memberRoles,
       admin: direct ? null : alias(conv.creatorId),

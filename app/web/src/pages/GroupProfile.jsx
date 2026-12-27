@@ -26,7 +26,7 @@ const aboutOf = (state, id) => {
   return agent ? [agent.intro, agent.field].filter(Boolean).join(" · ") : "";
 };
 
-/** A group begun with Agents: its members have controls of their own, and its picture is always its members' faces. */
+/** A group begun with Agents: its members have controls of their own. */
 const begunWithAgents = (conv) => conv.social?.kind === "group";
 /** Whether those controls are here: the site's switch for groups of Agents. */
 const agentControls = (state, conv) => begunWithAgents(conv) && groupTakesChanges(state, conv);
@@ -225,9 +225,9 @@ export function GroupProfile({ conv }) {
       </div>
       <ChatChoices conv={conv} />
       <Members conv={conv} />
-      {creator && groupTakesChanges(state, conv) && <Rename conv={conv} />}
-      {creator && !begunWithAgents(conv) && (
+      {creator && groupTakesChanges(state, conv) && (
         <>
+          <Rename conv={conv} />
           <h3>群头像</h3>
           {/* The creator's: pick, adjust, save; 移除 goes back to the members' faces. The picture itself is the one at the top. */}
           <AvatarEditor

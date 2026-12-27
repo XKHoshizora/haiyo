@@ -86,16 +86,9 @@ export function departure(c: ConversationRow, members: CurrentMember[], personLe
   return { personLeft, newCreatorId, closes: !people.length };
 }
 
-/** End the stays at the same notice. A closed group's avatar must become collectible even
+/** A group nobody is left in closes and gives up its avatar, whose key is returned. The blob must become collectible even
  * on the delete sweep, where there is no request left to discard it after commit. */
-export async function endStays(t: Tx, id: string, target: string, seq: number, leaving: ReturnType<typeof departure>): Promise<string | null> {
-  await t.query(
-    `update memberships set left_seq = $3
-      where conversation_id = $1 and (principal_id = $2 or principal_id = $4) and left_seq is null`,
-    [id, target, seq, leaving.personLeft],
-  );
-  if (leaving.newCreatorId) await t.query("update conversations set creator_id = $2 where id = $1", [id, leaving.newCreatorId]);
-  if (!leaving.closes) return null;
+export async function closeGroup(t: Tx, id: string): Promise<string | null> {
   const { rows } = await t.query<{ avatar_key: string | null }>("select avatar_key from conversations where id = $1", [id]);
   const key = rows[0]?.avatar_key ?? null;
   await t.query(
@@ -104,6 +97,17 @@ export async function endStays(t: Tx, id: string, target: string, seq: number, l
   );
   if (key) await holdBlob(t, key);
   return key;
+}
+
+/** End the stays at the same notice (`closeGroup` when nobody is left; its answer). */
+export async function endStays(t: Tx, id: string, target: string, seq: number, leaving: ReturnType<typeof departure>): Promise<string | null> {
+  await t.query(
+    `update memberships set left_seq = $3
+      where conversation_id = $1 and (principal_id = $2 or principal_id = $4) and left_seq is null`,
+    [id, target, seq, leaving.personLeft],
+  );
+  if (leaving.newCreatorId) await t.query("update conversations set creator_id = $2 where id = $1", [id, leaving.newCreatorId]);
+  return leaving.closes ? closeGroup(t, id) : null;
 }
 
 export interface LeaveDeps {

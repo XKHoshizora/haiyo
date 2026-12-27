@@ -1553,7 +1553,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   const staleReply = (conversationId, agentId = null) => (error) => {
     if (isStale(error)) request(agentId ? { groupRuns: conversationId, conversation: conversationId } : { run: conversationId, conversation: conversationId });
   };
-  /** The run held of `agentId` in a group (mine: only my Agents' runs are ever held), or of an Agent's conversation. */
+  /** The run held of `agentId` in a group (only my Agents', and the answer I asked somebody else's for, are ever held), or of an Agent's conversation. */
   const heldRun = (conversationId, agentId) =>
     agentId ? getModel().groupRuns[conversationId]?.[agentId]?.run ?? null : getModel().runs[conversationId] ?? null;
   /**
@@ -1931,8 +1931,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       ),
 
     /**
-     * Stops the reply in progress in an Agent conversation, or (`agentId`) of my Agent in a group — by its run either
-     * way (the `run` push says when it has stopped). Someone else's Agent's reply is not mine to stop: nothing is sent.
+     * Stops the reply in progress in an Agent conversation, or (`agentId`) of my Agent in a group, or somebody else's Agent's answer to me in
+     * our chat — by its run each time (the `run` push says when it has stopped). Any other reply of someone else's Agent is not mine to
+     * stop: nothing is sent.
      */
     stopRun: (conversationId, agentId = null) => {
       const run = heldRun(conversationId, agentId);

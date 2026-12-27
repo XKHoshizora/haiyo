@@ -9,7 +9,7 @@
 // A person's message interrupts the draft of the moment, so that the answer can take it into account, and nobody speaks until it is
 // judged. Only a person can ask for quiet: that empties the list. Otherwise whoever a person called or spoke to still answers (`owesPerson`),
 // behind those the new line is said to, and the rest of the old list goes. Not knowing whether it asked for quiet takes nobody's place.
-// The far fuse empties the list until a person writes.
+// 让 Agent 停下 is such a request, made without a word and judged by nobody (`hushGroup`). The far fuse empties the list until a person writes.
 //
 // The first time the guard withholds a line, the same Agent keeps first place for one redraft and everyone else waits.
 // The second time, only that Agent loses its place and its owner alone is told. An unpaid turn loses just its own place.
@@ -698,23 +698,42 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([agent]) => waiting.includes(agent)));
       dropped += after.dropped;
     }
-    const written = await t.query<{ turn_at: Date | null }>(
-      `update agent_groups set waiting = $2::uuid[], causes = $3::jsonb, redraft = false, judged_seq = $4,
-              judge_at = case when $5 then judge_at end, judge_reserved = case when $5 then judge_reserved else 0 end,
-              turn_at = case when not $5 and cardinality($2::uuid[]) > 0 then now() + make_interval(secs => $6::double precision / 1000) end,
-              start_due_at = case when $7 and not $5 then null else start_due_at end
-        where conversation_id = $1 returning turn_at`,
-      // The newer line has its own lease, and decides when somebody speaks. Told to be quiet last, nobody brings anything up here until a
-      // person writes again, however long that takes.
-      [id, waiting, JSON.stringify(causes), seq, current.overtaken, config.friends.turnDelayMs, said.at(-1)!.quiet],
-    );
-    return { due: written.rows[0]?.turn_at ?? null, dropped };
+    return { due: await writeList(t, config, id, { waiting, causes }, seq, { quiet: said.at(-1)!.quiet, overtaken: current.overtaken }), dropped };
   });
   // An interjection can win the conversation lock during any call. Count only places the
   // committed decision actually removed, once, even when the database retried that transaction.
   if (!decision) return null;
   if (observed || decision.dropped) deps.log.info({ metric: "group_talk_observed", ...observed, dropped: decision.dropped }, "possible replies to an Agent");
   return decision.due;
+}
+
+/** The list as the lines up to `seq` leave it, and when its first turn is due. `overtaken`: a newer line has its own lease, and decides when
+ * somebody speaks. `quiet`: told to be quiet last, nobody brings anything up here until a person writes again, however long that takes. */
+async function writeList(t: Tx, config: Pick<Config, "friends">, id: string, list: Places, seq: number, { quiet, overtaken }: { quiet: boolean; overtaken: boolean }): Promise<Date | null> {
+  const { rows } = await t.query<{ turn_at: Date | null }>(
+    `update agent_groups set waiting = $2::uuid[], causes = $3::jsonb, redraft = false, judged_seq = $4,
+            judge_at = case when $5 then judge_at end, judge_reserved = case when $5 then judge_reserved else 0 end,
+            turn_at = case when not $5 and cardinality($2::uuid[]) > 0 then now() + make_interval(secs => $6::double precision / 1000) end,
+            start_due_at = case when $7 and not $5 then null else start_due_at end
+      where conversation_id = $1 returning turn_at`,
+    [id, list.waiting, JSON.stringify(list.causes ?? {}), seq, overtaken, config.friends.turnDelayMs, quiet],
+  );
+  return rows[0]?.turn_at ?? null;
+}
+
+/**
+ * 让 Agent 停下 (runs.ts `haltAgents`): what a person's 「别说了」 comes to, at once and with no judge. As at any words of a person's the
+ * draft of the moment is void (`revision`) and so is an opener being chosen (its lease); and the list is the one a request for quiet
+ * leaves (`placesAfter`: the timers' moments alone). `seq`, the group's newest line: whatever is still being judged is settled by this, so
+ * neither that judgement nor the turn that posted the line a moment ago starts the next one. A group on its far fuse goes on resting. The
+ * caller holds the conversation and ends the runs.
+ */
+export async function hushGroup(t: Tx, config: Pick<Config, "friends">, id: string, seq: number): Promise<void> {
+  const { rows: [before] } = await t.query<{ waiting: string[]; causes: Record<string, GroupCause> }>(
+    "update agent_groups set revision = revision + 1, start_lease_until = null, start_lease_token = null where conversation_id = $1 returning waiting, causes", [id],
+  );
+  if (!before) return;
+  await writeList(t, config, id, placesAfter({ seq, person: true, quiet: true, picks: [], wrote: null }, before, new Set()), seq, { quiet: true, overtaken: false });
 }
 
 /**

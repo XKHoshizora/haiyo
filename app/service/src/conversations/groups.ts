@@ -400,15 +400,17 @@ export async function renameGroup(t: Tx, conversationId: string, actorId: string
  * may). Under the group's row, like a rename. `newKey` is the new blob's key, or null to take the avatar away. Returns the
  * previous key (to hold in this transaction and delete after it commits: null when there was none) and what to announce: the
  * members are told as for a rename, but no notice is written in the group. Taking away what is not there changes and
- * announces nothing; every other change counts in `avatar_version`.
+ * announces nothing; every other change counts in `avatar_version`. `agentGroups`: a group of Agents too, by whoever made it (404 while the
+ * site has them off, like its other changes).
  */
 export async function swapGroupAvatar(
   t: Tx,
   conversationId: string,
   actorId: string,
   newKey: string | null,
+  agentGroups = false,
 ): Promise<{ previous: string | null; change: Change }> {
-  const { conversation } = await lockGroup(t, conversationId, actorId);
+  const { conversation } = await lockGroup(t, conversationId, actorId, undefined, agentGroups);
   if (conversation.creatorId !== actorId) throw forbidden();
   const { rows } = await t.query<{ avatar_key: string | null }>("select avatar_key from conversations where id = $1", [conversationId]);
   const previous = rows[0]!.avatar_key;
@@ -418,12 +420,12 @@ export async function swapGroupAvatar(
   return { previous, change: { messages: [], conversations: [{ conversationId, principalIds: members }] } };
 }
 
-/** The key of a group's avatar for a current member of it, or null (no avatar, not a group, not a member: not told apart). */
+/** The key of a group's avatar for a current member of it, or null (no avatar, not a group — only groups are given one —, not a member: not told apart). */
 export async function groupAvatarKey(q: Queryable, conversationId: string, viewerId: string): Promise<string | null> {
   const { rows } = await q.query<{ avatar_key: string }>(
     `select c.avatar_key from conversations c
        join memberships m on m.conversation_id = c.id and m.principal_id = $2 and m.left_seq is null
-      where c.id = $1 and c.type = 'group' and c.closed_at is null and c.avatar_key is not null`,
+      where c.id = $1 and c.closed_at is null and c.avatar_key is not null`,
     [conversationId, viewerId],
   );
   return rows[0]?.avatar_key ?? null;
@@ -434,12 +436,13 @@ export async function groupAvatarKey(q: Queryable, conversationId: string, viewe
  * `swapGroupAvatar` (404 unless a current member of an open group, 403 unless its creator). Nothing is locked: the swap
  * checks again under the row.
  */
-export async function assertMayChangeAvatar(q: Queryable, conversationId: string, actorId: string): Promise<void> {
+export async function assertMayChangeAvatar(q: Queryable, conversationId: string, actorId: string, agentGroups = false): Promise<void> {
   const { rows } = await q.query<{ creator_id: string }>(
     `select c.creator_id from conversations c
        join memberships m on m.conversation_id = c.id and m.principal_id = $2 and m.left_seq is null
-      where c.id = $1 and c.type = 'group' and c.closed_at is null`,
-    [conversationId, actorId],
+      where c.id = $1 and c.closed_at is null
+        and (c.type = 'group' or ($3 and exists (select 1 from agent_groups g where g.conversation_id = c.id)))`,
+    [conversationId, actorId, agentGroups],
   );
   if (!rows[0]) throw notFound();
   if (rows[0].creator_id !== actorId) throw forbidden();

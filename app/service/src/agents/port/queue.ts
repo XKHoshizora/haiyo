@@ -200,9 +200,10 @@ export const queueMethods = {
     if (row.again) {
       this.deps.realtime.pushRunToOwner(run.conversationId, toWireRun(row));
     } else if (row.auto_attempt > 0) {
-      // An automatic retry (runs.ts `scheduleAutoRetry`) is told to its owner alone: the other members of a group, told the
-      // Agent is replying, are told nothing more until its answer (the same frames as an answer at the first try).
-      this.deps.realtime.pushRunToOwner(run.conversationId, toWireRun(row));
+      // An automatic retry (runs.ts `scheduleAutoRetry`) is told to its owner, and to whoever asked for it in their chat with
+      // somebody else's Agent: the other members of a group, told the Agent is replying, are told nothing more until its answer
+      // (the same frames as an answer at the first try).
+      this.deps.realtime.pushRetry(run.conversationId, toWireRun(row));
     } else {
       this.deps.log.info({ metric: "run_wait_ms", lane: row.lane, ms: row.wait_ms }, "agent run: claimed");
       this.announce({ ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(row) });
@@ -297,8 +298,8 @@ export const queueMethods = {
     const { charged, retried } = recovered;
     if (charged !== null) this.deps.realtime.pushChargedReply(charged.conversationId, charged.ownerId, charged.seq);
     countRetry(log, retried);
-    // Tried again by the system: its owner alone is told of the queued retry (as `finish` tells it); nothing else.
-    if (retried !== null && "retry" in retried) this.deps.realtime.pushRunToOwner(retried.retry.conversationId, retried.retry.run);
+    // Tried again by the system: the queued retry is told as `finish` tells it; nothing else.
+    if (retried !== null && "retry" in retried) this.deps.realtime.pushRetry(retried.retry.conversationId, retried.retry.run);
     else for (const a of recovered.runs) this.announce(a);
     if (recovered.timed) {
       for (const a of recovered.runs) this.deps.timers?.changed(a.conversationId);

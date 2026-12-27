@@ -50,7 +50,7 @@ export async function afterStop(app: FastifyInstance, runId: string, { stopped, 
  * conversation that is not an Agent's, a group or a social conversation, a single read answers the JSON 404 exactly as for an id that does not
  * exist. In a group a run's owner stops, retries and dismisses it (retry and dismiss name the Agent, `agentId`), and
  * every current member reads what they may know of the group's replies (`GET …/runs`). In a social conversation (`placeOf`) the same
- * but for retry, which is 404: the owner is there as an observer, the visitor reads the state. The one route here that is not
+ * but for retry, which is 404: the owner is there as an observer, the visitor reads the state and may stop the answer to what they asked. The one route here that is not
  * about one owner's runs: a group member's halt of Agents calling each other (`…/agents/halt`).
  * `readLimit`: the budget single and batched reads share with the owner's other reads of their Agents and providers.
  */
@@ -100,7 +100,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     return { run: toWireRun(run, agent ? await modelRouteOf(q, config, agent) : undefined) };
   };
 
-  const groupEntry = z.object({ agentId: z.string(), state: z.enum(["replying", "unavailable"]).optional(), run: wireRunSchema.optional(), activity: z.literal("image").optional(), after: z.number().optional() });
+  const groupEntry = z.object({ agentId: z.string(), state: z.enum(["replying", "unavailable"]).optional(), run: wireRunSchema.optional(), answer: z.object({ id: z.string(), status: z.enum(["replying", "stopped"]) }).optional(), activity: z.literal("image").optional(), after: z.number().optional() });
   const groupAnswer = z.object({ runs: z.array(groupEntry) });
   const readGroup = async (q: Queryable, readerId: string, id: string) => ({
     runs: await groupRuns(q, readerId, id, config, { pictures: app.agentPort.ledger }),
@@ -210,7 +210,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     },
   );
 
-  // Any current member of a group stops Agents calling each other there (runs.ts `haltAgents`); a budget of its own.
+  // Any current member of a group, or of a group of Agents, stops Agents calling each other there (runs.ts `haltAgents`); a budget of its own.
   const haltLimit = perPrincipalLimit(app, 20);
   api.post(
     "/api/conversations/:id/agents/halt",

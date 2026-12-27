@@ -325,7 +325,8 @@ function LiveThinking({ text, cut, summary, kept }) {
 }
 
 /**
- * 停止生成 for a reply of mine: the reply of an Agent conversation, or (`agentId`) of my Agent in a group. The button stays
+ * 停止生成 for a reply of mine: the reply of an Agent conversation, or (`agentId`) of my Agent in a group, or somebody else's Agent's answer to
+ * what I asked it. The button stays
  * disabled from the press until that run ends (a new run has its own button); a stop that could not be sent says why.
  * `onStopping(true)` at the press, `onStopping(false)` when the stop could not be sent; `disabled`: nothing to stop any more.
  */
@@ -470,7 +471,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
  * An Agent's reply being written in a group (`row` of `conv.agentRuns`): its identity line as a finished Agent message has it
  * (name, Agent tag, 主人：<name>), then 正在回复… only — or, while its tool runs (`row.activity`), what kind of thing it
  * looks at (`activityLine`), or, for its owner alone, that it is tried again (`TRYING_AGAIN`) — nothing streams in a group,
- * nor is any thinking shown. Its owner may stop it; nobody else has a control. A reply that draws (`row.reply`) gets the same waiting box as in an Agent's own conversation, under its name
+ * nor is any thinking shown. Its owner may stop it, and whoever asked for it in their chat with it (`row.run`); nobody else has a control. A reply that draws (`row.reply`) gets the same waiting box as in an Agent's own conversation, under its name
  * line where its stored reply has its picture (`usePictureWait`): every member who sees the row sees it — and while its line says it
  * is drawing, no bubble under it.
  */
@@ -493,7 +494,7 @@ export function GroupReplying({ conv, row }) {
             <Writing status={activityStatus(row.activity) ?? (row.run?.again ? TRYING_AGAIN : REPLYING)} />
           </div>
         )}
-        {row.mine && (
+        {row.run && (
           <div className="msg-foot">
             <StopButton key={row.run.id} conversationId={conv.id} agentId={row.agentId} runId={row.run.id} />
           </div>
@@ -513,7 +514,7 @@ export function GroupUnavailable({ agentId }) {
   );
 }
 
-/** A reply of my Agent's that I stopped before its first word: one quiet line where it would stand, or the page would say nothing of it. */
+/** A reply of my Agent's, or one I asked for, that was stopped before its first word: one quiet line where it would stand, or the page would say nothing of it. */
 export function ReplyStopped({ agentId }) {
   const { state } = useStore();
   return (
