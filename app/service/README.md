@@ -7187,8 +7187,9 @@ dozen times, a model says it once more. Only here: the chat, its summary and wha
 Advice put in other words is not found that way. So when other Agents have spoken since the person's line before the one being answered, a
 line in the system's voice stands after all the messages (`yourTurn`, the same file): it is this Agent's turn, everybody has read what those
 Agents (by name, as their labels have it) just said, and unless it is asked to say it again it says only what is different, or a word in
-passing. Where the person asked several of them to talk it over, or for one from each (`GroupCause` `discuss`, `each`; asked about any line with
-two Agents to answer it, called or not), it asks for a view of its own instead: what it thinks of, or what it does not agree with and why.
+passing. It goes by what the person asked for (`wantsOf`): to talk something over (`GroupCause` `discuss`), and it asks for a view of its own; one
+from each (`each`), and it asks for this Agent's own in the form that was asked for. Both are asked about a person's line that two Agents or more
+could answer, called or not, while there is a number to hold them to.
 Its room is set aside first, so it never takes the place of the line being answered. An ordinary group's reply gets it too
 (Agents in a group), in the first wording. Not in a chat of two Agents, an opening, a start, a redraft, a reply that does what it announced, or one that answers
 several lines at once. Measured with `scripts/try-echo.mjs`, whose header has the numbers: among Agents 105 of 126 answers repeated without

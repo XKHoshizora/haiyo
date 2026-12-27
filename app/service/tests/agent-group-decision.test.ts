@@ -291,12 +291,15 @@ it("a person's line that asks them to talk it over makes a place in the discussi
   expect(picks({ discuss: 1, hush: 0.5 })).toEqual([]);
   // Two of them asked by name owe it; the others stay out of it.
   expect(picks({ discuss: 1, addressed_1: 0.96, addressed_2: 0.4, adds_3: 0 }, 0.5, true, {}, [a!, b!])).toEqual([a, b].map((id) => ({ ...place(id), named: true })));
-  // 「@A，和 B 一起讨论」: beside the @ the name in words calls nobody, and B owes it all the same. Whoever is only named in passing is not asked.
+  // 「@A，和 B 一起讨论」: beside the @ the name in words calls nobody, and B owes it all the same.
   const beside = (addressed_1: number, discuss: number) => decideLine(options.map((m, i) => ({ ...m, mentioned: i === 0, named: i < 2 })),
     votes({ ...said, discuss, addressed_1, addressed_2: 0.4, adds_3: 0 }), true, rules, [a!], 0.5).picks;
   expect(beside(0.7, 1)).toEqual([{ id: a, why: "called", discuss: true }, { ...place(b), named: true }]);
   expect(beside(0.5, 1).map((m) => m.id)).toEqual([a]);
   expect(beside(0.96, 0)).toEqual([{ id: a, why: "called" }, { id: b, why: "addressed" }]);
+  // 「@A，大家讨论一下 B 的方案」 is said to all of them: B's name is the matter, and what is settled is settled for B too.
+  const all = decideLine(options.map((m, i) => ({ ...m, mentioned: i === 0, named: i < 2 })), votes({ ...said, discuss: 1, addressed_1: 0.75, addressed_2: 0.75, addressed_3: 0.75, adds_3: 0 }), true, rules, [a!], 0.5).picks;
+  expect(all.map((m) => [m.id, m.named ?? false])).toEqual([[a, false], [b, false], [c, false], [volunteer, false]]);
 });
 
 it("whether they are to talk it over is asked beside `each`, once, and only with a number to hold it to", () => {

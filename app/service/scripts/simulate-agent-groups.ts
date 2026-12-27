@@ -26,7 +26,7 @@ import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, closes, decideLine, DISCUSSION, DISCUSS, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
 import { answeredBy, answeredLine, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
-import { saidOnce, spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
+import { saidOnce, spokenSince, wantsOf, yourTurn } from "../src/agents/friends/said-before.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
 import { FINAL_LINES, fitsSchema, LoopGuard, OVER_CAP, REPEATED, UNUSABLE, withFinalLine } from "../src/agents/runtime/loop.ts";
@@ -183,7 +183,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const system = systemFor(true, mark);
   const refs = new RunRefs({}, false);
   reserveCitations(refs, system, entries.map((entry, i) => ({ entry, speaker: shown[i]! })));
-  if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq), "", several && (cause.each === true || cause.discuss === true)).map((e) => labelledEntry(e, null, mark)));
+  if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq), "", several ? wantsOf(cause) : "one").map((e) => labelledEntry(e, null, mark)));
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
   return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, tools: [clockSpec, fileSpec, ...(answering && !answering.agent ? [guideSpec] : []), ...(answering?.who === speaker.ownerId ? [timerSpec] : [])], refs, mark, now };

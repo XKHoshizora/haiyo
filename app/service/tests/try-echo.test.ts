@@ -37,6 +37,13 @@ describe("the talks", () => {
     expect([code, out]).toEqual([0, expect.stringContaining("heldout: 12 talks, 8 in a group of Agents, 2 asked to say it again")]);
   }, 120_000);
 
+  it("in eight more the person says what an answer has to look like, and it can be told whether one does", () => {
+    const form = bench.loadScenes("form") as Scene[];
+    expect([form.length, form.every((s) => s.ask === "each" && s.room === "agents"), form.flatMap((s) => bench.problemsOf([s]))]).toEqual([8, true, []]);
+    expect(form.map((s) => [bench.inForm(s, s.fresh), bench.inForm(s, s.again)])).toEqual(form.map(() => [true, false]));
+    expect(bench.problemsOf([{ ...form[0]!, form: "nothing like it" }])).toEqual([expect.stringMatching(/: form$/)]);
+  });
+
   it("twelve more and twelve held back ask for more than one voice, a discussion or one from each", () => {
     expect(together.map((h) => [h.length, h.filter((s) => s.room === "agents" && s.ask === "discuss").length, h.filter((s) => s.room === "agents" && s.ask === "each").length])).toEqual([[12, 7, 5], [12, 7, 5]]);
     const every = [...all, ...together.flat()];
@@ -71,7 +78,7 @@ describe("the arms", () => {
     for (const scene of together.flat()) {
       const [one, turn] = ["one", "turn"].map((arm) => bench.turnOf(scene, arm) as Turn) as [Turn, Turn];
       expect([plain(turn), said(turn).slice(0, -1)]).toEqual([plain(one), said(one).slice(0, -1)]);
-      expect([said(one).at(-1)!.includes("一句话带过"), said(turn).at(-1)!.includes("说你自己想到的"), said(turn).at(-1)!.includes("一句话带过")]).toEqual([true, true, false]);
+      expect([said(one).at(-1)!.includes("一句话带过"), said(turn).at(-1)!.includes(scene.ask === "each" ? "你自己的那一份" : "说你自己想到的"), said(turn).at(-1)!.includes("一句话带过")]).toEqual([true, true, false]);
     }
     // It names those who have just spoken, each once: neither the person nor who spoke before the person's last line but one.
     for (const [id, ...names] of [["wake-zh", "青禾", "南星"], ["bike-zh", "海盐"]]) expect(said(bench.turnOf(all.find((s) => s.id === id), "turn")).at(-1)).toBe(labelledEntry(yourTurn(names)[0]!, null, "MARK").text);

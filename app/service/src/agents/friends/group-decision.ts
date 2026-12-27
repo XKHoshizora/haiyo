@@ -312,9 +312,11 @@ export function decideLine(
     if (addressed || addition) ranked.push({ id: m.id, why: addressed ? "addressed" : "adds", p: Math.max(addressed ? address : 0, addition ? adds : 0) });
   }
   const addressed = ranked.filter((r) => r.why !== "adds");
-  // Beside an @ a name in words calls nobody (`whomItCalls`), but 「@小明，和小红一起讨论」 asks for both of them by name.
-  const inWords = new Set(discuss ? options.filter((m) => m.named).map((m) => m.id) : []);
-  const named = new Set(person ? addressed.filter((r) => called.includes(r.id) || inWords.has(r.id) || addressed.length === 1).map((r) => r.id) : []);
+  // Beside an @ a name in words calls nobody (`whomItCalls`), but 「@小明，和小红一起讨论」 asks for both of them by name. So it does where the line
+  // is said to nobody but those it calls or names: in 「@小明，大家讨论一下小红的方案」 the name is only the matter.
+  const calls = (r: Picked) => called.includes(r.id) || options.some((m) => m.id === r.id && (m.mentioned || m.named));
+  const byName = discuss && addressed.every(calls);
+  const named = new Set(person ? addressed.filter((r) => byName || called.includes(r.id) || addressed.length === 1).map((r) => r.id) : []);
   // Nobody answers so far, and the person asked the room for something. As among friends one of them takes it. A second is free to add.
   const room = score(ROOM);
   const asked = person && stop === false && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { labelledEntry } from "../src/agents/context.ts";
-import { sentAlone, spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
+import { sentAlone, spokenSince, wantsOf, yourTurn } from "../src/agents/friends/said-before.ts";
 import { ContextPlan, fitsWhole, holdsNewest, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { queueRun } from "../src/agents/runs.ts";
 import { lockConversation } from "../src/conversations/store.ts";
@@ -29,7 +29,7 @@ const { app, db } = useApp({
 type Member = { id: string; name: string; handle: string; owner: Actor };
 let n = 0;
 const line = (...names: string[]) => labelledEntry(yourTurn(names)[0]!, null, "M").text.replace("M ", "");
-const among = (...names: string[]) => labelledEntry(yourTurn(names, "", true)[0]!, null, "M").text.replace("M ", "");
+const among = (wants: "talk" | "each", ...names: string[]) => labelledEntry(yourTurn(names, "", wants)[0]!, null, "M").text.replace("M ", "");
 const agentOf = async (owner: Actor, name: string): Promise<Member> => {
   const made = await mustCreateAgent(app, owner, { handle: `turns${++n}q`, name, proactive: true, model: { source: "site", id: "fast" } });
   return { id: made.id as string, name, handle: made.handle as string, owner };
@@ -82,10 +82,11 @@ describe("who has spoken since", () => {
     expect(yourTurn([], "文件")).toEqual([]);
   });
 
-  it("where several were asked to speak, the next one is asked for a view of its own, and never told to be brief when nothing is different", () => {
-    const own = yourTurn(["甲", "乙"], "", true)[0]!.text;
-    expect(own).toBe("（系统：轮到你说了，只说眼前这件事。这是想听你们几位都说说，大家都看到了甲、乙刚说的：不用再说一遍，也别只说同意。说你自己想到的，或者哪一句你不赞成、为什么。）");
-    expect([yourTurn([], "", true), yourTurn(["甲"], "图片", true)]).toEqual([[], yourTurn(["甲"], "图片")]);
+  it("asked to talk it over, the next one is asked for a view of its own; asked for one from each, for its own in the form that was asked for", () => {
+    expect([{ discuss: true as const }, { each: true as const }, { each: true as const, discuss: true as const }, {}].map(wantsOf)).toEqual(["talk", "each", "each", "one"]);
+    expect(yourTurn(["甲", "乙"], "", "talk")[0]!.text).toBe("（系统：轮到你说了，只说眼前这件事。这是想听你们几位都说说，大家都看到了甲、乙刚说的，不用再说一遍。规定了怎么答的，照着答就行；没规定的，别只说同意，说你自己想到的，或者哪一句你不赞成、为什么。）");
+    expect(yourTurn(["甲", "乙"], "", "each")[0]!.text).toBe("（系统：轮到你说了，只回答眼前这句话。它要你们每位都给一份，甲、乙已经给了：只给你自己的那一份，照它要的样子答，别的不用说。选得一样没关系，说出来的理由得是你自己的。）");
+    expect([yourTurn([], "", "talk"), yourTurn(["甲"], "图片", "talk")]).toEqual([[], yourTurn(["甲"], "图片")]);
   });
 });
 
@@ -182,8 +183,8 @@ describe("in a group of Agents", () => {
       const spoken: Member[] = [];
       for (let i = 0; i < 3; i++) {
         const { who, given } = await next(id, members, `去${i}号公园。`);
-        if (i > 0) expect(given.at(-1)).toContain("这是想听你们几位都说说");
-        if (i > 0 && !calls.length) expect(given.at(-1)).toBe(among(...spoken.map((m) => m.name)));
+        if (i > 0) expect(given.at(-1)).toContain(kind === "each" ? "它要你们每位都给一份" : "这是想听你们几位都说说");
+        if (i > 0 && !calls.length) expect(given.at(-1)).toBe(among(kind === "each" ? "each" : "talk", ...spoken.map((m) => m.name)));
         spoken.push(who);
       }
       asked([]);
