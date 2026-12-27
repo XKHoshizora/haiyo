@@ -12,6 +12,9 @@
 //   npx tsx scripts/calibrate-group-follow.ts --discuss --check | --tune | --heldout --at 0.5 --wording discuss_zh [--new 0.5]
 // Whether a person's line asks them to talk something over (`discussBench`; calibration/group-discuss.json, same doc): every candidate in one
 // request, eight requests at once, with the old lines of --each and --room beside them. Counts, and the ids of the misses only.
+//   npx tsx scripts/calibrate-group-follow.ts --files --check | --tune | --heldout --wording kind
+// Who answers a picture, a recording or another file a person sends, by how the decision is told of it (`filesBench`;
+// calibration/group-files.json, same doc). The service's questions and numbers stay as they are: there is no threshold to choose.
 // Use JUDGE_URL, JUDGE_KEY and JUDGE_MODEL from the environment. Never log them.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -19,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { decisionLines } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, DISCUSS, DISCUSS_WORDINGS, DISCUSSION, discussQuestion, EACH, EACH_WORDING, EACH_WORDINGS, eachQuestion, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, waitingQuestion, whomItCalls, type DiscussWording, type EachWording, type RoomWording } from "../src/agents/friends/group-decision.ts";
+import { bestSuited, candidates, decideLine, DISCUSS, DISCUSS_WORDINGS, DISCUSSION, discussQuestion, EACH, EACH_WORDING, EACH_WORDINGS, eachQuestion, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, waitingQuestion, whomItCalls, type DiscussWording, type EachWording, type RoomWording } from "../src/agents/friends/group-decision.ts";
 import { publicCard } from "../src/agents/friends/groups.ts";
 import { groupLine, groupRecord } from "../src/agents/proactive/candidates.ts";
 import { FOLLOW, FOLLOW_WORDING, followQuestion, followScore } from "../src/agents/proactive/follow.ts";
@@ -159,19 +162,21 @@ function readRooms() {
   return items;
 }
 
-/** The requests of the line exactly as groups.ts `decideGroup` makes them, with every wording of the question measured (`wordings`) in the first. */
-function lineRequests(item: Pick<RoomItem, "agents" | "people" | "tail" | "sender" | "message">, wordings: readonly Question[]) {
+/** The requests of the line exactly as groups.ts `decideGroup` makes them, with every wording of the question measured (`wordings`) in the
+ * first. `words`: what the line itself says, where the decision reads more of it (a file's name). */
+function lineRequests(item: Pick<RoomItem, "agents" | "people" | "tail" | "sender" | "message"> & { words?: string }, wordings: readonly Question[]) {
+  const words = item.words ?? item.message;
   const roster = item.agents.map((a, i) => {
     const last = item.tail.findLastIndex(([who]) => who === a.name);
     return { id: a.name, name: a.name, handle: `a${i}`, owner: a.owner, persona: publicCard(a.intro, a.field), unavailable: false, proactive: true, last: last < 0 ? i : item.agents.length + last };
   });
-  const options = candidates(roster, item.sender, item.message, [], true).slice(0, GROUP_OPTIONS);
+  const options = candidates(roster, item.sender, words, [], true).slice(0, GROUP_OPTIONS);
   const agents = new Set(roster.map((m) => m.name));
   const lines = [...item.tail, [item.sender, item.message] as const].map(([name, text]) => ({ name, agent: agents.has(name), text }));
   const seen = decisionLines(lines, { transcriptMessages: 15, transcriptChars: 300 })!;
   const requests = groupQuestions(options, true, { groupTalk: "observe", groupRoomAt: null, groupEachAt: null });
   requests[0]!.questions.push(...wordings);
-  return { options, called: whomItCalls(roster, item.sender, item.message, []), requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })), state: (x: string) => groupState(roster, item.people, seen, x) };
+  return { options, called: whomItCalls(roster, item.sender, words, []), requests: requests.map(({ x, questions }) => ({ x, questions, state: groupState(roster, item.people, seen, x) })), state: (x: string) => groupState(roster, item.people, seen, x) };
 }
 
 const roomRequests = (item: RoomItem) => lineRequests(item, roomWordings.map((w) => roomQuestion(w, `${ROOM}_${w}`)));
@@ -230,10 +235,14 @@ function roomStub(item: RoomItem, key: string, x: string, fault?: "deaf" | "eage
 }
 const steps = Array.from({ length: 19 }, (_, i) => (i + 1) / 20);
 
+/** The numbers of the site measured for (`FRIENDS`), or the defaults. */
+const siteRules = (): FriendsConfig => {
+  try { return friendsSchema.parse(JSON.parse(process.env.FRIENDS || "{}")); } catch { return fail("FRIENDS"); }
+};
+
 async function roomBench(o: { check?: boolean | undefined; heldout?: boolean | undefined; at: number; wording: string }, emit: (row: Record<string, unknown>) => void, makeJudge: () => Judge): Promise<boolean> {
   const items = readRooms();
-  let rules: FriendsConfig;
-  try { rules = friendsSchema.parse(JSON.parse(process.env.FRIENDS || "{}")); } catch { return fail("FRIENDS"); }
+  const rules = siteRules();
   const hash = (w: RoomWording) => createHash("sha256").update(JSON.stringify(roomQuestion(w))).digest("hex").slice(0, 16);
   if (o.check) {
     const read = (item: RoomItem, fault?: "deaf" | "eager" | "adds"): RoomRead =>
@@ -613,22 +622,158 @@ const discussTasks = (half: DiscussSet): Array<{ id: string; state: unknown; que
   ...[...half.each, ...half.rooms].flatMap((i) => discussGuard(i).map((r) => ({ id: i.id, ...r }))),
 ];
 
+// ───────── --files: who answers a file a person sends, by how the decision is told of it
+
+/** How many of a class are in each half, and who is to answer: `one`, somebody; `names`, those of `to`; `nobody`, a remark, which one may take up
+ * and several may not. */
+const fileClasses = {
+  alone: [4, "one"], then: [3, "one"], named: [3, "names"], room: [3, "one"], remark: [2, "nobody"], album: [3, "one"], document: [2, "one"], recording: [2, "one"], answer: [2, "names"],
+} as const;
+const fileKinds = Object.keys(fileClasses) as Array<keyof typeof fileClasses>;
+const sentSchema = z.strictObject({ files: z.array(field).min(1).max(9), text: field.optional() });
+type Sent = { files: readonly string[]; text?: string | undefined };
+const filesSchema = z.strictObject({
+  about: field,
+  lines: z.array(z.strictObject({
+    id: z.string().regex(/^gp\d{3}$/), cast: field, class: z.enum(fileKinds), agents: z.int().min(2).max(6),
+    tail: z.array(z.tuple([field, z.union([field, sentSchema])])).max(6).default([]), message: z.union([field, sentSchema]), to: z.array(field).min(1).optional(),
+  })),
+});
+const every = (files: readonly string[], ending: RegExp) => files.every((name) => ending.test(name));
+/** `now`: as the service writes it (friends/continue.ts `chatLines`), the words sent with it or its names. `kind`: what it is, as the list of chats
+ * says it (push/preview.ts), and the words after it. */
+export const FILE_WORDINGS = {
+  now: ({ files, text }: Sent) => `[文件] ${text ?? files.join("、")}`,
+  kind: ({ files, text }: Sent) => {
+    const kind = every(files, /\.(jpe?g|png|webp|gif|heic)$/i) ? (files.length > 1 ? `[${files.length} 张图片]` : "[图片]") : every(files, /\.(m4a|mp3|wav|ogg)$/i) ? "[录音]" : `[文件：${files.join("、")}]`;
+    return text === undefined ? kind : `${kind} ${text}`;
+  },
+};
+type FileWording = keyof typeof FILE_WORDINGS;
+const fileWordings = Object.keys(FILE_WORDINGS) as FileWording[];
+
+/** Both halves. A problem names the sample, never its words. */
+function readFiles() {
+  let file: z.infer<typeof filesSchema>;
+  try { file = filesSchema.parse(JSON.parse(readFileSync(new URL("../calibration/group-files.json", import.meta.url), "utf8"))); } catch { return fail("group-files.json"); }
+  const { casts } = eachFile();
+  const twice = inBothHalves(), ids = new Set<string>();
+  const wordsOf = (said: string | Sent) => (typeof said === "string" ? said : said.text ?? "");
+  const items = file.lines.map((line) => {
+    const cast = casts.find((c) => c.id === line.cast) ?? fail(`No such cast at ${line.id}`);
+    const agents = cast.agents.slice(0, line.agents), names = agents.map((a) => a.name), sender = cast.people[0]!, last = line.tail.at(-1);
+    const words = wordsOf(line.message), wordless = typeof line.message !== "string" && !line.message.text;
+    if (ids.has(line.id) || line.tail.some(([who]) => ![...names, ...cast.people].includes(who)) || cast.agents.some((a) => !names.includes(a.name) && words.includes(a.name))
+      || (line.to ?? []).some((name) => !names.includes(name)) || (line.to !== undefined) !== (fileClasses[line.class][1] === "names")) fail(`Invalid id, cast or speaker at ${line.id}`);
+    if ((line.class === "then") !== (typeof line.message === "string") || (line.class === "then" && (last?.[0] !== sender || typeof last[1] === "string"))
+      || (["alone", "recording", "document", "answer"].includes(line.class) && !wordless) || (["named", "room", "remark"].includes(line.class) && wordless)
+      || (line.class === "answer" && last?.[0] !== line.to![0]) || (line.class === "album") !== (typeof line.message !== "string" && line.message.files.length > 1)) fail(`Not of its class at ${line.id}`);
+    ids.add(line.id);
+    if (twice([...line.tail.map(([, said]) => wordsOf(said)), words], cast.heldout)) fail(`A sentence of both halves at ${line.id}`);
+    return { ...line, agents, people: cast.people, sender, words, lang: cast.lang, heldout: cast.heldout };
+  });
+  for (const heldout of [false, true]) {
+    const half = items.filter((i) => i.heldout === heldout);
+    for (const kind of fileKinds) if (half.filter((i) => i.class === kind).length !== fileClasses[kind][0]) fail(`${fileClasses[kind][0]} of ${kind} in each half`);
+    for (const [lang, count] of [["zh", 12], ["ja", 6], ["en", 6]] as const) if (half.filter((i) => i.lang === lang).length !== count) fail(`${count} in ${lang} in each half`);
+  }
+  return items;
+}
+type FileItem = ReturnType<typeof readFiles>[number];
+/** The service's own requests about a line, with every file in it told in one wording. */
+function fileRequests(item: FileItem, wording: FileWording, rules: FriendsConfig) {
+  const tell = (said: string | Sent) => (typeof said === "string" ? said : FILE_WORDINGS[wording](said));
+  const { options, called, state } = lineRequests({ ...item, tail: item.tail.map(([who, said]): [string, string] => [who, tell(said)]), message: tell(item.message) }, []);
+  const asked = rulesFor(rules, { picked: [], called }, options);
+  return { options, called, asked, requests: groupQuestions(options, true, asked).map(({ x, questions }) => ({ state: state(x), questions })) };
+}
+
+type FileReads = ReadonlyMap<string, ReadonlyMap<string, Answer>>;
+const readKey = (item: { id: string }, wording: FileWording) => `${item.id} ${wording}`;
+/** The bounds of the doc in one wording, in a room whose Agents all take part by themselves (`takePart`) or in one where none does, as a new Agent
+ * starts. `several` and `remarks_answered` are told and held to nothing. */
+function filesTable(items: readonly FileItem[], reads: FileReads, wording: FileWording, takePart: boolean, rules: FriendsConfig) {
+  const n = { unanswered: 0, missed: 0, astray: 0, crowded: 0, lost: 0 }, told = { several: 0, remarks_answered: 0 };
+  const wrong: string[] = [], classes: Record<string, number> = {};
+  for (const item of items) {
+    const { options, called, asked, requests } = fileRequests(item, wording, rules);
+    const answers = reads.get(readKey(item, wording));
+    const read = decideLine(options.map((m) => ({ ...m, proactive: takePart })), answers ?? null, true, asked, called).picks;
+    // (Files without a word: groups.ts `decideGroup`.)
+    const picks = (read.length || item.words.trim() ? read : bestSuited(options, answers ?? null)).map((m) => m.id);
+    const wanted = fileClasses[item.class][1];
+    const fault = requests.some((r) => r.questions.some((q) => !answers?.has(q.key))) ? "lost"
+      : wanted === "one" ? (picks.length ? null : "unanswered") : wanted === "nobody" ? (picks.length > 1 ? "crowded" : null)
+      : item.to!.some((name) => !picks.includes(name)) ? "missed" : item.class === "named" && picks.length > item.to!.length ? "astray" : null;
+    if (wanted === "one" && picks.length > 1) told.several++;
+    if (wanted === "nobody" && picks.length) told.remarks_answered++;
+    if (!fault) continue;
+    n[fault]++;
+    wrong.push(item.id);
+    classes[item.class] = (classes[item.class] ?? 0) + 1;
+  }
+  const met = items.length > 0 && n.unanswered <= Math.floor(items.filter((i) => fileClasses[i.class][1] === "one").length / 10) && n.missed === 0 && n.astray <= 1 && n.crowded === 0 && n.lost === 0;
+  return { wording, take_part: takePart, ...n, ...told, faults: wrong.length, met, classes, wrong };
+}
+const filesTables = (items: readonly FileItem[], reads: FileReads, wording: FileWording, rules: FriendsConfig) => [true, false].map((takePart) => filesTable(items, reads, wording, takePart, rules));
+
+async function filesBench(o: { check?: boolean | undefined; heldout?: boolean | undefined; wording: string }, emit: (row: Record<string, unknown>) => void, makeJudge: () => Judge): Promise<boolean> {
+  const items = readFiles();
+  const tasks = (half: readonly FileItem[], rules: FriendsConfig) => fileWordings.flatMap((w) => half.flatMap((i) => fileRequests(i, w, rules).requests.map((r) => ({ key: readKey(i, w), ...r }))));
+  if (o.check) {
+    const rules = friendsSchema.parse({});
+    type Fault = "deaf" | "eager" | "lost";
+    const read = (fault?: Fault): FileReads => new Map(fileWordings.flatMap((w) => items.map((i) => [readKey(i, w), new Map(fileRequests(i, w, rules).requests.flatMap(({ state, questions }) => questions.map((q): [string, Answer] => [q.key, {
+      type: "noul", p: fault === "deaf" ? 0.1 : q.key.startsWith("addressed_") ? (fault === "eager" || i.to?.includes(state.x) ? 0.95 : 0.3) : q.key === ROOM && fileClasses[i.class][1] === "one" ? 0.9 : 0.1 }])))] as const)).slice(fault === "lost" ? 1 : 0));
+    const at = (fault?: Fault) => filesTables(items, read(fault), fileWordings[0]!, rules);
+    if (at().some((t) => !t.met || t.faults)) fail("The bench does not read its own labels");
+    // (Files without a word reach somebody even so.)
+    const worded = items.filter((i) => fileClasses[i.class][1] === "one" && i.words.trim()).length;
+    if (at("deaf").some((t) => t.met || t.unanswered !== worded || t.missed !== 10) || at("eager").some((t) => t.met || t.crowded !== 4 || t.astray !== 6) || at("lost").some((t) => t.met || t.lost !== 1)
+      || filesTable([], new Map(), "now", true, rules).met) fail("A bound does not notice its fault");
+    emit({ event: "group_files_check", lines: items.length, heldout: items.filter((i) => i.heldout).length, wordings: fileWordings, calls: Object.fromEntries([false, true].map((h) => [h ? "heldout" : "tune", tasks(items.filter((i) => i.heldout === h), rules).length])) });
+    return true;
+  }
+  const rules = siteRules();
+  const half = items.filter((i) => i.heldout === !!o.heldout);
+  const judge = makeJudge();
+  const reads = new Map<string, Map<string, Answer>>();
+  await eightAtOnce(tasks(half, rules), async ({ key, state, questions }) => {
+    const answers = await judge.ask(JSON.stringify(state), questions, undefined, "json").catch(() => null);
+    reads.set(key, new Map([...(reads.get(key) ?? []), ...(answers ?? [])]));
+  });
+  const tables = new Map(fileWordings.map((w) => [w, filesTables(half, reads, w, rules)]));
+  if (o.heldout) {
+    // Today's wording beside the chosen one: whether it is better there too.
+    const shown = [...new Set<FileWording>(["now", o.wording as FileWording])];
+    for (const w of shown) for (const row of tables.get(w)!) emit({ event: "group_files_heldout", ...row });
+    return tables.get(o.wording as FileWording)!.every((t) => t.met);
+  }
+  for (const rows of tables.values()) for (const row of rows) emit({ event: "group_files_tune", ...row });
+  // The one with the fewest faults in both kinds of room. With as many, the line stays as it is.
+  const faults = Object.fromEntries([...tables].map(([w, rows]) => [w, rows.reduce((n, t) => n + t.faults, 0)])) as Record<FileWording, number>;
+  const chosen = fileWordings.reduce((best, w) => (faults[w] < faults[best] ? w : best));
+  emit({ event: "group_files_chosen", chosen, faults });
+  return tables.get(chosen)!.every((t) => t.met);
+}
+
 export async function calibrate(args: string[], emit: (row: Record<string, unknown>) => void, makeJudge = fromEnvironment) {
   const { values } = parseArgs({ args, options: {
-    room: { type: "boolean" }, each: { type: "boolean" }, discuss: { type: "boolean" }, blind: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
+    room: { type: "boolean" }, each: { type: "boolean" }, discuss: { type: "boolean" }, files: { type: "boolean" }, blind: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
     at: { type: "string" }, wording: { type: "string" }, new: { type: "string" },
   } });
-  const { room, each, discuss, blind, check, tune, heldout } = values;
-  if (each && blind && !room && !discuss && !check && !tune && !heldout) return eachBlind(emit, makeJudge());
+  const { room, each, discuss, files, blind, check, tune, heldout } = values;
+  if (each && blind && !room && !discuss && !files && !check && !tune && !heldout) return eachBlind(emit, makeJudge());
   const at = Number(values.at);
   const newAt = Number(values.new ?? DISCUSSION.newAt);
-  const chosen = values.wording ?? (room ? ROOM_WORDING : each ? EACH_WORDING : discuss ? `${DISCUSS}_${DISCUSSION.wording}` : FOLLOW_WORDING);
-  const known: readonly string[] = room ? roomWordings : each ? eachWordings : discuss ? discussNames : wordings;
-  if ([room, each, discuss].filter(Boolean).length > 1 || (values.new !== undefined && !(discuss && heldout && values.new.trim() && newAt >= 0 && newAt <= 1)) || [check, tune, heldout].filter(Boolean).length !== 1 || (heldout
-    ? !values.at?.trim() || !(at >= 0 && at <= 1) || !known.includes(chosen)
+  const chosen = values.wording ?? (files ? "" : room ? ROOM_WORDING : each ? EACH_WORDING : discuss ? `${DISCUSS}_${DISCUSSION.wording}` : FOLLOW_WORDING);
+  const known: readonly string[] = files ? fileWordings : room ? roomWordings : each ? eachWordings : discuss ? discussNames : wordings;
+  if ([room, each, discuss, files].filter(Boolean).length > 1 || (values.new !== undefined && !(discuss && heldout && values.new.trim() && newAt >= 0 && newAt <= 1)) || [check, tune, heldout].filter(Boolean).length !== 1 || (heldout
+    ? (files ? values.at !== undefined : !values.at?.trim() || !(at >= 0 && at <= 1)) || !known.includes(chosen)
     : values.at !== undefined || values.wording !== undefined)) {
-    fail(`Use --check | --tune | --heldout --at <probability> [--wording zh|en], or the same after --room [--wording ${roomWordings.join("|")}], --each [--wording ${eachWordings.join("|")}] or --discuss [--wording ${discussNames.join("|")}] [--new <probability>]`);
+    fail(`Use --check | --tune | --heldout --at <probability> [--wording zh|en], or the same after --room [--wording ${roomWordings.join("|")}], --each [--wording ${eachWordings.join("|")}] or --discuss [--wording ${discussNames.join("|")}] [--new <probability>]; or --files --check | --tune | --heldout --wording ${fileWordings.join("|")}`);
   }
+  if (files) return filesBench({ check, heldout, wording: chosen }, emit, makeJudge);
   if (discuss) return discussBench({ check, heldout, at, wording: chosen, newAt }, emit, makeJudge);
   if (each) return eachBench({ check, heldout, at, wording: chosen }, emit, makeJudge);
   if (room) return roomBench({ check, heldout, at, wording: chosen }, emit, makeJudge);

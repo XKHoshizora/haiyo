@@ -985,7 +985,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     onDragOver: (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (!filesHeld && conv.social?.kind !== "group") setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
+      if (!filesHeld) setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
     },
     onDragLeave: (e) => {
       if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false);

@@ -536,8 +536,6 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     // Text on the clipboard as well (copied from a page or a document): it still pastes into the box.
     const words = e.clipboardData.getData?.("text/plain");
     if (!words) e.preventDefault();
-    // (Where only words can be sent, the words that came with it are the whole paste.)
-    if (words && conv.social?.kind === "group") return;
     stageFiles(files);
   };
   const sendNote = tooLong ? `消息最多 ${TEXT_LIMIT} 字，当前 ${length} 字，请删减后再发送` : invisible ? "消息里没有看得见的文字，无法发送" : null;
@@ -604,7 +602,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
         </div>}
       </div>
       {/* (Only an answer to an open card may be sent here: it is text, so no file is offered.) */}
-      {!answerOnly && conv.social?.kind !== "group" && <>
+      {!answerOnly && <>
       <IconBtn label="发送图片或视频" data-takes-focus="" onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
       <IconBtn label="发送文件" data-takes-focus="" onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
       <input ref={imagePicker} type="file" accept="image/*,video/*" multiple hidden tabIndex={-1} aria-label="选择图片或视频" onChange={picked}/>

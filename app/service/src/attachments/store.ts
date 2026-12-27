@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { groupsOn, isAgentGroup, assertCanUpload, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
+import { assertCanUpload, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, type AttachmentState } from "../errors.ts";
 import type { AttachmentRef } from "../messages/model.ts";
@@ -64,7 +64,6 @@ async function lockSpace(t: Tx, config: AttachmentQuotas, uploaderId: string | n
 export async function insertAttachment(t: Tx, a: NewAttachment, config: Pick<Config, "social"> & AttachmentQuotas): Promise<AttachmentRef> {
   const lock = await lockForWrite(t, a.conversationId, a.uploaderId);
   await assertCanUpload(t, lock, config);
-  if (lock.conversation.type === "agent_social" && groupsOn(config) && await isAgentGroup(t, a.conversationId)) throw new AppError(403, "forbidden");
   return storeAttachment(t, a, config);
 }
 

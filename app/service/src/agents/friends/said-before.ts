@@ -1,5 +1,5 @@
 import { bigrams, overlap } from "../../memory/sort.ts";
-import type { ContextEntry } from "../runtime/context.ts";
+import { entryText, type ContextEntry } from "../runtime/context.ts";
 
 /**
  * In a group of Agents, what several of them have said is not put before the next one again and again. A model writes on in the manner of
@@ -60,6 +60,14 @@ export function spokenSince(lines: ReadonlyArray<{ seq: number; agent: boolean; 
   const from = lines.slice(0, Math.max(at, 0)).findLastIndex((l) => !l.agent);
   return at < 0 ? [] : [...new Set(lines.slice(from + 1).flatMap((l) => (l.agent && l.as !== null ? [l.as] : [])))];
 }
+
+/**
+ * A question that waits for this Agent though the last word in the room is its own: whose it is (`as`: by the name the label shows) and what it
+ * says, quoted as a message is. The system's own voice and nobody's message (`created`), and the turn to answer: what the Agent said stays before it.
+ */
+export const stillOwed = (as: string, said: string): ContextEntry => ({
+  role: "user", attachments: [], created: true, text: entryText(`（系统：上面引用的是${as}之前说的话，你还没有回应。现在回应这句话。）`, said),
+});
 
 /**
  * The last thing a reply that answers one line of a group reads when other Agents (`names`: `spokenSince`) have just spoken: everybody has

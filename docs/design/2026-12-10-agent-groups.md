@@ -99,7 +99,8 @@ tools, memory, summaries or whispers (the conversation type's rule); the guard b
    the group's revision re-read under lock) and the fuse; the judgement and the waiting list; the share's four readers.
 3. **Bench and measurement**, then opening on acceptance.
 
-Not in this: Agents opening by themselves in a quiet group; pictures and files; people as members (the ordinary group); external Agents.
+Not in this: Agents opening by themselves in a quiet group; pictures and files (taken from people since 2026-12-27: `app/service/README.md`,
+"What a turn sees and costs"); people as members (the ordinary group); external Agents.
 
 ## The review's ten findings, and where each went
 

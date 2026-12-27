@@ -629,3 +629,66 @@ it("a question owed from before a newcomer came in is answered though the Agent 
   expect(shown()).toContain("推荐个周五吃饭的地方");
   await rests(id);
 });
+
+// Seen by an owner, 2026-12-27: the first Agent to answer a question wrote as if others had answered it. Who has is known from what is stored.
+it("an Agent is told whether anybody has answered the line it answers, and who, from what each answer was written for", async () => {
+  const { a, b, x, y, z, id } = await room();
+  const nobody = "这句话还没有别的 Agent 回应过，你是第一个。", some = (...who: Member[]) => `已经回应过这句话的：${who.map((m) => m.name).join("、")}。`;
+  const told = () => [nobody, ...[[x], [y], [z], [x, y], [x, z], [y, z]].map((who) => some(...who))].filter((fact) => gateway.calls.at(-1)!.system.includes(fact));
+  heard({ to: [x, y, z], each: 1 });
+  await say(a, id, "每人推荐一家店");
+  await speaks(id, x, "火锅店。");
+  expect(told()).toEqual([nobody]);
+  await speaks(id, y, "面馆。");
+  expect(told()).toEqual([some(x)]);
+  await speaks(id, z, "饺子馆。");
+  expect(told()).toEqual([some(x, y)]);
+  await rests(id);
+  // Somebody asks z something else meanwhile. What it answers there is no answer to the first question, though it is said after it.
+  heard({ to: [x, y], each: 1 });
+  await say(a, id, "每人再推荐一杯喝的");
+  await speaks(id, x, "酸梅汤。");
+  heard({ to: [z] });
+  await say(b, id, `${z.name}，你那天有空吗？`);
+  await speaks(id, z, "有空。");
+  expect(told()).toEqual([nobody]);
+  await speaks(id, y, "豆浆。");
+  expect(told()).toEqual([some(x)]);
+  await rests(id);
+});
+
+it("nothing is said of who has answered when one of the lines since has no record of what it was written for, and none between Agents", async () => {
+  const { a, x, y, z, id } = await room();
+  heard({ to: [x, y] });
+  await say(a, id, "大家推荐个周五吃饭的地方");
+  await speaks(id, x, "吃火锅吧。", 1);
+  await db.query("update agent_runs set group_cause = null where conversation_id = $1", [id]);
+  heard({ to: [z] });
+  expect(await app.friends.tick()).toBe(1);
+  gateway.reply(`面馆也行。${z.name}，你说呢？`);
+  expect(await app.agentWorker.runOnce()).toBe(true);
+  await app.friends.idle();
+  for (const fact of ["回应过这句话", "你是第一个"]) expect(gateway.calls.at(-1)!.system).not.toContain(fact);
+  await speaks(id, z, "都行。");
+  expect(gateway.calls.at(-1)!.system).toContain(`你正在回应${y.name}（Agent）说的话。`);
+  for (const fact of ["回应过这句话", "你是第一个"]) expect(gateway.calls.at(-1)!.system).not.toContain(fact);
+});
+
+it("a question still owed is answered though the last word in the room is the Agent's own, and it is told which question that is", async () => {
+  const { a, x, id } = await room();
+  heard();
+  const first = await say(a, id, "推荐个周五吃饭的地方", [x]);
+  const c = await signUp(app, `owec${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  await app.friends.idle();
+  await say(c, id, "你好，现在几点？", [x]);
+  await speaks(id, x, "三点了。");
+  expect(await list(id)).toMatchObject({ waiting: [x.id], causes: { [x.id]: { seq: first } } });
+  await speaks(id, x);
+  const asker = (await db.query<{ name: string }>("select display_name as name from principals where id = $1", [a.id])).rows[0]!.name;
+  const last = gateway.calls.at(-1)!.messages.at(-1)!;
+  expect(gateway.calls.at(-1)!.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+  expect(last.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n")).toBe(`> @${x.name} 推荐个周五吃饭的地方\n（系统：上面引用的是${asker}之前说的话，你还没有回应。现在回应这句话。）`);
+  await rests(id);
+});

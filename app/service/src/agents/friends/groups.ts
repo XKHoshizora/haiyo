@@ -39,10 +39,10 @@ import { causeLine } from "../context.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { namesakesHere } from "../names.ts";
-import { callName, labelName, labelSafe, oneLine, type Namesakes } from "../runtime/prompt.ts";
+import { callName, labelName, labelSafe, oneLine, type Named, type Namesakes } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
+import { bestSuited, candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -81,6 +81,17 @@ export interface GroupCause {
 /** The people's lines a place answers (`GroupCause.asked`; for an older cause, its own line when a person wrote it). */
 export const askedOf = (cause: GroupCause | null | undefined): number[] =>
   cause == null ? [] : cause.asked ?? (cause.writer === "person" ? [cause.seq] : []);
+
+/**
+ * Where what a reply in a chat of Agents may read begins (`causeLine`), read afresh: in a group, after the line of the people its turn
+ * answers, the very line the words it is shown go by (port-impl.ts `friendPlan`); 0 where nobody asked, and for every other reply.
+ */
+export async function turnLine(q: Queryable, runId: string): Promise<number> {
+  const { rows: [run] } = await q.query<{ conversation_id: string; group_cause: GroupCause | null }>(
+    "select conversation_id, group_cause from agent_runs where id = $1 and group_cause is not null", [runId],
+  );
+  return run ? causeLine(q, run.conversation_id, askedOf(run.group_cause)) : 0;
+}
 
 /** The lines a place answers itself, the newest first: the one that made it and those kept under it (`older`). */
 const chainOf = (cause: GroupCause | null | undefined): GroupCause[] => (cause ? [cause, ...chainOf(cause.older)] : []);
@@ -207,7 +218,7 @@ export const isOwners = (line: Line, agent: { ownerId: string }): boolean => lin
 /** Hours since anybody last wrote here, taken back since or not (since the group was made, when nobody has). A notice is no one's words. */
 export async function quietHours(q: Queryable, id: string): Promise<number> {
   const { rows } = await q.query<{ hours: number }>(
-    `select (extract(epoch from now() - coalesce((select m.created_at from messages m where m.conversation_id = c.id and m.kind = 'text'
+    `select (extract(epoch from now() - coalesce((select m.created_at from messages m where m.conversation_id = c.id and m.kind in ('text', 'file')
                                                    order by m.seq desc limit 1), c.created_at)) / 3600)::float8 as hours
        from conversations c where c.id = $1`, [id],
   );
@@ -262,14 +273,14 @@ async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: st
   return ok.rowCount ? null : "ended";
 }
 
-/** Every text writes judge_at in its own transaction. The callback is a shortcut: on a restart the next pass picks up both
+/** Every line, words or files, writes judge_at in its own transaction. The callback is a shortcut: on a restart the next pass picks up both
  * a lost callback and a judgement whose lease ran out. The database clock alone decides this, even on a simulated turn tick. The newest
- * text stands for all that nobody has decided yet (`decideGroup`). */
+ * line stands for all that nobody has decided yet (`decideGroup`). */
 export async function judgementsDue(q: Queryable, limit: number): Promise<Array<{ conversationId: string; seq: number }>> {
   const { rows } = await q.query<{ conversationId: string; seq: number }>(
     `select g.conversation_id as "conversationId", latest.seq::float8 as seq
        from agent_groups g join lateral (
-         select seq from messages where conversation_id = g.conversation_id and kind = 'text' and seq > g.judged_seq
+         select seq from messages where conversation_id = g.conversation_id and kind in ('text', 'file') and seq > g.judged_seq
           order by seq desc limit 1
        ) latest on true
       where g.judge_at <= now() and not g.fused order by g.judge_at, g.conversation_id limit $1`, [limit],
@@ -394,18 +405,39 @@ export function placesAfter(
   return { waiting, causes: { ...changed, ...causes }, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
 }
 
+/** The Agents' lines here after line `seq`, oldest first: who wrote it, the cause of the turn that did (`wrote`; null: no record of what it was
+ * for), and whether it only announces something. */
+async function writtenSince(q: Queryable, id: string, seq: number) {
+  const { rows } = await q.query<Named & { wrote: GroupCause | null; unkept: boolean }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, w.group_cause as wrote, m.body ? 'unkept' as unkept
+       from messages m join principals p on p.id = m.sender_id and p.kind = 'agent'
+       left join agent_runs w on w.id::text = m.client_txn and w.agent_id = m.sender_id and w.conversation_id = m.conversation_id
+      where m.conversation_id = $1 and m.kind = 'text' and m.removed_at is null and m.seq > $2 order by m.seq`, [id, seq],
+  );
+  return rows;
+}
+
 /** What has been answered here since the oldest question that still has somebody waiting to answer it (`answeredBy`). */
 async function answeredHere(t: Tx, id: string, causes: Record<string, GroupCause>): Promise<Set<number>> {
   const owed = Object.values(causes).flatMap(seqsOf);
   if (!owed.length) return new Set();
-  const { rows } = await t.query<{ wrote: GroupCause }>(
-    `select w.group_cause as wrote
-       from messages m join agent_runs w on w.id::text = m.client_txn and w.agent_id = m.sender_id and w.conversation_id = m.conversation_id
-      where m.conversation_id = $1 and m.kind = 'text' and m.removed_at is null and not m.body ? 'unkept' and w.group_cause is not null
-        and m.seq > $2`, [id, Math.min(...owed)],
-  );
-  return answeredBy(rows.map((r) => r.wrote));
+  return answeredBy((await writtenSince(t, id, Math.min(...owed))).filter((l) => !l.unkept).map((l) => l.wrote));
 }
+
+/** The other Agents who have said something to line `seq`, each once, in the order they did: by what each of the lines `since` was written
+ * for, never by who has spoken. Null when one of those lines has no record of that, or only announced what never came (`unkept`): neither an
+ * answer nor nothing. */
+export function answeredLine(since: ReadonlyArray<Named & { wrote: GroupCause | null; unkept?: boolean }>, seq: number, self: string): Named[] | null {
+  const others = since.filter((l) => l.id !== self);
+  if (others.some((l) => l.wrote === null)) return null;
+  const said = others.filter((l) => seqsOf(l.wrote).includes(seq)), kept = said.filter((l) => !l.unkept);
+  if (said.length && !kept.length) return null;
+  return [...new Map(kept.map(({ id, name, handle }) => [id, { id, name, handle }])).values()];
+}
+
+/** `answeredLine`, from what is stored. */
+export const whoAnswered = async (q: Queryable, id: string, seq: number, self: string): Promise<Named[] | null> =>
+  answeredLine(await writtenSince(q, id, seq), seq, self);
 
 /** What a line comes to once it is judged, or once nobody could: whom it gives a place, and what else it does to the list. */
 interface Verdict {
@@ -444,7 +476,7 @@ const asking = new Map<string, Promise<Verdict | null>>();
  * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it and it
  * makes no place, but it is settled like any other line, so whoever still owes an earlier one goes on.
  *
- * Only a newer TEXT supersedes the question. A changed audience invalidates a draft but does not unask the question.
+ * Only a newer LINE supersedes the question, never a notice. A changed audience invalidates a draft but does not unask the question.
  * Re-read the surviving debts, stays and stops at the end, including a stop already followed by a resume. A new stay cannot
  * owe an answer to a line before the Agent joined, even if the old stay had the same principal id.
  */
@@ -459,16 +491,16 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
            ($3::double precision * (1 + case when p.kind = 'human' then 0 else least(cardinality(g.waiting), $5) end) + $4::double precision) / 1000)
          from messages m join principals p on p.id = m.sender_id
-        where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind = 'text'
+        where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind in ('text', 'file')
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
-            select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind = 'text')
+            select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind in ('text', 'file'))
         returning g.judge_at::text as lease, g.judged_seq::float8 as judged, g.waiting, g.causes`,
       [id, seq, timeout, config.friends.pollMs, GROUP_ASKED],
     )).rows[0];
     if (!group) return null;
     const { rows } = await t.query<Line & { owner: string; removed: boolean }>(
       `select m.seq::float8 as seq, coalesce(p.owner_id, p.id) as owner, m.removed_at is not null as removed, ${LINE_COLUMNS}
-         from (select seq from messages where conversation_id = $1 and kind = 'text' and seq > $2 and seq <= $3 order by seq desc limit $4) recent
+         from (select seq from messages where conversation_id = $1 and kind in ('text', 'file') and seq > $2 and seq <= $3 order by seq desc limit $4) recent
          join messages m on m.conversation_id = $1 and m.seq = recent.seq join principals p on p.id = m.sender_id
         where m.seq = $3 or p.kind = 'human' order by m.seq`,
       [id, group.judged, seq, config.proactive.transcriptMessages],
@@ -568,9 +600,9 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const decision = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
     const current = (await t.query<{ waiting: string[]; causes: Record<string, GroupCause>; judged: number; overtaken: boolean }>(
-      `select g.waiting, g.causes, g.judged_seq::float8 as judged, newer.text as overtaken
-         from agent_groups g, (select exists (select 1 from messages where conversation_id = $1 and kind = 'text' and seq > $3) as text) newer
-        where g.conversation_id = $1 and not g.fused and case when newer.text then $4 and g.judged_seq < $3 else g.judge_at = $2 end for update of g`,
+      `select g.waiting, g.causes, g.judged_seq::float8 as judged, newer.line as overtaken
+         from agent_groups g, (select exists (select 1 from messages where conversation_id = $1 and kind in ('text', 'file') and seq > $3) as line) newer
+        where g.conversation_id = $1 and not g.fused and case when newer.line then $4 and g.judged_seq < $3 else g.judge_at = $2 end for update of g`,
       [id, lease, seq, newest.human],
     )).rows[0];
     if (!current) return null;
@@ -591,7 +623,12 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     for (const [i, line] of lines.entries()) {
       // Another call can have applied the earlier ones by now.
       if (line.seq <= current.judged) continue;
-      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdicts[i]!.quiet, settled: verdicts[i]!.closing ? settled : undefined, picks: verdicts[i]!.picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
+      const verdict = verdicts[i]!;
+      // Files without a word ask for nothing that could be judged, and whoever sends them here means somebody to look all the same: one does,
+      // when nothing was said since (that says what they are for) and nobody owes a person an answer already, who then sees them too.
+      const picks = line.human && !line.text.trim() && !line.removed && line === newest && !current.overtaken && !verdict.picks.length
+        && !waiting.some((agent) => owesPerson(causes[agent])) ? bestSuited(verdict.options, verdict.answers) : verdict.picks;
+      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdict.quiet, settled: verdict.closing ? settled : undefined, picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
       waiting = after.waiting.filter((agent) => (since.get(agent) ?? Infinity) < line.seq);
       causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([agent]) => waiting.includes(agent)));
       dropped += after.dropped;
@@ -798,7 +835,7 @@ export async function groupPosted(t: Tx, config: Config, run: { id: string; conv
        judge_at = now(), judge_reserved = 0, start_due_at = now(), start_lease_until = null, start_lease_token = null,
        start_backoff = case when causes -> waiting[1]::text ->> 'why' = 'start' then start_backoff else 0 end, fused = (
        select count(*) filter (where p.kind = 'agent') >= $2
-        from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind = 'text'
+        from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind in ('text', 'file')
                 and not exists (select 1 from agent_runs f where f.id::text = m.client_txn and f.agent_id = m.sender_id
                                 and f.conversation_id = m.conversation_id and f.follow_up_of is not null)
                order by m.seq desc limit $2) recent

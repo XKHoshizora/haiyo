@@ -191,7 +191,6 @@ it("there is one creation route and a group of Agents counts only Agents and owe
   expect((await pull(a, id, y)).status).toBe(400);
   expect((await say(await person(), id)).status).toBe(404);
   expect((await say(b, id)).status).toBe(201);
-  expect((await api(app, a, "POST", `/api/conversations/${id}/messages`, { attachmentId: x, clientTxn: "album" })).status).toBe(400);
 });
 
 it("any watcher may pull in their own Agent, only its owner stops it and only the maker can remove another owner's Agent or rename", async () => {
