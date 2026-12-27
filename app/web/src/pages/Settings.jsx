@@ -154,6 +154,7 @@ export function SettingsList() {
   const oneColumn = useOneColumn();
   const signOut = useMySignOut();
   const self = entity(state, ME) || { name: "", handle: "" };
+  const myName = state.account?.displayName ?? "";
   const open = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
   // (In one column the list stands alone: no page is open beside it, so none is marked.)
   const page = (key, note) => (
@@ -165,13 +166,15 @@ export function SettingsList() {
   return (
     <>
       <ListHeader title="设置" />
-      <div className="settings-me">
+      {/* (My own face and name are what one presses to change them: the same page as the first row.) */}
+      <button type="button" className="row settings-me" aria-label={`${SETTINGS_PAGE_NAMES.profile}：${myName} ${self.handle}`} onClick={() => open({ settingsPage: "profile" })}>
         <Avatar id={ME} size={56} />
-        <div>
-          <strong>{state.account?.displayName ?? ""}</strong>
-          <p className="muted">{self.handle}</p>
-        </div>
-      </div>
+        <span className="row-body">
+          <strong>{myName}</strong>
+          <span className="muted">{self.handle}</span>
+        </span>
+        <ChevronRight className="row-chevron" size={18} aria-hidden="true" />
+      </button>
       <ul className="rows">
         {page("profile", "昵称、头像与账号")}
         {page("providers", "你自己的模型服务账号与密钥")}

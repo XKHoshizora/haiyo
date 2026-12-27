@@ -82,6 +82,24 @@ describe("settings list: which page is open", () => {
   });
 });
 
+describe("settings list: my picture and name", () => {
+  it.each([390, 1280])("are one button that opens 我的资料 (%i px)", async (width) => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: width <= Number(/^\(max-width: (\d+)px\)$/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }));
+    try {
+      await openApp({ sync: baseSync });
+      await goSettings();
+      if (width > 860) await click(settingsRow("用量与余额"));
+      const me = screen.getByRole("button", { name: "我的资料：Mei @me_one" });
+      expect(me.querySelector(".avatar")).toBeTruthy();
+      await click(me);
+      expect(window.location.pathname).toBe("/settings/profile");
+      expect(document.querySelector(".app").dataset.pane).toBe("main");
+      expect(document.querySelector(".main-col .profile-head h2").textContent).toBe("我的资料");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 describe("settings list: the terms, the privacy policy and the contact page", () => {
   it("are rows of the list under 关于, each opening its public page in a new tab", async () => {
     await openApp({ sync: baseSync });

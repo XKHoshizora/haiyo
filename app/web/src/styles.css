@@ -1748,7 +1748,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 
 .avatar-editor { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .avatar-editor > p { flex-basis: 100%; margin: 0; }
-.settings-me { display: flex; align-items: center; gap: 14px; padding: 4px 20px 14px; }
+.settings-me strong { overflow-wrap: anywhere; }
 
 /* ───────── side panels */
 .side { display: flex; flex-direction: column; min-height: 0; height: 100%; }
