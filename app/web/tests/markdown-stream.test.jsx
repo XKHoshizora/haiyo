@@ -385,6 +385,98 @@ describe("a reply being written", () => {
       }
     });
 
+    describe("the stored message takes the bubble's place", () => {
+      /** The reply `text` written and its tree taken; `store(whole)`: its message drawn in the bubble's place; `answer(i)`: the i-th text asked for. */
+      async function written(text, more = "") {
+        const { container, rerender } = render(<StreamingAgentText key="writing" text={text} />);
+        await settle();
+        workers[0].answer(0);
+        await settle();
+        rerender(<StreamingAgentText key="writing" text={text + more} />);
+        await settle();
+        return {
+          container,
+          store: (whole, props) => rerender(<AgentText key="stored" text={whole} {...props} />),
+          answer: async (i) => {
+            workers[0].answer(i);
+            await settle();
+            await advance(20);
+          },
+        };
+      }
+
+      it("its text goes on as it was drawn, never as Markdown for a moment, until its own tree is there", async () => {
+        const { container, store, answer } = await written("## 出发\n\n先去**湖边**，再", "上山");
+        const drawn = container.querySelector(".md-text").textContent;
+        store("## 出发\n\n先去**湖边**，再上山。");
+        expect(container.querySelector(".md strong").textContent).toBe("湖边");
+        expect(container.querySelector(".md-text").textContent).toBe(`${drawn}。`);
+        await settle();
+        expect(sentTexts()).toHaveLength(2);
+        await answer(1);
+        expect(container.querySelector(".md p").textContent).toBe("先去湖边，再上山。");
+        expect(container.querySelector(".md-grow")).toBeNull();
+      });
+
+      it.each([
+        ["in a finished block", "说**时间**和人", false],
+        ["from one block to the next", "时间和人。\n第二段说", false],
+        ["backwards, up to the newest words, which no tree holds", "地点，在山", true],
+      ])("words selected %s stay selected, through its own tree too", async (_what, marked, backward) => {
+        const words = marked.replaceAll("**", "");
+        const { container, store, answer } = await written("第一段说**时间**和人。\n\n第二段说地点", "，在山下");
+        select(container, words);
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = document.getSelection();
+        if (backward) document.getSelection().setBaseAndExtent(focusNode, focusOffset, anchorNode, anchorOffset);
+        store("第一段说**时间**和人。\n\n第二段说地点，在山下。");
+        await settle();
+        expect(selected()).toBe(words);
+        await answer(1);
+        expect(container.querySelector(".md p:last-child").textContent).toBe("第二段说地点，在山下。");
+        expect(selected()).toBe(words);
+        const now = document.getSelection();
+        const range = now.getRangeAt(0);
+        expect([now.focusNode, now.focusOffset]).toEqual(backward ? [range.startContainer, range.startOffset] : [range.endContainer, range.endOffset]);
+      });
+
+      it("a reply so short that no tree of it came: what is selected stays, though its markers go", async () => {
+        const { container, rerender } = render(<StreamingAgentText key="writing" text="**好**，周日见" />);
+        await settle();
+        select(container, "周日");
+        rerender(<AgentText key="stored" text="**好**，周日见" />);
+        await settle();
+        expect(selected()).toBe("周日");
+        workers[0].answer(0);
+        await settle();
+        await advance(20);
+        expect(container.querySelector(".md strong").textContent).toBe("好");
+        expect(selected()).toBe("周日");
+      });
+
+      it("what begins in a message above and ends in the reply keeps both its ends; what the reader selected since is left alone", async () => {
+        const page = (child) => (
+          <>
+            <p>上一条</p>
+            {child}
+            <p>下一条</p>
+          </>
+        );
+        const { container, rerender } = render(page(<StreamingAgentText key="writing" text="先去湖边" />));
+        await settle();
+        workers[0].answer(0);
+        await settle();
+        select(container, "一条先去");
+        rerender(page(<AgentText key="stored" text="先去湖边" />));
+        await settle();
+        expect(selected()).toBe("一条先去");
+        select(container.lastChild, "下一");
+        workers[0].answer(1);
+        await settle();
+        await advance(20);
+        expect(selected()).toBe("下一");
+      });
+    });
+
     it("a tree there is no room for is not shown, nor the one before it: the reply is plain", async () => {
       function Room({ text }) {
         const list = useRef(null);

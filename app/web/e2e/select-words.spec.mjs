@@ -115,7 +115,7 @@ test("with a mouse: a drag over a part of a reply and Ctrl+C copy that part; it 
   expect(await selected(page)).toBe("九点在黄龙洞门口见面");
 });
 
-test("with a mouse, while the reply is still being written: what is selected in it stays selected as more comes, also in the paragraph being written", async ({ people }) => {
+test("with a mouse, while the reply is still being written: what is selected in it stays selected as more comes, also in the paragraph being written, and once it is stored", async ({ people }) => {
   const ann = await people.member("Ann", { contextOptions: COPIES });
   const agent = await agentApi(ann, { name: `朵朵${uniq(4)}` });
   const { page } = ann;
@@ -141,8 +141,11 @@ test("with a mouse, while the reply is still being written: what is selected in 
   expect(await selected(page)).toBe("第3句慢慢写。第4句慢慢写。第5句");
   await page.keyboard.press("ControlOrMeta+c");
   expect(await copied(page)).toBe("第3句慢慢写。第4句慢慢写。第5句");
-  // (It was still being written. The message stored at its end is drawn in the place of this bubble, and the selection goes with the bubble.)
+  // It was still being written. The message stored at its end is drawn in the place of this bubble, and what is selected is selected there.
   await expect(reply).not.toContainText(sentence(60));
+  await expect(chat.locator(".msg.streaming")).toHaveCount(0, { timeout: 20_000 });
+  await expect(reply).toContainText(sentence(60));
+  expect(await selected(page)).toBe("第3句慢慢写。第4句慢慢写。第5句");
 });
 
 test("with a mouse: what is swept over a block of code is the words and the code, without the word on its button", async ({ people }) => {
