@@ -305,6 +305,73 @@ describe("while a retry waits", () => {
   });
 });
 
+describe("its owner sees to the timer while its reply is being written", () => {
+  /** A daily timer's reply under way: its model has begun and is held; `done` lets it end with `text`. */
+  async function writing(name: string) {
+    const w = await owned(name);
+    await sets(w, "每天晚上九点提醒我吃药", PILLS);
+    expect(await app.timers.tick(NINE)).toBe(1);
+    const held = gateway.hangAfter("该吃");
+    const run = app.agentWorker.runOnce();
+    await held.reached;
+    const done = async (text: string) => {
+      held.release(text);
+      expect(await run).toBe(true);
+    };
+    return { ...w, done, timer: (await page(w)).id as string };
+  }
+  const change = async (w: { owner: Actor; timer: string }, body: Record<string, unknown>) =>
+    expect((await api(app, w.owner, "PATCH", `/api/timers/${w.timer}`, body)).status).toBe(200);
+
+  it("stopped: nothing is posted, and nothing comes after", async () => {
+    const w = await writing("trt_w_stop");
+    expect((await api(app, w.owner, "POST", `/api/timers/${w.timer}/stop`, {})).status).toBe(200);
+    await w.done("药了。");
+    expect(await posted(w)).toEqual([]);
+    expect(await runsOf(w.agent.id)).toMatchObject([{ status: "cancelled", error: null }]);
+    expect(await page(w)).toMatchObject({ state: "stopped", why: "owner", missed: null });
+    expect(await app.timers.tick(NEXT_NINE)).toBe(0);
+  });
+
+  it("given other words: they are what is said, at once, and only they", async () => {
+    const w = await writing("trt_w_words");
+    await change(w, { what: "喝一杯水" });
+    await w.done("药了。");
+    expect(await posted(w)).toEqual([]);
+    expect(await app.timers.tick(new Date(NINE.getTime() + 5_000))).toBe(1);
+    gateway.reply("喝水啦。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(JSON.stringify(gateway.calls.at(-1)!.messages.at(-1))).toContain("喝一杯水");
+    expect(await posted(w)).toEqual(["喝水啦。"]);
+    expect(await page(w)).toMatchObject({ state: "on", missed: null, next: "2026-12-17T13:00:00.000Z" });
+  });
+
+  it.each([
+    ["later the same day", "22:00", "2026-12-16T14:00:00.000Z"],
+    ["earlier", "20:00", "2026-12-17T12:00:00.000Z"],
+  ])("moved to a time %s: it comes then, and not now", async (_when, time, next) => {
+    const w = await writing(`trt_w_${time.slice(0, 2)}`);
+    await change(w, { time });
+    await w.done("药了。");
+    expect(await posted(w)).toEqual([]);
+    expect(await page(w)).toMatchObject({ state: "on", missed: null, next });
+    expect(await app.timers.tick(new Date(NINE.getTime() + 5_000))).toBe(0);
+    expect(await app.timers.tick(new Date(Date.parse(next) + 1_000))).toBe(1);
+    gateway.reply("该吃药了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(await posted(w)).toEqual(["该吃药了。"]);
+  });
+
+  it("changed back before it is posted, or nothing of it changed: it is said as it is", async () => {
+    const w = await writing("trt_w_same");
+    await change(w, { what: "喝一杯水" });
+    await change(w, { what: "吃药" });
+    await w.done("药了。");
+    expect(await posted(w)).toEqual(["该吃药了。"]);
+    expect(await page(w)).toMatchObject({ state: "on", next: "2026-12-17T13:00:00.000Z" });
+  });
+});
+
 describe("the moment a timer says it stops, its answers unread", () => {
   /** Three answers left unread, then the moment that stops it — whose reply failed for a passing reason, its retry queued. */
   async function stopping(name: string) {

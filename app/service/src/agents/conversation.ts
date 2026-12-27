@@ -63,6 +63,7 @@ import {
 } from "./runs.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { forgetSummaries } from "./summary/store.ts";
+import { timedToAnswer } from "./timers/store.ts";
 import { askedOf } from "./tools/elsewhere.ts";
 import { cutPlaced, takeCites, trimPlaced, withoutMarkFrom, withoutSpanPlaced, type Placed, type RunRefs } from "./tools/refs.ts";
 import { webFields } from "./tools/web/tool.ts";
@@ -531,7 +532,7 @@ export async function postAsAgent(
    * every other reply, exactly as before.
    */
   friend?: FriendTurn & { text?: string; basis?: string },
-): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended"; friendBasis?: true }> {
+): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended"; friendBasis?: true } | { refused: "timer_changed" }> {
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
   // Agents' rows in one statement (`lockAgentsOf`: the lock order of a post in S), in place of `lockAgent`'s one, then the errand's.
   // `known`: what the caller read of that row already (the port's claim, fix round 1 ruling a: an ordinary post makes no statement for
@@ -594,10 +595,11 @@ export async function postAsAgent(
     errand_revision: number | null;
     errand_thread_seq: string | null;
     group_look_shown: boolean;
+    timed: boolean;
     producer?: "site" | "external";
   }>(
     `select status, interrupted, stop_asked, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
-            group_look_shown, errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}${inputCheck}
+            group_look_shown, timed is not null as timed, errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}${inputCheck}
        from agent_runs r where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId, ...(checkInputs ? [reply.toolSources] : [])],
   );
@@ -611,6 +613,9 @@ export async function postAsAgent(
   if (agent.deleted) throw new AppError(409, "agent_deleted");
   if (agent.paused) throw new AppError(409, "agent_paused");
   if (!own && !(await currentMembership(t, conversationId, agentId))) throw new AppError(409, "agent_removed");
+  // A timer's reply, wherever it goes, says what its timer says NOW: stopped or changed while it was written, nothing is posted. (Returned, not
+  // thrown: what was changed comes by its new words or time, and that is written here.)
+  if (run.rows[0].timed && (await timedToAnswer(t, { id: runId, agentId, conversationId })) === null) return { refused: "timer_changed" };
   // An errand run: no acknowledgement anywhere (nothing it writes before a tool is a message), and only a turn in S (`step`, `answer`)
   // posts a message, on the errand as it is NOW (`errandRefusal`); its claim is made with the message, below.
   let claim: ErrandClaim | null = null;

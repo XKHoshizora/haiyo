@@ -3197,7 +3197,7 @@ rule, the owner's zone NOW, when it was set or last came and the local date it l
 is 08:00 where they are; a Monday rule stays a Monday) — and a repeating timer never comes twice on one local date. The kept `next_at`
 remembers the zone it was counted in: a timer whose owner's zone changed is counted again at the next pass. Then an ordinary queued reply of the owner's own lane (caller the owner, `triggered_by` `timed`, no call), in the same room with
 that room's tools, covering its latest message and carrying the fact it was made from (`agent_runs.timed`: the timer, the owner's
-lines and where each was said, what it was to do and which wording of it that is, when it was set, the moment). Its last turn is that fact
+lines and where each was said, what it was to do and which wording of it that is, when it comes, when it was set, the moment). Its last turn is that fact
 in the system's voice — do the timer's own task, the owner's lines only where it came from; later replies see it,
 short, before the answer — the lines only to a reply whose readers could see them all where they were said — never as if the owner had just
 written. The answer is an ordinary message (it rings as any message there does) marked `timed`. A service that was down fires once, late.
@@ -3210,8 +3210,11 @@ system's own tries used up, is its owner's to see (`missed` `failed`, also when 
 other members of a group. A person's message never folds into a timer's queued
 reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 too — once per
 moment, whoever tries: a moment whose reply was posted is never made again (409 `nothing_to_retry`; a retry that waited ends quietly); one that
-comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits says
-nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's
+comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits, or is
+being written, says nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed
+继续: looked at as the reply begins and again, under its locks, as it is posted (`timedToAnswer`). One changed then says nothing in its old
+words either: that moment is taken back and comes by what stands now — with other words at once, at another time when it is that time, the
+same day too. In the owner's
 own conversation, when a repeating timer's last three answers since its making or the owner's latest 改 or 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
 own words (`timed.stop`), and the timer pauses (`why` `unread`); a once does its one thing.
 

@@ -78,6 +78,8 @@ export interface Timed {
   firedAt: string;
   /** Its answers went unread: this firing stops it and says so. */
   stop?: true;
+  /** When the timer comes (when.ts `Rule`), as it stood at this moment. Absent in a row written before it was kept. */
+  rule?: unknown;
   /**
    * Which words of the timer these are: the first moment that came with them, kept by each one after it. Absent for its first words. What
    * the timer did is counted by it (activity.ts): the words themselves are locked, and no two locked texts are equal.
@@ -93,7 +95,7 @@ export function timedOf(v: unknown): Timed | null {
   const firedAt = typeof t.firedAt === "string" ? t.firedAt : t.at;
   // (`saidSeq`: a row written before every line was kept, the newest alone.)
   const saidSeqs = (Array.isArray(t.saidSeqs) ? t.saidSeqs : [t.saidSeq]).filter((s): s is number => Number.isSafeInteger(s));
-  return { id: t.id, n: t.n, said: t.said, saidSeqs, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}), ...(typeof t.version === "string" ? { version: t.version } : {}) };
+  return { id: t.id, n: t.n, said: t.said, saidSeqs, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}), ...(t.rule !== undefined ? { rule: t.rule } : {}), ...(typeof t.version === "string" ? { version: t.version } : {}) };
 }
 
 /** Whether someone whose view of a room begins after `from` could read every line, standing at `seqs`, that a timer was made from. */
