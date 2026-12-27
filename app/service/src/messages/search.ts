@@ -541,7 +541,7 @@ export interface SearchRow {
 export interface FoundRows {
   rows: SearchRow[];
   lookedTo: Date | null;
-  /** How many of `rows`, from the first on, match as well as the first does. */
+  /** How many match as well as the first does. More than `rows` holds: the last of them is the oldest (`withOldest`), the others lie before it. */
   alike: number;
   /** More messages hold parts of the words than are here (with `oldest`: or the words themselves), however many of those here were gone when they were read again. */
   omitted?: true;
@@ -721,7 +721,7 @@ export async function searchRows(deps: SearchDeps, readerId: string, o: SearchRo
       };
     }),
     lookedTo: lookedTo(there.length),
-    alike: Math.min(equal, o.limit),
+    alike: equal,
     ...(held.length > o.limit || (o.oldest && (oldest || there.length > o.limit)) ? { omitted: true as const } : {}),
   };
 }

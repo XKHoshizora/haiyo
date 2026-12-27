@@ -53,6 +53,8 @@ export const ASK_ME_AT_HOME = "只有在你和主人的专属会话里才能查�
 const LIKELIEST_FIRST = "原样写着这些字；下面这些含其中的一些字，最像的在前，不按时间排，不一定是要找的。";
 export const ONLY_PARTS = `没有一条消息${LIKELIEST_FIRST}`;
 export const ONLY_PARTS_SINCE = `其中没有一条${LIKELIEST_FIRST}`;
+/** Said beside results that more match as well than are here: the last of them stands apart, and is the one that says who said it first. */
+export const LAST_IS_OLDEST = "同样符合的没列全，没列的在最后两条之间；最后一条是其中最早的。";
 /** Who wrote a result that the Agent itself wrote. */
 export const BY_YOU = "你自己";
 
@@ -227,7 +229,8 @@ export function onlySince(lookedTo: Date, timeZone: string): string {
  * at most (of more, the oldest in the last place: `withOldest`), as many as fit `TOOLS.resultMaxWeight`, each with what was said before and after it (`said_before`, `said_after`) — or,
  * with nothing found, `{results: [], note}`. When no message holds
  * the words as they are written, those that hold every one of them apart or parts of them come instead, the likeliest first, and `note` says so (`ONLY_PARTS`). A
- * search that stopped before the beginning says since when it has looked (`onlySince`: in `note`, and `more` is true). In a group a search
+ * search that stopped before the beginning says since when it has looked (`onlySince`: in `note`, and `more` is true). Where the last is the oldest and others lie
+ * between, `note` says that too (`LAST_IS_OLDEST`). In a group a search
  * none of whose results holds the words, as written or every one apart, also starts the elsewhere hook (`ToolDeps.elsewhere`, Task 8) on its own, never awaited (`lookElsewhere`): what
  * it does or how long it takes changes nothing the model is told, nor when. A result's numbers are minted for what is
  * handed over only; what it found (`found`) and the words (`query`) go with the outcome.
@@ -260,8 +263,7 @@ export async function searchMessages(deps: ToolDeps, scope: RunScope, input: Sea
     const note = scope.place === "social" ? NOT_FOUND_HERE : scope.place === "group" ? NOT_FOUND_IN_GROUP + (found.ownerAsked ? ASK_ME_AT_HOME : "") : NOT_FOUND;
     return { output: since ? { more: true, results: [], note: note + since } : { results: [], note }, query: term, ...lookedTo };
   }
-  const note = (since ?? "") + (found.rows[0]!.around ? (since ? ONLY_PARTS_SINCE : ONLY_PARTS) : "");
-  const { results, refs, more } = fit(found, deps, scope, term, note, since !== null || found.omitted === true);
+  const { results, refs, more, note } = fit(found, deps, scope, term, (since ?? "") + (found.rows[0]!.around ? (since ? ONLY_PARTS_SINCE : ONLY_PARTS) : ""), since !== null || found.omitted === true);
   return { output: { about: TOOL_MATERIAL, more, ...(note ? { note } : {}), results }, found: refs, query: term, ...lookedTo };
 }
 
@@ -370,8 +372,8 @@ function besideText(b: Beside, clean: (s: string) => string): string {
  * The results handed over: in the order found (the newest first; of parts, the likeliest; the last the oldest of more), each with what was
  * said before and after it but what is a result itself or stands beside an earlier one; then as many as fit `TOOLS.resultMaxWeight` — first
  * what was said beside them goes, the farthest from any result first, of equally far the last result's, then results (the oldest of
- * those that match equally well keeps the last place: `withOldest`) — whole (measured with the widest numbers and with `said`, the note, then numbered); `more` when any found were left out or not
- * everything was looked at (`cut`). Who wrote each (`name｜
+ * those that match equally well keeps the last place: `withOldest`, and `note` says so) — whole (measured with the widest numbers and with the note, then numbered); `more` when any found were left out or not
+ * everything was looked at (`cut`). `said`: what the note says of the search itself. Who wrote each (`name｜
  * role`, as a group's labels name people, `callName`: by account, never by what anyone wrote; `你自己` for the Agent), when (the
  * site's time, `YYYY-MM-DD HH:mm 周X`), what (`excerpt`), where (in the Agent's own conversation, a group's title for
  * what was said there), and a file's number and name (a call the run answers, which its model is shown as its text only
@@ -379,7 +381,7 @@ function besideText(b: Beside, clean: (s: string) => string): string {
  * stored (no stored text holds a citation: what looks like one is what someone wrote). Each message and file is named
  * by its number as the model is shown it, `〔m1〕` (`ref`, refs.ts): the only numbers it can cite.
  */
-function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: string, cut: boolean): { results: Result[]; refs: MessageRef[]; more: boolean } {
+function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: string, cut: boolean): { results: Result[]; refs: MessageRef[]; more: boolean; note: string } {
   const clean = cleanToolText(scope);
   // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.
   const whoOf = (m: Pick<SearchRow, "sender_id" | "sender_name" | "sender_handle" | "sender_kind">, chat: string): string => {
@@ -426,10 +428,10 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
   });
   let kept = drafts.length;
   let more = cut;
-  const first = (n: number) => withOldest(drafts, n, found.alike);
+  const first = (n: number) => withOldest(drafts, n, Math.min(found.alike, drafts.length));
   const max = deps.config.tools.resultMaxWeight;
-  const note = said ? { note: said } : {};
-  const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, ...note, results: first(n).map((d) => d.result) }));
+  const noted = (n: number): string => said + (n > 1 && found.alike > n ? LAST_IS_OLDEST : "");
+  const weighs = (n: number, m: boolean) => weight(JSON.stringify({ about: TOOL_MATERIAL, more: m, note: noted(n) || undefined, results: first(n).map((d) => d.result) }));
   const lines = [...drafts].reverse().flatMap(({ result, before, after }) => [
     ...before.map((b) => ({ ...b, result, side: "said_before" as const })),
     ...after.map((b) => ({ ...b, result, side: "said_after" as const })),
@@ -451,7 +453,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
   if (kept === 1 && weighs(1, more) > max) {
     const draft = shown[0]!;
     const { result } = draft;
-    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, ...note, results: [{ ...result, text: "" }] }));
+    const without = () => weight(JSON.stringify({ about: TOOL_MATERIAL, more, note: said || undefined, results: [{ ...result, text: "" }] }));
     while (result.files !== undefined && result.files.length > 1 && without() > max) {
       result.files.pop();
       draft.albumIds.pop();
@@ -488,5 +490,5 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: 
       ...(moreFiles > 0 ? { moreFiles } : {}),
     });
   }
-  return { results, refs: shown.slice(0, results.length).map((d) => d.at), more };
+  return { results, refs: shown.slice(0, results.length).map((d) => d.at), more, note: noted(kept) };
 }

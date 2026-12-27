@@ -27,6 +27,8 @@ const gateway = scriptedGateway();
 const { blobs } = useProbeBlobs("af-tools-search-");
 const { app, db } = useApp({ env: SITE_ENV, models: gateway, blobs, agentWorker: false });
 
+/** What a result says where the last of its messages is the oldest of more than it holds. */
+const LAST_IS_OLDEST = "同样符合的没列全，没列的在最后两条之间；最后一条是其中最早的。";
 /** Texts a reply offered no tools posted as written: the only Agent texts that may hold a token-shaped string. */
 const asWritten = new Set<string>();
 /** Every token-shaped string (tools/refs.ts). */
@@ -138,6 +140,8 @@ describe("what a search gives", () => {
     expect(out.results).toHaveLength(8);
     // (Never the question the reply answers: its model is shown it already — item E.)
     expect(out.results.map((r: any) => r.text)).toEqual([10, 9, 8, 7, 6, 5, 4, 1].map((i) => `第${i}次：饺子馆在河边`));
+    // The result itself says that others lie between the last two: read as eight in a row, the wrong one would be the first to have said it.
+    expect(out.note).toBe(LAST_IS_OLDEST);
     expect(out.results.map((r: any) => r.ref)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `〔m${n}〕`));
     // (With what was said after it; before it stand the next results.)
     expect(out.results[0]).toEqual({ ref: "〔m1〕", who: "olive｜你的主人", when: "2026-11-10 12:00 周二", text: "第10次：饺子馆在河边", said_after: [{ who: "你自己", text: "收到。" }] });
@@ -155,6 +159,11 @@ describe("what a search gives", () => {
     const roomy = deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: weight(JSON.stringify(three)) + 20 } } });
     const kept = await searchOnce(owner, own, "谁先说的", { query: "饺子馆在河边" }, roomy);
     expect(kept.results.map((r: any) => [r.ref, r.text])).toEqual([[1, 10], [2, 9], [3, 1]].map(([n, i]) => [`〔m${n}〕`, `第${i}次：饺子馆在河边`]));
+    expect(kept.note).toBe(LAST_IS_OLDEST);
+    // All of them here, nothing is said of it; and one alone, for want of room, is the newest.
+    expect(await searchOnce(owner, own, "第十次呢", { query: "第10次" })).not.toHaveProperty("note");
+    const alone = await searchOnce(owner, own, "只要一条", { query: "饺子馆在河边" }, deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: 80 } } }));
+    expect([alone.results.length, alone.more, alone.note]).toEqual([1, true, undefined]);
     expect(agent.id).toBeTruthy();
   });
 
@@ -427,7 +436,7 @@ describe("when no message holds the words as they are written", () => {
     expect([Object.keys(out), out.more, texts(out)]).toEqual([["about", "more", "results"], false, ["the robotics venue is Leeds"]]);
     // Eight at most of parts too, and `more`.
     const parts = await searchOnce(owner, own, "再找找", { query: "venue robotics" });
-    expect([parts.results.length, parts.more, parts.note]).toEqual([8, true, ONLY_PARTS]);
+    expect([parts.results.length, parts.more, parts.note]).toEqual([8, true, ONLY_PARTS + LAST_IS_OLDEST]);
     // The nine hold every word: the last place is the oldest's, which only one of them all wrote so first.
     expect(texts(parts)).toEqual([...[9, 8, 7, 6, 5, 4, 3].map((i) => `venue ${i} for robotics`), "the robotics venue is Leeds"]);
   });

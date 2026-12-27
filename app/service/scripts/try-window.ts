@@ -382,7 +382,7 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
           ...(around ? { around } : {}), before, after, title: null, conversation_type: "dm",
         };
       }),
-      alike: Math.min(equal, SEARCH_RESULTS_MAX), ...(found.length > SEARCH_RESULTS_MAX ? { omitted: true as const } : {}), lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),
+      alike: equal, ...(found.length > SEARCH_RESULTS_MAX ? { omitted: true as const } : {}), lookedTo: null, whose: { from: from?.name ?? null, fromAccount: false }, ownerAsked: false, namesakes: new Map(),
     };
   });
   return looked.output;

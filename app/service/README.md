@@ -9136,7 +9136,8 @@ what looks like one is what someone wrote.
   `TOOLS.resultMaxWeight` whole (`more` when any were left out). **When more match equally well than are shown, the last place is the
   oldest's** (`withOldest`; all that hold the words as written match equally well, of parts those that are worth as much as the best): who
   said a thing first, and when, stands behind everything said of it since. So a search always looks back to the beginning, or for its 2 s,
-  and then says so as above; the oldest is then that of what it looked at. The tool's description says that the last is the oldest; `where` only in the Agent's own conversation, for what
+  and then says so as above; the oldest is then that of what it looked at. The tool's description says that the last is the oldest, and so does
+  `note`, last of all it says, where others lie between (`同样符合的没列全，没列的在最后两条之间；最后一条是其中最早的。`); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
   200 around what matched, `…` where it was cut; `file` for a one-file message — and for an Agent's reply that carries a picture
