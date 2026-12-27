@@ -185,6 +185,19 @@ describe("重新编辑 on my line 「你撤回了一条消息」", () => {
     expect(api.sendMessage.mock.lastCall).toEqual([G1, expect.objectContaining({ text: said, replyToSeq: 1, mentions: [{ id: ANN, start: 0, length: 3 }] })]);
   });
 
+  it("my own account name in it is a mention still, as it was; one that has left is words", async () => {
+    const own = "我的账号是 @me_one，@老周 也在";
+    const mentions = [{ id: ME_ID, start: 6, length: 7 }, { id: "00000000-0000-4000-8000-0000000000ff", start: 14, length: 3 }];
+    const { api } = await chat([mine(1, { text: own, mentions })], { recallMessage });
+    await takeBack(1);
+    await click(again());
+    expect(box().value).toBe("我的账号是 @me_one，老周 也在");
+    expect([...document.querySelectorAll(".composer .mention-chip")].map((chip) => chip.textContent)).toEqual(["@me_one"]);
+    expect(document.querySelector(".composer").textContent).toContain("@老周");
+    await click(screen.getByRole("button", { name: "发送" }));
+    expect(api.sendMessage.mock.lastCall[1].mentions).toEqual([mentions[0]]);
+  });
+
   it("the question it answered comes back with the words into an empty box alone: over a draft, words on their way there or files, these go where they were going", () => {
     const words = { text: said, mentions: [], replyToSeq: 1, errandReplyOf: "errand" };
     const taken = M.keepTakenBack(M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 2 })], [wire(G1, 1, BO, "几点？")])), G1, 2, words);
