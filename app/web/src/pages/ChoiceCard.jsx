@@ -21,14 +21,16 @@ function PollNames({ count, index, version, onNames }) {
     });
     return () => { current = false; };
   }, [open, index, version]);
-  const names = votersNow(state, result?.voters ?? []).filter(v => v.options.includes(index)).map(v => v.name).join("、");
+  const here = open && result?.version === version;
+  const names = (called) => votersNow(state, here ? result.voters : [], called).filter(v => v.options.includes(index)).map(v => v.name).join("、");
   return (
-    <details className="poll-names" ref={box} onToggle={e => {
+    // (`data-line`: as in the rows, everybody by their own name.)
+    <details className="poll-names" ref={box} data-line={names(ownName) || undefined} onToggle={e => {
       setOpen(e.currentTarget.open);
       if (!e.currentTarget.open) setResult(null);
     }}>
       <summary>查看全部 {count} 人</summary>
-      {open && (result?.version === version ? names || "没能加载，请收起再试" : "正在加载…")}
+      {open && (here ? names() || "没能加载，请收起再试" : "正在加载…")}
     </details>
   );
 }

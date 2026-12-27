@@ -317,6 +317,37 @@ describe("what a message's cards say", () => {
     expect(writeText.mock.lastCall).toEqual([`${said}\n${card}`]);
   });
 
+  it("a poll of more than five: who chose a row, once 查看全部 shows them, under that row, by the names everyone reads; folded again they are not there", async () => {
+    const six = [[ANN, "小安"], [BO, "阿波"], [ME_ID, "Mei"], ["5", "成员5"], ["6", "成员6"], ["7", "成员7"]].map(([id, name]) => ({ id, name, options: [0] }));
+    const poll = (voters) => wire(G1, 1, AG1, "大家投一下", { card: choice({ mode: "vote", preview: "[投票] 哪一天？", eligible: 8, version: 1, counts: [6, 0], participants: 6, picks: [], voters }) });
+    let answer;
+    const getMessage = vi.fn(() => new Promise((resolve) => (answer = () => resolve({ message: poll(six) }))));
+    await openApp({ sync: () => syncOf([group(G1, { members, lastSeq: 1, readSeq: 1 })], [poll(six.slice(0, 5))], people), api: { getMessage } });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const rows = async () => {
+      await pick(li(1).querySelector(".poll-button"));
+      const lines = parts()[1].split("\n").slice(1, -2);
+      await click(within(layer()).getByRole("button", { name: "关闭" }));
+      return lines;
+    };
+    const names = li(1).querySelector(".poll-names");
+    const fold = async (open) => {
+      names.open = open;
+      fireEvent(names, new Event("toggle"));
+      await flush();
+    };
+    expect(await rows()).toEqual(["周六 · 6 票", "周日 · 0 票"]);
+    await fold(true);
+    expect(names.textContent).toContain("正在加载…");
+    expect(await rows()).toEqual(["周六 · 6 票", "周日 · 0 票"]);
+    await act(async () => answer());
+    await flush();
+    expect(names.textContent).toContain("阿安、阿波、Mei、成员5、成员6、成员7");
+    expect(await rows()).toEqual(["周六 · 6 票", "小安、阿波、Mei、成员5、成员6、成员7", "周日 · 0 票"]);
+    await fold(false);
+    expect(await rows()).toEqual(["周六 · 6 票", "周日 · 0 票"]);
+  });
+
   it("a choice: its question and what could be chosen, and what was; 复制 stays the message's own words", async () => {
     await openWith(wire(G1, 1, AG1, "请选", { card: choice({ selected: 1 }) }));
     const writeText = clipboard();
