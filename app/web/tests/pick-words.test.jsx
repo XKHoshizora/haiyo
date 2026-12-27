@@ -346,6 +346,11 @@ describe("what a message's cards say", () => {
     expect(await rows()).toEqual(["周六 · 6 票", "小安、阿波、Mei、成员5、成员6、成员7", "周日 · 0 票"]);
     await fold(false);
     expect(await rows()).toEqual(["周六 · 6 票", "周日 · 0 票"]);
+    // Where they do not come, the card says so, and that is no line of the poll.
+    getMessage.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await fold(true);
+    expect(names.textContent).toContain("没能加载，请收起再试");
+    expect(await rows()).toEqual(["周六 · 6 票", "周日 · 0 票"]);
   });
 
   it("a choice: its question and what could be chosen, and what was; 复制 stays the message's own words", async () => {

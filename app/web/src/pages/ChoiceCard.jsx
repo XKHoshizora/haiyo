@@ -22,7 +22,7 @@ function PollNames({ count, index, version, onNames }) {
     return () => { current = false; };
   }, [open, index, version]);
   const here = open && result?.version === version;
-  const names = (called) => votersNow(state, here ? result.voters : [], called).filter(v => v.options.includes(index)).map(v => v.name).join("、");
+  const names = (called) => votersNow(state, (here && result.voters) || [], called).filter(v => v.options.includes(index)).map(v => v.name).join("、");
   return (
     // (`data-line`: as in the rows, everybody by their own name.)
     <details className="poll-names" ref={box} data-line={names(ownName) || undefined} onToggle={e => {
