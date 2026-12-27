@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, deferred, group, range, syncOf, wire } from "./fixtures.js";
-import { NOW, click, elapse, flush, installBrowser, openApp, openAtFoot, push } from "./harness.jsx";
+import { NOW, click, elapse, flush, installBrowser, openApp, openInChat, push } from "./harness.jsx";
 import { WHISPER_RETRY_MS } from "../src/data/actions.js";
 import { applyCatchup, applyGone, applySync, applyWhisper, initial } from "../src/data/model.js";
 import { placeWhispers } from "../src/data/viewmodel.js";
@@ -168,7 +168,7 @@ describe("a whisper in the conversation", () => {
     // The long one is folded, and opens.
     expect(items[1].querySelector(".whisper-hit-text").classList.contains("folded")).toBe(true);
     expect(items[0].querySelector("button")).toBeNull();
-    await click(within(items[1]).getByRole("button", { name: "展开" }));
+    expect(await openInChat(within(items[1]).getByRole("button", { name: "展开" }))).toBe(112);
     expect(items[1].querySelector(".whisper-hit-text").classList.contains("folded")).toBe(false);
     expect(within(items[1]).getByRole("button", { name: "收起" })).toBeTruthy();
     // Told: the quiet line only.
@@ -268,7 +268,7 @@ describe("a found_elsewhere whisper (its state is the service's to derive: Redes
 
   it("opened at the chat's foot, what was found comes into sight", async () => {
     await openGroup({ whispers: [found("w1", 3)] });
-    expect(await openAtFoot(inWhisper("w1").getByRole("button", { name: SUMMARY(2) }))).toBe(300);
+    expect(await openInChat(inWhisper("w1").getByRole("button", { name: SUMMARY(2) }))).toBe(112);
   });
 
   it("opened, it stays open for this tab's session (that whisper only): shown again — another conversation opened and back, the page loaded again — it is still open; another whisper is folded", async () => {

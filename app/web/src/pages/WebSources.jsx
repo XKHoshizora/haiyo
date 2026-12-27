@@ -45,17 +45,6 @@ export function forgetSourcesChoices(conversationId) {
 }
 
 /**
- * How far a chat scrolled up scrolls down when a reply's pages are opened (0: not at all), from where things are on the
- * screen (`top` and `bottom` of the chat's scroller `view`, of the `toggle`, of the block's `first` row and of the
- * `block`): only when the first row is not in sight; then by what shows the whole block, but never so far that the
- * button leaves. (A chat at its newest message stays there instead: ReplyLookups.jsx.)
- */
-export function openingScroll({ view, toggle, first, block }) {
-  if (first.bottom <= view.bottom) return 0;
-  return Math.max(0, Math.min(block.bottom - view.bottom, toggle.top - view.top));
-}
-
-/**
  * What an Agent's message hands its text (ui/cites.jsx `CitesContext`), or null for nothing: its message citations when
  * they can jump (`onJump`), its web chips (`msg.webCites`), in the order of their places (a message's first where both
  * stand), and `plainLinks` when its run had read something its owner did not write (`msg.plainLinks`: from what is stored, not from
@@ -74,8 +63,7 @@ export function citingOf(msg, onJump) {
  * `sources` (a view message's `webSources`: `[{n, shown, url, host, title}]`) as the list, or nothing when there are
  * none. More than SOURCES_FIRST + 1 rows and not `all`: the first SOURCES_FIRST and 显示全部 N 个, which asks for the rest
  * (`onAll`) and, once they are there, hands the keyboard the first of them (only then: a list shown again whole takes no
- * focus) — in a chat at its newest message, which stays there as the list grows, never so far that that row leaves
- * (GrowContext).
+ * focus): from that row on, they grow into sight (GrowContext).
  */
 export function WebSources({ sources, all = false, onAll }) {
   const list = useRef(null);
@@ -87,7 +75,7 @@ export function WebSources({ sources, all = false, onAll }) {
     asked.current = false;
     const first = list.current?.querySelectorAll("a")[SOURCES_FIRST];
     if (!first) return;
-    grew?.(first);
+    grew?.(first, list.current);
     first.focus();
   }, [all]);
   if (count === 0) return null;

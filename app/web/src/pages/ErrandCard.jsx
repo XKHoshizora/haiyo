@@ -39,6 +39,7 @@ import {
   vaultChipText,
 } from "../data/errandCopy.js";
 import { readErrandHint, writeErrandHint } from "../data/errandHint.js";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { isPersonCard, personTargetOf, supplementOf } from "../data/personErrand.js";
 import { personIsOpen } from "../state/questionOpen.js";
@@ -285,7 +286,7 @@ function NoteRow({ note, done, busy, error, holding, offered, onNever, onNotThis
 }
 
 /** The note list the counters open: by group, each note's text (or that it changed since) and what can be done with it. */
-function NoteList({ id, notes, conv, errandId, holding, offered }) {
+function NoteList({ id, box, notes, conv, errandId, holding, offered }) {
   const { actions } = useStore();
   const [done, setDone] = useState({});
   const [busy, setBusy] = useState(null);
@@ -313,7 +314,7 @@ function NoteList({ id, notes, conv, errandId, holding, offered }) {
       }
     });
   return (
-    <div className="errand-notes" id={id}>
+    <div className="errand-notes" id={id} ref={box}>
       {Object.entries(NOTE_GROUPS).map(([group, head]) => {
         const inGroup = notes.filter((n) => groupOf(n) === group);
         if (inGroup.length === 0) return null;
@@ -369,6 +370,7 @@ export function ErrandCard({ msg, conv }) {
   const { state, actions } = useStore();
   const { busy, refusal, decide } = useDecision();
   const [listOpen, setListOpen] = useState(false);
+  const [chipsRef, notesRef] = useGrowOnOpen(listOpen);
   /** Set once a press here was answered: its button is not offered again (the re-published card says what came of it). */
   const [pressed, setPressed] = useState(null);
   /** The control last pressed: its refusal is said only while it is still offered (the true state fetched after it may have none). */
@@ -583,12 +585,12 @@ export function ErrandCard({ msg, conv }) {
           </div>
         )}
         {chips && (
-          <div className="errand-chips">
+          <div className="errand-chips" ref={chipsRef}>
             {chip(vaultCount, vaultChipText(vaultCount), <Lock size={13} aria-hidden="true" />)}
             {chip(memoryCount, notesChipText(memoryCount), null)}
           </div>
         )}
-        {listOpen && <NoteList id={listId} notes={notes} conv={conv} errandId={errandId} holding={holding} offered={offered} />}
+        {listOpen && <NoteList id={listId} box={notesRef} notes={notes} conv={conv} errandId={errandId} holding={holding} offered={offered} />}
         {holding && <HoldBar key={card.holdUntil} errandId={errandId} until={card.holdUntil} left={left} />}
         {supplementHeld && (
           <div className="errand-supplement">

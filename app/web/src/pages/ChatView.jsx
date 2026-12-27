@@ -65,6 +65,8 @@ import { openViewerEntry } from "../state/appHistory.js";
  * stops following only when the person scrolls up (never because what is in it grew).
  */
 const BOTTOM_SLACK_PX = 48;
+/** What the reader opens is brought into sight with this much room under it (the list's own gap). */
+const OPENED_ROOM_PX = 12;
 /** A bubble finishing after its stored message came gives way to it at the latest this long after (its frames stalled). */
 const FINISH_GIVE_UP_MS = REVEAL_FINISH_MS + 1000;
 /** This close to the top, the page of older messages is loaded. */
@@ -669,18 +671,37 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
   // position read back after it costs no layout). Scrolled up: nothing is read, and the browser keeps what is on screen
-  // in place. The same for what the reader opens (a reply's web pages, ReplyLookups.jsx; 显示全部): then `keep`, what
-  // they pressed or now have the focus, never leaves — the list goes down no further than puts its top at the list's top.
-  // Says whether the list follows the newest message (whether it was at it).
-  const keepNewestInView = (keep = null) => {
+  // in place.
+  // What the reader opened, or folded again (`from` the element it begins with `to` the one it ends with: useGrowOnOpen), is another thing, at
+  // the end or scrolled up: it stays where it is, and the list goes down only as far as brings its end into sight, never so far that its top
+  // leaves. It is read from there now: what comes at the end of the chat meanwhile leaves the list alone, unless it still stands at that end.
+  const keepNewestInView = (from = null, to = from) => {
     const list = listRef.current;
-    if (!list || detached || !atBottom.current || showHits) return false;
-    const end = list.scrollHeight;
-    list.scrollTop = keep ? Math.min(end, list.scrollTop + Math.max(0, keep.getBoundingClientRect().top - list.getBoundingClientRect().top)) : end;
+    if (!list || showHits) return;
+    if (from) {
+      const top = list.getBoundingClientRect().top;
+      const hidden = to.getBoundingClientRect().bottom - top - list.clientHeight;
+      if (hidden > 0) list.scrollTop += Math.max(0, Math.min(hidden + OPENED_ROOM_PX, from.getBoundingClientRect().top - top));
+      const followed = atBottom.current;
+      readFromHere();
+      noteGeometry(listGeometry(list));
+      sight();
+      // (Folded again, the chat's end came back: what came there meanwhile is in sight.)
+      if (atBottom.current && !followed) setAttention((n) => n + 1);
+      return;
+    }
+    if (detached || !atBottom.current) return;
+    list.scrollTop = list.scrollHeight;
     lastTop.current = list.scrollTop;
-    // (Stopped short of the end for what is being read: it is read from here now, and the next change of the list leaves it alone.)
-    if (keep && list.scrollTop + list.clientHeight < end - 1) atBottom.current = false;
-    return true;
+  };
+  /**
+   * The list is read from where it stands, from now on and not from its next scroll event on (it may change before that): within reach of its end
+   * it follows the newest message, else it stays.
+   */
+  const readFromHere = () => {
+    const list = listRef.current;
+    lastTop.current = list.scrollTop;
+    atBottom.current = !detached && list.scrollHeight - list.scrollTop - list.clientHeight <= BOTTOM_SLACK_PX;
   };
 
   // Whatever changes the list's own height — the keyboard (the chat's height taken and given back), the header's title growing to a second line after
@@ -800,10 +821,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
       let head = at;
       while (at === node && head.previousElementSibling?.matches(".msg-time, .msg-divider:not([data-msg])")) head = head.previousElementSibling;
       if (topWithin(head, list) < 0) head.scrollIntoView({ block: "start" });
-      // The list is read from there from now on, not from its next scroll event on: a message that changes meanwhile (they come at any moment)
-      // must not take it back to its end.
-      lastTop.current = list.scrollTop;
-      atBottom.current = !detached && list.scrollHeight - list.scrollTop - list.clientHeight <= BOTTOM_SLACK_PX;
+      // (A message that changes meanwhile — they come at any moment — must not take it back to its end.)
+      readFromHere();
     };
     land(node);
     setFlash(seq);

@@ -92,7 +92,7 @@ export function ShownNotes({ msg, conv }) {
   const [busy, setBusy] = useState(null);
   const [errors, setErrors] = useState({});
   const listId = useId();
-  const toggle = useGrowOnOpen(open);
+  const [box] = useGrowOnOpen(open);
   const notes = msg.shownNotes ?? [];
   if (notes.length === 0 || msg.seq === null) return null;
   const name = nameOf(state, msg.from) ?? "Agent";
@@ -107,8 +107,8 @@ export function ShownNotes({ msg, conv }) {
     else setErrors((was) => ({ ...was, [note.id]: res.text }));
   };
   return (
-    <div className="shown-notes">
-      <button type="button" ref={toggle} className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
+    <div className="shown-notes" ref={box}>
+      <button type="button" className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
         {shownNotesLine(name, notes.length)}
         <ChevronDown size={12} aria-hidden="true" />
       </button>

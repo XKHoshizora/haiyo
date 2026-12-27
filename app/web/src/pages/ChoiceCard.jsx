@@ -11,7 +11,7 @@ function PollNames({ count, index, version, onNames }) {
   const { state } = useStore();
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState(null);
-  const summary = useGrowOnOpen(open, result);
+  const [box] = useGrowOnOpen(open, result);
   const load = useEffectEvent(() => onNames(version));
   useEffect(() => {
     if (!open) return;
@@ -23,11 +23,11 @@ function PollNames({ count, index, version, onNames }) {
   }, [open, index, version]);
   const names = votersNow(state, result?.voters ?? []).filter(v => v.options.includes(index)).map(v => v.name).join("、");
   return (
-    <details className="poll-names" onToggle={e => {
+    <details className="poll-names" ref={box} onToggle={e => {
       setOpen(e.currentTarget.open);
       if (!e.currentTarget.open) setResult(null);
     }}>
-      <summary ref={summary}>查看全部 {count} 人</summary>
+      <summary>查看全部 {count} 人</summary>
       {open && (result?.version === version ? names || "没能加载，请收起再试" : "正在加载…")}
     </details>
   );

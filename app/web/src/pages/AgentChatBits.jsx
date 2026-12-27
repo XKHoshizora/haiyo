@@ -23,6 +23,7 @@ import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
 import { firstChars } from "../ui/graphemes.js";
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
 import { useJumpTo } from "./useJumpTo.js";
@@ -76,12 +77,22 @@ const StreamCutNote = () => <span className="md-note">{STREAM_CUT_NOTE}</span>;
  * reader keeps their place; shown again later (the conversation left and opened again, a reload) it is folded.
  */
 export function Thinking({ text, startOpen = false }) {
-  const [open] = useState(startOpen);
+  const [open, setOpen] = useState(startOpen);
   if (!text) return null;
   return (
-    <details className="thinking" open={open}>
-      <summary>思考过程</summary>
-      <div className="thinking-text">{text}</div>
+    <ThinkingFold open={open} onOpen={setOpen} summary="思考过程">
+      {text}
+    </ThinkingFold>
+  );
+}
+/** A thinking under its `summary`; `onOpen(open)`: the reader opened it, or folded it again. */
+function ThinkingFold({ open, onOpen, summary, children }) {
+  const [box] = useGrowOnOpen(open);
+  // (Every toggle that differs from what is rendered is the reader's; the one a fold made again open fires matches it.)
+  return (
+    <details className="thinking" open={open} ref={box} onToggle={(event) => onOpen(event.currentTarget.open)}>
+      <summary>{summary}</summary>
+      <div className="thinking-text">{children}</div>
     </details>
   );
 }
@@ -301,19 +312,15 @@ export function forgetRevealed(runId) {
 function LiveThinking({ text, cut, summary, kept }) {
   const [open, setOpen] = useState(kept.thinkingOpen);
   if (!text) return null;
-  // (Every toggle that differs from what is rendered is the reader's; the one a bubble made again open fires matches it.)
-  const toggled = (event) => {
-    kept.thinkingOpen = event.currentTarget.open;
-    setOpen(kept.thinkingOpen);
+  const toggled = (now) => {
+    kept.thinkingOpen = now;
+    setOpen(now);
   };
   return (
-    <details className="thinking" open={open} onToggle={toggled}>
-      <summary>{summary}</summary>
-      <div className="thinking-text">
-        <GrowingText text={text} />
-        {cut && <StreamCutNote />}
-      </div>
-    </details>
+    <ThinkingFold open={open} onOpen={toggled} summary={summary}>
+      <GrowingText text={text} />
+      {cut && <StreamCutNote />}
+    </ThinkingFold>
   );
 }
 
@@ -943,6 +950,7 @@ export function ProposalCard({ msg, conv }) {
   const { busy, refusal, pending, decide } = useDecision();
   const p = msg.proposal;
   const [expanded, setExpanded] = useState(false);
+  const [personaRef, moreRef] = useGrowOnOpen(expanded);
   const [editing, setEditing] = useState(false);
   const persona = p.persona ?? "";
   // 关于你: what the Agent learned about me, kept out of its persona; offered only while its memory is on (the service sends none else).
@@ -992,7 +1000,7 @@ export function ProposalCard({ msg, conv }) {
         )}
         <div data-line={persona ? `人设：${persona}` : undefined}>
           <dt>人设</dt>
-          <dd className="proposal-persona">{folded === null || expanded ? persona : folded}</dd>
+          <dd className="proposal-persona" ref={personaRef}>{folded === null || expanded ? persona : folded}</dd>
         </div>
         {about.length > 0 && (
           <div>
@@ -1014,7 +1022,7 @@ export function ProposalCard({ msg, conv }) {
         )}
       </dl>
       {folded !== null && (
-        <Btn small variant="text" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Btn small variant="text" ref={moreRef} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? "收起" : "展开全部"}
         </Btn>
       )}

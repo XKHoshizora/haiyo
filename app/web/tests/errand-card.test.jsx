@@ -6,7 +6,7 @@ import { SITE_FREE, openCardChat } from "./message-chat.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, notice, syncOf, wire } from "./fixtures.js";
-import { NOW, click, elapse, installBrowser, openApp, push } from "./harness.jsx";
+import { NOW, click, elapse, installBrowser, openApp, openInChat, push } from "./harness.jsx";
 import * as M from "../src/data/model.js";
 import { noteServerDate, resetServerClock } from "../src/api/serverClock.js";
 import { rulesFor, stylesheet, parseCss, read } from "./css-rules.js";
@@ -605,6 +605,13 @@ describe("the note list", () => {
     expect(row("体检报告：花生过敏").queryByRole("button", { name: "以后别说" })).toBeNull();
     expect(inLi(3).getByRole("button", { name: "参考了 3 条记忆" }).getAttribute("aria-expanded")).toBe("true");
     expect(inLi(3).getByRole("button", { name: "用到了保险箱里的 1 条" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("opened, the notes grow into sight from under the writing box; wholly in sight, nothing moves", async () => {
+    await openChat([...BASE, errand(3)]);
+    expect(await openInChat(inLi(3).getByRole("button", { name: "参考了 3 条记忆" }), 600)).toBe(0);
+    await open();
+    expect(await openInChat(inLi(3).getByRole("button", { name: "用到了保险箱里的 1 条" }))).toBe(112);
   });
 
   it("a note changed since reads 「这条后来改过」, with no text and no button", async () => {

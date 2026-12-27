@@ -11,7 +11,7 @@ import { hitText, searchHitView, toView } from "../src/data/viewmodel.js";
 import { createActions } from "../src/data/actions.js";
 import * as M from "../src/data/model.js";
 import { lastPreview } from "../src/state/selectors.js";
-import { click, flush, installBrowser, openApp, openAtFoot, push } from "./harness.jsx";
+import { click, flush, installBrowser, openApp, openInChat, push } from "./harness.jsx";
 import { A1, A2, AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentPrincipal, group, principal, syncOf, wire } from "./fixtures.js";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -180,7 +180,7 @@ it("everybody who voted, opened at the chat's foot, comes into sight", async () 
   const members = [...group().members, { id: AG1, role: "speaker", isCreator: false }];
   await openApp({ sync: () => syncOf([group(G1, { members, lastSeq: 1, readSeq: 1 })], [offer], [...PRINCIPALS, agentPrincipal()]), api: { getMessage: vi.fn(() => new Promise(() => {})) } });
   await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
-  expect(await openAtFoot(screen.getByText("查看全部 6 人"))).toBe(300);
+  expect(await openInChat(screen.getByText("查看全部 6 人"))).toBe(112);
 });
 
 it("an erased account keeps no old name, whether the card knows of it and this page still holds it from before, or the other way round", () => {

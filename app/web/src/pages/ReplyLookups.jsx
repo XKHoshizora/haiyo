@@ -13,19 +13,16 @@
 // with them (their owner's still, in its own conversation only): the first line of the opened block, and not with the
 // messages found too. What the reader chose (opened, 显示全部) is kept for the visit of the conversation
 // (WebSources.jsx `sourcesChoice`): the row taken away and shown again within it is as it was left; the conversation
-// opened again shows it folded. A reply being written has no pages yet (they come with the stored reply). Opened in a
-// chat at its newest message, the block grows the chat's end as anything does, and the chat stays at that message —
-// never so far that the button leaves (ChatView `keepNewestInView`, through GrowContext); in a chat scrolled up, opening
-// moves it only when the block's first row would be out of sight, and as little (`openingScroll`). Folding while the
-// focus is inside the block hands it to the button.
+// opened again shows it folded. A reply being written has no pages yet (they come with the stored reply). Opened, the
+// button stays where it is and the block grows into sight, as whatever is opened in a chat does (`useGrowOnOpen`).
+// Folding while the focus is inside the block hands it to the button.
 import { JUMP_FAILED, MESSAGE_GONE } from "./useJumpTo.js";
-import React, { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { lookupLine, searchHitView, sourcesLine } from "../data/viewmodel.js";
-import { GrowContext } from "../ui/ImageViewer.jsx";
 import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { ChatHitRow } from "./SearchHits.jsx";
-import { noteSourcesChoice, openingScroll, sourcesChoice, WebSources } from "./WebSources.jsx";
+import { noteSourcesChoice, sourcesChoice, WebSources } from "./WebSources.jsx";
 import { ChevronDown } from "../icons.js";
 
 /**
@@ -37,30 +34,12 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState(() => sourcesChoice(conv.id, msg.id));
   const pagesId = useId();
-  const toggle = useRef(null);
-  const block = useRef(null);
-  /** The reader opened the pages in this render (not: shown again open). */
-  const opening = useRef(false);
+  const [toggle, block] = useGrowOnOpen(choice.open);
   /** What each row found loaded as, by `conversationId:seq`: kept across closing and opening the line. */
   const loaded = useRef(new Map());
   const [came, setCame] = useState(0);
-  const messages = useGrowOnOpen(open, came);
+  const [lookups] = useGrowOnOpen(open, came);
   const pagesOpen = choice.open;
-  const grew = useContext(GrowContext);
-  useLayoutEffect(() => {
-    if (!opening.current) return;
-    opening.current = false;
-    // A chat at its newest message stays there, as for anything that grows its end: the block in sight, as far as the
-    // button stays in sight. Scrolled up, only what `openingScroll` says.
-    if (grew?.(toggle.current)) return;
-    const scroller = toggle.current?.closest(".messages");
-    // Its first row: the words when they head it, else the first page (not the list, which runs on below).
-    const row = block.current?.querySelector(".lookup-words, .web-sources > li");
-    if (!scroller || !row) return;
-    const [view, at, first, whole] = [scroller, toggle.current, row, block.current].map((el) => el.getBoundingClientRect());
-    const down = openingScroll({ view, toggle: at, first, block: whole });
-    if (down > 0) scroller.scrollTop += down;
-  }, [pagesOpen]);
   const pages = Array.isArray(msg.webSources) ? msg.webSources : [];
   const listed = pages.length > 0;
   // With pages to list, the web part of the line is their button; the rest of the line is as ever.
@@ -81,16 +60,15 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
     noteSourcesChoice(conv.id, msg.id, next);
   };
   const togglePages = () => {
-    opening.current = !pagesOpen;
     // Folded with the focus inside the block: the button has it, not nothing.
     if (pagesOpen && block.current?.contains(document.activeElement)) toggle.current?.focus();
     note({ open: !pagesOpen });
   };
   return (
     <>
-      <div className="msg-lookups">
+      <div className="msg-lookups" ref={lookups}>
         {opens ? (
-          <button type="button" ref={messages} aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
             {line}
           </button>
         ) : (

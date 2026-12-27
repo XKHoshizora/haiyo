@@ -74,7 +74,7 @@ export function MemoryNotice({ msg, conv }) {
   const { mounted, busy, refusal, decide } = useDecision();
   const system = msg.system;
   const [open, setOpen] = useState(false);
-  const chip = useGrowOnOpen(open);
+  const [box] = useGrowOnOpen(open);
   // Refused as stale (the memory changed since): the notice keeps its lines and offers nothing more.
   const [stale, setStale] = useState(false);
   // A deleted Agent's changes can no longer be decided, as its proposals cannot.
@@ -142,8 +142,8 @@ export function MemoryNotice({ msg, conv }) {
   const name = entity(state, system.actorId)?.name || "Agent";
   const notKept = system.notKept ?? [];
   return (
-    <li className="msg-memory" data-msg={msg.id}>
-      <button type="button" ref={chip} className="memory-chip" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <li className="msg-memory" data-msg={msg.id} ref={box}>
+      <button type="button" className="memory-chip" aria-expanded={open} onClick={() => setOpen(!open)}>
         {noticeWords(state, conv, msg)}
         <ChevronDown size={13} aria-hidden="true" />
       </button>

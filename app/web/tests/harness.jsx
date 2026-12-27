@@ -111,15 +111,19 @@ export const click = async (target) => {
   await flush();
 };
 /**
- * Presses `line`, 300 px down in the list (700 px high) of a chat that stands at its newest message, for what it opens: how far the list then
- * goes, what opened ending 1000 px down (jsdom has no layout) — 300 where it is brought into sight, 0 where it is left under the writing box.
+ * Presses `line`, 300 px down in the list (700 px high) of a chat, for what it opens, which then ends `ends` px down in a list of 1200 (jsdom has
+ * no layout): how far the list goes. By default it would end under the writing box, and 112 brings it into sight with a little room.
  */
-export const openAtFoot = async (line) => {
+export const openInChat = async (line, ends = 800) => {
   const list = document.querySelector("ol.messages");
-  Object.defineProperties(list, { clientHeight: { configurable: true, value: 700 }, scrollHeight: { configurable: true, value: 1000 } });
-  (line.closest("li[data-whisper]") ?? line).getBoundingClientRect = () => ({ top: 300 });
   const from = list.scrollTop;
+  Object.defineProperties(list, { clientHeight: { configurable: true, value: 700 }, scrollHeight: { configurable: true, value: 1200 }, scrollTop: { configurable: true, writable: true, value: from } });
+  const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+    const gone = list.scrollTop - from;
+    return this === list ? { top: 0, bottom: 700 } : { top: 300 - gone, bottom: ends - gone };
+  });
   await click(line);
+  measured.mockRestore();
   return list.scrollTop - from;
 };
 export const button = (name) => screen.getByRole("button", { name });
