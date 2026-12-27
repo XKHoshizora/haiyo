@@ -464,19 +464,18 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const showing = finishing ? finishing.runId : replying ? run.id : null;
   // What the reader chose for the web pages of this conversation's replies lasts for this visit (WebSources.jsx).
   useEffect(() => () => forgetSourcesChoices(conv.id), [conv.id]);
-  // The bubble gives way in this render, and the reader had its thinking open: the stored reply that takes its place
-  // starts with its thinking open (MessageItem `thinkingOpen`), so nothing moves under the reader. Known only in this one
-  // render — the stored reply shown again later (the conversation left and opened again, a reload) is folded like any.
+  // The bubble gives way in this render: `heir` is the stored reply that takes its place. Its text goes on from what the bubble showed
+  // (MarkdownView), and where the reader had the bubble's thinking open it starts with its own open (MessageItem `thinkingOpen`), so
+  // nothing moves under the reader. Known only in this one render — the stored reply shown again later (the conversation left and
+  // opened again, a reload) is like any.
   const gone = bubbleShown.current;
-  const openThinkingOf =
-    agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing && thinkingLeftOpen(gone.runId)
-      ? newestFrom(conv.messages, conv.agentId)?.id ?? null
-      : null;
+  const handedOver = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing;
+  const heir = handedOver ? newestFrom(conv.messages, conv.agentId)?.id ?? null : null;
+  const openThinkingOf = handedOver && thinkingLeftOpen(gone.runId) ? heir : null;
   // The same moment, for a picture: the stored reply carries the picture whose waiting box the reader watched in the bubble, and it
   // develops in that box's loader (MessageItem `pictureArrives`: the drawing's key, the bubble's run id, read when it is first shown) —
   // any other picture is simply there. `arrivals`: message id → the key of the drawing it takes over.
   const arrivals = new Map();
-  const handedOver = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing;
   const arrivalOf = handedOver ? arrivingPicture(gone.runId, newestFrom(conv.messages, conv.agentId)) : null;
   if (arrivalOf !== null) arrivals.set(arrivalOf, gone.runId);
   // A picture drawn again (重新生成: its bubble showed no box — the failed card above waited): it develops in a loader of its own.
@@ -1120,7 +1119,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       )}
       <ImageViewerProvider messages={messages}>
        <GrowContext.Provider value={keepNewestInView}>
-        <MarkdownView listRef={listRef} newest={newestAgentTexts} onChange={keepNewestInView}>
+        <MarkdownView listRef={listRef} newest={newestAgentTexts} heir={heir} onChange={keepNewestInView}>
           <ol className={`messages${firstRead ? " first-read" : ""}`} data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
             {/* A new Agent greeting its owner (owner, 2026-12-04): one quiet line of the page above the reply being written — never a
                 message, never the Agent speaking; gone with the first message, and once the greeting is no longer being written

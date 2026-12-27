@@ -28,23 +28,30 @@ export function selectionIn(host) {
   const begins = host.contains(startContainer);
   const ends = host.contains(endContainer);
   if (!begins && !ends) return null;
+  const text = host.textContent;
   const from = begins ? lengthTo(host, startContainer, startOffset) : 0;
+  const words = text.slice(from, ends ? lengthTo(host, endContainer, endOffset) : undefined);
+  let nth = 0;
+  for (let at = text.indexOf(words); at >= 0 && at < from; at = text.indexOf(words, at + 1)) nth += 1;
   return {
-    from,
-    words: host.textContent.slice(from, ends ? lengthTo(host, endContainer, endOffset) : undefined),
+    words,
+    nth,
     start: begins ? null : [startContainer, startOffset],
     end: ends ? null : [endContainer, endOffset],
     backward: selection.anchorNode === endContainer && selection.anchorOffset === endOffset,
   };
 }
 
-/** Selects in `host` what `held` (`selectionIn`) was: the same words, where they were or, a marker of the text drawn since, nearest to there. */
+/**
+ * Selects in `host` what `held` (`selectionIn`) was: the same words, at the same one of the places where they stand (`nth`, counted from
+ * the text's beginning: how far from there they are changes when the marks before them are drawn).
+ */
 export function selectAgain(host, held) {
   if (!host || !held) return;
   const text = host.textContent;
-  const near = [text.lastIndexOf(held.words, held.from), text.indexOf(held.words, held.from)].filter((at) => at >= 0);
-  if (near.length === 0) return;
-  const at = near.reduce((a, b) => (Math.abs(b - held.from) < Math.abs(a - held.from) ? b : a));
+  let at = text.indexOf(held.words);
+  for (let n = 0; n < held.nth && at >= 0; n += 1) at = text.indexOf(held.words, at + 1);
+  if (at < 0) return;
   const start = held.start ?? pointAt(host, at, false);
   const end = held.end ?? pointAt(host, at + held.words.length, true);
   if (!start?.[0].isConnected || !end?.[0].isConnected) return;

@@ -15,7 +15,7 @@ import { DIAGRAM_BOX, MERMAID_MAX_CHARS, SVG_MAX_BYTES, diagramBox, diagramKind,
 import { MERMAID_FAILED, mermaidConfig, renderMermaid, setMermaidImport } from "../src/ui/mermaidRender.js";
 import { themeState } from "../src/ui/theme.js";
 import { parseCss } from "./css-rules.js";
-import { settle, useWorkers } from "./markdown-worker.js";
+import { InList, settle, useWorkers } from "./markdown-worker.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DRAWING = `<svg xmlns="${SVG_NS}" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100" fill="#e66"/><text x="10" y="50">图</text></svg>`;
@@ -464,16 +464,16 @@ describe("a reply being written", () => {
 
   it("keeps ordinary code and a closed card visible while the next card is still arriving", async () => {
     const first = "````js\n```ratings\nabc\n```\n````\n\n" + fence("ratings", "甲|很高");
-    const { container, rerender } = render(<StreamingAgentText text={first} />);
+    const { container, rerender } = render(<InList><StreamingAgentText text={first} /></InList>);
     await drain();
     const list = screen.getByRole("list", { name: "评分" });
     const open = first + "\n\n```layers\n上层\n下层";
-    rerender(<StreamingAgentText text={open} />);
+    rerender(<InList><StreamingAgentText text={open} /></InList>);
     expect(container.querySelector("pre").textContent).toContain("```ratings");
     expect(screen.getByRole("list", { name: "评分" })).toBe(list);
     expect(container.querySelector('[aria-busy="true"]').textContent).toBe("分层图");
     expect(container.textContent).not.toContain("上层");
-    rerender(<AgentText text={open + "\n```"} id="posted" />);
+    rerender(<InList heir="posted"><AgentText text={open + "\n```"} id="posted" /></InList>);
     expect(container.textContent).not.toContain("上层");
     await drain();
     expect(screen.getByRole("list", { name: "分层图" })).toBeTruthy();
@@ -742,7 +742,7 @@ describe("display cards", () => {
   it.each([["ratings", "甲|很高", "评分"], ["layers", "上\n下", "分层图"]])("waits for a closing %s fence and keeps the card through the handover", async (kind, body, name) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const text = fence(kind, body);
-    const { container, rerender } = render(<StreamingAgentText text={text.slice(0, -4)} />);
+    const { container, rerender } = render(<InList><StreamingAgentText text={text.slice(0, -4)} /></InList>);
     const step = async () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(700); });
       await settle();
@@ -751,11 +751,11 @@ describe("display cards", () => {
     expect(container.querySelector('[aria-busy="true"]').textContent).toBe(name);
     expect(container.querySelector("pre code")).toBeNull();
     expect(screen.queryByRole("list", { name })).toBeNull();
-    rerender(<StreamingAgentText text={text} />);
+    rerender(<InList><StreamingAgentText text={text} /></InList>);
     await step();
     const list = () => screen.getByRole("list", { name });
     if (kind === "ratings") expect(list().hasAttribute("data-grow")).toBe(true);
-    rerender(<AgentText text={text + "\n\n补充"} id="posted" />);
+    rerender(<InList heir="posted"><AgentText text={text + "\n\n补充"} id="posted" /></InList>);
     // Before a worker or frame can answer, the same card still occupies the bubble.
     expect(list().textContent).toContain(body[0]);
     expect(list().hasAttribute("data-grow")).toBe(false);

@@ -3,7 +3,9 @@
 // (the pipeline itself is tested directly). Its clock stands still, so the pipeline's time budgets never change what a
 // test sees on a loaded machine (their own tests drive them with a clock of their own). `SilentWorker` loads and never
 // answers (the deadline's tests).
+import { createElement, useRef } from "react";
 import { act } from "@testing-library/react";
+import { MarkdownView } from "../src/ui/markdownView.jsx";
 import { renderToTree } from "../src/ui/markdownPipeline.js";
 import { createMarkdownClient, setMarkdownClient } from "../src/ui/markdownClient.js";
 
@@ -66,6 +68,12 @@ export function useWorkers(make = () => new InProcessWorker(), options = {}) {
   });
   setMarkdownClient(client);
   return { client, workers };
+}
+
+/** A chat's list with one line in it; `heir`: the id of the message that takes the place of the reply being written in this render. */
+export function InList({ heir = null, children }) {
+  const list = useRef(null);
+  return createElement(MarkdownView, { listRef: list, heir }, createElement("ol", { ref: list }, createElement("li", null, children)));
 }
 
 /** Lets the worker's answers arrive and React show them (real timers). */

@@ -33,7 +33,7 @@ import {
 } from "./fixtures.js";
 import { click, dialog, elapse, flush, installBrowser, mainText, openApp, openInChat, push, toastText } from "./harness.jsx";
 import { checkedRow, confirmLevel, levelPill, levelSlider, pickerEmpty, pickerList, pickerPanel, pickerRow, pickerRows, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
-import { useWorkers } from "./markdown-worker.js";
+import { InProcessWorker, useWorkers } from "./markdown-worker.js";
 import { forgetRevealed, thinkingLine, thoughtFor, useThinkingSeconds } from "../src/pages/AgentChatBits.jsx";
 import { REPLY_POINTS_KEY, setShowReplyPoints } from "../src/data/prefs.js";
 import { dateTimeText } from "../src/data/errorTexts.js";
@@ -553,6 +553,34 @@ describe("the streaming bubble", () => {
     await runPush(transport, runOf(R1, "done"));
     expect(bubbleLi()).toBeNull();
     expect(timeline().querySelectorAll('li[data-msg="m3"]')).toHaveLength(1);
+  });
+
+  it.each([
+    ["the moment it comes", REVEAL_MAX_LAG_MS + 100],
+    ["once the bubble has shown the rest", 200],
+  ])("the stored message goes on from what the bubble showed, %s: drawn as it was, before its own tree is made", async (_when, waits) => {
+    const text = `先去**湖边**。\n\n${"再上山看看，".repeat(60)}`;
+    // (The whole text's tree never comes.)
+    useWorkers(() => {
+      const worker = new InProcessWorker();
+      const post = worker.postMessage.bind(worker);
+      worker.postMessage = (data) => (data.text === text ? worker.sent.push(data) : post(data));
+      return worker;
+    });
+    const { transport } = await openAgentChat();
+    await runPush(transport, runOf(R1, "running"));
+    await deltaPush(transport, { text: text.slice(0, 40) });
+    await revealed();
+    await elapse(400);
+    expect(bubbleLi().querySelector(".md strong").textContent).toBe("湖边");
+    await deltaPush(transport, { text: text.slice(40) });
+    await elapse(waits);
+    await messagePush(transport, wire(A1, 3, AG1, text));
+    expect(bubbleLi() === null).toBe(waits !== 200);
+    for (let i = 0; i < 100 && bubbleLi(); i += 1) await elapse(16);
+    expect(storedLi(3).querySelector(".bubble .md strong").textContent).toBe("湖边");
+    expect(storedLi(3).querySelector(".bubble").textContent).toBe(text.replaceAll("**", "").replace("\n\n", "\n"));
+    useWorkers();
   });
 
   it("a very long reply: the bubble keeps its first 20 000 characters and says so; later pieces touch nothing in it", async () => {
