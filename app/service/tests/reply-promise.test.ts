@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
-import { CLAIM, CLAIM_KNOWN } from "../src/agents/timers/words.ts";
+import { CLAIM, CLAIM_KNOWN, CLAIM_STOPPED } from "../src/agents/timers/words.ts";
 import { besideNote } from "../src/agents/runtime/beside.ts";
 import { afterClaim } from "../src/agents/runtime/deliveries.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
@@ -48,11 +48,11 @@ afterEach(() => {
 async function say(who: Actor, id: string, text: string) {
   expect((await api(app, who, "POST", `/api/conversations/${id}/messages`, { text, clientTxn: crypto.randomUUID() })).status).toBe(201);
 }
-async function own(tag = "one") {
+async function own(tag = "one", text = asked) {
   const owner = await signUp(app, `pr_${tag}`);
   const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } });
   const id = agent.conversationId as string;
-  await say(owner, id, asked);
+  await say(owner, id, text);
   return { owner, id, run: await latestRunId(db, id) };
 }
 
@@ -618,7 +618,7 @@ describe("a reply that says it will act and ends without doing so", () => {
       expect(asks().map((q) => q.key)).toEqual(["unkept_b", CLAIM]);
       expect(await marked(run)).toBe(1);
       await work();
-      expect(JSON.stringify(gateway.calls[1]!.messages.at(-1))).toContain("已经安排好了");
+      expect(JSON.stringify(gateway.calls[1]!.messages.at(-1))).toContain("已经安排好、停掉了");
       expect(await posted(id, said, last)).toMatchObject({ messages: 2, first: 1, last: 1 });
       expect((await db.query("select what, state from agent_timers where conversation_id = $1", [id])).rows).toEqual([{ what: "押金条", state: "on" }]);
       await record(run, true, true, true);
@@ -631,7 +631,7 @@ describe("a reply that says it will act and ends without doing so", () => {
       await stand(id, "提醒背单词", { state: "paused" });
       expect(await again()).toEqual(["unkept_b", CLAIM]);
       await stand(id, "提醒背单词", { from: 2, to: 21 });
-      expect(await again()).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN]);
+      expect(await again()).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN, CLAIM_STOPPED]);
       await stand(id, "提醒背单词", { from: 22 });
       expect(await again()).toEqual(["unkept_b"]);
       // In a group: one whose lines the reply's strictest reader never saw.
@@ -642,7 +642,7 @@ describe("a reply that says it will act and ends without doing so", () => {
       const there = async () => { await say(owner, room, `@${handle} ${asked}`); gateway.reply(said); await work(); return asks().map((q) => q.key); };
       expect(await there()).toEqual(["unkept_b", CLAIM]);
       await stand(room, "提醒背单词", { seqs: [1_000], from: 31 });
-      expect(await there()).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN]);
+      expect(await there()).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN, CLAIM_STOPPED]);
       await stand(room, "只有主人知道的事", { from: 32 });
       expect(await there()).toEqual(["unkept_b"]);
       expect(judge.calls.some((c) => JSON.stringify(c.questions).includes("只有主人知道的事"))).toBe(false);
@@ -659,10 +659,10 @@ describe("a reply that says it will act and ends without doing so", () => {
     it("and is one of those that do is left alone, as is one nobody could tell from them", async () => {
       const { id, run, owner } = await own("known");
       await stand(id, "提醒背单词");
-      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === "unkept_b" ? 0.1 : 0.9])));
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === "unkept_b" || q.key === CLAIM_STOPPED ? 0.1 : 0.9])));
       gateway.reply(said);
       await work();
-      expect(asks().map((q) => q.key)).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN]);
+      expect(asks().map((q) => q.key)).toEqual(["unkept_b", CLAIM, CLAIM_KNOWN, CLAIM_STOPPED]);
       expect(JSON.stringify(asks()[2])).toContain('1. \\"提醒背单词\\", every day at 21:00');
       await record(run, true);
       // Another than the one standing.
@@ -671,6 +671,19 @@ describe("a reply that says it will act and ends without doing so", () => {
       gateway.reply(said);
       await work();
       await record(await firstOf(id), true, true);
+    });
+
+    // Seen on the test site (2026-12-27): 「停掉吧」 was answered 「已经停掉」, and nothing had been called.
+    it("or that one was stopped, which still stands, gets the turn that stops it", async () => {
+      const { id, run } = await own("stopped", "背单词的提醒不用了，停掉吧");
+      await stand(id, "提醒背单词");
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === CLAIM_STOPPED ? 0.9 : 0.1])));
+      gateway.reply("好，已经停掉了。").callTools([{ name: "timer", input: { do: "list" } }]).callTools([{ name: "timer", input: { do: "stop", number: 1 } }]).reply("这回真的停了。");
+      await work();
+      expect(JSON.stringify(asks()[3])).toContain('1. \\"提醒背单词\\", every day at 21:00');
+      await work();
+      expect((await db.query("select state from agent_timers where conversation_id = $1", [id])).rows).toEqual([{ state: "stopped" }]);
+      await record(run, true, true, true);
     });
 
     it("is not asked about where no reminder can be set", async () => {

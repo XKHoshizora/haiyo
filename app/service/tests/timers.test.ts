@@ -183,7 +183,8 @@ describe("understanding the time", () => {
     NOW = new Date(at.getTime() + 2_000);
     gateway.callTools([{ name: TIMER, input: { do: "set", repeat: "once", in_minutes: 20, what: "叫你" } }]).reply("好。");
     await app.agentWorker.runOnce();
-    const expected = new Date(Math.ceil((at.getTime() + 20 * 60_000) / 60_000) * 60_000).toISOString();
+    // (Twenty minutes, not up to one more: the decision model reads both moments from the clock.)
+    const expected = new Date(at.getTime() + 20 * 60_000).toISOString();
     const [made] = await timersOf(w.agent.id);
     expect(made!.next_at!.toISOString()).toBe(expected);
     // The same reply's call made again a little later (a retry of the reply that set it): the same timer, nothing more.

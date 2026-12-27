@@ -94,7 +94,9 @@ export function ruleFrom(input: Input, base: Rule | null, zone: string, asked: D
   switch (repeat) {
     case "once": {
       if (typeof input.in_minutes === "number" && Number.isInteger(input.in_minutes) && input.in_minutes >= 1) {
-        return { repeat: "once", at: new Date(Math.ceil((asked.getTime() + input.in_minutes * 60_000) / 60_000) * 60_000).toISOString() };
+        // (To the second. Moved on to the next whole minute, "in three minutes" at 16:04:41 stood at 16:08: read from the clock four minutes,
+        // and the decision model found that nobody had asked for that.)
+        return { repeat: "once", at: new Date(asked.getTime() + input.in_minutes * 60_000).toISOString() };
       }
       const wasAt = base?.repeat === "once" ? wallOf(Date.parse(base.at), zone) : null;
       const date = input.date === undefined ? (wasAt ? { y: wasAt.y, m: wasAt.m, d: wasAt.d } : null) : calendarDate(input.date);

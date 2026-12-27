@@ -170,6 +170,8 @@ describe("setting one", () => {
     judged();
     const { call } = await turn("好，出门我叫你；吃药的事要请你自己的 Agent。", [CALL]);
     expect(toolsOf(call)).toContain(TIMER);
+    // It is told how its owner's words count, though it is somebody else it answers.
+    expect([OWNER_SPEAKS, "真人，就是你的主人", FRIEND_NO_COMMIT].map((words) => call.system.includes(words))).toEqual([true, false, false]);
     const state = JSON.parse(judge.calls.find((c) => c.questions.some((q) => q.key === TIMER_QUESTION.key))!.state);
     expect(JSON.stringify(state)).not.toContain("吃药");
     expect((await timersOf(w.ids[0]!))[0]).toMatchObject({ said: "二十分钟后提醒我出门", said_seqs: [String(mine)] });

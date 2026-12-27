@@ -224,10 +224,11 @@ export function moveQuestions(running: ReadonlyArray<{ what: string; rule: Rule 
   }));
 }
 
-/** The keys of the two questions about a reply that set no timer (`claimQuestions`). */
+/** The keys of the questions about a reply that called no tool (`claimQuestions`). */
 export const CLAIM = "timer_claim";
 export const CLAIM_KNOWN = "timer_claim_known";
-/** From this on the reply says that a reminder stands; and from this on it is one that does. */
+export const CLAIM_STOPPED = "timer_claim_stopped";
+/** From this on the reply says that a reminder stands, or that one was stopped; and from this on it is one that stands. */
 export const CLAIM_AT = 0.7;
 export const KNOWN_AT = 0.5;
 /** Timers named in one question at most. With more of them nothing is asked: one left out would look like one that is not there. */
@@ -236,7 +237,7 @@ export const CLAIM_STANDING_MAX = 20;
 /**
  * Of a reply that called no tool (agents/promise.ts asks it beside its own question, about the same state): does it tell the person that a
  * reminder is arranged? And, where the Agent has timers there, is that one of them? Said and in no list, the owner relies on something
- * that is not there. `standing`: every one that will come (the caller asks nothing when it cannot name them all). `now`: what "tomorrow" in
+ * that is not there. And does it tell them that one of these was stopped? It was not: the reminder would come all the same. `standing`: every one that will come (the caller asks nothing when it cannot name them all). `now`: what "tomorrow" in
  * the reply is counted from. Measured by scripts/calibrate-timers.ts `--claims`.
  */
 export function claimQuestions(standing: ReadonlyArray<{ what: string; rule: Rule }>, zone: string, now: Date): Question[] {
@@ -260,6 +261,16 @@ export function claimQuestions(standing: ReadonlyArray<{ what: string; rule: Rul
       criteria: {
         true: "it speaks of the same task as one of them, at the same time or with no time named",
         false: "it speaks of another task, or of another time than the one set",
+      },
+    }, {
+      key: CLAIM_STOPPED,
+      type: "noul" as const,
+      instructions: `These reminders are set and will still come: ${list}. Does \`agent_reply\` tell the person that one of them, or all of them, has been stopped?`,
+      criteria: {
+        true: "it says that it is stopped, cancelled, deleted or off, or that the person will not be reminded of it any more (OK, that one is off; I won't remind you again; all cleared)",
+        false:
+          "it asks whether or which one to stop, offers to, says that it could not, says that it still comes, sets another one, speaks of a reminder that had been stopped earlier and is not in this list, " +
+          "or what it stops is no reminder (a story, a joke, a meeting)",
       },
     }]),
   ];

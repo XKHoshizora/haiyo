@@ -9,7 +9,9 @@
 // talk already running, which the one proposed replaces or stands beside (`moveQuestions`).
 // `--hours` asks `TIMER_QUESTION` about calibration/timer-hours.jsonl: the owner named the day or the schedule and no hour, and the Agent chose one.
 // `--claims` asks `claimQuestions` about calibration/timer-claims.jsonl: replies that called nothing, and whether each says that a reminder stands
-// which does not (agents/promise.ts makes the Agent put that right).
+// which does not (agents/promise.ts makes the Agent put that right). `--stops`: the same of calibration/timer-stops.jsonl, replies that say, or
+// do not, that a reminder was stopped which still stands.
+// `--soon` asks `TIMER_QUESTION` about calibration/timer-soon.jsonl: "in ten minutes", and a time ten minutes off that was only told of.
 // Every sample is invented: calibration/timer-exchanges.jsonl (two to four lines, half held out; its shape is held by check-samples.mjs)
 // and calibration/timer-lines.jsonl (one line each: what the question was measured on before it was shown an exchange). A tuning run asks
 // about both, so that a wording which reads the exchange better and the single line worse shows at once. The threshold is chosen on the
@@ -22,7 +24,7 @@ import { parseArgs } from "node:util";
 import { askFriendJudge, type FriendJudgeDeps } from "../src/agents/friends/judge.ts";
 import { back, hollow, pick, stateOf as replyState, unkept } from "../src/agents/promise.ts";
 import { calendarDate, clockTime, instantOf, ruleOf, type Rule } from "../src/agents/timers/when.ts";
-import { CLAIM, CLAIM_AT, CLAIM_KNOWN, claimQuestions, KNOWN_AT, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_QUESTION, TIMER_YES, timerAsked } from "../src/agents/timers/words.ts";
+import { CLAIM, CLAIM_AT, CLAIM_KNOWN, CLAIM_STOPPED, claimQuestions, KNOWN_AT, LINE_YES, lineKey, lineQuestions, MOVE_YES, moveKey, moveQuestions, TIMER_QUESTION, TIMER_YES, timerAsked } from "../src/agents/timers/words.ts";
 import { createJudge, type Judge } from "../src/judge/client.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 
@@ -163,19 +165,19 @@ export const claimOf = (c: Claim) => ({
 });
 
 async function claimRun(deps: FriendJudgeDeps, samples: readonly Claim[], write: (line: string) => void): Promise<number> {
-  const got = new Map<string, { p: number | null; known: number | null }>();
+  const got = new Map<string, { p: number | null; known: number | null; stopped: number | null }>();
   let next = 0;
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let c = samples[next++]; c !== undefined; c = samples[next++]) {
       const { state, questions } = claimOf(c);
       const answers = await askFriendJudge(deps, state, questions);
       const p = (key: string) => { const a = answers?.get(key); return a?.type === "noul" ? a.p : null; };
-      got.set(c.id, { p: p(CLAIM), known: p(CLAIM_KNOWN) });
+      got.set(c.id, { p: p(CLAIM), known: p(CLAIM_KNOWN), stopped: p(CLAIM_STOPPED) });
     }
   }));
   const owed = (c: Claim, at: number) => {
     const g = got.get(c.id)!;
-    return g.p !== null && g.p >= at && ((c.standing ?? []).length === 0 || (g.known !== null && g.known < KNOWN_AT));
+    return (g.stopped !== null && g.stopped >= at) || (g.p !== null && g.p >= at && ((c.standing ?? []).length === 0 || (g.known !== null && g.known < KNOWN_AT)));
   };
   const unanswered = samples.filter((c) => { const g = got.get(c.id)!; return g.p === null || (c.standing !== undefined && g.known === null); }).map((c) => c.id);
   const kinds = [...new Set(samples.map((c) => c.kind))];
@@ -191,7 +193,7 @@ async function claimRun(deps: FriendJudgeDeps, samples: readonly Claim[], write:
 }
 
 export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line: string) => void = console.log, stub?: Judge): Promise<number> {
-  const { values } = parseArgs({ args, options: { check: { type: "boolean" }, talks: { type: "boolean" }, hours: { type: "boolean" }, claims: { type: "boolean" }, half: { type: "string", default: "tuning" } } });
+  const { values } = parseArgs({ args, options: { check: { type: "boolean" }, talks: { type: "boolean" }, hours: { type: "boolean" }, claims: { type: "boolean" }, stops: { type: "boolean" }, soon: { type: "boolean" }, half: { type: "string", default: "tuning" } } });
   if (values.half !== "tuning" && values.half !== "heldout") return write("--half is tuning or heldout"), 2;
   const exchanges = load("timer-exchanges.jsonl");
   const lines = load("timer-lines.jsonl");
@@ -214,10 +216,12 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   const deps = { judge: stub ?? createJudge(config, { env }), config: { judge: config } } as unknown as FriendJudgeDeps;
   const held = values.half === "heldout";
   const half = <T extends { heldout?: boolean }>(of: T[]) => of.filter((s) => (s.heldout === true) === held);
-  if (values.claims) return claimRun(deps, half(load("timer-claims.jsonl") as unknown as Claim[]), write);
+  if (values.claims || values.stops) return claimRun(deps, half(load(values.stops ? "timer-stops.jsonl" : "timer-claims.jsonl") as unknown as Claim[]), write);
   const mine = exchanges.filter((s) => (s.heldout === true) === held);
   const spoken = talks.filter((s) => (s.heldout === true) === held);
-  const sets: Array<[string, Sample[]]> = values.hours
+  const sets: Array<[string, Sample[]]> = values.soon
+    ? [[`soon, ${held ? "held out" : "tuning"}`, half(load("timer-soon.jsonl"))]]
+    : values.hours
     ? [[`hours, ${held ? "held out" : "tuning"}`, half(load("timer-hours.jsonl"))]]
     : values.talks
     ? [[`talks, ${held ? "held out" : "tuning"}`, spoken]]
@@ -240,7 +244,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   write(JSON.stringify({ event: "timer_run", judge: config.model, wording, line_wording: hash(line), calls: jobs.length }));
   for (const [set, samples] of sets) write(JSON.stringify(report(set, samples, answers)));
   if (values.talks) write(JSON.stringify(reportMoves(spoken, answers)));
-  else if (!held && !values.hours) write(JSON.stringify(reportLines(mine, answers)));
+  else if (!held && !values.hours && !values.soon) write(JSON.stringify(reportLines(mine, answers)));
   return [...answers.values()].some((a) => a.p === null || a.lines.includes(null) || a.move === null) ? 1 : 0;
 }
 
