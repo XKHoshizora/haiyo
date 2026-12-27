@@ -13,6 +13,15 @@ export const originOnlySql = (r: string): string => `(${r}.origin_seq is not nul
 export const originOnly = (run: { origin_seq: string | number | null }): boolean => run.origin_seq !== null;
 
 /**
+ * SQL: the people's lines a turn of a group of Agents answers itself: its cause's own and those kept under it (friends/groups.ts
+ * `GroupCause`, `older`), never the ones it only inherits (`asked`: a person's question somebody else answered). Null for every other run,
+ * and for a turn no person's line caused. `r`: an `agent_runs` alias.
+ */
+export const personLinesSql = (r: string): string =>
+  `case when ${r}.agent_group_revision is not null and ${r}.group_cause ->> 'writer' = 'person' then array(
+    select (line #>> '{}')::bigint from jsonb_path_query(${r}.group_cause, 'strict $.**.seq') line) end`;
+
+/**
  * Whether a run spoke unasked — although nobody addressed it: no @, no question to it or to everybody that counted as addressing it,
  * no errand, no follow-up of an action it announced itself. THE one reading of 「主动」, for the 「主动回复」 on its owner's copy of
  * the reply (messages/read.ts) and for 「其中主动说了」 in what the Agent did (agents/activity.ts), so that the two never disagree.

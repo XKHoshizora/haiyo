@@ -1,6 +1,7 @@
 import { lockConversationKeys, takenBack } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { notReport } from "../messages/model.ts";
+import { personLinesSql } from "./origin.ts";
 
 /** The most of one line of theirs that is kept or shown (characters). */
 export const SAID_MAX = 500;
@@ -87,10 +88,13 @@ const ownLines = (which: string): string => `
 /** The end of a long line: an Agent's question is its last sentence. */
 const tail = (s: string): string => Array.from(s).slice(-SAID_MAX).join("");
 
+/** SQL: where the lines run `r` answers stand: in a group of Agents the people's lines that caused its turn (origin.ts), else its calls. */
+const answered = (r: string): string => `coalesce(${personLinesSql(r)}, ${r}.call_seqs, array[${r}.covers_seq])`;
+
 /**
  * The exchange run `runId` answers, or null when it answers nothing its owner said (a relay, somebody else's call, a timer's own moment, a tap
- * that completes nothing they typed: `ownLines`). `lines`: the owner's messages this reply answers — two bubbles sent before one reply are
- * one request. `before`, in the order they were said:
+ * that completes nothing they typed: `ownLines`; in a group of Agents, a turn another Agent's line or nobody's caused). `lines`: the owner's
+ * messages this reply answers — two bubbles sent before one reply are one request. `before`, in the order they were said:
  *  - the owner's own lines just before them that this Agent answered, and always the message a tap completes: what they said to others there
  *    is not said to it;
  *  - the Agent's last line before them — or, when the newest line quotes one or taps on its options, that one and no other — with the options
@@ -103,15 +107,15 @@ const tail = (s: string): string => Array.from(s).slice(-SAID_MAX).join("");
  */
 export async function ownerExchange(q: Queryable, runId: string): Promise<OwnerExchange | null> {
   const { rows } = await q.query<{ agent: string; owner: string; room: string; covers: string; calls: string[] }>(
-    `select agent_id as agent, owner_id as owner, conversation_id as room, covers_seq::text as covers, coalesce(call_seqs, array[covers_seq])::text[] as calls
-       from agent_runs where id = $1 and lane = 'own'`,
+    `select r.agent_id as agent, r.owner_id as owner, r.conversation_id as room, r.covers_seq::text as covers, ${answered("r")}::text[] as calls
+       from agent_runs r where r.id = $1 and (r.lane = 'own' or r.agent_group_revision is not null)`,
     [runId],
   );
   const run = rows[0];
   if (run === undefined) return null;
   const who = [run.room, run.owner, run.agent];
-  const { rows: answered } = await q.query<Line>(`${ownLines("m.seq = any($4::bigint[]) and m.seq <= $5")} order by seq`, [...who, run.calls, run.covers]);
-  const newest = answered.at(-1);
+  const { rows: said } = await q.query<Line>(`${ownLines("m.seq = any($4::bigint[]) and m.seq <= $5")} order by seq`, [...who, run.calls, run.covers]);
+  const newest = said.at(-1);
   if (newest === undefined) return null;
   // (As things were when the newest line was said: a topic opened or somebody come since takes nothing from what was asked before it.)
   const { rows: borders } = await q.query<{ topic: number; came: number }>(
@@ -120,15 +124,15 @@ export async function ownerExchange(q: Queryable, runId: string): Promise<OwnerE
     [run.room, newest.seq],
   );
   const { topic, came } = borders[0]!;
-  const completed = answered.flatMap((m) => (m.completes === null ? [] : [m.completes]));
+  const completed = said.flatMap((m) => (m.completes === null ? [] : [m.completes]));
   const after = Math.max(topic, Math.min(came, ...completed.map((seq) => seq - 1)));
-  const calls = answered.filter((m) => m.stands > after);
+  const calls = said.filter((m) => m.stands > after);
   const first = calls[0]!.seq;
   const { rows: latest } = await q.query<Line>(
     `select l.* from (${ownLines(
       `m.seq < $4 and (m.seq = any($5::bigint[])
-        or m.seq in (select unnest(coalesce(a.call_seqs, array[a.covers_seq]))
-                       from (select call_seqs, covers_seq from agent_runs
+        or m.seq in (select unnest(${answered("a")})
+                       from (select call_seqs, covers_seq, agent_group_revision, group_cause from agent_runs
                               where agent_id = $3 and conversation_id = $1 and purpose = 'reply' and covers_seq <= $6
                               order by covers_seq desc limit ${REPLIES_BACK}) a))`,
     )}) l

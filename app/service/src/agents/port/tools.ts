@@ -201,7 +201,7 @@ export const toolsMethods = {
     // set or changed go with the reply (`RunFlags.timers`), and whoever sees them is told once each has committed.
     if (call.name === TIMER) {
       const place = flags.place;
-      if (flags.errand !== null || flags.friend !== undefined || flags.timed !== undefined || (place !== "own" && place !== "group") || !this.deps.judge) return { output: { error: UNUSABLE } };
+      if (flags.errand !== null || flags.timed !== undefined || (place === "social" ? flags.friend?.kind !== "group" : flags.friend !== undefined) || !this.deps.judge) return { output: { error: UNUSABLE } };
       return timerTool(
         {
           db: this.deps.db,

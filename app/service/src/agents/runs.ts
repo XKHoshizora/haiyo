@@ -13,7 +13,7 @@ import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
 import { disabledSql } from "../principals/active.ts";
-import { originOnlySql } from "./origin.ts";
+import { originOnlySql, personLinesSql } from "./origin.ts";
 import { shutTo, type GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
@@ -3687,14 +3687,12 @@ async function stopLockedRun(
  * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers every line it was set from (agents/timers;
  * `saidSeq`: a row written before all of them were kept).
  */
-export const callsForRecall = `case
-  when r.agent_group_revision is not null and r.group_cause ->> 'writer' = 'person' then array(
-    select (line #>> '{}')::bigint from jsonb_path_query(r.group_cause, 'strict $.**.seq') line)
+export const callsForRecall = `coalesce(${personLinesSql("r")}, case
   when r.friendship_id is not null and r.opener is null then array[
     (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
   when ${originOnlySql("r")} then array[r.origin_seq]
   when r.timed is not null then (select array_agg(s.seq::bigint) from jsonb_array_elements_text(coalesce(r.timed -> 'saidSeqs', jsonb_build_array(r.timed -> 'saidSeq'))) s (seq))
-  else coalesce(r.call_seqs, array[r.covers_seq]) end`;
+  else coalesce(r.call_seqs, array[r.covers_seq]) end)`;
 
 /** A stopped stream normally posts its draft. A recall that won the conversation lock leaves nothing to answer. */
 export async function stoppedByRecall(t: Tx, runId: string): Promise<boolean> {

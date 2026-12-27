@@ -60,7 +60,7 @@ import { ledgerOn } from "../images/settings.ts";
 import { timedToAnswer } from "./timers/store.ts";
 import { ownerExchange } from "./exchange.ts";
 import { friendNamed, friendNamedSql, type FriendsRead } from "./tell/tool.ts";
-import { saidShown, timedTurn } from "./timers/words.ts";
+import { saidShown, timedTurn, TIMER } from "./timers/words.ts";
 import { loadExtension, loadStep, saidWhen } from "../errands/loaders.ts";
 import { finalLineTokens } from "./runtime/loop.ts";
 import { mayPropose, missedConfirmationSql } from "./persona.ts";
@@ -1067,6 +1067,8 @@ export class DbAgentPort implements AgentPort {
    * group is given its OWN open notes and its doings in that room. Keep the group token and message
    * caps. A pair opens from its seed and has no tools. An Agent group opens from facts in the system text
    * and has the same public tools on every turn. All speakers keep the level used for turns in these rooms.
+   * A timer's moment (`timed`) answers no line either: the chat is there to be read, as far as its owner may see it, and the fact it is
+   * made from comes last, as in any other room.
    */
   private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string, windows: Pick<ReplyWindows, "start">): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
@@ -1094,6 +1096,9 @@ export class DbAgentPort implements AgentPort {
     this.flagsOf(run.id).friend = turn;
     const refused = await turnSpeaks(t, config, run, turn);
     if (refused !== null) return { end: this.friendEnded(refused, "begin") };
+    const timed = state.triggered_by === "timed" ? await timedToAnswer(t, run) : null;
+    if (timed !== null) this.flagsOf(run.id).timed = timed;
+    else if (state.triggered_by === "timed") return { end: ENDED_QUIETLY };
     const friend = turn.kind === "pair" ? await friendFacts(t, turn.friendId) : null;
     if (turn.kind === "pair" && friend === null) return { end: REMOVED };
     if (!(await currentMembership(t, run.conversationId, agent.id))) return { end: REMOVED };
@@ -1119,14 +1124,14 @@ export class DbAgentPort implements AgentPort {
     // has spoken, the turn in which it does what it announced (`follow_up_of`) is a turn like any other.
     const unprompted = turn.kind === "group" && turn.start === true;
     const start = unprompted && !state.follow_up_of;
-    const opening = turn.kind === "group" && !unprompted && (cause?.writer === "notice" || state.origin_seq !== null);
+    const opening = turn.kind === "group" && !unprompted && timed === null && (cause?.writer === "notice" || state.origin_seq !== null);
     if (opening && (!agent.proactive || !await invitationAt(t, run.conversationId, cause?.seq ?? Number(state.origin_seq), config, true))) return { end: ENDED_QUIETLY };
     // People's lines it still answers (their call, the line it was judged to answer, one it adds to — also once an Agent's line became its
     // cause: groups.ts `askedOf`): it reads what THOSE people can see in the group, the strictest (the owner's ruling 4 of 2026-12-13,
     // context.ts `causeLine`), as an ordinary group's reply keeps to its asker's line — so a newcomer's question is never answered from
     // what was said before they came. A turn only Agents' lines caused keeps to the Agent's own stay, as before. The same for its redraft
     // and its follow-up: each is planned here again from the cause it carries. Bringing something up answers no line, and yet it is said
-    // right under the last one, a question perhaps: the same holds for it.
+    // right under the last one, a question perhaps: the same holds for it. A timer's moment reads what its owner can see, who asked for it.
     const asked = opening ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
     const namesakes = await namesakesHere(t, run.conversationId);
@@ -1136,8 +1141,9 @@ export class DbAgentPort implements AgentPort {
     const people = friend ? [] : await groupPeople(t, run.conversationId);
     // Take the writer from the very line we will show. A recorded cause confers no right to see
     // across a departure and rejoin. If it is no longer visible there is nothing here to answer.
-    const answer = cause && !opening && !unprompted ? lines.find((l) => l.seq === cause.seq) : null;
-    if (cause && !opening && !unprompted && !answer) return { end: NOTHING_LEFT };
+    const answers = !opening && !unprompted && timed === null;
+    const answer = cause && answers ? lines.find((l) => l.seq === cause.seq) : null;
+    if (cause && answers && !answer) return { end: NOTHING_LEFT };
     const person = answer && !answer.agent ? answer.senderId : null;
     if (person && person !== agent.ownerId) zone = await personZone(t, person);
     const ownName = owner.rows[0]!.display_name;
@@ -1219,6 +1225,8 @@ export class DbAgentPort implements AgentPort {
       return stillOwed(answer.as, answer.said || (sent.length > 1 ? quotedAlbumLabel(sent) : sent.map(attachmentLabel).join("")));
     }) : null;
     if (reminder) entries.push(reminder);
+    const moment: ContextEntry | null = timed && { role: "user", text: timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, after, false)), attachments: [], created: true };
+    if (moment) entries.push(moment);
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     // An answer to one line, no redraft and nothing it announced: what other Agents have just said is no news to anybody.
@@ -1230,8 +1238,8 @@ export class DbAgentPort implements AgentPort {
     // words at all. Keep the newest suffix that fits after them, once and in order. If even those
     // alone are too long they get the usual treatment of the newest messages, including the minimum.
     // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers. So is the one that brings an
-    // older question back.
-    const pins = entries.flatMap((e, i) => (e.closes || e === reminder || owed.has(places[i]!) ? [i] : []));
+    // older question back, and a timer's moment.
+    const pins = entries.flatMap((e, i) => (e.closes || e === reminder || e === moment || owed.has(places[i]!) ? [i] : []));
     const history = (budget: number): { entries: ContextEntry[]; places: number[]; floor?: ConversationFloor } => {
       const held = (kept: ContextEntry[], places: number[]) => {
         const units = pins.flatMap((i) => (entries[i]!.closes ? [] : [[kept.indexOf(entries[i]!)]])).reverse();
@@ -1286,28 +1294,32 @@ export class DbAgentPort implements AgentPort {
         ...(reads ? { opens: mayBeDocument } : {}),
       };
     };
+    const forOwner = turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId;
     const plain = {
       ...groupLook, basis: basisOf(state, agent, level), resolved, key, learned, covers,
       told: false, forOthers: true, social: notes && { shown: notes.flatMap((m) => ("ref" in m ? [(m as { ref: ShownNote }).ref] : [])) }, mayAsk: false, friend: turn,
-      ownerGroup: turn.kind === "group" && cause?.writer === "person" && answer?.senderId === agent.ownerId,
+      ownerGroup: forOwner || timed !== null,
     };
     // Even an opening has the clock and can look up public facts. Ask the real toolbox so the
     // site's engine and the Agent's switch decide about the web just as in the owner's own chat.
     // Take only these definitions: a new tool in social conversations must never silently give
     // the room a way to earlier messages or anyone's private material. `read_file` takes the files this turn can see
     // and no other (tools/file.ts `visibleFile`). The app's guide is the
-    // same public text for everybody, and only a person asks how the app works: not in a turn between Agents.
+    // same public text for everybody, and only a person asks how the app works: not in a turn between Agents. `timer` where a line
+    // of its own owner's caused the turn (exchange.ts `ownerExchange`: the very words it would be set from), nobody else's.
     let removed: RemovedTools | undefined;
     if (turn.kind === "group" && this.toolsOn() && this.siteModel.tools(resolved)) {
-      const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
-      const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || tool.name === READ_FILE || (tool.name === APP_GUIDE && person !== null) || (tool.name === SEARCH_WEB && agent.webSearch));
+      const sets = answer != null && !answer.agent && (await ownerExchange(t, run.id)) !== null;
+      const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}), ...(sets ? { timer: true as const } : {}) });
+      const tools = all.tools.filter((tool) => (tool.name === TIMER && sets) || tool.name === CURRENT_TIME || tool.name === READ_FILE || (tool.name === APP_GUIDE && person !== null) || (tool.name === SEARCH_WEB && agent.webSearch));
       const web = tools.some((tool) => tool.name === SEARCH_WEB);
       const reads = tools.some((tool) => tool.name === READ_FILE);
       if (tools.length) {
         const offer: Offer = {
           tools, web: web ? "offered" : "unavailable",
-          perTool: Object.fromEntries(tools.map(({ name }) => [name, all.perTool[name]!])),
+          perTool: Object.fromEntries(tools.flatMap(({ name }) => (all.perTool[name] === undefined ? [] : [[name, all.perTool[name]]]))),
           kinds: Object.fromEntries(tools.flatMap(({ name }) => (all.kinds[name] === undefined ? [] : [[name, all.kinds[name]]]))),
+          ...(all.repeatsToTool ? { repeatsToTool: all.repeatsToTool } : {}),
         };
         // As in the owner's own chat, reserve the definitions, a final call and room for the results.
         // The same admission and settlement below will hold and release the money, including each search.
@@ -1320,7 +1332,7 @@ export class DbAgentPort implements AgentPort {
           return {
             ...plain, loaded, offer, reserved, withoutTools: systemFor(null, mark),
             // An opener given its own notes may talk about them, never send them out: its searches are guarded against them.
-            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: fresh ? fresh.notes : [], ownerAsked: plain.ownerGroup } : {}) },
+            tools: { refs, heardTo: covers, timeZone: zone, ...(web ? { shown: fresh ? fresh.notes : [], ownerAsked: forOwner } : {}) },
           };
         }
         removed = removedForRoom(offer);

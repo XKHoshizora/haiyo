@@ -275,7 +275,10 @@ export const settlementMethods = {
     // Errands: what its end queued or ended goes through the errands' one door (B2b), before the next reply.
     await this.afterErrand(result.errand);
     if (result.next.run) this.announce(result.next.run);
-    if (result.timed) this.deps.timers?.changed(run.conversationId);
+    if (result.timed) {
+      this.deps.timers?.changed(run.conversationId);
+      this.deps.timers?.ended?.();
+    }
     // A notice deciding the next reply appended (a chain budget spent), and whom a refusal of it tells (the owner's number for others'
     // use reached): after the run's end.
     this.actOnTold(result.next);

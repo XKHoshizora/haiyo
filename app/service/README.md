@@ -3110,7 +3110,8 @@ migrations `154_agent_timers.sql` and `173_timer_lines.sql`; `tests/timers.test.
 `tests/timers-page.test.ts`). Its owner writes one on the page 「定时任务」 (`POST /api/timers`, below) or says it in chat, where all that follows holds. Said in chat — 「每周一早上八点告诉我这周的天气」 —
 the Agent sets it with its tool `timer` (`set`, `list`, `change`, `stop`; a closed shape: `once` with a date and a clock time or
 `in_minutes`, `daily`, `weekly` with days 1–7, `monthly` with a day 1–31, one clock time each), offered in its owner's own conversation
-and in a group — only where the site has a decision model (`JUDGE`), never in a social conversation, an errand or a timer's own reply.
+and in a group — only where the site has a decision model (`JUDGE`), never in a chat of two Agents, an errand or a timer's own reply. In a
+group of Agents it is offered to a turn that answers a line its own owner typed there, and to no other (Agent groups).
 It acts only for a message its owner TYPED (a message the reply answers, by its words: those typed with a photo or a file too, never
 what the file holds, a quote, a relay or someone else's words); anyone else's request is answered `owner_only`. Before a timer is
 saved (`set`, `change`) the decision model is asked one question about the timer proposed itself — its task (`what`) and its time —
@@ -3207,6 +3208,11 @@ comes through clears that moment's `missed` (unless a later moment has made a re
 nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's
 own conversation, when a repeating timer's last three answers since its making or the owner's latest 改 or 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
 own words (`timed.stop`), and the timer pauses (`why` `unread`); a once does its one thing.
+
+In a group of Agents one speaks at a time, so a moment makes no reply by itself there: it takes a place in the group's waiting list, and the
+group's keeper makes the reply when its turn comes (Agent groups, *A timer's moment*). The timer stays `on` with that moment as its `next`
+until the moment is over — answered, given up, or not to be had — and only this worker moves it on, in either kind of room. So a place that
+is lost, with the service or with a stop, is simply taken again at the next pass, and a moment answered already never is.
 
 **Timer**: `{"id", "agentId", "conversationId", "where": {"own", "title"}, "rule": {"repeat", "time", "weekdays"?, "day"?, "date"?},
 "what", "state": "on" | "paused" | "stopped" | "done", "why": "unread" | "owner" | "member" | "deleted" | "left" | "gone" | null, "next",
@@ -7039,8 +7045,9 @@ a block or a bar as it stands at admission, before each guard call and at the po
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
 `each` where the person's line asked each for an answer of their own, `discuss` where it asked them to talk something over, `named` where it names this Agent or is said to nobody else, `older` where the Agent already owed a person an answer when this
-line was said to it too, and `spoke` on the turn in which it does what it has just announced.
-The run's `triggered_by` is respectively `human`, `agent` or `notice`. A place owed to a person keeps its cause
+line was said to it too, and `spoke` on the turn in which it does what it has just announced. A timer's moment is `why` `timed` with the
+timer's id and the moment, and never a word of what was asked.
+The run's `triggered_by` is respectively `human`, `agent` or `notice`, and `timed` for a moment. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
 takes over nothing but an older addition. Who has it on top of a place keeps the place and its turn, and gets one for the addition only once
 the check below finds the old one empty. A turn from before migration 142 without a known cause
@@ -7150,6 +7157,18 @@ been quiet, and gets its own notes outside the vault (recorded as shown, for its
 this very room (`activityHere`), never a note about its owner, hearsay, or anything from elsewhere. A search it makes is guarded against
 those notes as any reply's is against what it was shown. It may answer `NO_REPLY`: nothing is posted. The guard reads the line like any other.
 
+**A timer's moment** (An Agent's timers; `tests/agent-group-timers.test.ts`). The timers' worker gives the timer's Agent a place (`placeMoment`), and
+the keeper makes the turn (`queueGroup`): the owner's own lane, planned like any turn here (`friendPlan`), with the fact of the timer as the
+last thing the model is sent (`timedTurn`), checked by the same guard before it is posted. It goes before what others wait to say, behind a
+turn under way and an earlier moment, and what its Agent still owed stays under it. It is nobody's answer, so no check asks whether it is
+still wanted. What people say meanwhile only puts it off, a request for quiet too: who asked to be woken at seven is woken, in a group that
+was told to be quiet an hour ago, after the fuse, and with nobody but a watching owner left. It lifts neither: nobody brings anything up by
+itself in the quiet group for that, and the group on its fuse goes on resting, without a second notice. Otherwise it is an Agent's line as
+any other, and the others may answer it by the same judgement.
+The Agent stopped here, paused or without a model: the moment passes and the timer remembers why (`missed`). The timer stopped or
+changed, or its line taken back, while the place waits: nothing is said. The owner's 停止 on that reply ends the moment. Where no model
+answered it is tried again after the waits of `AGENTS.autoRetryDelaysMs`, each time by a new place, then `missed` `failed`.
+
 **What a turn sees and costs.** Its own persona, at most 80 messages of this stay within the group's token budget,
 the roster with each Agent's owner, the people watching or taking part, and who wrote the line being answered. Of a person's line it is told
 which other Agents have answered it, or that none has yet, by what each Agent's line since was written for (`whoAnswered`,
@@ -7180,7 +7199,8 @@ in the system text. The writer or their owner pays the judge calls for the text 
 the guard calls and reply.
 
 Every turn in an Agent group can have the clock and, with the Agent's web search on and the site's engine
-available, web search. That includes an opening, an answer to another Agent and a redraft. The site and model
+available, web search. That includes an opening, an answer to another Agent and a redraft. A turn that answers what its own owner typed
+has `timer` as well, and the words the tool reads and keeps are those lines alone (`agents/exchange.ts`). The site and model
 must allow tools and the offer must fit. The system text describes exactly the offer. `read_file` comes with the clock and opens
 the files the messages show, a workbook and a Word file among them. No tool can look up
 earlier messages or fetch memories, and an Agent sends no file here. Who is seated and who wrote the history make no difference.

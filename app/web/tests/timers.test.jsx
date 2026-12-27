@@ -41,9 +41,9 @@ const MESSAGES = [
   wire(A1, 3, AG1, "早。周三有雨。", { timed: { id: T1, at: "2026-12-21T00:00:00.000Z" } }),
 ];
 
-async function openChat({ timers = [timer()], api = {} } = {}) {
+async function openChat({ timers = [timer()], api = {}, room = {} } = {}) {
   const record = agentOf(AG1, { model: SITE_FREE });
-  const conversation = agentConv(A1, AG1, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } });
+  const conversation = { ...agentConv(A1, AG1, { lastSeq: 3, readSeq: 3, agent: { paused: false, deleted: false }, canSend: { ok: true } }), ...room };
   const routes = {
     getConversationTimers: vi.fn(async () => ({ timers: typeof timers === "function" ? timers() : timers })),
     getAgentTimers: vi.fn(async () => ({ timers: typeof timers === "function" ? timers() : timers })),
@@ -53,11 +53,11 @@ async function openChat({ timers = [timer()], api = {} } = {}) {
     ...api,
   };
   const app = await openApp({
-    sync: () => syncOf([conversation], MESSAGES, [...PRINCIPALS, agentPrincipal()]),
+    sync: () => ({ ...syncOf([conversation], MESSAGES, [...PRINCIPALS, agentPrincipal()]), ...(room.social ? { social: { enabled: true, groups: true } } : {}) }),
     api: routes,
     handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }) },
   });
-  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  await click(screen.getByText(room.title ?? "小助手", { selector: ".list-col .row-name" }));
   await flush();
   return { ...app, routes };
 }
@@ -297,6 +297,25 @@ it("a group schedule distinguishes the owner's clock from the next occurrence he
   await openChat({ timers: [shared] });
   expect(lineIn(2).textContent).toContain("按主人时间");
   expect(lineIn(2).textContent).toContain(`下次 ${dateTimeText(shared.next)}（本地时间）`);
+});
+
+it.each(["observer", "speaker"])("in a group of Agents the lines stand as in any group, for whoever is there as %s", async (myRole) => {
+  const there = timer({ where: { own: false, title: "大家聊聊" } });
+  const { routes } = await openChat({
+    timers: [there],
+    room: {
+      type: "agent_social", title: "大家聊聊", agentId: null, agent: null, myRole, creatorId: ME_ID,
+      members: [{ id: AG1, role: "speaker", isCreator: false }, { id: ME_ID, role: myRole, isCreator: true }],
+      social: { kind: "group", agents: [{ id: AG1, ownerId: ME_ID }], participants: [AG1], paused: [] },
+    },
+  });
+  for (const seq of [2, 3]) {
+    expect(lineIn(seq).textContent).toContain("每周一 8:00（按主人时间） · 这周的天气");
+    expect(within(lineIn(seq)).getAllByRole("button").map((b) => b.textContent)).toEqual(["改", "停掉"]);
+  }
+  expect([...li(3).querySelectorAll(".msg-meta .tag")].some((t) => t.textContent === "定时")).toBe(true);
+  await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));
+  expect(routes.stopTimer).toHaveBeenCalledWith(T1);
 });
 
 it.each(["几点", "哪天"])("clearing %s leaves the editor open on blur and Enter", async (label) => {

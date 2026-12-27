@@ -24,6 +24,13 @@
 // Agent nor a person, has nobody to answer and the group rests. A change of audience invalidates a draft, never a surviving
 // debt or the one redraft limit. A rename changes neither. No change releases a turn while a line is being judged, and no old run or judgement can pay or recreate
 // a debt on a newer list.
+//
+// A timer that comes due (agents/timers) takes a place too (`timed`), so that two never speak at once. It answers nobody: it goes before
+// everybody who waits, behind whoever is speaking, and uses up nobody's place, its Agent's own answer least of all. Its owner asked to be
+// told at that time, and nothing said in the group meanwhile can have been about a line that has not come yet: another line only puts it
+// off, a request for quiet too, and it comes in a group told to be quiet before or resting on the far fuse. What follows it is as after any
+// line of an Agent's. The place holds only which timer and which moment. The timers' worker alone puts it here and moves the timer on, so a
+// place that is lost, whatever took it, is decided about again there (agents/timers/fire.ts).
 
 import type { Config } from "../../config.ts";
 import { groupsOn, lockConversation } from "../../conversations/store.ts";
@@ -41,6 +48,8 @@ import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { namesakesHere } from "../names.ts";
 import { callName, labelName, labelSafe, oneLine, type Named, type Namesakes } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
+import { lockTimer, timedAt } from "../timers/store.ts";
+import type { Timed } from "../timers/words.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
 import { bestSuited, candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
@@ -52,8 +61,12 @@ export interface GroupCause {
   seq: number;
   writer: "person" | "agent" | "notice";
   /** `opening`: the first words after a group was made or somebody invited. `start`: something new after a long quiet (group-start.ts).
-   * Neither answers anybody; their writer is `notice`, a fact and nobody's words. */
-  why: "called" | "addressed" | "adds" | "opening" | "start";
+   * `timed`: a timer's moment (`timer`, `at`). None answers anybody; their writer is `notice`, a fact and nobody's words. */
+  why: "called" | "addressed" | "adds" | "opening" | "start" | "timed";
+  /** `timed` alone: which timer's moment it is, and that moment (ISO, `agent_timers.next_at`). `seq` is 0, no line; `asked` holds the
+   * owner's lines the timer was set from, so the turn reads only what the owner can see. */
+  timer?: string;
+  at?: string;
   /** `start` alone: how sure the choice was (group-start-facts.ts `openerOf`). Until it is posted it is held to the threshold of the
    * moment (`groupSpeaks`). */
   p?: number;
@@ -244,13 +257,17 @@ export function turnSpeaks(
 
 type SpeakConfig = Pick<Config, "social"> & Partial<Pick<Config, "friends">>;
 
+/** SQL: group row `g` rests on its far fuse, until a person writes. A timer's moment at the head of its list speaks all the same. */
+const rests = (g: string): string => `(${g}.fused and ${g}.causes -> ${g}.waiting[1]::text ->> 'why' is distinct from 'timed')`;
+
 /** The group row last (the only lock on a guard check). The conversation is the group's identity, never a friendship.
  * The head stays on the list while the run is
  * active, so admission, the guard (before each call), a redraft and the post all have exactly the same condition to check. A turn is
  * held to access as it stands, as in any group, for every person its place still answers (`GroupCause.asked`, `askedOf`: whether called,
  * addressed or something to add, also through an Agent's line): never across a block or a bar between that person and the Agent or its
  * owner (`refusedInGroup`); and a call only from its owner or when 「群里谁能叫」 is everyone (`triggerInGroup`). An opener is held to the setting of the moment, not the one it was chosen under: openers on, and the
- * answer it was chosen with (`p`) still at the threshold. */
+ * answer it was chosen with (`p`) still at the threshold. A timer's moment needs neither taking part by itself nor company: its owner asked
+ * for it, and reads it from the watching seat too. */
 async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: string; agentId: string }, revision: number): Promise<FriendRefusal | null> {
   if (!groupsOn(config)) return "closed";
   const startAt = config.friends?.groupStart === "on" ? config.friends.groupStartAt : null;
@@ -258,8 +275,8 @@ async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: st
     `select 1 from agent_groups g join conversations c on c.id = g.conversation_id
        join memberships m on m.conversation_id = c.id and m.principal_id = $2 and m.left_seq is null and not m.group_stopped
        join agents a on a.principal_id = m.principal_id join principals p on p.id = a.principal_id join principals o on o.id = p.owner_id
-      where c.id = $1 and c.closed_at is null and not g.fused and g.revision = $3 and g.waiting[1] = $2
-        and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' in ('called', 'addressed'))
+      where c.id = $1 and c.closed_at is null and not ${rests("g")} and g.revision = $3 and g.waiting[1] = $2
+        and (a.proactive or g.causes -> ($2::uuid)::text ->> 'why' in ('called', 'addressed', 'timed'))
         and not exists (select 1 from messages am where am.conversation_id = c.id and ${refusedInGroup("am.sender_id", "a.principal_id")}
               and am.seq in (select jsonb_array_elements_text(coalesce(g.causes -> ($2::uuid)::text -> 'asked',
                 case when g.causes -> ($2::uuid)::text ->> 'writer' = 'person' then jsonb_build_array(g.causes -> ($2::uuid)::text -> 'seq') end))::bigint))
@@ -267,7 +284,8 @@ async function groupSpeaks(t: Tx, config: SpeakConfig, run: { conversationId: st
               select 1 from messages cm where cm.conversation_id = c.id and cm.seq = (g.causes -> ($2::uuid)::text ->> 'seq')::bigint and cm.sender_id = o.id))
         and (g.causes -> ($2::uuid)::text ->> 'why' is distinct from 'start' or (g.causes -> ($2::uuid)::text ->> 'p')::float8 >= $4::float8)
         and not a.paused and a.deleted_at is null and a.disabled_at is null and a.producer <> 'external' and not ${principalDisabledSql("o")}
-        and exists (select 1 from memberships b where b.conversation_id = c.id and b.role = 'speaker' and b.left_seq is null and b.principal_id <> $2)
+        and (g.causes -> ($2::uuid)::text ->> 'why' = 'timed'
+          or exists (select 1 from memberships b where b.conversation_id = c.id and b.role = 'speaker' and b.left_seq is null and b.principal_id <> $2))
       for update of g`, [run.conversationId, run.agentId, revision, startAt],
   );
   return ok.rowCount ? null : "ended";
@@ -361,13 +379,42 @@ export function placesToCheck(
 export const owesPerson = (cause: GroupCause | undefined): boolean =>
   cause?.writer === "person" && (cause.why === "called" || cause.why === "addressed") && !cause.spoke;
 
+/** The Agents whose timers' moments wait, in order. */
+const momentsOf = (places: Places): string[] => places.waiting.filter((agent) => places.causes?.[agent]?.why === "timed");
+
+/** The moment `cause` of a timer of `agent`'s put into the list: before everybody who waits, behind whoever is `speaking` (the head) and the
+ * moments that came before it. The place the Agent already had goes under it (`older`): it is answered in a turn of its own after it. Null
+ * while that Agent speaks itself or has a moment waiting already: later. */
+export function withMoment(before: Places, agent: string, cause: GroupCause, speaking: boolean): { waiting: string[]; causes: Record<string, GroupCause> } | null {
+  const older = before.causes?.[agent], moments = momentsOf(before);
+  if (moments.includes(agent) || (speaking && before.waiting[0] === agent)) return null;
+  const first = [...new Set([...(speaking ? before.waiting.slice(0, 1) : []), ...moments, agent])];
+  return { waiting: [...new Set([...first, ...before.waiting])], causes: { ...before.causes, [agent]: { ...cause, ...(older ? { older } : {}) } } };
+}
+
+/** `placesAfter` for the answers alone, the timers' moments kept as they are: first, each with what is left of its Agent's other place. */
+export function placesAfter(line: Parameters<typeof answersAfter>[0], before: Places, redundant: ReadonlySet<string>): ReturnType<typeof answersAfter> {
+  const moments = momentsOf(before);
+  if (!moments.length) return answersAfter(line, before, redundant);
+  const beneath = Object.fromEntries(Object.entries(before.causes ?? {}).flatMap(([agent, cause]) => {
+    const own = moments.includes(agent) ? cause.older : cause;
+    return own ? [[agent, own]] : [];
+  }));
+  const after = answersAfter(line, { waiting: before.waiting.filter((agent) => !moments.includes(agent) || beneath[agent]), causes: beneath }, redundant);
+  const kept = Object.fromEntries(moments.map((agent) => {
+    const { older: _, ...moment } = before.causes![agent]!, older = after.waiting.includes(agent) ? after.causes[agent] ?? beneath[agent] : undefined;
+    return [agent, { ...moment, ...(older ? { older } : {}) }];
+  }));
+  return { ...after, waiting: [...new Set([...moments, ...after.waiting])], causes: { ...after.causes, ...kept } };
+}
+
 /** The list once a line is decided: its fresh places first, then those still owed (after a person's line, what a person is owed:
  * `owesPerson`; nothing once it asked for quiet, `quiet`), without the `redundant` ones. `causes`: those this line makes or changes.
  * `wrote`: the cause of the turn that wrote the line, when an Agent did. `settled`: given with a person's words that only end the exchange
  * (`closes`), the questions somebody has answered by then (`answeredBy`). 「好，就这样」 after one answer to a question put to all of them is an
  * end to that question, and to a discussion under way; whoever was asked by name, or for one of their own, still owes it. `dropped`: how many
  * Agents have lost a place still owed. */
-export function placesAfter(
+function answersAfter(
   line: { seq: number; person: boolean; quiet?: boolean; settled?: ReadonlySet<number>; picks: readonly Picked[]; wrote: GroupCause | null },
   before: Places, redundant: ReadonlySet<string>,
 ): { waiting: string[]; causes: Record<string, GroupCause>; dropped: number } {
@@ -419,7 +466,8 @@ async function writtenSince(q: Queryable, id: string, seq: number) {
 
 /** What has been answered here since the oldest question that still has somebody waiting to answer it (`answeredBy`). */
 async function answeredHere(t: Tx, id: string, causes: Record<string, GroupCause>): Promise<Set<number>> {
-  const owed = Object.values(causes).flatMap(seqsOf);
+  // (A timer's moment is no question: it stands at no line.)
+  const owed = Object.values(causes).flatMap(seqsOf).filter((seq) => seq > 0);
   if (!owed.length) return new Set();
   return answeredBy((await writtenSince(t, id, Math.min(...owed))).filter((l) => !l.unkept).map((l) => l.wrote));
 }
@@ -662,7 +710,7 @@ export async function dueGroups(q: Queryable, now: Date | null, limit: number): 
   const { rows } = await q.query<{ conversation_id: string }>(
     `select g.conversation_id
        from agent_groups g join principals p on p.id = g.waiting[1]
-      where not g.fused and g.judge_at is null
+      where not ${rests("g")} and g.judge_at is null
         and not exists (select 1 from agent_runs r where r.conversation_id = g.conversation_id
                         and r.agent_group_revision is not null and r.status in ('queued', 'running'))
         and (g.turn_at is null or (g.turn_at <= coalesce($1::timestamptz, now())
@@ -690,7 +738,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   if (active.rowCount) return { waits: "active" };
   const turn = (await t.query<{ revision: number; first: string; successor: string | null; causes: Record<string, GroupCause>; redraft: boolean; cancelled: boolean }>(
     `select revision, waiting[1] as first, waiting[2] as successor, causes, redraft, turn_at is null as cancelled
-       from agent_groups where conversation_id = $1 and not fused and judge_at is null and cardinality(waiting) > 0
+       from agent_groups g where conversation_id = $1 and not ${rests("g")} and judge_at is null and cardinality(waiting) > 0
         and (turn_at is null or turn_at <= coalesce($2::timestamptz, now()))`, [id, now],
   )).rows[0];
   if (!turn) return null;
@@ -706,9 +754,21 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   const { revision } = turn;
   const skip = () => skipGroupHead(t, speaker, revision);
   const cause = turn.causes[agent.id];
-  if (!agent.model || (!agent.proactive && cause?.why !== "called" && cause?.why !== "addressed") || await groupSpeaks(t, config, speaker, turn.revision)) {
+  const moment = cause?.why === "timed";
+  if (!agent.model || (!agent.proactive && !moment && cause?.why !== "called" && cause?.why !== "addressed") || await groupSpeaks(t, config, speaker, turn.revision)) {
     await skip();
     return { dropped: "agent" };
+  }
+  // A timer's moment: the fact its turn is made from, read from the timer now. Stopped meanwhile, or set to another time, it has nothing to
+  // say, and only the place of that moment goes.
+  let timed: Timed | null = null;
+  if (moment) {
+    const timer = await lockTimer(t, cause.timer!), at = timer?.state === "on" ? timer.next_at : null;
+    if (!timer || !at || at.toISOString() !== cause.at) {
+      await skipGroupHead(t, speaker, revision, onlyMoment(cause));
+      return { dropped: "ended" };
+    }
+    timed = await timedAt(t, timer, at, now ?? new Date());
   }
   // Only the first speaker had a run to stop when the person recalled a question to several Agents (or an operator removed it). What is left
   // of this place is due at once.
@@ -723,7 +783,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   )).rows[0] : undefined;
   // The turn reads what everybody it answers can see (port-impl.ts `friendPlan`). A question from before the one who asked the newer line came
   // in is out of its sight: it stays on the list, and this turn is about the rest.
-  let about = cause;
+  let about = moment ? onlyMoment(cause) : cause;
   if (cause?.writer === "person" && (cause.older || askedOf(cause).length > 1)) {
     let from = await causeLine(t, id, askedOf(cause));
     // Asked again by an Agent that was answering somebody who came in later: they cannot see the question it owes, which is another
@@ -734,7 +794,7 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
     }
     about = without(about, new Set(seqsOf(cause.older).filter((seq) => seq <= from)));
   }
-  const room = await friendRoom(t, config, agent.ownerId, author?.own);
+  const room = await friendRoom(t, config, agent.ownerId, moment || author?.own);
   if (room === "spent") {
     await skip();
     return { spent: speaker };
@@ -742,14 +802,33 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   if (room) return { waits: room };
   const made = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by,
-                                 caller_id, lane, asker_ids, call_seqs, agent_group_revision, friend_redraft, group_cause, origin_seq)
-     values ('reply', $1, $2, $3, 'queued', $4, $7, null, 'proactive', null, '{}'::bigint[], $5, $6, $8::jsonb, $9) returning ${RUN_COLUMNS}`,
+                                 caller_id, lane, asker_ids, call_seqs, agent_group_revision, friend_redraft, group_cause, origin_seq, timed)
+     values ('reply', $1, $2, $3, 'queued', $4, $7, null, $10, null, '{}'::bigint[], $5, $6, $8::jsonb, $9, $11::jsonb) returning ${RUN_COLUMNS}`,
     [id, agent.id, agent.ownerId, c.seq, turn.revision, (!turn.cancelled && turn.redraft) || null,
-      cause?.writer === "person" ? "human" : cause?.writer ?? "agent", about ? JSON.stringify(about) : null,
-      cause?.why === "opening" ? cause.seq : null],
+      timed ? "timed" : cause?.writer === "person" ? "human" : cause?.writer ?? "agent", about ? JSON.stringify(about) : null,
+      cause?.why === "opening" ? cause.seq : null, timed ? "own" : "proactive", timed && JSON.stringify(timed)],
   );
   await t.query("update agent_groups set turn_at = null where conversation_id = $1", [id]);
   return { queued: { ownerId: agent.ownerId, conversationId: id, run: toWireRun(made.rows[0]!) } };
+}
+
+/** The cause of a timer's moment without its Agent's other place under it: what its turn is about, and all that goes with it. */
+const onlyMoment = ({ older: _, ...moment }: GroupCause): GroupCause => moment;
+
+/** A timer's moment put into the list of its group (`withMoment`), under the conversation's lock; false: later. It is due at once, unless
+ * somebody is speaking or a line is being judged: then it is when they are done. */
+export async function placeMoment(t: Tx, run: { conversationId: string; agentId: string }, cause: GroupCause): Promise<boolean> {
+  const group = (await t.query<{ waiting: string[]; causes: Record<string, GroupCause>; speaking: boolean }>(
+    `select waiting, causes, judge_at is null and cardinality(waiting) > 0 and (turn_at is null or redraft) as speaking
+       from agent_groups where conversation_id = $1 for update`, [run.conversationId],
+  )).rows[0];
+  const after = group && withMoment(group, run.agentId, cause, group.speaking);
+  if (!after) return false;
+  await t.query(
+    `update agent_groups set waiting = $2::uuid[], causes = $3::jsonb, turn_at = case when $4 then turn_at when judge_at is null then now() end
+      where conversation_id = $1`, [run.conversationId, after.waiting, JSON.stringify(after.causes), group.speaking],
+  );
+  return true;
 }
 
 /** Which of the lines a place answers have lost their words since (recalled, or removed by an operator). */
@@ -769,8 +848,8 @@ async function takenBack(q: Queryable, id: string, cause: GroupCause | null | un
  */
 async function skipGroupHead(t: Tx, run: { conversationId: string; agentId: string }, revision: number, turn: GroupCause | null = null): Promise<void> {
   const head = (await t.query<{ cause: GroupCause | null }>(
-    `select causes -> waiting[1]::text as cause from agent_groups
-      where conversation_id = $1 and waiting[1] = $2 and revision = $3 and not fused and judge_at is null for update`,
+    `select causes -> waiting[1]::text as cause from agent_groups g
+      where conversation_id = $1 and waiting[1] = $2 and revision = $3 and not ${rests("g")} and judge_at is null for update`,
     [run.conversationId, run.agentId, revision],
   )).rows[0];
   if (!head) return;
@@ -822,17 +901,19 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
  * never a pull, stop or rename. The caller holds the conversation and Agent, then the run and group. An owner's interjection
  * lifts the fuse in its own transaction. The group is quiet from this line on. Only words that answer somebody begin the waits
  * afresh: after an opener (`start`) that nobody takes up the next look still comes later than the last one did. A question this turn could
- * not see (`queueGroup`) is not paid by it: that one goes back behind the others. */
+ * not see (`queueGroup`) is not paid by it: that one goes back behind the others. Where a person last asked for quiet (`start_due_at` null)
+ * only a timer's moment can have been posted, and whatever it led to: nobody brings anything up there for that, and a group that rested
+ * already goes on resting without being told so again. */
 export async function groupPosted(t: Tx, config: Config, run: { id: string; conversationId: string; agentId: string }): Promise<StoredMessage | null> {
-  const turn = (await t.query<{ cause: GroupCause | null; place: GroupCause | null }>(
-    `select r.group_cause as cause, g.causes -> r.agent_id::text as place
+  const turn = (await t.query<{ cause: GroupCause | null; place: GroupCause | null; rested: boolean }>(
+    `select r.group_cause as cause, g.causes -> r.agent_id::text as place, g.fused as rested
        from agent_runs r join agent_groups g on g.conversation_id = r.conversation_id where r.id = $1`, [run.id],
   )).rows[0];
   const left = turn?.cause ? without(turn.place, new Set(seqsOf(turn.cause))) : undefined;
   // Count two halves of one turn once towards the fuse, including on later lines.
   const { rows } = await t.query<{ fused: boolean }>(
     `update agent_groups set waiting = waiting[2:] || $3::uuid[], causes = (causes - waiting[1]::text) || $4::jsonb, turn_at = null, redraft = false,
-       judge_at = now(), judge_reserved = 0, start_due_at = now(), start_lease_until = null, start_lease_token = null,
+       judge_at = now(), judge_reserved = 0, start_due_at = case when start_due_at is not null then now() end, start_lease_until = null, start_lease_token = null,
        start_backoff = case when causes -> waiting[1]::text ->> 'why' = 'start' then start_backoff else 0 end, fused = (
        select count(*) filter (where p.kind = 'agent') >= $2
         from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind in ('text', 'file')
@@ -845,7 +926,7 @@ export async function groupPosted(t: Tx, config: Config, run: { id: string; conv
   );
   if (!rows[0]?.fused) return null;
   await t.query("update agent_groups set waiting = '{}', causes = '{}', judge_at = null where conversation_id = $1", [run.conversationId]);
-  return appendSystem(t, run.conversationId, { event: "agent_group_fused", actorId: run.agentId, agentId: run.agentId });
+  return turn?.rested ? null : appendSystem(t, run.conversationId, { event: "agent_group_fused", actorId: run.agentId, agentId: run.agentId });
 }
 
 /** A yes spends no waiting place. Put back only the speaker and the reason for that

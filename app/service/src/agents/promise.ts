@@ -22,14 +22,14 @@ export const stateOf = (s: { tools: string[]; owner: string; reply: string; used
 
 /** Only the reply worker reaches this point. Summary calls do not go through it. A caller
  * alone would include private errands, and a tools offer alone would include a portrait
- * greeting. In a room the keeper names the turn, including one answering another Agent. */
+ * greeting. In a room the keeper names the turn, including one answering another Agent. A timer's moment answers nobody anywhere. */
 export function canCheck(state: {
   greets: boolean; confirms: boolean; told: boolean; follow_up_of: string | null;
   errand_id: string | null; errand_step: string | null; triggered_by: string;
   caller_id: string | null; lane: string; origin_seq: string | null;
 }, room: boolean): boolean {
   if (state.greets || state.confirms || state.told || state.follow_up_of || state.errand_id || state.errand_step) return false;
-  return room ? state.triggered_by !== "notice" && state.origin_seq === null
+  return room ? state.triggered_by !== "notice" && state.triggered_by !== "timed" && state.origin_seq === null
     : state.triggered_by === "human" && state.caller_id !== null && state.lane !== "proactive";
 }
 
