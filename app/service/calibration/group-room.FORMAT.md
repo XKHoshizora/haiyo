@@ -48,3 +48,18 @@ without "please". If you cannot say for sure who should answer, leave the line o
 
 `npx tsx scripts/calibrate-group-follow.ts --room --check` (from `app/service`, no network) checks the file and that no name and no sentence is
 in both halves; it names the sample, never the sentence.
+
+## Things to do, put to the room (2026-12-27)
+
+A person may also hand the room something to DO: 「一个小时后叫我去收衣服」. Any Agent may take it, and one has to. A person who tells what
+they will do themselves, at a time too, asks for nothing. Same form as above, in two files of 40 lines each:
+`group-room-tasks.jsonl` (tuning, `gt001` to `gt040`) and `group-room-tasks-heldout.jsonl` (held out, `gt101` to `gt140`, written by somebody who
+has seen neither the other file nor the question's wording). At least 16 in Chinese, 8 in Japanese and 8 in English in each.
+
+| `class` | how many | `label` | what it is |
+|---|---|---|---|
+| `task` | 16 | `one` | something to do for the writer, that names nobody: at least 9 to be reminded, woken or told at a time or every so often, the rest to draw, look up, write down, put in order, work out. Said as people say it: 「二十分钟后喊我关火」, "ping me in an hour about the oven"; at least 4 without a word for "remind" |
+| `plan` | 10 | `nobody` | what the writer will do, does every week, did or forgot, with a time or a task in it, and no wish that an Agent do anything |
+| `person` | 5 | `nobody` | something to do, or a reminder, asked of the OTHER person, by name (so two `people`) |
+| `named` | 5 | names | something to do put to one Agent, by its name |
+| `remark` | 4 | `nobody` | a remark about reminders, alarms, lists or pictures that asks for nothing |

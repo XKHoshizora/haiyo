@@ -17,14 +17,14 @@ it("validates both wordings and both halves offline and refuses an incomplete me
 // ───────── --room
 
 type RoomLine = { message: string; label: string | string[]; class: string };
-const roomLines = new Map(["group-room", "group-room-heldout"].flatMap((name) =>
+const roomLines = new Map(["group-room", "group-room-heldout", "group-room-heldout-2", "group-room-tasks"].flatMap((name) =>
   readFileSync(new URL(`../calibration/${name}.jsonl`, import.meta.url), "utf8").trim().split(/\r?\n/).map((l) => JSON.parse(l) as RoomLine)).map((l) => [l.message, l]));
 /** The live room of 2026-12-23: whoever is not plainly meant comes out half addressed. `en` says yes to everything, `noReply` to nothing. */
 const liveRoom = () => scriptedJudge().answer((state, questions) => {
   const { latest, x } = JSON.parse(state) as { latest: { text: string }; x: string };
   const { label, class: kind } = roomLines.get(latest.text)!;
   const meant = label === "everybody" || (Array.isArray(label) && label.includes(x));
-  return Object.fromEntries(questions.map((q) => [q.key, q.key === "closing" ? Number(kind === "thanks") : q.key === "room_zh" ? (label === "one" ? 0.8 : 0.3) : q.key === "room_en" ? 1 : q.key.startsWith("addressed_") ? (meant ? 0.97 : 0.65) : q.key.startsWith("adds_") ? 0.5 : 0]));
+  return Object.fromEntries(questions.map((q) => [q.key, q.key === "closing" ? Number(kind === "thanks") : ["room_zh", "room_task"].includes(q.key) ? (label === "one" ? 0.8 : 0.3) : q.key === "room_en" ? 1 : q.key.startsWith("addressed_") ? (meant ? 0.97 : 0.65) : q.key.startsWith("adds_") ? 0.5 : 0]));
 });
 
 it("--room asks every wording in the one request that asks about the line, and chooses only what answers every open question and leaves the rest alone", async () => {
@@ -32,17 +32,17 @@ it("--room asks every wording in the one request that asks about the line, and c
   const rows: Record<string, any>[] = [];
   expect(await calibrate(["--room", "--tune"], (r) => rows.push(r), () => judge)).toBe(true);
   const first = judge.calls.filter((c) => c.questions.some((q) => q.key === "closing"));
-  expect(first).toHaveLength(120);
-  expect(first.every((c) => c.questions.filter((q) => q.key.startsWith("room")).map((q) => q.key).join() === "room_zh,room_en,room_noReply")).toBe(true);
-  expect(judge.calls.filter((c) => c.questions.some((q) => q.key.startsWith("room")))).toHaveLength(120);
-  // Forty lines are open to anybody. Each is read in a room of Agents that take part by themselves and in one of new ones.
-  expect(rows.find((r) => r.event === "group_room_before")).toMatchObject({ at: null, unanswered: 80, met: false });
+  expect(first).toHaveLength(250);
+  expect(first.every((c) => c.questions.filter((q) => q.key.startsWith("room")).map((q) => q.key).join() === "room_zh,room_task,room_en,room_noReply")).toBe(true);
+  expect(judge.calls.filter((c) => c.questions.some((q) => q.key.startsWith("room")))).toHaveLength(250);
+  // 86 lines are open to anybody. Each is read in a room of Agents that take part by themselves and in one of new ones.
+  expect(rows.find((r) => r.event === "group_room_before")).toMatchObject({ at: null, unanswered: 172, met: false });
   const at = (wording: string, step: number) => rows.find((r) => r.event === "group_room_tune" && r.wording === wording && r.at === step)!;
   expect(at("zh", 0.5)).toMatchObject({ unanswered: 0, crowded: 0, astray: 0, intruding: 0, lost: 0, remarks_answered: 0, short: 0, met: true, wrong: [] });
-  expect(at("zh", 0.3)).toMatchObject({ intruding: 20, met: false });
-  expect(at("zh", 0.85)).toMatchObject({ unanswered: 80, met: false });
+  expect(at("zh", 0.3)).toMatchObject({ intruding: 90, met: false });
+  expect(at("zh", 0.85)).toMatchObject({ unanswered: 172, met: false });
   const chosen = Object.fromEntries(rows.filter((r) => r.event === "group_room_chosen").map((r) => [r.wording, r.chosen]));
-  expect(chosen).toEqual({ zh: { at: 0.55, remarks_answered: 0, steps: 10 }, en: null, noReply: null });
+  expect(chosen).toEqual({ zh: { at: 0.55, remarks_answered: 0, steps: 10 }, task: { at: 0.55, remarks_answered: 0, steps: 10 }, en: null, noReply: null });
   // Ids and numbers alone.
   const said = JSON.stringify(rows);
   for (const line of roomLines.keys()) expect(said.includes(line)).toBe(false);
@@ -162,8 +162,8 @@ it("--discuss measures every candidate in one request on the new lines, and pass
   expect(await calibrate(["--discuss", "--tune"], (r) => rows.push(r), () => counting)).toBe(true);
   expect(most).toBe(8);
   const first = judge.calls.filter((c) => c.questions.some((q) => q.key === "closing"));
-  // Forty-eight new lines, and the sixty and hundred and twenty old ones; the twelve rounds are asked one question each.
-  expect(first).toHaveLength(228);
+  // Forty-eight new lines, and the sixty and two hundred and fifty old ones; the twelve rounds are asked one question each.
+  expect(first).toHaveLength(358);
   for (const c of first) expect(c.questions.map((q) => q.key).filter((k) => /^(each|discuss)/.test(k))).toEqual(["each_zh", "each_zhDiscuss", "each_several", "discuss_zh", "discuss_en"]);
   expect(judge.calls.filter((c) => c.questions[0]!.key === "adds_waiting")).toHaveLength(12);
   expect(rows[0]).toMatchObject({ event: "group_discuss_today", at: 0.6, missed: 24, crowded: 0, met: false });
