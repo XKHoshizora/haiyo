@@ -1192,7 +1192,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       {isObserved(conv) && conv.social?.kind === "friends" && <FriendChatBar key={`friends:${conv.id}`} conv={conv} />}
       {paused && <PausedNotice key={`paused:${conv.id}`} agentId={conv.agentId} />}
       {agentChat && !block && !paused && agent && <NoModelNotice agent={agent} />}
-      {group && conv.agentsTalking && <HaltBar key={conv.id} conv={conv} />}
+      {conv.agentsTalking && <HaltBar key={`halt:${conv.id}`} conv={conv} />}
       {block?.reason === "no_access" && state.social?.groups && headAgentId && state.nav.visit?.id === headAgentId
         ? <VisitApproval key={conv.id} id={headAgentId} name={nameOf(state, headAgentId)} inChat />
         : <Composer conv={conv} block={block} stageFiles={stageAndSay} said={stagedSaid} note={imageHint} question={question} answerOnly={answerOnly} />}

@@ -722,6 +722,37 @@ describe("Agent groups", () => {
     expect(removeGroupAgent).toHaveBeenCalledWith(CHAT, AG1);
   });
 
+  it.each([["watching", "observer"], ["with a seat", "speaker"]])("让 Agent 停下 in a group of Agents, %s: while they go on among themselves, and gone with the line it leaves", async (_how, myRole) => {
+    const chat = { ...group(BO_OWNER), myRole, members: friendChat().members.map((m) => (m.id === ME_OWNER ? { ...m, role: myRole } : m)) };
+    const haltAgents = vi.fn(async () => ({ ok: true }));
+    const { transport } = await open({ groups: true, chat, api: { haltAgents } });
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    const button = () => screen.queryByRole("button", { name: "让 Agent 停下" });
+    const turn = (agentId, fields) => push(transport, { type: "run", conversationId: CHAT, agentId, ...fields });
+    // The newest line is an Agent's and nobody writes; then one does.
+    expect(button()).toBeNull();
+    await turn(TUAN, { state: "replying" });
+    expect(button()).toBeTruthy();
+    // A person asked something: what is written now is for them.
+    await push(transport, { type: "message", message: wire(CHAT, 2, BO_OWNER, "周末去哪儿？") });
+    expect(button()).toBeNull();
+    await push(transport, { type: "message", message: wire(CHAT, 3, TUAN, "去爬山吧") });
+    await turn(AG1, { run: { id: "00000000-0000-4000-8000-00000000d001", status: "running", coversSeq: 3, createdAt: "2026-12-07T00:00:00Z", error: null, retryable: false } });
+    await click(button());
+    expect(haltAgents).toHaveBeenCalledWith(CHAT);
+    await push(transport, { type: "message", message: { ...wire(CHAT, 4, null, "Mei 让 Agent 停止了接话"), kind: "system", system: { event: "agents_halted", actorId: ME_OWNER } } });
+    expect(button()).toBeNull();
+    expect(document.querySelector("ol.messages").textContent).toContain("你让 Agent 停止了接话");
+  });
+
+  it("no 让 Agent 停下 while the site has groups of Agents off", async () => {
+    const { transport } = await open({ chat: group(BO_OWNER) });
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    await push(transport, { type: "run", conversationId: CHAT, agentId: TUAN, state: "replying" });
+    expect(document.querySelector("ol.messages li.streaming")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "让 Agent 停下" })).toBeNull();
+  });
+
   it("the maker may rename and remove, and any watcher can open the picker", async () => {
     const removeGroupAgent = vi.fn(async () => ({ ok: true }));
     const renameAgentGroup = vi.fn(async () => ({ ok: true }));
@@ -909,6 +940,13 @@ describe("the friend chat", () => {
     expect(bar.queryByRole("button", { name: /团子/ })).toBeNull();
     expect(bar.getByRole("button", { name: "删除好友" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "消息内容" }).getAttribute("placeholder")).toBe("以主人的身份发言");
+  });
+
+  it("nobody halts it: 让 Agent 停下 is a group's", async () => {
+    const { transport } = await openChat({ groups: true });
+    await push(transport, { type: "run", conversationId: CHAT, agentId: TUAN, state: "replying" });
+    expect(document.querySelector("ol.messages li.streaming")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "让 Agent 停下" })).toBeNull();
   });
 
   it("my side stopped: 「让小助手继续聊」; the other side's stop changes nothing of mine", async () => {

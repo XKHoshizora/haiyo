@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import { formatPoints, lockAccount, midnightAfter, siteDay, siteDayStart } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
-import { currentMembership, lockForWrite, peekConversation, type ConversationType, type WriteLock } from "../conversations/store.ts";
+import { currentMemberIds, currentMembership, groupsOn, isAgentGroup, lockForWrite, peekConversation, type ConversationType, type WriteLock } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
@@ -14,7 +14,7 @@ import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
 import { disabledSql } from "../principals/active.ts";
 import { originOnlySql, personLinesSql } from "./origin.ts";
-import { shutTo, type GroupCause } from "./friends/groups.ts";
+import { hushGroup, shutTo, type GroupCause } from "./friends/groups.ts";
 import type { FriendChatMessage } from "./friends/worker.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
@@ -700,7 +700,7 @@ export async function calledLastMinute(t: Tx, callerId: string, external: Extern
 /**
  * Why an Agent's running reply was cut short (`agent_runs.interrupted`): by the Agent's pause or delete, because the
  * Agent left the run's conversation (`agent_removed`), or because a member of the group halted Agents calling each
- * other and an Agent's message had called for it (`halted`, `haltAgents`). Agent social adds four: the owner wrote in the
+ * other and an Agent's message had called for it, in a group of Agents whatever had (`halted`, `haltAgents`). Agent social adds four: the owner wrote in the
  * social conversation the reply was for (`owner_spoke`), the access the reply was for ended (`access_ended`), an errand it served
  * ended (`errand_ended`; the errands plan's), and `notes_changed`, which no social reply writes any more (ring 1b, option A, has no
  * post-time note check) — only an errand's answer whose shown note went into the vault before its post (errands B6b,
@@ -2447,12 +2447,25 @@ export interface Halted {
  * (no person has written since the last halt): then nothing changes. Lock order: the group's row, the `agents` rows of the queued
  * runs with calls waiting behind them (in id order), then run rows, then the `accounts` rows of their owners, in id order, before
  * any is taken.
+ *
+ * In a group of Agents (its switches on), by anybody who is there, for whoever is there may write: what a person's 「别说了」 comes to
+ * (friends/groups.ts `hushGroup`), at once. There no run of an Agent's is a person's to keep: whichever is queued or running ends, and
+ * no call waits behind one. The same notice, once, by the same mark on the conversation (which also keeps the opening of a later
+ * invitation back: proactive/occasion.ts). Lock order: the conversation, the group's own row, the run rows.
  */
 export async function haltAgents(t: Tx, conversationId: string, actorId: string, config: RunLimits): Promise<Halted> {
-  if ((await peekConversation(t, conversationId))?.type !== "group") throw notFound();
+  const type = (await peekConversation(t, conversationId))?.type;
+  const friends = type === "agent_social" && groupsOn(config) && (await isAgentGroup(t, conversationId)) ? config.friends : undefined;
+  if (type !== "group" && !friends) throw notFound();
   const lock = await lockForWrite(t, conversationId, actorId);
   const already = await isHalted(t, conversationId, await latestHumanSeq(t, conversationId));
   await t.query("update conversations set agents_halted_seq = greatest(coalesce(agents_halted_seq, 0), $2) where id = $1", [conversationId, lock.conversation.seq]);
+  const appendNotice = async () => (already ? null : appendSystem(t, conversationId, { event: "agents_halted", actorId }));
+  if (friends) {
+    await hushGroup(t, { friends }, conversationId, lock.conversation.seq);
+    const ended = await stopRunsIn(t, conversationId, await currentMemberIds(t, conversationId), "halted");
+    return { notice: await appendNotice(), cancelled: ended.cancelled, next: noneTold(), running: ended.running };
+  }
   // The Agents of the queued runs it ends that have calls waiting behind them, before any run row (nothing changes that while the
   // group's row is held).
   const waiting = await t.query<{ agent_id: string }>(
@@ -2475,7 +2488,7 @@ export async function haltAgents(t: Tx, conversationId: string, actorId: string,
     "update agent_runs set interrupted = 'halted' where id = any($1::uuid[]) and status = 'running' and interrupted is null returning id",
     [ids],
   );
-  const notice = already ? null : await appendSystem(t, conversationId, { event: "agents_halted", actorId });
+  const notice = await appendNotice();
   // Then what waited, after the notice (what an Agent asked before it is not answered after it). Their owners' accounts first, all
   // of them in ascending id (`lockAccounts`), whatever order the runs came back in.
   const cancelled: Announced[] = [];
@@ -2691,10 +2704,10 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
  * The Agents' replies in conversation `conversationId` stop (`agentIds`: only theirs): every queued one `cancelled`, every running one
  * marked `interrupted`, with `reason` — the queued before the running (a run being claimed at that moment is seen as one or the other,
  * as `endGrants` orders them), the run rows locked first as ONE set in ascending id (`lockActiveRuns`). What a change of an Agent
- * friendship stops in its friend chat (social/friendships.ts: a removal, an owner's stop of their own Agent) and an owner's message
- * there (`ownerInFriendChat`); the caller holds the rows that come before run rows in the lock order.
+ * friendship stops in its friend chat (social/friendships.ts: a removal, an owner's stop of their own Agent), an owner's message
+ * there (`ownerInFriendChat`), and a halt in a group of Agents (`haltAgents`); the caller holds the rows that come before run rows in the lock order.
  */
-export async function stopRunsIn(t: Tx, conversationId: string, agentIds: readonly string[], reason: "access_ended" | "owner_spoke"): Promise<{ cancelled: Announced[]; running: string[] }> {
+export async function stopRunsIn(t: Tx, conversationId: string, agentIds: readonly string[], reason: "access_ended" | "owner_spoke" | "halted"): Promise<{ cancelled: Announced[]; running: string[] }> {
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'", [conversationId, [...agentIds]]);
   if (ids.length === 0) return { cancelled: [], running: [] };
   const queued = await t.query<RunRow & { owner_id: string }>(

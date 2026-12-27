@@ -71,6 +71,11 @@ async function say(who: Actor, id: string, text: string, over: Record<string, un
   await app.friends.idle();
   return sent.json.message.seq as number;
 }
+/** 让 Agent 停下. */
+async function halt(who: Actor, id: string) {
+  expect((await api(app, who, "POST", `/api/conversations/${id}/agents/halt`)).status).toBe(200);
+  await app.friends.idle();
+}
 /** The keeper's next turn is made and answered: with `calls` of the timer tool first, then `text`. What the last call was sent, and the tool's answers. */
 async function turn(text: string, calls: Array<Record<string, unknown>> = []) {
   expect(await app.friends.tick()).toBe(1);
@@ -340,7 +345,7 @@ describe("at its moment", () => {
     expect(await app.friends.tick()).toBe(0);
   });
 
-  it.each(["a line", "quiet"])("a person's words while it is being written only put it off, also asking for %s: it is said once", async (what) => {
+  it.each(["a line", "quiet", "让 Agent 停下"])("a person's words while it is being written only put it off, also asking for %s: it is said once", async (what) => {
     const w = await group();
     const { timer } = await asked(w);
     await moment(timer);
@@ -348,12 +353,13 @@ describe("at its moment", () => {
     const held = gateway.hang();
     const writing = app.agentWorker.runOnce();
     await held.reached;
-    judged({ hush: Number(what === "quiet") }, what === "quiet" ? [] : [w.names[1]!]);
-    await say(w.owner, w.id, what === "quiet" ? "都安静一下" : "对了，天气怎么样？");
+    judged({ hush: Number(what === "quiet") }, what === "a line" ? [w.names[1]!] : []);
+    if (what === "让 Agent 停下") await halt(w.owner, w.id);
+    else await say(w.owner, w.id, what === "quiet" ? "都安静一下" : "对了，天气怎么样？");
     await writing;
     await app.friends.idle();
     expect((await runsOf(w.id)).map((r) => r.status)).toEqual(["cancelled"]);
-    expect((await row(w.id)).waiting).toEqual(what === "quiet" ? [w.ids[0]] : [w.ids[0], w.ids[1]]);
+    expect((await row(w.id)).waiting).toEqual(what === "a line" ? [w.ids[0], w.ids[1]] : [w.ids[0]]);
     // (A pass of the timers meanwhile leaves the place as it is.)
     await moment(timer);
     judged();
@@ -365,11 +371,12 @@ describe("at its moment", () => {
     expect(await app.friends.tick()).toBe(0);
   });
 
-  it("comes in a group told to be quiet, which stays so: nobody takes it up, and who still owed an answer gives it", async () => {
+  it.each(["in words", "by 让 Agent 停下"])("comes in a group told to be quiet %s, which stays so: nobody takes it up, and who still owed an answer gives it", async (how) => {
     const w = await group();
     const { timer } = await asked(w);
     judged({ hush: 1 });
-    await say(w.owner, w.id, "大家都别说话了");
+    if (how === "in words") await say(w.owner, w.id, "大家都别说话了");
+    else await halt(w.owner, w.id);
     judged();
     expect((await row(w.id)).start_due_at).toBeNull();
     await moment(timer);

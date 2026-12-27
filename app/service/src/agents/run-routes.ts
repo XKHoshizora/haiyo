@@ -210,7 +210,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     },
   );
 
-  // Any current member of a group stops Agents calling each other there (runs.ts `haltAgents`); a budget of its own.
+  // Any current member of a group, or of a group of Agents, stops Agents calling each other there (runs.ts `haltAgents`); a budget of its own.
   const haltLimit = perPrincipalLimit(app, 20);
   api.post(
     "/api/conversations/:id/agents/halt",

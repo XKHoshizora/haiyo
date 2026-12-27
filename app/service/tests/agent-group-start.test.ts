@@ -389,7 +389,7 @@ describe("as shipped", () => {
     expect((await row(id)).start_due_at).not.toBeNull();
   });
 
-  it.each(["message", "pull"])("a %s after the lease leaves no opener, whatever the answer says", async (what) => {
+  it.each(["message", "pull", "halt"])("a %s after the lease leaves no opener, whatever the answer says", async (what) => {
     const { id, owner, members } = await makeGroup();
     await said(id, members[0]!.id, "新炉子到了。", 30);
     const lease = await leaseQuietGroup(deps());
@@ -397,12 +397,15 @@ describe("as shipped", () => {
     expect(await leaseQuietGroup(deps())).toBeNull();
     says();
     if (what === "message") await say(owner, id, "我回来了");
+    else if (what === "halt") expect((await api(app, owner, "POST", `/api/conversations/${id}/agents/halt`)).status).toBe(200);
     else {
       const late = await mustCreateAgent(app, owner, { handle: `still${++n}z`, proactive: true, model: { source: "site", id: "fast" } });
       expect((await api(app, owner, "POST", `/api/agent-groups/${id}/members`, { memberIds: [late.id] })).status).toBe(200);
     }
     expect(await decideGroupStart(deps(), lease!)).toEqual({ nobody: "moved" });
     expect((await row(id)).waiting).toEqual([]);
+    // (Halted, it is due for no other look until a person writes.)
+    expect((await row(id)).start_due_at === null).toBe(what === "halt");
   });
 
   it("two workers take one group once", async () => {

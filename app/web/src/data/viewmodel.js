@@ -1290,7 +1290,7 @@ const stoppedUnsaid = (agentId, run, place, last) =>
   run?.status === "stopped" && !place.posted && typeof last?.seq === "number" && last.seq <= place.since && last.kind !== "system" && !last.removed && last.from !== agentId;
 
 /**
- * Whether Agents of the group are answering each other (not a reply a person asked for): the newest message is an
+ * Whether Agents of the group, an ordinary one or one of Agents, are answering each other (not a reply a person asked for): the newest message is an
  * Agent's (not a notice) and either its stored mentions (decided by the service when it was posted) mean another Agent
  * that is a member of the group now, or an Agent's reply is being written. An acknowledgement never decides it — it calls
  * nobody, and the reply it belongs to answers whatever came before it —: the newest message but acknowledgements is the
@@ -2023,7 +2023,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
         : null,
       /** [{agentId, mine, kind: "replying" | "status" | "unavailable", run?, activity?}] (`groupRunRow`); empty but in a group. */
       agentRuns: agentRuns.map((row) => ({ ...row, agentId: alias(row.agentId) })),
-      agentsTalking: conv.type === "group" && agentsTalking(model, conv, held, agentRuns),
+      agentsTalking: (conv.type === "group" || (agentGroup && model.agentGroups === true)) && agentsTalking(model, conv, held, agentRuns),
       /** My Agents whose stopped reply left nothing here (`stoppedUnsaid`): the page says so in its place. */
       stopped,
       /** My whispers here (悄悄话), ascending by where they sit: [{id, afterSeq, kind, text, actions, status, createdAt, agentId}]. */
