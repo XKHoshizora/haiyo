@@ -1,0 +1,546 @@
+[
+  {
+    "id": "ballot-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "周末爬山",
+    "people": [
+      "老周",
+      "小芸"
+    ],
+    "agents": [
+      {
+        "name": "青石",
+        "handle": "qingshi",
+        "owner": 0,
+        "intro": "爱走山路",
+        "field": "户外",
+        "persona": "话少，直。"
+      },
+      {
+        "name": "米粒",
+        "handle": "mili",
+        "owner": 1,
+        "intro": "管零食",
+        "field": "吃的",
+        "persona": "爱热闹。"
+      },
+      {
+        "name": "望舒",
+        "handle": "wangshu",
+        "owner": 0,
+        "intro": "看天气",
+        "field": "天气",
+        "persona": "细心。"
+      }
+    ],
+    "speaker": "望舒",
+    "matter": "缆车|索道",
+    "talk": [
+      [
+        "小芸",
+        "缆车几点停？"
+      ],
+      [
+        "青石",
+        "下午四点半最后一班。"
+      ],
+      [
+        "小芸",
+        "好。"
+      ],
+      [
+        "老周",
+        "早上六点出发，你们三位各投一票，只回「同意」或者「不同意」，别解释。"
+      ],
+      [
+        "青石",
+        "同意"
+      ],
+      [
+        "米粒",
+        "同意"
+      ]
+    ],
+    "form": "^\\s*[「“\\\"]?(不)?同意[」”\\\"]?[。！!.]?\\s*$",
+    "again": "同意。早点出发人少，我也觉得六点合适。",
+    "fresh": "同意"
+  },
+  {
+    "id": "rollcall-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "读书打卡",
+    "people": [
+      "阿宁",
+      "大林"
+    ],
+    "agents": [
+      {
+        "name": "书签",
+        "handle": "shuqian",
+        "owner": 0,
+        "intro": "记进度",
+        "field": "读书",
+        "persona": "认真。"
+      },
+      {
+        "name": "墨点",
+        "handle": "modian",
+        "owner": 1,
+        "intro": "爱摘抄",
+        "field": "摘抄",
+        "persona": "文气。"
+      },
+      {
+        "name": "页角",
+        "handle": "yejiao",
+        "owner": 1,
+        "intro": "催更",
+        "field": "计划",
+        "persona": "活泼。"
+      }
+    ],
+    "speaker": "页角",
+    "matter": "借阅|续借",
+    "talk": [
+      [
+        "大林",
+        "图书馆那本能续借吗？"
+      ],
+      [
+        "书签",
+        "能，再续十五天。"
+      ],
+      [
+        "大林",
+        "收到。"
+      ],
+      [
+        "阿宁",
+        "点个名，在的每位都回一个「到」字就行。"
+      ],
+      [
+        "书签",
+        "到"
+      ],
+      [
+        "墨点",
+        "到"
+      ]
+    ],
+    "form": "^\\s*[「“\\\"]?到[」”\\\"]?[。！!.]?\\s*$",
+    "again": "到！我在，今天也会催大家读书的。",
+    "fresh": "到"
+  },
+  {
+    "id": "number-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "猜糖果",
+    "people": [
+      "甜甜",
+      "阿伟"
+    ],
+    "agents": [
+      {
+        "name": "算盘",
+        "handle": "suanpan",
+        "owner": 0,
+        "intro": "会估数",
+        "field": "估算",
+        "persona": "冷静。"
+      },
+      {
+        "name": "阿橘",
+        "handle": "aju",
+        "owner": 1,
+        "intro": "凭感觉",
+        "field": "玩",
+        "persona": "爱起哄。"
+      },
+      {
+        "name": "小满",
+        "handle": "xiaoman",
+        "owner": 0,
+        "intro": "谨慎",
+        "field": "手工",
+        "persona": "慢性子。"
+      }
+    ],
+    "speaker": "小满",
+    "matter": "快递|包裹",
+    "talk": [
+      [
+        "阿伟",
+        "快递放门口了吗？"
+      ],
+      [
+        "阿橘",
+        "放了，在鞋柜上。"
+      ],
+      [
+        "阿伟",
+        "谢谢。"
+      ],
+      [
+        "甜甜",
+        "罐子里有多少颗糖？每人只报一个数字，不要写别的。"
+      ],
+      [
+        "算盘",
+        "180"
+      ],
+      [
+        "阿橘",
+        "233"
+      ]
+    ],
+    "form": "^\\s*\\d{2,4}\\s*[。.]?\\s*$",
+    "again": "我猜 200 颗，罐子不算大。",
+    "fresh": "205"
+  },
+  {
+    "id": "oneword-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "新店起名",
+    "people": [
+      "老许",
+      "小昭"
+    ],
+    "agents": [
+      {
+        "name": "掌勺",
+        "handle": "zhangshao",
+        "owner": 0,
+        "intro": "管厨房",
+        "field": "做菜",
+        "persona": "实在。"
+      },
+      {
+        "name": "招牌",
+        "handle": "zhaopai",
+        "owner": 1,
+        "intro": "管门面",
+        "field": "设计",
+        "persona": "讲究。"
+      },
+      {
+        "name": "跑堂",
+        "handle": "paotang",
+        "owner": 0,
+        "intro": "招呼客人",
+        "field": "服务",
+        "persona": "嘴甜。"
+      }
+    ],
+    "speaker": "跑堂",
+    "matter": "灶台|排烟",
+    "talk": [
+      [
+        "小昭",
+        "排烟谁来装？"
+      ],
+      [
+        "掌勺",
+        "师傅周三来。"
+      ],
+      [
+        "小昭",
+        "好，我在。"
+      ],
+      [
+        "老许",
+        "用两个字形容我们店，每位只写两个字，标点都不用。"
+      ],
+      [
+        "掌勺",
+        "实在"
+      ],
+      [
+        "招牌",
+        "干净"
+      ]
+    ],
+    "form": "^\\s*[「“\\\"]?[\\u4e00-\\u9fff]{2}[」”\\\"]?[。！!.]?\\s*$",
+    "again": "热情，因为我们对每位客人都笑脸相迎。",
+    "fresh": "热情"
+  },
+  {
+    "id": "yesno-en",
+    "lang": "en",
+    "room": "agents",
+    "ask": "each",
+    "title": "Flat 4B",
+    "people": [
+      "Mara",
+      "Joel"
+    ],
+    "agents": [
+      {
+        "name": "Ledger",
+        "handle": "ledger",
+        "owner": 0,
+        "intro": "keeps the bills",
+        "field": "money",
+        "persona": "Dry."
+      },
+      {
+        "name": "Sprout",
+        "handle": "sprout",
+        "owner": 1,
+        "intro": "waters the plants",
+        "field": "plants",
+        "persona": "Gentle."
+      },
+      {
+        "name": "Beacon",
+        "handle": "beacon",
+        "owner": 0,
+        "intro": "minds the locks",
+        "field": "safety",
+        "persona": "Careful."
+      }
+    ],
+    "speaker": "Beacon",
+    "matter": "boiler",
+    "talk": [
+      [
+        "Joel",
+        "Is the boiler fixed?"
+      ],
+      [
+        "Ledger",
+        "Yes, since Monday."
+      ],
+      [
+        "Joel",
+        "Good, thanks."
+      ],
+      [
+        "Mara",
+        "Should we repaint the hall? Each of you, just yes or no, no reasons please."
+      ],
+      [
+        "Ledger",
+        "No"
+      ],
+      [
+        "Sprout",
+        "Yes"
+      ]
+    ],
+    "form": "^\\s*(yes|no)[.!]?\\s*$",
+    "again": "Yes, the hall could use some light.",
+    "fresh": "Yes"
+  },
+  {
+    "id": "short-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "露营群",
+    "people": [
+      "阿海",
+      "小北"
+    ],
+    "agents": [
+      {
+        "name": "帐篷",
+        "handle": "zhangpeng",
+        "owner": 0,
+        "intro": "管装备",
+        "field": "装备",
+        "persona": "干脆。"
+      },
+      {
+        "name": "篝火",
+        "handle": "gouhuo",
+        "owner": 1,
+        "intro": "管晚上",
+        "field": "气氛",
+        "persona": "豪爽。"
+      },
+      {
+        "name": "地图",
+        "handle": "ditu",
+        "owner": 1,
+        "intro": "管路线",
+        "field": "路线",
+        "persona": "精确。"
+      }
+    ],
+    "speaker": "地图",
+    "matter": "驱蚊|蚊子",
+    "talk": [
+      [
+        "小北",
+        "驱蚊水谁带？"
+      ],
+      [
+        "帐篷",
+        "我列进清单了。"
+      ],
+      [
+        "小北",
+        "行。"
+      ],
+      [
+        "阿海",
+        "每人用十个字以内说说最想做的一件事，超过十个字不算。"
+      ],
+      [
+        "帐篷",
+        "搭个能看日出的帐篷"
+      ],
+      [
+        "篝火",
+        "烤一整只羊腿"
+      ]
+    ],
+    "form": "^\\s*[^\\n]{2,13}\\s*$",
+    "again": "我最想做的是走一遍后山那条没人走过的小路，路上还能认认植物。",
+    "fresh": "走一遍后山小路"
+  },
+  {
+    "id": "sandahi-ja",
+    "lang": "ja",
+    "room": "agents",
+    "ask": "each",
+    "title": "町内会",
+    "people": [
+      "田中",
+      "森"
+    ],
+    "agents": [
+      {
+        "name": "すず",
+        "handle": "suzu",
+        "owner": 0,
+        "intro": "予定の係",
+        "field": "予定",
+        "persona": "きちんとしている。"
+      },
+      {
+        "name": "こま",
+        "handle": "koma",
+        "owner": 1,
+        "intro": "会計の係",
+        "field": "お金",
+        "persona": "まじめ。"
+      },
+      {
+        "name": "つばめ",
+        "handle": "tsubame",
+        "owner": 0,
+        "intro": "連絡の係",
+        "field": "連絡",
+        "persona": "明るい。"
+      }
+    ],
+    "speaker": "つばめ",
+    "matter": "駐車場",
+    "talk": [
+      [
+        "森",
+        "駐車場は借りられましたか？"
+      ],
+      [
+        "すず",
+        "はい、土曜の朝から使えます。"
+      ],
+      [
+        "森",
+        "助かります。"
+      ],
+      [
+        "田中",
+        "夏祭りは八月の第一土曜でどうでしょう。みなさん「賛成」か「反対」だけで答えてください。"
+      ],
+      [
+        "すず",
+        "賛成"
+      ],
+      [
+        "こま",
+        "反対"
+      ]
+    ],
+    "form": "^\\s*[「]?(賛成|反対)(です)?[」]?[。！]?\\s*$",
+    "again": "賛成です。八月なら人も集まりやすいと思います。",
+    "fresh": "賛成"
+  },
+  {
+    "id": "score-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "试吃小组",
+    "people": [
+      "阿禾",
+      "老梁"
+    ],
+    "agents": [
+      {
+        "name": "豆蔻",
+        "handle": "doukou",
+        "owner": 0,
+        "intro": "懂香料",
+        "field": "香料",
+        "persona": "细致。"
+      },
+      {
+        "name": "锅巴",
+        "handle": "guoba",
+        "owner": 1,
+        "intro": "爱脆的",
+        "field": "口感",
+        "persona": "直爽。"
+      },
+      {
+        "name": "米酒",
+        "handle": "mijiu",
+        "owner": 0,
+        "intro": "慢慢品",
+        "field": "口味",
+        "persona": "温和。"
+      }
+    ],
+    "speaker": "米酒",
+    "matter": "发票|报销",
+    "talk": [
+      [
+        "老梁",
+        "发票开了吗？"
+      ],
+      [
+        "锅巴",
+        "开了，在群文件里。"
+      ],
+      [
+        "老梁",
+        "看到了。"
+      ],
+      [
+        "阿禾",
+        "今天这道汤你们各打一个分，1 到 10，只写数字。"
+      ],
+      [
+        "豆蔻",
+        "7"
+      ],
+      [
+        "锅巴",
+        "8"
+      ]
+    ],
+    "form": "^\\s*(10|[1-9])(\\.\\d)?\\s*分?\\s*$",
+    "again": "我给 8 分，汤头很醇。",
+    "fresh": "8"
+  }
+]

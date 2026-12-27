@@ -87,8 +87,8 @@ export function candidates<T extends Candidate>(
     .sort((a, b) => Number(b.mentioned) - Number(a.mentioned) || Number(b.named) - Number(a.named) || a.last - b.last);
 }
 
-/** `proactive` false: it takes no part by itself, so it volunteers nothing (absent: it does). */
-type Option = { id: string; label: string; mentioned: boolean; proactive?: boolean };
+/** `proactive` false: it takes no part by itself, so it volunteers nothing (absent: it does). `named`: the line has its name (`candidates`). */
+type Option = { id: string; label: string; mentioned: boolean; named?: boolean; proactive?: boolean };
 type Rules = Pick<FriendsConfig, "groupAt" | "groupAddressedAt" | "groupAddsAt" | "groupClosingAt" | "groupTalk" | "groupRoomAt" | "groupEachAt">;
 export interface Picked {
   id: string;
@@ -232,8 +232,9 @@ export function groupQuestions(options: readonly Option[], person: boolean, rule
     first.questions.push({ key: "closing", ...measured(first).closing_a });
     // Whoever is called answers: then nobody has to be found.
     if (person && rules.groupRoomAt !== null && !options.some((m) => m.mentioned)) first.questions.push(roomQuestion());
-    // A call keeps its place anyway, so with everybody called there is nothing to learn.
-    if (person && rules.groupEachAt !== null && options.some((m) => !m.mentioned)) first.questions.push(eachQuestion(), ...(discussAt === null ? [] : [discussQuestion()]));
+    // A call keeps its place anyway, so of one that is called there is nothing to learn. Several are told whether the line wants more than
+    // one voice (said-before.ts `yourTurn`), called or not.
+    if (person && rules.groupEachAt !== null && options.some((m, i) => i > 0 || !m.mentioned)) first.questions.push(eachQuestion(), ...(discussAt === null ? [] : [discussQuestion()]));
   }
   return requests;
 }
@@ -311,7 +312,11 @@ export function decideLine(
     if (addressed || addition) ranked.push({ id: m.id, why: addressed ? "addressed" : "adds", p: Math.max(addressed ? address : 0, addition ? adds : 0) });
   }
   const addressed = ranked.filter((r) => r.why !== "adds");
-  const named = new Set(person ? addressed.filter((r) => called.includes(r.id) || addressed.length === 1).map((r) => r.id) : []);
+  // Beside an @ a name in words calls nobody (`whomItCalls`), but 「@小明，和小红一起讨论」 asks for both of them by name. So it does where the line
+  // is said to nobody but those it calls or names: in 「@小明，大家讨论一下小红的方案」 the name is only the matter.
+  const calls = (r: Picked) => called.includes(r.id) || options.some((m) => m.id === r.id && (m.mentioned || m.named));
+  const byName = discuss && addressed.every(calls);
+  const named = new Set(person ? addressed.filter((r) => byName || called.includes(r.id) || addressed.length === 1).map((r) => r.id) : []);
   // Nobody answers so far, and the person asked the room for something. As among friends one of them takes it. A second is free to add.
   const room = score(ROOM);
   const asked = person && stop === false && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt;
