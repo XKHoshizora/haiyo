@@ -1539,6 +1539,8 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 .profile-head > div:not(.head-actions) { flex: 1 1 12em; min-width: min(12em, 100%); }
 .eyebrow { font-size: 18px; font-weight: 700; color: var(--ink-2); }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* On a phone the three of my own Agent's page fill one row, 360px wide as well; where they do not fit, no row is left ragged. */
+@media (max-width: 480px) { .agent-detail .head-actions .btn { flex: 1 1 auto; padding-inline: 10px; } }
 .page .pills { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
 /* On a touch screen or a narrow page a pill (the list's filters, a page's tabs) keeps its drawn 34px and reaches 44px: a 5px ring above and
    below it, inside the row's own padding — the row scrolls sideways, so a ring outside it would be cut and would make it scroll. The row

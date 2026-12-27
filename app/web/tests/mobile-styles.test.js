@@ -244,6 +244,11 @@ describe("the title of a profile-style page keeps a minimum and the actions wrap
     expect(rules.filter((x) => x.selectors.includes(".profile-head h2")).map((r) => r.decl["overflow-wrap"]).filter(Boolean)).toEqual(["anywhere"]);
     expect(plain(".profile-head")["flex-wrap"]).toBe("wrap");
   });
+
+  it("on a phone the three buttons of my own Agent's page (发消息, 编辑, 暂停全部会话) fill one row, narrower inside so that 360px hold them", () => {
+    const button = merged(rulesFor(rules, ".agent-detail .head-actions .btn", "(max-width: 480px)"));
+    expect([button.flex, px(button["padding-inline"])]).toEqual(["1 1 auto", 10]);
+  });
 });
 
 describe("the pages on a phone (the owner's TestFlight screenshots, A to C)", () => {
