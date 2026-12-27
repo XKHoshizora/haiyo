@@ -408,6 +408,25 @@ describe("where the unread begins", () => {
       expect([downText(), atEnd()]).toEqual(["", false]);
     });
 
+    it("the keyboard takes half of the list while I read a little way up: the end is more than a screen away then, and the button comes without a scroll", async () => {
+      const resized = [];
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(tell) { this.tell = tell; }
+        observe(box) { if (isList(box)) resized.push(this.tell); }
+        unobserve() {}
+        disconnect() {}
+      });
+      await openApp(longGroup(100));
+      await openChat("周末小组");
+      await elapse(600);
+      await scrollTo(85, 0);
+      expect(downButton()).toBeNull();
+      const there = list().scrollTop;
+      Object.defineProperty(list(), "clientHeight", { configurable: true, value: BOX / 2 });
+      await act(async () => resized.forEach((tell) => tell()));
+      expect([downButton()?.getAttribute("aria-label"), list().scrollTop]).toEqual(["回到最新消息", there]);
+    });
+
     it("in a window opened far back the line over the chat has the way back, and no second one stands in the corner", async () => {
       await openApp(longGroup(20));
       await openChat("周末小组");

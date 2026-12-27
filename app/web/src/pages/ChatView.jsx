@@ -682,8 +682,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
 
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
-  // position read back after it costs no layout). Scrolled up: nothing is read, and the browser keeps what is on screen
-  // in place.
+  // position read back after it costs no layout). Scrolled up: the browser keeps what is on screen in place, and only how far
+  // away the end has gone is looked at.
   // What the reader opened, or folded again (`from` the element it begins with `to` the one it ends with: useGrowOnOpen), is another thing, at
   // the end or scrolled up: it stays where it is, and the list goes down only as far as brings its end into sight, never so far that its top
   // leaves. It is read from there now: what comes at the end of the chat meanwhile leaves the list alone, unless it still stands at that end.
@@ -702,7 +702,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       if (atBottom.current && !followed) setAttention((n) => n + 1);
       return;
     }
-    if (detached || !atBottom.current) return;
+    if (detached || !atBottom.current) return lookFar();
     list.scrollTop = list.scrollHeight;
     lastTop.current = list.scrollTop;
   };
@@ -736,7 +736,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     noteGeometry(now);
     if (detached || showHits) return;
     const to = afterListResize(was, now, atBottom.current);
-    if (!to) return;
+    if (!to) return lookFar();
     if (to.nudge) list.scrollTop = to.top - 1;
     list.scrollTop = to.top;
     lastTop.current = list.scrollTop;
@@ -796,10 +796,10 @@ export function ChatView({ conv, covered = false, shown = true }) {
     seen.current = to;
     if (below) setAttention((n) => n + 1);
   }
-  /** (At the newest message nothing is measured.) */
+  /** (At the newest message nothing is measured, nor once it is far: that lasts until the end is reached.) */
   function lookFar() {
     const list = listRef.current;
-    if (detached || showHits || !onScreen(list)) return;
+    if (detached || showHits || (far && !atBottom.current) || !onScreen(list)) return;
     const away = !atBottom.current && list.scrollHeight - list.scrollTop - list.clientHeight > list.clientHeight;
     setFar((was) => away || (was && !atBottom.current));
   }

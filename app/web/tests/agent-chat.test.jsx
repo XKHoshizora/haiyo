@@ -2624,6 +2624,18 @@ describe("scrolling", () => {
     expect(list.scrollTop).toBe(1000);
   });
 
+  it("read from a little way up, a reply that grows takes its end more than a screen away: the way back to it is there, with no piece arriving and no scroll", async () => {
+    const { transport, list } = await streaming();
+    await deltaPush(transport, { text: "第一段".repeat(100) });
+    scrollTo(list, 1900);
+    await elapse(50);
+    expect(screen.queryByRole("button", { name: "回到最新消息" })).toBeNull();
+    list.grow(200);
+    await elapse(50);
+    expect(screen.getByRole("button", { name: "回到最新消息" })).toBeTruthy();
+    expect(list.scrollTop).toBe(1900);
+  });
+
   it("content growing under a list kept at its end never unsticks it, even when a scroll event comes meanwhile", async () => {
     const { transport, list } = await streaming();
     // Something grows 300 px before the list follows, and a scroll event comes (the browser's, for the list's own
