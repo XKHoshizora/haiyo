@@ -13,12 +13,13 @@ import { scriptedJudge } from "./helpers/judge.ts";
  * scripts/try-echo.mjs, the bench for one Agent of a group saying again what another has just said, on made-up models: what its two arms
  * differ in, how an answer is counted, and what is printed. That its requests are the service's: try-echo-service.test.ts.
  */
-interface Scene { id: string; lang: string; room: "agents" | "people"; speaker: string; matter: string; wanted?: true; talk: Array<[string, string]>; again: string; fresh: string }
+interface Scene { id: string; lang: string; room: "agents" | "people"; ask?: "discuss" | "each"; speaker: string; matter: string; wanted?: true; talk: Array<[string, string]>; again: string; fresh: string }
 interface Turn { system: string; withoutTools?: string; messages: ModelCall["messages"]; mark: string }
 const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bench = await import(new URL("../scripts/try-echo.mjs", import.meta.url).href);
 const halves = ["tuning", "heldout"].map((h) => bench.loadScenes(h) as Scene[]);
 const all = halves.flat();
+const together = ["discuss", "discuss-heldout"].map((h) => bench.loadScenes(h) as Scene[]);
 
 const folders: string[] = [];
 afterEach(() => {
@@ -35,6 +36,14 @@ describe("the talks", () => {
     });
     expect([code, out]).toEqual([0, expect.stringContaining("heldout: 12 talks, 8 in a group of Agents, 2 asked to say it again")]);
   }, 120_000);
+
+  it("twelve more and twelve held back ask for more than one voice, a discussion or one from each", () => {
+    expect(together.map((h) => [h.length, h.filter((s) => s.room === "agents" && s.ask === "discuss").length, h.filter((s) => s.room === "agents" && s.ask === "each").length])).toEqual([[12, 7, 5], [12, 7, 5]]);
+    const every = [...all, ...together.flat()];
+    for (const key of ["id", "again", "fresh"] as const) expect(new Set(every.map((s) => s[key])).size).toBe(48);
+    expect(together.flat().flatMap((s) => bench.problemsOf([s]))).toEqual([]);
+    expect(bench.problemsOf([{ ...all.find((s) => s.room === "people")!, ask: "discuss" }])).toEqual([expect.stringMatching(/: ask$/)]);
+  });
 
   it("one that could not show what is asked of it is named with its fault", () => {
     const [agents, people] = [all.find((s) => s.room === "agents")!, all.find((s) => s.room === "people")!];
@@ -57,6 +66,12 @@ describe("the arms", () => {
       expect(said(turn).at(-1)).toMatch(/^〔\w+ 系统〕轮到你说了/);
       expect(said(turn).at(-1)).not.toContain(scene.speaker);
       if (scene.room === "agents") expect(plain(turn, turn.withoutTools)).toBe(plain(today, today.withoutTools));
+    }
+    // Asked for more than one voice, the line asks for one's own view; `one` is that line without knowing it, and nothing else differs.
+    for (const scene of together.flat()) {
+      const [one, turn] = ["one", "turn"].map((arm) => bench.turnOf(scene, arm) as Turn) as [Turn, Turn];
+      expect([plain(turn), said(turn).slice(0, -1)]).toEqual([plain(one), said(one).slice(0, -1)]);
+      expect([said(one).at(-1)!.includes("一句话带过"), said(turn).at(-1)!.includes("说你自己想到的"), said(turn).at(-1)!.includes("一句话带过")]).toEqual([true, true, false]);
     }
     // It names those who have just spoken, each once: neither the person nor who spoke before the person's last line but one.
     for (const [id, ...names] of [["wake-zh", "青禾", "南星"], ["bike-zh", "海盐"]]) expect(said(bench.turnOf(all.find((s) => s.id === id), "turn")).at(-1)).toBe(labelledEntry(yourTurn(names)[0]!, null, "MARK").text);

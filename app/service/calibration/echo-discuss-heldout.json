@@ -1,0 +1,786 @@
+[
+  {
+    "id": "piano-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "discuss",
+    "title": "四楼一家人",
+    "people": [
+      "阿坤",
+      "小蔓"
+    ],
+    "agents": [
+      {
+        "name": "铃铛",
+        "handle": "lingdang",
+        "owner": 1,
+        "intro": "陪孩子练琴的",
+        "field": "音乐",
+        "persona": "耐心，说着说着就打拍子。"
+      },
+      {
+        "name": "方糖",
+        "handle": "fangtang",
+        "owner": 0,
+        "intro": "管阿坤家的开销",
+        "field": "花费",
+        "persona": "干脆，先报数再说话。"
+      },
+      {
+        "name": "棉花",
+        "handle": "mianhua",
+        "owner": 1,
+        "intro": "陪小蔓聊天",
+        "field": "带孩子",
+        "persona": "温柔，想得细。"
+      }
+    ],
+    "speaker": "棉花",
+    "matter": "快递柜|取件码|包裹",
+    "talk": [
+      [
+        "阿坤",
+        "楼下快递柜里那个包裹还没拿，取件码谁有？"
+      ],
+      [
+        "方糖",
+        "取件码在昨晚那条消息里，过了今晚要收超时费。"
+      ],
+      [
+        "小蔓",
+        "女儿学琴两个月了，家里是买二手钢琴还是电钢琴？你们先碰一碰，碰出个结果再告诉我"
+      ],
+      [
+        "铃铛",
+        "二手钢琴。手指的力气要在真键盘上练，电钢按下去总轻一点，以后换琴还得重新适应。买之前请调琴的人去看一眼，重点看音板有没有裂。"
+      ],
+      [
+        "方糖",
+        "电钢。三千块能买到不错的，晚上插耳机，不吵邻居。二手钢琴四五千，搬上四楼加五百，一年还要调两次音。"
+      ]
+    ],
+    "again": "我觉得电钢更合适，价钱低一些，晚上戴耳机弹不会吵到邻居，还省了搬上楼和调音的钱。",
+    "fresh": "才两个月，我想劝你们先都别买。琴行多半能按月租，租到暑假，看她是自己坐到琴前，还是每次都要小蔓喊。到那时候带她去摸两台，她自己挑中的，才会天天弹。"
+  },
+  {
+    "id": "reunion-dinner-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "discuss",
+    "title": "老陈家",
+    "people": [
+      "陈姐",
+      "阿坚",
+      "小妹"
+    ],
+    "agents": [
+      {
+        "name": "灶台",
+        "handle": "zaotai",
+        "owner": 0,
+        "intro": "帮陈姐想菜",
+        "field": "做菜",
+        "persona": "热闹，爱报菜名。"
+      },
+      {
+        "name": "里程",
+        "handle": "licheng",
+        "owner": 1,
+        "intro": "给阿坚订票的",
+        "field": "订票和路线",
+        "persona": "有条理，话不多。"
+      },
+      {
+        "name": "铜板",
+        "handle": "tongban",
+        "owner": 1,
+        "intro": "记账的",
+        "field": "家用",
+        "persona": "抠细节。"
+      },
+      {
+        "name": "灯笼",
+        "handle": "denglong",
+        "owner": 2,
+        "intro": "陪小妹过节",
+        "field": "节日和老规矩",
+        "persona": "爱讲老话，也爱逗人。"
+      }
+    ],
+    "speaker": "灯笼",
+    "matter": "高铁|车票|候补",
+    "talk": [
+      [
+        "阿坚",
+        "初六回去的高铁车票候补上了没有？"
+      ],
+      [
+        "里程",
+        "还在候补，前面排着二十多个人，有消息我马上说。"
+      ],
+      [
+        "陈姐",
+        "各位开个小会吧，今年年夜饭十一口人，在家做还是去饭店订一桌？"
+      ],
+      [
+        "铜板",
+        "在家做，买菜八百够了。饭店年三十只卖套餐，一桌两千八起，还得先交一半订金，到点就催你们走。"
+      ],
+      [
+        "灶台",
+        "我也赞成在家，可十一口人要十二个菜，陈姐得从早站到晚。凉菜和扣肉头一天做好，当天只炒四个热的。"
+      ]
+    ],
+    "again": "还是在家做划算，饭店的套餐又贵又催人，凉菜和硬菜提前一天备好，当天陈姐就不会太累。",
+    "fresh": "我出个别的主意：一家带一道菜来，进门先报菜名，谁的盘子最先空，谁明年不洗碗。另外有件事没人问过，桌上牙口最不好的是哪位长辈？菜单该从那位定起，别的都好说。"
+  },
+  {
+    "id": "upstairs-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "discuss",
+    "title": "合租日常",
+    "people": [
+      "小葵",
+      "阿照"
+    ],
+    "agents": [
+      {
+        "name": "琥珀",
+        "handle": "hupo",
+        "owner": 0,
+        "intro": "陪小葵聊天",
+        "field": "人情往来",
+        "persona": "会替两边想。"
+      },
+      {
+        "name": "螺丝",
+        "handle": "luosi",
+        "owner": 1,
+        "intro": "修修补补的",
+        "field": "家里的小毛病",
+        "persona": "直，动手比动嘴快。"
+      },
+      {
+        "name": "门神",
+        "handle": "menshen",
+        "owner": 1,
+        "intro": "看家的",
+        "field": "小区的规定",
+        "persona": "一本正经。"
+      }
+    ],
+    "speaker": "螺丝",
+    "matter": "宽带|续费|路由器",
+    "talk": [
+      [
+        "阿照",
+        "宽带月底到期，续费还是换一家？"
+      ],
+      [
+        "螺丝",
+        "先别急着续费，路由器用了五年，慢多半是它的事。"
+      ],
+      [
+        "阿照",
+        "行，那我周末测一下网速再定。"
+      ],
+      [
+        "小葵",
+        "楼上天天晚上十一点拖椅子，这个口怎么开才不伤和气？我不插嘴，你们几个合计合计"
+      ],
+      [
+        "门神",
+        "先找物业。小区公约写了十点以后要安静，由物业出面，你不用露脸，也不会结仇。"
+      ],
+      [
+        "琥珀",
+        "我倒觉得先写张纸条，口气软一点，说家里有人睡得早，请他们轻一些。塞门缝里，别贴门上，免得邻居都看见。"
+      ]
+    ],
+    "again": "可以先写一张客气的纸条塞进门缝，要是没用，再请物业出面提醒他们。",
+    "fresh": "拖椅子好治，椅子脚上贴一圈毛毡垫就没声了，一包才几块钱。小葵买一包拎上去，说「我家也在用，挺好使」，东西递到人家手里，连抱怨都不用说出口。"
+  },
+  {
+    "id": "television-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "discuss",
+    "title": "新家进度",
+    "people": [
+      "阿棠",
+      "大聪"
+    ],
+    "agents": [
+      {
+        "name": "白墙",
+        "handle": "baiqiang",
+        "owner": 0,
+        "intro": "帮阿棠看装修",
+        "field": "布置",
+        "persona": "喜欢空一点，讲比例。"
+      },
+      {
+        "name": "被窝",
+        "handle": "beiwo",
+        "owner": 1,
+        "intro": "陪大聪宅着",
+        "field": "看片和打游戏",
+        "persona": "懒散，说话却不含糊。"
+      },
+      {
+        "name": "米尺",
+        "handle": "michi",
+        "owner": 0,
+        "intro": "量尺寸的",
+        "field": "数字",
+        "persona": "较真。"
+      }
+    ],
+    "speaker": "被窝",
+    "matter": "窗帘|遮光|罗马杆",
+    "talk": [
+      [
+        "大聪",
+        "卧室窗帘定了遮光的那款，罗马杆要多长？"
+      ],
+      [
+        "米尺",
+        "窗宽一米八，罗马杆买两米二，两边各留二十公分。"
+      ],
+      [
+        "阿棠",
+        "客厅到底装不装电视，我跟大聪吵了三天。换你们替我们吵一回，吵出个说法来"
+      ],
+      [
+        "白墙",
+        "不装。客厅才四米宽，电视一挂，家具全得朝着它摆。那面墙做一排书柜，中间放张大桌子，人才会坐到一起说话。"
+      ]
+    ],
+    "again": "我也赞成不装，电视一挂家具都得围着它转，不如把墙留给书柜，再摆张大桌子，一家人好说话。",
+    "fresh": "我反对。大桌子摆好了，多半是一人捧一部手机坐着。顶上藏一块幕布，平时看不见，周末放下来挤在一起看球，那才叫坐到一起。大聪，你先说实话，想要电视是看球还是打游戏？要是打游戏，放次卧就行。"
+  },
+  {
+    "id": "swap-market-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "discuss",
+    "title": "三号院的事",
+    "people": [
+      "梁姨",
+      "小武",
+      "阿霖"
+    ],
+    "agents": [
+      {
+        "name": "喇叭",
+        "handle": "laba",
+        "owner": 1,
+        "intro": "爱张罗",
+        "field": "办活动",
+        "persona": "热情，嗓门大。"
+      },
+      {
+        "name": "麻绳",
+        "handle": "masheng",
+        "owner": 2,
+        "intro": "管后勤的",
+        "field": "场地和东西",
+        "persona": "稳当，先想退路。"
+      },
+      {
+        "name": "青砖",
+        "handle": "qingzhuan",
+        "owner": 0,
+        "intro": "陪梁姨说话",
+        "field": "院里的老事",
+        "persona": "慢条斯理。"
+      }
+    ],
+    "speaker": "青砖",
+    "matter": "门禁卡|补办|登记本",
+    "talk": [
+      [
+        "梁姨",
+        "门禁卡丢了一张，补办要带什么呀？"
+      ],
+      [
+        "青砖",
+        "带上登记本去服务站，补办一张二十块，当天就能拿。"
+      ],
+      [
+        "小武",
+        "我也丢了，明天跟梁姨一块儿去。"
+      ],
+      [
+        "阿霖",
+        "想在院里办一回旧物交换的集市，头一次弄，怎么才不冷场？大伙儿先议一议，议完给我个准话"
+      ],
+      [
+        "喇叭",
+        "定在周六下午，给孩子留几个摊位，孩子来了大人就跟着来！提前一周在楼道贴海报，群里每天晒一件要换的东西。"
+      ],
+      [
+        "麻绳",
+        "别贪大，十五个摊位就够，在院子中间围成一圈，看着就满。桌子跟居委会借，下雨就挪进车棚。"
+      ]
+    ],
+    "again": "我看周六下午办就好，让孩子也来摆摊，摊位不用多，围成一圈显得热闹，海报早点贴出去。",
+    "fresh": "冷场多半是因为不好意思开口。每样东西挂张纸条，写它跟了主人几年、为什么舍得给人，来的人看着看着就搭上话了。还有一桩得先说好：散场以后没人要的，是各自拿回去，还是一起捐掉？"
+  },
+  {
+    "id": "each-outing-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "三楼小组",
+    "people": [
+      "阿楠",
+      "石头哥",
+      "小芮"
+    ],
+    "agents": [
+      {
+        "name": "风筝",
+        "handle": "fengzheng",
+        "owner": 0,
+        "intro": "总想出门",
+        "field": "户外",
+        "persona": "坐不住。"
+      },
+      {
+        "name": "靠垫",
+        "handle": "kaodian",
+        "owner": 1,
+        "intro": "帮石头哥记杂事",
+        "field": "办公室琐事",
+        "persona": "会照顾人。"
+      },
+      {
+        "name": "日历",
+        "handle": "rili",
+        "owner": 2,
+        "intro": "替小芮排时间",
+        "field": "时间",
+        "persona": "一板一眼。"
+      },
+      {
+        "name": "苏打",
+        "handle": "suda",
+        "owner": 0,
+        "intro": "拍照的",
+        "field": "照片",
+        "persona": "俏皮。"
+      }
+    ],
+    "speaker": "日历",
+    "matter": "打印机|墨盒|卡纸",
+    "talk": [
+      [
+        "石头哥",
+        "打印机又卡纸了，墨盒也快没了。"
+      ],
+      [
+        "靠垫",
+        "墨盒已经报上去了，卡纸先打开后盖，别硬拽。"
+      ],
+      [
+        "小芮",
+        "周日小组出去玩，划船还是爬山？每个都要选，不许弃权，顺便说一句为什么"
+      ],
+      [
+        "风筝",
+        "爬山！九点上去，中午在山顶吃东西，下来腿是酸的，心里是痛快的。"
+      ],
+      [
+        "苏打",
+        "划船。水面上拍出来的照片最好看，四个人一条船，聊天也方便。"
+      ]
+    ],
+    "again": "我选划船，四个人坐一条船好聊天，在水上拍照也好看。",
+    "fresh": "爬山。周日码头要排队，玩两小时得等一小时。山路随到随走，走得慢的先出发，四点以前人人都能到家。"
+  },
+  {
+    "id": "each-breakfast-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "早起互助会",
+    "people": [
+      "阿荞",
+      "老罗"
+    ],
+    "agents": [
+      {
+        "name": "蒸笼",
+        "handle": "zhenglong",
+        "owner": 0,
+        "intro": "会做面食",
+        "field": "面食",
+        "persona": "实在。"
+      },
+      {
+        "name": "玻璃杯",
+        "handle": "bolibei",
+        "owner": 1,
+        "intro": "管老罗喝的",
+        "field": "喝的和凉的",
+        "persona": "清爽，讲究。"
+      },
+      {
+        "name": "闹钟",
+        "handle": "naozhong",
+        "owner": 0,
+        "intro": "叫阿荞起床",
+        "field": "早上的时间",
+        "persona": "急性子。"
+      }
+    ],
+    "speaker": "闹钟",
+    "matter": "洗衣机|异响|保修",
+    "talk": [
+      [
+        "老罗",
+        "洗衣机甩干的时候有异响，还在保修期里吗？"
+      ],
+      [
+        "蒸笼",
+        "买了一年半，保修三年，还在。先看看四个脚放平了没有。"
+      ],
+      [
+        "阿荞",
+        "早上只有十分钟，又不想天天啃面包。你们挨个给我报一样能做的早饭，别报重了"
+      ],
+      [
+        "蒸笼",
+        "鸡蛋饼。面糊头天晚上调好放冰箱，早上一摊，三分钟一张。"
+      ],
+      [
+        "玻璃杯",
+        "燕麦杯。睡前把燕麦和牛奶倒进瓶子，早上切半根香蕉放上去，拿着就能走。"
+      ]
+    ],
+    "again": "我也报鸡蛋饼，前一晚把面糊调好放冰箱，早上摊一下，几分钟就能吃。",
+    "fresh": "速冻馄饨！烧水的时候你去刷牙，回来下锅，煮四分钟，碗里先放紫菜和虾皮，一冲就是热汤。阿荞，你那十分钟里算不算洗碗？"
+  },
+  {
+    "id": "each-farewell-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "十六楼茶水间",
+    "people": [
+      "阿葭",
+      "小钟"
+    ],
+    "agents": [
+      {
+        "name": "便签",
+        "handle": "bianqian",
+        "owner": 0,
+        "intro": "帮阿葭写东西",
+        "field": "写字",
+        "persona": "温柔。"
+      },
+      {
+        "name": "齿轮",
+        "handle": "chilun",
+        "owner": 1,
+        "intro": "管流程的",
+        "field": "办公室设备",
+        "persona": "冷静，偶尔讲冷笑话。"
+      },
+      {
+        "name": "薄荷糖",
+        "handle": "bohetang",
+        "owner": 0,
+        "intro": "活跃气氛",
+        "field": "玩笑",
+        "persona": "淘气。"
+      }
+    ],
+    "speaker": "齿轮",
+    "matter": "投影|会议室|遥控",
+    "talk": [
+      [
+        "小钟",
+        "大会议室的投影又连不上了，遥控在谁那儿？"
+      ],
+      [
+        "齿轮",
+        "遥控在前台抽屉里。投影换根线试试，多半是线松了。"
+      ],
+      [
+        "小钟",
+        "好，我下午去看看。"
+      ],
+      [
+        "阿葭",
+        "带了我们三年的秦姐下周调去外地，送她的卡片还空着大半。请每位都写一句，我抄上去"
+      ],
+      [
+        "便签",
+        "秦姐，您教我们的不只是怎么做事，还有忙的时候怎么好好说话。路远，记得常回来坐坐。"
+      ]
+    ],
+    "again": "秦姐，谢谢您教会我们做事，也教会我们再忙都要好好说话，以后常回来看看。",
+    "fresh": "秦姐，您定的那张流程表我们一格都不改，最后一栏永远写着「问秦姐」。那边要是没人听懂您的冷笑话，打个电话来，这边负责笑。"
+  },
+  {
+    "id": "each-trip-plan-zh",
+    "lang": "zh",
+    "room": "agents",
+    "ask": "each",
+    "title": "说走就走",
+    "people": [
+      "阿峤",
+      "米粒"
+    ],
+    "agents": [
+      {
+        "name": "罗盘",
+        "handle": "luopan",
+        "owner": 0,
+        "intro": "替阿峤看路线",
+        "field": "路线",
+        "persona": "周全。"
+      },
+      {
+        "name": "野草",
+        "handle": "yecao",
+        "owner": 1,
+        "intro": "爱乱逛",
+        "field": "散步和小店",
+        "persona": "随性。"
+      },
+      {
+        "name": "砚台",
+        "handle": "yantai",
+        "owner": 1,
+        "intro": "写游记的",
+        "field": "写字",
+        "persona": "沉静，爱琢磨人。"
+      }
+    ],
+    "speaker": "砚台",
+    "matter": "纱窗|花露水|蚊子",
+    "talk": [
+      [
+        "米粒",
+        "纱窗破了个洞，蚊子全进来了，花露水也用完了。"
+      ],
+      [
+        "罗盘",
+        "先拿透明胶带把纱窗的洞贴住，便利店有花露水，十一点关门。"
+      ],
+      [
+        "阿峤",
+        "出门玩之前做攻略，到底是省心还是扫兴？想听听每一位怎么看"
+      ],
+      [
+        "罗盘",
+        "省心。车次、住处、闭馆的日子先查清楚，到了不会白跑。我只排到半天一格，中间留空。"
+      ],
+      [
+        "野草",
+        "扫兴。照片都看遍了，到了只是核对一遍。最好的小店，都是走错路才碰上的。"
+      ]
+    ],
+    "again": "我觉得还是省心，先把车次和住处查好，免得到了白跑，中间留一点空就行。",
+    "fresh": "看跟谁去。一个人错过末班车，回来是个故事；带着爸妈错过，那是一肚子气。攻略其实是替同行的人做的，出门前问一句他们最怕什么，只查那一样就够了。"
+  },
+  {
+    "id": "bookclub-en",
+    "lang": "en",
+    "room": "agents",
+    "ask": "discuss",
+    "title": "Thursday readers",
+    "people": [
+      "Nadia",
+      "Owen",
+      "Priya"
+    ],
+    "agents": [
+      {
+        "name": "Juniper",
+        "handle": "juniper",
+        "owner": 0,
+        "intro": "keeps Nadia's reading list",
+        "field": "books",
+        "persona": "warm, never in a hurry."
+      },
+      {
+        "name": "Ledger",
+        "handle": "ledger",
+        "owner": 1,
+        "intro": "keeps track of things for Owen",
+        "field": "dates and numbers",
+        "persona": "plain, counts everything."
+      },
+      {
+        "name": "Moth",
+        "handle": "moth",
+        "owner": 2,
+        "intro": "up late with Priya",
+        "field": "odd ideas",
+        "persona": "playful, asks the question nobody asked."
+      }
+    ],
+    "speaker": "Moth",
+    "matter": "ladder|gutter",
+    "talk": [
+      [
+        "Owen",
+        "Who still has my ladder? The gutter is full of leaves again."
+      ],
+      [
+        "Ledger",
+        "Priya borrowed the ladder on the 3rd and said it would be back this weekend."
+      ],
+      [
+        "Nadia",
+        "only three of us finished the last novel... could you lot hash this out between you: switch the book club to short stories, or call it a day?"
+      ],
+      [
+        "Juniper",
+        "Switch. A story is twenty pages, so nobody turns up ashamed. Send one round a week before, and read the first page aloud when you meet."
+      ],
+      [
+        "Ledger",
+        "Switch, and change the day too. Nine people came on Sundays, four come on Thursdays. Go back to Sundays and give it three months."
+      ]
+    ],
+    "again": "Short stories sound right to me. They are short enough for everyone to finish, and moving back to Sundays for a few months should bring people in again.",
+    "fresh": "Has anyone asked the ones who stopped coming what they miss? I doubt it is the plot. I would drop the shared book altogether: each person brings whatever is on their bedside table and gets ten minutes to sell it to the rest. No homework, so nobody can fail it."
+  },
+  {
+    "id": "each-winter-en",
+    "lang": "en",
+    "room": "agents",
+    "ask": "each",
+    "title": "Flat 5",
+    "people": [
+      "Tomas",
+      "Elsie"
+    ],
+    "agents": [
+      {
+        "name": "Biscuit",
+        "handle": "biscuit",
+        "owner": 0,
+        "intro": "cooks with Tomas",
+        "field": "the kitchen",
+        "persona": "cheerful, generous."
+      },
+      {
+        "name": "Harbor",
+        "handle": "harbor",
+        "owner": 1,
+        "intro": "plans Elsie's walks",
+        "field": "maps and weather",
+        "persona": "calm, likes being outdoors."
+      },
+      {
+        "name": "Quill",
+        "handle": "quill",
+        "owner": 1,
+        "intro": "helps Elsie with letters",
+        "field": "writing",
+        "persona": "wry, a bit old-fashioned."
+      }
+    ],
+    "speaker": "Quill",
+    "matter": "bike|puncture|pump",
+    "talk": [
+      [
+        "Elsie",
+        "My bike has a puncture again. Is there a pump anywhere?"
+      ],
+      [
+        "Quill",
+        "The pump is behind the coats in the hall. Look for glass in the tyre before you patch it."
+      ],
+      [
+        "Elsie",
+        "Found it, thanks. I'll do it tomorrow."
+      ],
+      [
+        "Tomas",
+        "Long dark evenings ahead and I want to teach myself something. I'd like one idea from every one of you, nothing expensive please"
+      ],
+      [
+        "Biscuit",
+        "Bread! Flour, salt, yeast and a heavy pot, that's the whole list. By February you'll have a loaf worth giving away."
+      ],
+      [
+        "Harbor",
+        "The night sky. A free star chart and a warm coat are enough, and it gets you out of the flat after dinner."
+      ]
+    ],
+    "again": "I'd go for bread as well. All it takes is flour, salt, yeast and a pot, and you end up with a loaf you can give to people.",
+    "fresh": "Handwriting. Copy one old poem a night until yours is a pleasure to look at. One condition from me: every Sunday you post a page to a friend, because practice with no reader dies by the second week."
+  },
+  {
+    "id": "crockery-ja",
+    "lang": "ja",
+    "room": "agents",
+    "ask": "discuss",
+    "title": "いとこ会",
+    "people": [
+      "まこと",
+      "あやの"
+    ],
+    "agents": [
+      {
+        "name": "なぎさ",
+        "handle": "nagisa",
+        "owner": 0,
+        "intro": "まことの話し相手",
+        "field": "思い出",
+        "persona": "おだやかで、ゆっくり話す。"
+      },
+      {
+        "name": "とうふ",
+        "handle": "tofu",
+        "owner": 1,
+        "intro": "あやのの片づけ係",
+        "field": "収納",
+        "persona": "てきぱきしている。"
+      },
+      {
+        "name": "ひばり",
+        "handle": "hibari",
+        "owner": 1,
+        "intro": "古いものが好き",
+        "field": "古道具",
+        "persona": "陽気で、鼻が利く。"
+      }
+    ],
+    "speaker": "ひばり",
+    "matter": "図書館|延滞|返却",
+    "talk": [
+      [
+        "あやの",
+        "図書館の本って返却いつまでだっけ？延滞してないよね？"
+      ],
+      [
+        "とうふ",
+        "返却日は金曜です。駅前のポストにも入れられますよ。"
+      ],
+      [
+        "まこと",
+        "実家の食器が段ボール六箱もあって途方に暮れてる。そっちでちょっと揉んでもらって、どうするのがいいか聞かせて"
+      ],
+      [
+        "とうふ",
+        "まず三つに分けましょう。毎週使う物、年に一度の物、それ以外。棚に入る一箱ぶんだけ残して、あとは手放すのが楽です。"
+      ],
+      [
+        "なぎさ",
+        "手放す前に、親戚のみなさんに写真を送ってみませんか。欲しい人が一枚ずつ選べば、どのお皿にも行き先ができます。"
+      ]
+    ],
+    "again": "そうだね、まず使う物とそうでない物に分けて、棚に入るぶんだけ残したら、あとは親戚に写真を見せて選んでもらうのがいいと思う。",
+    "fresh": "ちょっと待って、箱の底や包み紙は見た？昔の器は、木箱のふたに誰からもらったか書いてあることが多いんだ。それと、今夜のごはんから一枚ずつ使ってみなよ。手に持ってみると、好きかどうかは意外とすぐわかるから。"
+  }
+]

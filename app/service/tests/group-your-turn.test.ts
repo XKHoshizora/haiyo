@@ -29,6 +29,7 @@ const { app, db } = useApp({
 type Member = { id: string; name: string; handle: string; owner: Actor };
 let n = 0;
 const line = (...names: string[]) => labelledEntry(yourTurn(names)[0]!, null, "M").text.replace("M ", "");
+const among = (...names: string[]) => labelledEntry(yourTurn(names, "", true)[0]!, null, "M").text.replace("M ", "");
 const agentOf = async (owner: Actor, name: string): Promise<Member> => {
   const made = await mustCreateAgent(app, owner, { handle: `turns${++n}q`, name, proactive: true, model: { source: "site", id: "fast" } });
   return { id: made.id as string, name, handle: made.handle as string, owner };
@@ -79,6 +80,12 @@ describe("who has spoken since", () => {
     expect([sentAlone("", [image, image]), sentAlone(" ", [image, file]), sentAlone("看看", [image]), sentAlone("", [])]).toEqual(["图片", "文件", "", ""]);
     expect(yourTurn(["甲", "乙"], "图片")[0]!.text).toBe("（系统：轮到你说了，只说刚发来的图片。大家都看到了甲、乙刚说的，不用再说一遍。）");
     expect(yourTurn([], "文件")).toEqual([]);
+  });
+
+  it("where several were asked to speak, the next one is asked for a view of its own, and never told to be brief when nothing is different", () => {
+    const own = yourTurn(["甲", "乙"], "", true)[0]!.text;
+    expect(own).toBe("（系统：轮到你说了，只说眼前这件事。这是想听你们几位都说说，大家都看到了甲、乙刚说的：不用再说一遍，也别只说同意。说你自己想到的，或者哪一句你不赞成、为什么。）");
+    expect([yourTurn([], "", true), yourTurn(["甲"], "图片", true)]).toEqual([[], yourTurn(["甲"], "图片")]);
   });
 });
 
@@ -161,6 +168,30 @@ describe("in a group of Agents", () => {
     const { who, given } = await next(id, members);
     expect(who.id).toBe(spoken[2]!.id);
     expect(given.at(-1)).toBe(line(shownAs(spoken[0]!), shownAs(spoken[1]!)));
+  });
+
+  it.each(["discuss", "each"])("asked for more than one voice (%s), called by an @ or not, whoever comes next is asked for a view of its own", async (kind) => {
+    const { a, members, id } = await room(["青禾", "南星", "海盐"]);
+    const asked = (to: Member[]) => judge.answer((state, questions) => {
+      const x = state.startsWith('{"room"') ? (JSON.parse(state) as { x: string }).x : "";
+      return Object.fromEntries(questions.map(({ key }) => [key, Number(key === kind || key.startsWith("adds_waiting") || key.startsWith("addressed_") && to.some((m) => m.name === x))]));
+    });
+    for (const calls of [[], members]) {
+      asked(members);
+      await say(a, id, "你们一起说说，周末去哪儿？", calls);
+      const spoken: Member[] = [];
+      for (let i = 0; i < 3; i++) {
+        const { who, given } = await next(id, members, `去${i}号公园。`);
+        if (i > 0) expect(given.at(-1)).toContain("这是想听你们几位都说说");
+        if (i > 0 && !calls.length) expect(given.at(-1)).toBe(among(...spoken.map((m) => m.name)));
+        spoken.push(who);
+      }
+      asked([]);
+    }
+    // One question to one of them is as it was.
+    heard([members[0]!]);
+    await say(a, id, "几点去？", [members[0]!]);
+    expect((await next(id, members)).given.at(-1)).toMatch(/轮到你说了，只回答眼前这句话/);
   });
 
   it("a line too long for the group's share is cut and still answered, what closes the turn after it", async () => {

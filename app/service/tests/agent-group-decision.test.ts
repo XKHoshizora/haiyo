@@ -223,12 +223,14 @@ it("a person's line that asks each for an answer of their own makes every place 
   expect(picks({ each: 1, hush: 0.5 })).toEqual([]);
 });
 
-it("whether each is asked goes with the questions about a person's line, once, and not when everybody there is called anyway", () => {
+it("whether each is asked goes with the questions about a person's line, once, and not when the one there is called anyway", () => {
   const two = candidates(roster, "9", "", ["3"], true).slice(0, 2);
   const keys = (options: typeof two, person: boolean, groupEachAt: number | null) => groupQuestions(options, person, { groupTalk: "on", groupRoomAt: 0.5, groupEachAt }, null).map((r) => r.questions.map((q) => q.key));
   // Beside a call too: 「@A 你们都说说」 has others to keep.
   expect(keys(two, true, 0.5)).toEqual([["hush", "addressed_1", "adds_1", "closing", "each"]]);
   expect(keys(two.map((m) => ({ ...m, mentioned: false })), true, 0.5)).toEqual([["hush", "addressed_0", "adds_0", "closing", "room", "each"], ["addressed_1", "adds_1"]]);
+  // With both called it still tells them whether one voice is enough (said-before.ts `yourTurn`).
+  expect(keys(two.map((m) => ({ ...m, mentioned: true })), true, 0.5)).toEqual([["hush", "closing", "each"]]);
   expect(keys(two.slice(0, 1), true, 0.5)).toEqual([["hush", "closing"]]);
   for (const none of [keys(two, true, null), keys(two, false, 0.5)]) expect(none.flat()).not.toContain("each");
 });
@@ -289,6 +291,12 @@ it("a person's line that asks them to talk it over makes a place in the discussi
   expect(picks({ discuss: 1, hush: 0.5 })).toEqual([]);
   // Two of them asked by name owe it; the others stay out of it.
   expect(picks({ discuss: 1, addressed_1: 0.96, addressed_2: 0.4, adds_3: 0 }, 0.5, true, {}, [a!, b!])).toEqual([a, b].map((id) => ({ ...place(id), named: true })));
+  // 「@A，和 B 一起讨论」: beside the @ the name in words calls nobody, and B owes it all the same. Whoever is only named in passing is not asked.
+  const beside = (addressed_1: number, discuss: number) => decideLine(options.map((m, i) => ({ ...m, mentioned: i === 0, named: i < 2 })),
+    votes({ ...said, discuss, addressed_1, addressed_2: 0.4, adds_3: 0 }), true, rules, [a!], 0.5).picks;
+  expect(beside(0.7, 1)).toEqual([{ id: a, why: "called", discuss: true }, { ...place(b), named: true }]);
+  expect(beside(0.5, 1).map((m) => m.id)).toEqual([a]);
+  expect(beside(0.96, 0)).toEqual([{ id: a, why: "called" }, { id: b, why: "addressed" }]);
 });
 
 it("whether they are to talk it over is asked beside `each`, once, and only with a number to hold it to", () => {

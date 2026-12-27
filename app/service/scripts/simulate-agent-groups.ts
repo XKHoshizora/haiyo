@@ -156,8 +156,9 @@ export interface Turn { system: string; withoutTools: string; messages: ModelCal
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
  * with what it reads from the database. An Agent here has the clock, the file tool (nobody here sends a file) and, answering a person, the
  * app's guide, and answering its own owner, `timer`; no web search, no look and no notes. `told` false: without the line that names the
- * Agents who have just spoken (scripts/try-echo.mjs). `fact` false: without who has answered the line (scripts/try-first-answer.mjs). */
-export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, told = true, fact = true): Turn {
+ * Agents who have just spoken (scripts/try-echo.mjs). `fact` false: without who has answered the line (scripts/try-first-answer.mjs). `several` false: told as if one answer were
+ * enough, though the line asked for more than one voice (scripts/try-echo.mjs). */
+export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, told = true, fact = true, several = true): Turn {
   const seen = lines.slice(-GROUP_CONTEXT_MESSAGES);
   const words = once(seen);
   const shown = seen.map((l, i) => ({ ...l, text: words[i]! }));
@@ -182,7 +183,7 @@ export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, c
   const system = systemFor(true, mark);
   const refs = new RunRefs({}, false);
   reserveCitations(refs, system, entries.map((entry, i) => ({ entry, speaker: shown[i]! })));
-  if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq)).map((e) => labelledEntry(e, null, mark)));
+  if (told && seqsOf(cause).length === 1) entries.push(...yourTurn(spokenSince(shown.map((l) => ({ seq: l.seq, agent: l.agent, as: l.who === speaker.id ? null : labelName(l.name, l.handle) })), cause.seq), "", several && (cause.each === true || cause.discuss === true)).map((e) => labelledEntry(e, null, mark)));
   const context = new ContextPlan(entries, Math.min(contextBudget(100_000, MAX_OUTPUT, system), TURN_TOKENS));
   context.keepOlder();
   return { system: system.text, withoutTools: systemFor(false, mark).text, messages: context.build().messages, tools: [clockSpec, fileSpec, ...(answering && !answering.agent ? [guideSpec] : []), ...(answering?.who === speaker.ownerId ? [timerSpec] : [])], refs, mark, now };

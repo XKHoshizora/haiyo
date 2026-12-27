@@ -1246,7 +1246,7 @@ export class DbAgentPort implements AgentPort {
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     // An answer to one line, no redraft and nothing it announced: what other Agents have just said is no news to anybody.
     if (cause && answer && !row.redraft && !state.follow_up_of && seqsOf(cause).length === 1)
-      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq), sentAlone(answer.said, files(answer, null))).map((e) => labelledEntry(e, null, mark)));
+      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq), sentAlone(answer.said, files(answer, null)), cause.each === true || cause.discuss === true).map((e) => labelledEntry(e, null, mark)));
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     // By name, the cost of each labelled line is known here. Set aside the lines it answers BEFORE the newest
     // replies spend the budget, and before any file's content does (`floor`). A pin alone could be left with no
