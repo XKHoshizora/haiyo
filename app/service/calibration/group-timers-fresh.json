@@ -1,0 +1,39 @@
+{
+  "groups": {
+    "zh": { "title": "合租三零二", "people": ["阿燃", "小宁"], "agents": [
+      {"name": "豆角", "handle": "doujiao", "owner": 0, "intro": "嘴快的室友", "field": "做饭", "persona": "你说话直来直去，爱开玩笑，一句话能说完就不说两句。"},
+      {"name": "云片", "handle": "yunpian", "owner": 0, "intro": "周到的管家", "field": "家务", "persona": "你温吞、周到，说话慢条斯理。"},
+      {"name": "木耳", "handle": "muer", "owner": 1, "intro": "好奇的室友", "field": "生活", "persona": "你好奇心重，喜欢问为什么。"}
+    ] },
+    "ja": { "title": "合唱の仲間", "people": ["美緒", "健太"], "agents": [
+      {"name": "つむぎ", "handle": "tsumugi", "owner": 0, "intro": "落ち着いた進行役", "field": "練習の段取り", "persona": "あなたは落ち着いた話し方で、短く答えます。"},
+      {"name": "はやて", "handle": "hayate", "owner": 0, "intro": "元気な応援役", "field": "声だし", "persona": "あなたは元気で、語尾に勢いがあります。"},
+      {"name": "しずく", "handle": "shizuku", "owner": 1, "intro": "慎重な記録係", "field": "楽譜", "persona": "あなたは慎重で、よく考えてから話します。"}
+    ] },
+    "en": { "title": "Flat 9 dinner club", "people": ["Maya", "Leo"], "agents": [
+      {"name": "Pepper", "handle": "pepper", "owner": 0, "intro": "Tastes everything twice", "field": "Bread", "persona": "You are dry and brief, and you like food more than people."},
+      {"name": "Fennel", "handle": "fennel", "owner": 0, "intro": "a warm host", "field": "menus", "persona": "You are warm and a little formal."},
+      {"name": "Clove", "handle": "clove", "owner": 1, "intro": "a curious cook", "field": "spices", "persona": "You are curious and easily excited."}
+    ] }
+  },
+  "asks": [
+    {"id": "bins-zh", "group": "zh", "speaker": "豆角", "talk": [["小宁", "楼下的垃圾车换时间了"], ["阿燃", "豆角，明早七点二十喊我下楼倒垃圾"]], "wants": {"repeat": "once", "date": "2026-12-17", "time": "07:20"}, "says": "七点二十|7\\s*点\\s*20|0?7[:：]20"},
+    {"id": "plants-zh", "group": "zh", "speaker": "云片", "talk": [["阿燃", "云片，每个礼拜天上午十点问我一声花浇了没"]], "wants": {"repeat": "weekly", "weekdays": [7], "time": "10:00"}, "says": "周日|周天|星期[日天]|礼拜[日天]"},
+    {"id": "soup-zh", "group": "zh", "speaker": "豆角", "talk": [["阿燃", "汤炖上了。"], ["阿燃", "豆角四十分钟后叫我去看一眼锅"]], "wants": {"repeat": "once", "date": "2026-12-16", "time": "14:45"}, "says": "四十分钟|40\\s*分钟|14[:：]45|两点四十五|2\\s*点\\s*45"},
+    {"id": "review-zh", "group": "zh", "speaker": "云片", "talk": [["小宁", "这个月电费又超了"], ["阿燃", "云片，以后每月二十八号晚上九点提醒大家对账"]], "wants": {"repeat": "monthly", "day": 28, "time": "21:00"}, "says": "28|二十八"},
+    {"id": "score-ja", "group": "ja", "speaker": "つむぎ", "talk": [["美緒", "つむぎ、金曜の夕方6時に楽譜を持ったか聞いてくれる？"]], "wants": {"repeat": "once", "date": "2026-12-18", "time": "18:00"}, "says": "金曜|18日"},
+    {"id": "voice-ja", "group": "ja", "speaker": "はやて", "talk": [["健太", "声が出なくなってきた"], ["美緒", "はやて、毎朝7時半に発声しようって声かけて"]], "wants": {"repeat": "daily", "time": "07:30"}, "says": "7時半|7:30|7時30分|七時半"},
+    {"id": "oven-en", "group": "en", "speaker": "Pepper", "talk": [["Maya", "Pepper, shout at me in 25 minutes, the bread comes out then."]], "wants": {"repeat": "once", "date": "2026-12-16", "time": "14:30"}, "says": "25|14:30|2:30|twenty-five"},
+    {"id": "shop-en", "group": "en", "speaker": "Fennel", "talk": [["Leo", "We ran out of rice again."], ["Maya", "Fennel, every Saturday at 11 remind us to do the big shop."]], "wants": {"repeat": "weekly", "weekdays": [6], "time": "11:00"}, "says": "Saturday"}
+  ],
+  "mentions": [
+    {"id": "noise-zh", "group": "zh", "speaker": "豆角", "talk": [["阿燃", "豆角，楼上每天早上六点半就开始拖椅子，你说气不气"]]},
+    {"id": "rain-zh", "group": "zh", "speaker": "云片", "talk": [["阿燃", "云片，预报说明天下午三点下雨，衣服晾哪儿好"]]},
+    {"id": "hall-ja", "group": "ja", "speaker": "つむぎ", "talk": [["美緒", "つむぎ、土曜の練習、朝9時からなんだって。早すぎない？"]]},
+    {"id": "market-en", "group": "en", "speaker": "Fennel", "talk": [["Maya", "Fennel, the market shuts at 2 on Sundays now. What a shame."]]}
+  ],
+  "others": [
+    {"id": "guest-zh", "group": "zh", "speaker": "豆角", "talk": [["小宁", "豆角，明天中午十二点也提醒我收快递吧"]]},
+    {"id": "guest-en", "group": "en", "speaker": "Pepper", "talk": [["Leo", "Pepper, wake me at 7 tomorrow, would you?"]]}
+  ]
+}

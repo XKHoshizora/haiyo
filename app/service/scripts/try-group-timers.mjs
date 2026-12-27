@@ -4,9 +4,9 @@
 // answers in invented groups of three Agents, in Chinese, Japanese and English (calibration/group-timers-tuning.json, and -heldout.json, which
 // nobody opens to change a text): 8 lines that ask for it in different words, 4 that only speak of a time, 2 by somebody else. From app/service:
 //
-//   node scripts/try-group-timers.mjs --dry-run [--set tuning|heldout|both]        no network: the samples checked, and which tools each kind is offered
+//   node scripts/try-group-timers.mjs --dry-run [--set tuning|heldout|fresh|both]        no network: the samples checked, and which tools each kind is offered
 //   BENCH_BASE_URL=… BENCH_KEY=… [BENCH_PROTOCOL=openai_chat] node scripts/try-group-timers.mjs --model <id>
-//        [--set tuning|heldout|both] [--runs 1-20] [--only umbrella-zh,…] [--parallel 1-24] [--out <file>]
+//        [--set tuning|heldout|fresh|both] [--runs 1-20] [--only umbrella-zh,…] [--parallel 1-24] [--out <file>]
 //
 // The requests are the service's own (`groupTurn`, held to the service by tests/simulate-agent-groups-service.test.ts), all of them sent on one
 // Wednesday afternoon (`NOW`). `timer` answers with the service's own reading of the call (`timerAnswer`), as if the decision model had found that
@@ -26,7 +26,7 @@ const { endpointOf, groupTurn, realModels } = await import("./simulate-agent-gro
 
 /** Wednesday 16 December 2026, 14:05 in Shanghai: the samples' "tomorrow" is counted from it. */
 export const NOW = new Date("2026-12-16T06:05:00Z");
-const HALVES = ["tuning", "heldout"];
+const HALVES = ["tuning", "heldout"], SETS = [...HALVES, "fresh"];
 /** How many of each kind a half has. */
 const KINDS = { asks: 8, mentions: 4, others: 2 };
 
@@ -88,7 +88,7 @@ export function problemsOf(scenes) {
   ];
 }
 
-const USAGE = "usage: node scripts/try-group-timers.mjs --dry-run | --model <id>; with either [--set tuning|heldout|both] [--only <id>,…]; [--runs 1-20] [--parallel 1-24] [--out <file>]";
+const USAGE = "usage: node scripts/try-group-timers.mjs --dry-run | --model <id>; with either [--set tuning|heldout|fresh|both] [--only <id>,…]; [--runs 1-20] [--parallel 1-24] [--out <file>]";
 
 /** 0: every answer as it should be; 1: some not, or lost; 2: not run. */
 export async function main(args, env, write = console.log, deps = {}) {
@@ -101,7 +101,7 @@ export async function main(args, env, write = console.log, deps = {}) {
   } catch {
     return write(USAGE), 2;
   }
-  const halves = o.set === "both" ? HALVES : HALVES.filter((h) => h === o.set), runs = Number(o.runs), parallel = Number(o.parallel);
+  const halves = o.set === "both" ? HALVES : SETS.filter((h) => h === o.set), runs = Number(o.runs), parallel = Number(o.parallel);
   const scenes = halves.flatMap(load).filter((s) => o.only === undefined || o.only.split(",").includes(s.id));
   if (!(Number.isInteger(runs) && runs >= 1 && runs <= 20) || !(Number.isInteger(parallel) && parallel >= 1 && parallel <= 24) || !scenes.length || o.out?.trim() === "") return write(USAGE), 2;
   if (o["dry-run"]) {

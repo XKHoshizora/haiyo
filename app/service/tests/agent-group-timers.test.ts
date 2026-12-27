@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { placesAfter, placesToCheck, withMoment, type GroupCause } from "../src/agents/friends/groups.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
+import { FRIEND_NO_COMMIT, OWNER_SPEAKS } from "../src/agents/runtime/prompt.ts";
 import { TIMER, TIMER_NOTES, TIMER_QUESTION, timerSpec } from "../src/agents/timers/words.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -135,17 +136,19 @@ describe("setting one", () => {
     expect((await api(app, w.owner, "GET", "/api/timers")).json.timers).toEqual([expect.objectContaining({ id: timer.id, where: { own: false, title: "周末出行" } })]);
   });
 
-  it("is offered to an answer to the Agent's own owner alone: not to one another person asked, nor to what an Agent's line brings in", async () => {
+  it("is offered to an answer to the Agent's own owner alone: not to one another person asked, nor to what an Agent's line brings in; and that one alone is told it is its owner who speaks", async () => {
     const w = await group(1, true);
     judged({}, w.names);
     await say(w.owner, w.id, "二十分钟后提醒我出门");
     judged();
-    const tools: Record<string, boolean> = {};
+    // (To its owner it would otherwise say that it will pass this on to its owner, to decide.)
+    const told = (call: ModelCall) => [OWNER_SPEAKS, "真人，就是你的主人", FRIEND_NO_COMMIT].map((words) => call.system.includes(words));
+    const tools: Record<string, unknown[]> = {};
     for (const _ of w.ids) {
       const { call } = await turn("好。");
-      tools[(await linesOf(w.id)).at(-1)!.sender_id] = toolsOf(call).includes(TIMER);
+      tools[(await linesOf(w.id)).at(-1)!.sender_id] = [toolsOf(call).includes(TIMER), ...told(call)];
     }
-    expect(tools).toEqual({ [w.ids[0]!]: true, [w.ids[1]!]: false });
+    expect(tools).toEqual({ [w.ids[0]!]: [true, true, true, false], [w.ids[1]!]: [false, false, false, true] });
     // An answer to the first Agent's line, itself an answer to its owner: the owner asked this one for nothing.
     judged({}, [w.names[0]!]);
     await say(w.owner, w.id, "那明天呢？");
@@ -153,7 +156,9 @@ describe("setting one", () => {
     await turn("你怎么看？");
     judged();
     expect((await row(w.id)).causes[w.ids[1]!]).toMatchObject({ writer: "agent" });
-    expect(toolsOf((await turn("都行。")).call)).not.toContain(TIMER);
+    const { call } = await turn("都行。");
+    expect(toolsOf(call)).not.toContain(TIMER);
+    expect(told(call)).toEqual([false, false, true]);
   });
 
   it("an owner's line still owed when somebody else wrote is what it is set from; theirs, a quoted line and a file's name never are", async () => {
