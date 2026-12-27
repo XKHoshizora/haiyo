@@ -415,8 +415,8 @@ function ProfilePage() {
           <h2>我的资料</h2>
           <p className="muted">
             {account.displayName} @{account.handle}{" "}
-            {/* (What a friend types to add me.) */}
-            <Btn small variant="text" aria-label="复制账号名" onClick={copyAction(dispatch, account.handle).run}>复制</Btn>
+            {/* (What a friend types to add me; not known before the first load.) */}
+            {state.account?.handle && <Btn small variant="text" aria-label="复制账号名" onClick={copyAction(dispatch, state.account.handle).run}>复制</Btn>}
           </p>
         </div>
       </header>

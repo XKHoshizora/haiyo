@@ -140,6 +140,18 @@ describe("profile page", () => {
       delete navigator.clipboard;
     }
   });
+
+  it("there is no 复制 beside my account name until the first load has said what it is", async () => {
+    const first = deferred();
+    await openApp({ sync: () => first.promise });
+    await goSettings();
+    const copy = () => within(document.querySelector(".profile-head")).queryByRole("button", { name: "复制账号名" });
+    expect(copy()).toBeNull();
+    first.resolve(baseSync());
+    await flush();
+    expect(copy()).toBeTruthy();
+  });
+
   it("修改密码 leads to the page that sends the link to set a new one", async () => {
     await openApp({ sync: baseSync });
     await goSettings();
