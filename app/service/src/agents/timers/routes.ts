@@ -88,7 +88,7 @@ const change = z.union([
 /**
  * The shared row read of the views: the timer, whether it is its Agent's own conversation, its title as the owner may read it, whether
  * its Agent is still in that room, and what became of the replies it made — of a once, the reply of its one moment: one that repeated
- * before it was changed to a once has older ones. One whose moment has come and is not over is on its way too: in a group of Agents it
+ * before it was changed to a once has older ones. In a group of Agents one whose moment has come and is not over is on its way too: it
  * waits there for its turn, with no reply made yet (fire.ts `toKeeper`).
  */
 const VIEW_SQL = `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_id as own,
@@ -100,7 +100,7 @@ const VIEW_SQL = `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_i
                          exists (select 1 from agent_runs x join messages pm on pm.conversation_id = x.conversation_id and pm.sender_id = x.agent_id and pm.client_txn = x.id::text
                                   where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text
                                     and (t.rule ->> 'at' is null or (x.timed ->> 'at')::timestamptz = (t.rule ->> 'at')::timestamptz)) as posted,
-                         ((t.state = 'on' and t.next_at <= now()) or exists (
+                         ((c.type = 'agent_social' and t.state = 'on' and t.next_at <= now()) or exists (
                           select 1 from agent_runs x where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text
                                     and x.status in ('queued', 'running'))) as pending
                     from agent_timers t join agent_conversations ac on ac.agent_id = t.agent_id join conversations c on c.id = t.conversation_id`;
