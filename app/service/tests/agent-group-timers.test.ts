@@ -314,6 +314,25 @@ describe("at its moment", () => {
     expect(toolsOf(call)).toContain(TIMER);
   });
 
+  it("stopped before it is begun, it takes nothing with it that its Agent owed somebody", async () => {
+    const w = await group();
+    const { timer } = await asked(w);
+    judged({}, w.names);
+    const question = await say(w.owner, w.id, "带伞吗？");
+    judged();
+    await moment(timer);
+    expect(await app.friends.tick()).toBe(1);
+    const [run] = await runsOf(w.id);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.id}/runs/${run!.id}/stop`)).status).toBe(200);
+    // The next one's turn is made in the same pass.
+    await turn("带上吧。");
+    expect(await row(w.id)).toMatchObject({ waiting: [w.ids[0]], causes: { [w.ids[0]!]: { seq: question, why: "addressed" } } });
+    await turn("带一把。");
+    expect((await linesOf(w.id)).slice(-2).map((l) => l.text)).toEqual(["带上吧。", "带一把。"]);
+    await moment(timer, 60_000);
+    expect(await app.friends.tick()).toBe(0);
+  });
+
   it.each(["a line", "quiet"])("a person's words while it is being written only put it off, also asking for %s: it is said once", async (what) => {
     const w = await group();
     const { timer } = await asked(w);
@@ -339,7 +358,7 @@ describe("at its moment", () => {
     expect(await app.friends.tick()).toBe(0);
   });
 
-  it("comes in a group told to be quiet, which stays so; words that ask for quiet once it has been said end what they would have begun", async () => {
+  it("comes in a group told to be quiet, which stays so: nobody takes it up, and who still owed an answer gives it", async () => {
     const w = await group();
     const { timer } = await asked(w);
     judged({ hush: 1 });
@@ -348,15 +367,15 @@ describe("at its moment", () => {
     expect((await row(w.id)).start_due_at).toBeNull();
     await moment(timer);
     judged({}, [w.names[1]!]);
+    const asks = judge.calls.length;
     await turn("该出门了。");
-    // Nobody brings anything up there by themselves until a person writes.
-    expect((await row(w.id)).start_due_at).toBeNull();
-    expect((await row(w.id)).waiting).toEqual([w.ids[1]]);
-    judged({ hush: 1 });
-    await say(w.owner, w.id, "知道了，安静");
-    expect((await row(w.id)).waiting).toEqual([]);
+    // Nobody brings anything up there by themselves, or answers the reminder, until a person writes.
+    expect(await row(w.id)).toMatchObject({ start_due_at: null, waiting: [], judge_at: null });
+    expect(judge.calls.length).toBe(asks);
     await moment(timer);
     expect(await app.friends.tick()).toBe(0);
+    await say(w.owner, w.id, "谁记得带钥匙了？");
+    expect((await row(w.id)).waiting).toEqual([w.ids[1]]);
   });
 
   it("comes in a group whose talk has run its length, without another notice and without starting the talk again", async () => {

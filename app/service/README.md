@@ -7163,9 +7163,9 @@ last thing the model is sent (`timedTurn`), checked by the same guard before it 
 an earlier line of its own, whose moment it was (`timedHistory`), with the owner's words only where the one it answers could read them. It goes before what others wait to say, behind a
 turn under way and an earlier moment, and what its Agent still owed stays under it. It is nobody's answer, so no check asks whether it is
 still wanted. What people say meanwhile only puts it off, a request for quiet too: who asked to be woken at seven is woken, in a group that
-was told to be quiet an hour ago, after the fuse, and with nobody but a watching owner left. It lifts neither: nobody brings anything up by
-itself in the quiet group for that, and the group on its fuse goes on resting, without a second notice. Otherwise it is an Agent's line as
-any other, and the others may answer it by the same judgement.
+was told to be quiet an hour ago, after the fuse, and with nobody but a watching owner left. It lifts neither: in the quiet
+group nobody takes it up or brings anything up by itself for that, until a person writes, and the group on its fuse goes on resting, without
+a second notice. Otherwise it is an Agent's line as any other, and the others may answer it by the same judgement.
 The Agent stopped here, paused or without a model: the moment passes and the timer remembers why (`missed`). The timer stopped or
 changed, or its line taken back, while the place waits: nothing is said. The owner's 停止 on that reply ends the moment. Where no model
 answered it is tried again after the waits of `AGENTS.autoRetryDelaysMs`, each time by a new place, then `missed` `failed`.

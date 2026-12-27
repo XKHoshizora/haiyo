@@ -522,7 +522,8 @@ const asking = new Map<string, Promise<Verdict | null>>();
  * `PROACTIVE.transcriptMessages`: how far back a decision looks, also here.
  *
  * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it and it
- * makes no place, but it is settled like any other line, so whoever still owes an earlier one goes on.
+ * makes no place, but it is settled like any other line, so whoever still owes an earlier one goes on. An Agent's line where a person has asked
+ * for quiet (`start_due_at` null until one writes again) is settled in the same way: a timer's moment comes there, and nobody takes it up.
  *
  * Only a newer LINE supersedes the question, never a notice. A changed audience invalidates a draft but does not unask the question.
  * Re-read the surviving debts, stays and stops at the end, including a stop already followed by a resume. A new stay cannot
@@ -535,14 +536,14 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const timeout = config.judge ? config.judge.timeoutMs * Math.max(1, config.judge.channels.length) : 0;
   const snapshot = await db.tx(async (t) => {
     if (!(await lockConversation(t, id))) return null;
-    const group = (await t.query<{ lease: string; judged: number; waiting: string[]; causes: Record<string, GroupCause> }>(
+    const group = (await t.query<{ lease: string; judged: number; waiting: string[]; causes: Record<string, GroupCause>; hushed: boolean }>(
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
            ($3::double precision * (1 + case when p.kind = 'human' then 0 else least(cardinality(g.waiting), $5) end) + $4::double precision) / 1000)
          from messages m join principals p on p.id = m.sender_id
         where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind in ('text', 'file')
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
             select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind in ('text', 'file'))
-        returning g.judge_at::text as lease, g.judged_seq::float8 as judged, g.waiting, g.causes`,
+        returning g.judge_at::text as lease, g.judged_seq::float8 as judged, g.waiting, g.causes, g.start_due_at is null as hushed`,
       [id, seq, timeout, config.friends.pollMs, GROUP_ASKED],
     )).rows[0];
     if (!group) return null;
@@ -617,7 +618,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     };
   };
   const heard = await Promise.all(lines.map(async (line) => {
-    if (line.removed) return NOTHING_SAID;
+    if (line.removed || (snapshot.hushed && !line.human)) return NOTHING_SAID;
     const key = `${id}:${line.seq}`;
     const shared = line.seq < seq ? await asking.get(key) : undefined;
     if (shared) return shared;
@@ -748,7 +749,11 @@ export async function queueGroup(t: Tx, config: Config, id: string, now: Date | 
   // queue the successor in this same pass, in exactly the usual order. No redraft passes from one speaker to another.
   const speakerId = turn.cancelled ? turn.successor : turn.first;
   const agent = speakerId === null ? null : await lockAgent(t, speakerId, id);
-  if (turn.cancelled) await skipGroupHead(t, { conversationId: id, agentId: turn.first }, turn.revision);
+  // (A moment ended so takes nothing with it that its Agent owed before.)
+  if (turn.cancelled) {
+    const ended = turn.causes[turn.first];
+    await skipGroupHead(t, { conversationId: id, agentId: turn.first }, turn.revision, ended?.why === "timed" ? onlyMoment(ended) : null);
+  }
   if (!agent) return { dropped: "agent" };
   const speaker = { conversationId: id, agentId: agent.id, ownerId: agent.ownerId };
   const { revision } = turn;
@@ -902,8 +907,7 @@ export async function groupWithheld(t: Tx, config: Config, run: { id: string; ag
  * lifts the fuse in its own transaction. The group is quiet from this line on. Only words that answer somebody begin the waits
  * afresh: after an opener (`start`) that nobody takes up the next look still comes later than the last one did. A question this turn could
  * not see (`queueGroup`) is not paid by it: that one goes back behind the others. Where a person last asked for quiet (`start_due_at` null)
- * only a timer's moment can have been posted, and whatever it led to: nobody brings anything up there for that, and a group that rested
- * already goes on resting without being told so again. */
+ * that stays so, and a group that rested already goes on resting without being told so again. */
 export async function groupPosted(t: Tx, config: Config, run: { id: string; conversationId: string; agentId: string }): Promise<StoredMessage | null> {
   const turn = (await t.query<{ cause: GroupCause | null; place: GroupCause | null; rested: boolean }>(
     `select r.group_cause as cause, g.causes -> r.agent_id::text as place, g.fused as rested
