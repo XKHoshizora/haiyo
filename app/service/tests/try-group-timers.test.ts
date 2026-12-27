@@ -46,18 +46,20 @@ const SAYS: Record<string, string> = {
 };
 const quiet = (asked: string) => SAYS[asked] ?? "嗯，听着就累。";
 
-it("has two halves of 8 lines that ask, 4 that only speak of a time and 2 by somebody else, with nothing wrong in their shape and nothing in both", async () => {
-  const heldout = bench.load("heldout") as Scene[];
-  for (const half of [tuning, heldout]) {
+it("has two halves, and a later set, of 8 lines that ask, 4 that only speak of a time and 2 by somebody else, with nothing wrong in their shape and nothing twice", async () => {
+  const heldout = bench.load("heldout") as Scene[], fresh = bench.load("fresh") as Scene[];
+  for (const half of [tuning, heldout, fresh]) {
     expect(bench.problemsOf(half)).toEqual([]);
     expect([...new Set(half.map((s) => s.group))].sort()).toEqual(["en", "ja", "zh"]);
   }
-  expect(new Set([...tuning, ...heldout].map((s) => s.id)).size).toBe(28);
+  expect(new Set([...tuning, ...heldout, ...fresh].map((s) => s.id)).size).toBe(42);
   expect(bench.problemsOf(tuning.slice(1))).toEqual(["8 asks"]);
-  const dry = await tried(["--dry-run"], () => null, () => "", {});
-  expect([dry.code, dry.out.split("\n"), dry.calls]).toEqual([0, [
-    "8 asks, offered current_time, read_file, app_guide, timer", "4 mentions, offered current_time, read_file, app_guide, timer", "2 others, offered current_time, read_file, app_guide",
-  ], []]);
+  for (const set of [[], ["--set", "fresh"]]) {
+    const dry = await tried(["--dry-run", ...set], () => null, () => "", {});
+    expect([dry.code, dry.out.split("\n"), dry.calls]).toEqual([0, [
+      "8 asks, offered current_time, read_file, app_guide, timer", "4 mentions, offered current_time, read_file, app_guide, timer", "2 others, offered current_time, read_file, app_guide",
+    ], []]);
+  }
 });
 
 it("answers a call as the service does, and counts a timer set for the right moment and said, a time only spoken of, and a person who is not the owner", async () => {

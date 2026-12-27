@@ -1145,6 +1145,8 @@ export class DbAgentPort implements AgentPort {
     const answers = !opening && !unprompted && timed === null;
     const answer = cause && answers ? lines.find((l) => l.seq === cause.seq) : null;
     if (cause && answers && !answer) return { end: NOTHING_LEFT };
+    // The lines it answers: whose they are, their pictures told apart from the older ones, their files what its record names.
+    const owed = new Set(answer ? seqsOf(cause) : []);
     const person = answer && !answer.agent ? answer.senderId : null;
     if (person && person !== agent.ownerId) zone = await personZone(t, person);
     const ownName = owner.rows[0]!.display_name;
@@ -1168,7 +1170,7 @@ export class DbAgentPort implements AgentPort {
       ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache, namesakes)
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
           title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
-          people, namesakes, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, answered, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+          people, namesakes, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, owed: lines.filter((l) => owed.has(l.seq)).map((l) => l.senderId), answered, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: { ...(offer.web ? { web: offer.web } : {}), ...(offer.tools.some((tool) => tool.name === READ_FILE) ? { file: true as const } : {}) } } : {}),
         }, forCache));
     const unmarked = systemFor(null, "").text;
@@ -1180,8 +1182,6 @@ export class DbAgentPort implements AgentPort {
     // What several Agents have said already is not put before this one again and again, or it says it too (friends/said-before.ts). Whom a
     // line means stands at its places in the whole text, so that is written in first (`said`).
     const words = friend ? lines.map((l) => l.said) : saidOnce(lines.map((l) => ({ agent: l.agent, text: l.said })));
-    // The lines it answers: their pictures are told apart from the older ones, their files are what its record names.
-    const owed = new Set(answer ? seqsOf(cause) : []);
     const files = (l: (typeof lines)[number], refs: RunRefs | null) =>
       l.files.map((a) => toAttachment(a, l.seq, run.conversationId, refs, l.own, owed.has(l.seq) ? "answered" : undefined));
     // Each entry, and how it is written with its files' numbers, once a reply that may read them is planned.

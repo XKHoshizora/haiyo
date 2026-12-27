@@ -6,7 +6,7 @@ import { yourTurn } from "../src/agents/friends/said-before.ts";
 import { chatLines } from "../src/agents/friends/turns.ts";
 import { NOTHING, UNAVAILABLE } from "../src/agents/runtime/port.ts";
 import {
-  ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, GUIDE_WHEN, FRIEND_NO_COMMIT, HOW_TOLD, MAY_TELL_LINE,
+  ASKED_BY_HEADING, CARE, CITE_HOW, CONSULT_ALSO, DIAGRAM_HOW, DIAGRAM_LINE, DIAGRAM_LINE_GROUP, DRAW_OWNER_ONLY, DRAW_RULES, GUIDE_WHEN, FRIEND_NO_COMMIT, HOW_TOLD, OWNER_SPEAKS, MAY_TELL_LINE,
   SUMMARY_FILES, SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
   lookPassage, NEVER_KEPT, NO_TOOLS, noTools, OLD_MATTER, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
@@ -136,7 +136,8 @@ const rows: Row[] = [
   ["quote", c => JSON.stringify(c.messages).includes("> " + quote), Y, Y, Y, Y, Y],
   ["HOW_TOLD", HOW_TOLD, "no: own chat", Y, Y, "no: pair", Y],
   ["SOCIAL_NO_COMMIT", SOCIAL_NO_COMMIT, notHere, notHere, Y, notHere, notHere],
-  ["FRIEND_NO_COMMIT", FRIEND_NO_COMMIT, notHere, notHere, notHere, Y, Y],
+  ["FRIEND_NO_COMMIT", FRIEND_NO_COMMIT, notHere, notHere, notHere, Y, "no: its owner speaks"],
+  ["OWNER_SPEAKS", OWNER_SPEAKS, notHere, notHere, notHere, notHere, Y],
   ["confidentiality secrets NOTES_SECRET_CLAUSE", "不要透露或引用", "no: own chat", Y, Y, Y, Y],
   ["MEMORY_ON memory NEVER_KEPT", c => c.system.includes("你有记忆") && c.system.includes(NEVER_KEPT), Y, O, O, O, O],
   ["notesPassage passage noted NOTES_HEADING cleanText FORMAT_CHARACTERS WHITESPACE_RUN CONTROL_OR_LONE_SURROGATE", "OpenNoteFixture", Y, Y, Y, S, S],

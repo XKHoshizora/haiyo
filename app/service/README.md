@@ -252,9 +252,10 @@ words is exactly what it was)),
 `REPLY` (how replies are made, JSON, every field optional). `unkeptPromise` is `on` by default. `observe` asks the same
 question and records that it was asked, leaving the reply as written. `off` asks nothing. `unkeptPromiseAt` is the
 probability at which the Agent gets a follow-up turn (0 to 1, default 0.7, `null` closes the question). Of a reply that was
-offered `timer` and called nothing, the same request also asks whether it says that a reminder stands, and whether that is one of
-those that will come (`agents/timers/words.ts` `claimQuestions`; logged as `timer_claim`; not asked where one of them could not be named there): one that is in no list is owed as an action
-announced is, and gets the same turn. `promptCache` is
+offered `timer` and called nothing, the same request also asks whether it says that a reminder stands, whether that is one of
+those that will come, and whether it says that one of these was stopped (`agents/timers/words.ts` `claimQuestions`; logged as
+`timer_claim`; not asked where one of them could not be named there): one that is in no list, or stopped in words alone, is owed as an
+action announced is, and gets the same turn. `promptCache` is
 `on` by default; `off` sends every request byte for byte as it was before there was such a thing. `on` arranges the system text
 of replies so that vendors can reuse the start of it, and tells Anthropic where to (Calling a model, Prompt caching).
 `window` is `off` by default. With `on`, an Agent on a site model that is not a paid one is given the latest stretch of its
@@ -3142,7 +3143,12 @@ reminder of them was asked for) and reminders with one already running (`calibra
 used once, 19 of 19 asked for saved and 0 of 9 others. `--hours` measures timers at an hour the owner never named, beside ones at another
 hour or day than the one they did (`calibration/timer-hours.jsonl`; wording `3817c50f5fc2`): both halves 15 of 15 and 0 of 15, and nothing
 above changed under that wording. `--claims` measures replies that called nothing (`calibration/timer-claims.jsonl`): of those that say a
-reminder stands which does not, both halves 15 of 15 found, and 0 of 25 others (asked beside the service's other questions).
+reminder stands which does not, both halves 15 of 15 found, and 0 of 25 others (asked beside the service's other questions). `--stops`
+measures the same of replies that say a reminder was stopped (`calibration/timer-stops.jsonl`, 2026-12-27): 8 of 9 found in the tuning
+half and 9 of 9 in the held-out one, used once, and 0 of 11 others in each. `--soon` measures "in ten minutes"
+(`calibration/timer-soon.jsonl`): 12 of 12 and 0 of 8 others in each half. `in_minutes` counts to the second from the owner's message:
+moved on to the next whole minute, as it was, "in three minutes" said at 16:04:41 stood at 16:08, the decision model read four minutes
+from the two clock times, and such reminders were refused.
 
 A time given to a reminder just set (「晚上八点吧」 after "set for nine") often comes as a second `set`, with a reply that says it was
 changed. So where timers an earlier reply set from the same exchange still run at another time (`store.ts` `runningOfTalk`, the three

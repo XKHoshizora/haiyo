@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { CLAIM, CLAIM_KNOWN, LINE_YES, lineKey, moveKey, TIMER_QUESTION, TIMER_YES } from "../src/agents/timers/words.ts";
+import { CLAIM, CLAIM_KNOWN, CLAIM_STOPPED, LINE_YES, lineKey, moveKey, TIMER_QUESTION, TIMER_YES } from "../src/agents/timers/words.ts";
 import { claimOf, linesOf, load, main, movesOf, stateOf, type Claim, type Sample } from "../scripts/calibrate-timers.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 
@@ -102,10 +102,30 @@ it("asks about hours nobody named, and about replies that say a reminder stands,
     expect(JSON.parse(out[1]!)).toMatchObject({ asked_for: 15, not_asked_for: 15, unanswered: [], refused_though_asked_for: [], saved_though_not: [] });
     const other = scriptedJudge().answer((state, questions) => {
       const c = byClaim.get(key(JSON.parse(state), questions))!;
-      return { [CLAIM]: c.claims ? 0.9 : 0.1, ...(c.standing ? { [CLAIM_KNOWN]: c.owed ? 0.1 : 0.9 } : {}) };
+      return { [CLAIM]: c.claims ? 0.9 : 0.1, ...(c.standing ? { [CLAIM_KNOWN]: c.owed ? 0.1 : 0.9, [CLAIM_STOPPED]: 0.1 } : {}) };
     });
     const said: string[] = [];
     expect(await main(["--claims", "--half", half], {}, (l) => said.push(l), other)).toBe(0);
     expect(JSON.parse(said[0]!)).toMatchObject({ samples: 40, owed: 15, unanswered: [], missed: [], wrongly: [] });
+  }
+});
+
+it("asks about a time a few minutes off, and about replies that say a reminder was stopped, each half apart", async () => {
+  const soon = load("timer-soon.jsonl");
+  const stops = load("timer-stops.jsonl") as unknown as Claim[];
+  expect(new Set([...soon, ...stops].map((s) => s.id)).size).toBe(80);
+  const bySoon = new Map(soon.map((s) => [JSON.stringify(stateOf(s)), s]));
+  const byStop = new Map(stops.map((c) => [JSON.stringify(claimOf(c).state), c]));
+  for (const half of ["tuning", "heldout"]) {
+    const out: string[] = [];
+    await main(["--soon", "--half", half], {}, (l) => out.push(l), scriptedJudge().answer((state) => ({ [TIMER_QUESTION.key]: bySoon.get(state)!.asked ? 0.9 : 0.1 })));
+    expect(JSON.parse(out[1]!)).toMatchObject({ asked_for: 12, not_asked_for: 8, unanswered: [], refused_though_asked_for: [], saved_though_not: [] });
+    const said: string[] = [];
+    const judge = scriptedJudge().answer((state) => {
+      const c = byStop.get(JSON.stringify(JSON.parse(state)))!;
+      return { [CLAIM]: c.kind === "set_new" ? 0.9 : 0.1, [CLAIM_KNOWN]: 0.1, [CLAIM_STOPPED]: c.kind === "said_stopped" ? 0.9 : 0.1 };
+    });
+    expect(await main(["--stops", "--half", half], {}, (l) => said.push(l), judge)).toBe(0);
+    expect(JSON.parse(said[0]!)).toMatchObject({ samples: 20, owed: 9, unanswered: [], missed: [], wrongly: [] });
   }
 });

@@ -276,7 +276,7 @@ it("six Agents asked for one each all answer the person, although each has somet
       await answer(id, speaker, `我推荐第${i + 1}本。`);
       // It answers the person, with everything said since in view.
       const call = gateway.calls.at(-1)!;
-      expect(call.system.includes("（真人）说的话。") && !call.system.includes("（Agent）说的话。")).toBe(true);
+      expect(call.system.includes("（真人，就是你的主人）说的话。") && !call.system.includes("（Agent）说的话。")).toBe(true);
       if (i) expect(JSON.stringify(call.messages)).toContain(`我推荐第${i}本。`);
     }
     expect(await app.friends.tick()).toBe(0);

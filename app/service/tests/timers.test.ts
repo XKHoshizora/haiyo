@@ -183,7 +183,8 @@ describe("understanding the time", () => {
     NOW = new Date(at.getTime() + 2_000);
     gateway.callTools([{ name: TIMER, input: { do: "set", repeat: "once", in_minutes: 20, what: "叫你" } }]).reply("好。");
     await app.agentWorker.runOnce();
-    const expected = new Date(Math.ceil((at.getTime() + 20 * 60_000) / 60_000) * 60_000).toISOString();
+    // (Twenty minutes, not up to one more: the decision model reads both moments from the clock.)
+    const expected = new Date(at.getTime() + 20 * 60_000).toISOString();
     const [made] = await timersOf(w.agent.id);
     expect(made!.next_at!.toISOString()).toBe(expected);
     // The same reply's call made again a little later (a retry of the reply that set it): the same timer, nothing more.
@@ -198,6 +199,18 @@ describe("understanding the time", () => {
     );
     expect(again.output).toMatchObject({ state: "set", number: made!.n });
     expect(await timersOf(w.agent.id)).toHaveLength(1);
+    // Nor is it another when the Agent sends back the clock time it was told, which has no seconds: in the reply that set it, or a later try.
+    const [date, time] = (again.output as { next: string }).next.slice(0, 16).split("T");
+    for (const mine of [[made!.id], []]) {
+      const told = await timerTool(
+        { db: app.deps.db, now: () => later, judge: { judge, config: app.deps.config, log: app.log } },
+        { runId: run, agentId: w.agent.id, ownerId: w.owner.id, conversationId: w.conv, place: "own" },
+        { do: "set", repeat: "once", date, time, what: "叫你" }, mine, new Set(),
+      );
+      expect(told.output).toMatchObject({ state: "set", number: made!.n });
+      expect(told.output).not.toHaveProperty("also");
+    }
+    expect((await timersOf(w.agent.id)).map((t) => t.next_at!.toISOString())).toEqual([expected]);
   });
 
   it("each timer is asked about alone: instructions pasted beside a real request set nothing, and at the hour the Agent is told to do the timer's own task", async () => {

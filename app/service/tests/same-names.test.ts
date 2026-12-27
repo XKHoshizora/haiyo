@@ -404,7 +404,7 @@ describe.each([[false, "names of their own"], [true, "one name shared"]])("a gro
     expect(first.system).toContain(JSON.stringify({
       agents: agents.map((m, i) => ({ agent: as(m), handle: m.handle, owner: as(owner), ...(i === 0 ? {} : { intro: ["", "爱读书", "爱下棋"][i], field: "" }) })), 真人: [], 旁观: [as(owner)],
     }));
-    expect(first.system).toContain(`你正在回应${as(owner)}（真人）说的话。`);
+    expect(first.system).toContain(`你正在回应${as(owner)}（真人，就是你的主人）说的话。`);
 
     // Its line is judged: the writer is in the room by the same name as at its line, though nobody asks about it.
     const states = judge.calls.slice(from).filter((c) => c.state.startsWith('{"room"')).map((c) => JSON.parse(c.state));
