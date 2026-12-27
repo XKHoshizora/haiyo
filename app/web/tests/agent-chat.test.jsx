@@ -730,6 +730,37 @@ describe("the streaming bubble", () => {
     expect(list.scrollTop).toBe(1060);
   });
 
+  it("whoever scrolled a little up from the end keeps their place: a thinking opened, or folded again, does not send them after the newest message", async () => {
+    const { transport } = await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "答案", { reasoning: "想过了" })] });
+    const list = timeline();
+    const tall = (height) => Object.defineProperties(list, { clientHeight: { configurable: true, value: 700 }, scrollHeight: { configurable: true, value: height } });
+    const scrollTo = (top) => {
+      list.scrollTop = top;
+      fireEvent.scroll(list);
+    };
+    const summary = () => storedLi(3).querySelector("details > summary");
+    tall(1000);
+    scrollTo(300);
+    scrollTo(290);
+    tall(1031);
+    await click(summary());
+    // (A scroll told of though nothing moved is nobody's scrolling back.)
+    fireEvent.scroll(list);
+    tall(1131);
+    await messagePush(transport, wire(A1, 4, AG1, "第二条"));
+    expect(list.scrollTop).toBe(290);
+    tall(1000);
+    await click(summary());
+    tall(1100);
+    await messagePush(transport, wire(A1, 5, AG1, "第三条"));
+    expect(list.scrollTop).toBe(290);
+    // Scrolled back to the end, they follow again.
+    scrollTo(380);
+    tall(1200);
+    await messagePush(transport, wire(A1, 6, AG1, "第四条"));
+    expect(list.scrollTop).toBe(1200);
+  });
+
   it("a reply still running when the page loads shows 正在回复… only, never a bubble starting mid-sentence", async () => {
     const { transport } = await openAgentChat({ run: runOf(R1, "running") });
     expect(bubbleText()).toContain("正在回复…");
@@ -2324,7 +2355,7 @@ describe("the proposal card", () => {
     expect(cardButton("收起").getAttribute("aria-expanded")).toBe("true");
     // Opened, it grows into sight.
     await click(cardButton("收起"));
-    expect(await openInChat(cardButton("展开全部"))).toBe(112);
+    expect(await openInChat(cardButton("展开全部"), 800, true)).toBe(112);
   });
 
   it("确认 confirms the proposal as it is, and the card reads 已采用", async () => {

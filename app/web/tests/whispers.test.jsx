@@ -271,6 +271,46 @@ describe("a found_elsewhere whisper (its state is the service's to derive: Redes
     expect(await openInChat(inWhisper("w1").getByRole("button", { name: SUMMARY(2) }))).toBe(112);
   });
 
+  describe("on a phone, where what was found scrolls inside the whisper", () => {
+    /** Opens the long second thing found, which then reaches from 450 to `ends`, in the whisper's own scroller, which reaches from 300 to `foot`: how far it goes, and the chat's list (700 px high). */
+    async function openSecond(ends, foot) {
+      const hits = [
+        { where: "乙群", who: "小安", when: "2026-11-19 09:30", text: "蓝鲸计划" },
+        { where: "乙群", who: "小安", when: "2026-11-19 09:31", text: "很长的一段话".repeat(40) },
+      ];
+      await openGroup({ whispers: [whisper("w1", G1, 3, { detail: { hits } })] });
+      await click(inWhisper("w1").getByRole("button", { name: SUMMARY(2) }));
+      const list = document.querySelector("ol.messages");
+      const found = whisperLi("w1").querySelector(".whisper-hits");
+      found.style.overflowY = "auto";
+      const scroller = (box, height, all) =>
+        Object.defineProperties(box, { clientHeight: { configurable: true, value: height }, scrollHeight: { configurable: true, value: all }, scrollTop: { configurable: true, writable: true, value: 0 } });
+      scroller(list, 700, 1200);
+      scroller(found, foot - 300, ends - 300);
+      const second = found.lastElementChild;
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+        if (this === list) return { top: 0, bottom: 700 };
+        const [top, bottom] = this === found ? [300, foot] : this === second ? [450 - found.scrollTop, ends - found.scrollTop] : [300, 320];
+        return { top: top - list.scrollTop, bottom: bottom - list.scrollTop };
+      });
+      await click(within(second).getByRole("button", { name: "展开" }));
+      vi.restoreAllMocks();
+      return { inside: found.scrollTop, chat: list.scrollTop };
+    }
+
+    it("one opened there comes into sight there, and the chat stays", async () => {
+      expect(await openSecond(560, 500)).toEqual({ inside: 72, chat: 0 });
+    });
+
+    it("a longer one from its beginning", async () => {
+      expect(await openSecond(900, 500)).toEqual({ inside: 150, chat: 0 });
+    });
+
+    it("the chat moves where the whisper itself ends under the writing box", async () => {
+      expect(await openSecond(900, 750)).toEqual({ inside: 150, chat: 62 });
+    });
+  });
+
   it("opened, it stays open for this tab's session (that whisper only): shown again — another conversation opened and back, the page loaded again — it is still open; another whisper is folded", async () => {
     await openGroup({ whispers: [found("w1", 2), found("w2", 3)] });
     await click(inWhisper("w1").getByRole("button", { name: SUMMARY(2) }));

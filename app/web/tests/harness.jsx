@@ -112,15 +112,27 @@ export const click = async (target) => {
 };
 /**
  * Presses `line`, 300 px down in the list (700 px high) of a chat, for what it opens, which then ends `ends` px down in a list of 1200 (jsdom has
- * no layout): how far the list goes. By default it would end under the writing box, and 112 brings it into sight with a little room.
+ * no layout): how far the list goes. By default it would end under the writing box, and 112 brings it into sight with a little room. Everything has
+ * a box of its own: the line is 20 px high, what it opens begins under it (`pushed`: stands over it and pushes it down), what holds both reaches from
+ * the first to that end, and a message goes on for 40 px more.
  */
-export const openInChat = async (line, ends = 800) => {
+export const openInChat = async (line, ends = 800, pushed = false) => {
   const list = document.querySelector("ol.messages");
   const from = list.scrollTop;
+  const holders = new Set();
+  for (let node = line.parentElement; node; node = node.parentElement) holders.add(node);
+  const boxOf = (node) => {
+    if (node === line || line.contains(node)) return pushed ? [ends - 20, ends] : [300, 320];
+    if (node.matches("ol.messages > .msg")) return holders.has(node) ? [260, ends + 40] : [0, 260];
+    if (holders.has(node)) return [300, ends];
+    if (line.compareDocumentPosition(node) === Node.DOCUMENT_POSITION_PRECEDING) return pushed ? [300, ends - 20] : [280, 300];
+    return [320, ends];
+  };
   Object.defineProperties(list, { clientHeight: { configurable: true, value: 700 }, scrollHeight: { configurable: true, value: 1200 }, scrollTop: { configurable: true, writable: true, value: from } });
   const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
     const gone = list.scrollTop - from;
-    return this === list ? { top: 0, bottom: 700 } : { top: 300 - gone, bottom: ends - gone };
+    const [top, bottom] = this === list ? [0, 700] : boxOf(this).map((y) => y - gone);
+    return { top, bottom };
   });
   await click(line);
   measured.mockRestore();

@@ -67,6 +67,12 @@ import { openViewerEntry } from "../state/appHistory.js";
 const BOTTOM_SLACK_PX = 48;
 /** What the reader opens is brought into sight with this much room under it (the list's own gap). */
 const OPENED_ROOM_PX = 12;
+/** Scrolls `box` down as far as brings the end of what lies in it from `from` to `to` into sight, never so far that its top leaves. */
+function showEnd(box, from, to) {
+  const { top } = box.getBoundingClientRect();
+  const hidden = to.getBoundingClientRect().bottom - top - box.clientHeight;
+  if (hidden > 0) box.scrollTop += Math.max(0, Math.min(hidden + OPENED_ROOM_PX, from.getBoundingClientRect().top - top));
+}
 /** A bubble finishing after its stored message came gives way to it at the latest this long after (its frames stalled). */
 const FINISH_GIVE_UP_MS = REVEAL_FINISH_MS + 1000;
 /** This close to the top, the page of older messages is loaded. */
@@ -671,18 +677,27 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
   // position read back after it costs no layout). Scrolled up: nothing is read, and the browser keeps what is on screen
   // in place.
-  // What the reader opened, or folded again (`from` the element it begins with `to` the one it ends with: useGrowOnOpen), is another thing, at
-  // the end or scrolled up: it stays where it is, and the list goes down only as far as brings its end into sight, never so far that its top
-  // leaves. It is read from there now: what comes at the end of the chat meanwhile leaves the list alone, unless it still stands at that end.
+  // What the reader opened, or folded again (`from` the element it begins with, `to` the one it ends with: useGrowOnOpen), is another thing, at
+  // the end or scrolled up: it stays where it is, and what it scrolls in goes down only as far as brings its end into sight, never so far that
+  // its top leaves (`showEnd`). That is the nearest that scrolls: what a whisper found has a scroller of its own on a phone; the list then does
+  // the same for that one. It is read from there now: what comes at the end of the chat meanwhile leaves the list alone, unless it still
+  // stands at that end.
   const keepNewestInView = (from = null, to = from) => {
     const list = listRef.current;
     if (!list || showHits) return;
     if (from) {
-      const top = list.getBoundingClientRect().top;
-      const hidden = to.getBoundingClientRect().bottom - top - list.clientHeight;
-      if (hidden > 0) list.scrollTop += Math.max(0, Math.min(hidden + OPENED_ROOM_PX, from.getBoundingClientRect().top - top));
+      let [first, end] = [from, to];
+      for (let box = from.parentElement; box && box !== list; box = box.parentElement) {
+        if (box.scrollHeight <= box.clientHeight || !/auto|scroll/.test(getComputedStyle(box).overflowY)) continue;
+        showEnd(box, first, end);
+        first = end = box;
+      }
+      showEnd(list, first, end);
       const followed = atBottom.current;
-      readFromHere();
+      // (Whoever scrolled away from the end is brought back to following by nothing they open or fold, but by the very end itself.)
+      const near = followed || pushedOut.current;
+      readFromHere(near ? BOTTOM_SLACK_PX : 1);
+      pushedOut.current = near && !atBottom.current;
       noteGeometry(listGeometry(list));
       sight();
       // (Folded again, the chat's end came back: what came there meanwhile is in sight.)
@@ -694,14 +709,16 @@ export function ChatView({ conv, covered = false, shown = true }) {
     lastTop.current = list.scrollTop;
   };
   /**
-   * The list is read from where it stands, from now on and not from its next scroll event on (it may change before that): within reach of its end
-   * it follows the newest message, else it stays.
+   * The list is read from where it stands, from now on and not from its next scroll event on (it may change before that): within `reach` of its
+   * end it follows the newest message, else it stays.
    */
-  const readFromHere = () => {
+  const readFromHere = (reach = BOTTOM_SLACK_PX) => {
     const list = listRef.current;
     lastTop.current = list.scrollTop;
-    atBottom.current = !detached && list.scrollHeight - list.scrollTop - list.clientHeight <= BOTTOM_SLACK_PX;
+    atBottom.current = !detached && list.scrollHeight - list.scrollTop - list.clientHeight <= reach;
   };
+  /** Something the reader opened pushed the end out of reach: they have not scrolled away from it, and folding that again follows it again. */
+  const pushedOut = useRef(false);
 
   // Whatever changes the list's own height — the keyboard (the chat's height taken and given back), the header's title growing to a second line after
   // the chat is open (a rename, a late load), the search bar — keeps a list that was at the newest message there, its last message right above the
@@ -933,25 +950,28 @@ export function ChatView({ conv, covered = false, shown = true }) {
   /**
    * The list scrolled. Following the newest messages stops only when the person scrolls up (its position went up and is
    * not the very end: the browser moving it up to a shorter list's end is not the person), and starts again when they
-   * come back within BOTTOM_SLACK_PX of the end; content that grew under it changes neither. The scroll of the list's own
-   * follow (where it was put, still following) is not measured.
+   * come back within BOTTOM_SLACK_PX of the end; content that grew under it changes neither, nor does the list where it was
+   * put for something opened in it. The scroll of the list's own follow (where it was put, still following) is not measured.
    */
   function onScroll() {
     const list = listRef.current;
     const top = list.scrollTop;
-    const own = atBottom.current && !detached && top === lastTop.current;
+    const moved = top !== lastTop.current;
+    const own = atBottom.current && !detached && !moved;
     let bottom = own;
     if (!own) {
       const gap = list.scrollHeight - top - list.clientHeight;
       bottom = gap <= BOTTOM_SLACK_PX;
       const up = top < lastTop.current && gap > 1;
-      if (bottom && !up && !atBottom.current) {
+      const back = moved && bottom && !up;
+      if (back && !atBottom.current) {
         readFailed.current = null;
         setAttention((n) => n + 1);
       }
+      if (moved) pushedOut.current = false;
       // (A detached window never counts as "at the newest message": when it joins them the view must stay where it is.)
       if (detached || up) atBottom.current = false;
-      else if (bottom) atBottom.current = true;
+      else if (back) atBottom.current = true;
     }
     lastTop.current = top;
     // Where it is before its box changes (`followResize`) — read only where the heights were read anyway: the list's own follow (still following) needs
