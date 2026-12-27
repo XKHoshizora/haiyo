@@ -367,12 +367,15 @@ const namePart = (a: ContextAttachment, note: string, bare: string): Part => ({
  * A message's one file as it is shown: its name (`namePart`), or its content (`attachmentPart`) — and, a picture sent as image content
  * in a reply offered tools, its numbered label in a text part right before it: an image part carries no number, and a picture the model
  * may list (`generate_image`'s `images`) is listed by the number it reads where the picture is shown (pictures-see-pictures, 2026-12-09:
- * a picture without one was picked by guessing a number). Without a number, exactly as before: the content alone.
+ * a picture without one was picked by guessing a number). A PDF the same: told to cite a file by the number before its name, a model that
+ * was shown neither wrote about the missing number (2026-12-27). Without a number: the content alone.
  */
 function fileParts(a: ContextAttachment, content: AttachmentContent | null, note = ""): Part[] {
   if (content === null) return [namePart(a, note, "")];
   const part = attachmentPart(a, content);
-  return content.type === "image" && a.ref !== undefined ? [{ type: "text", text: attachmentLabel(a) }, part] : [part];
+  if (a.ref === undefined || (part.type !== "image" && part.type !== "file")) return [part];
+  // (Its label stands before it already.)
+  return [{ type: "text", text: attachmentLabel(a) }, part.type === "file" ? { ...part, instead: PDF_NOT_OPENED } : part];
 }
 
 /**

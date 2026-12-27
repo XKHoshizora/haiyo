@@ -983,12 +983,13 @@ export class DbAgentPort implements AgentPort {
         // history and authorises the tools. Put our fact after the answer, never in a replay
         // step with no result (which some protocols would send as an assistant prefill).
         if (state.follow_up_of) {
-          finishAction(loaded.entries, loaded.places);
+          finishAction(loaded.entries, loaded.places, loaded.mark);
         }
-        if (invitation) loaded.entries.push({ role: "user", text: invitation.statement(scene?.namesakes ?? NO_NAMESAKES), attachments: [], created: true });
+        const says = (text: string) => loaded.entries.push(labelledEntry({ role: "user", text, attachments: [], created: true }, null, loaded.mark));
+        if (invitation) says(invitation.statement(scene?.namesakes ?? NO_NAMESAKES));
         // A timer's moment: the fact, last, in the system's voice (never as if the owner had just written).
         // (Its present on the timers' clock — the worker's: `AgentPortDeps.timers.now`, the wall clock unless a test gives one.)
-        if (timed !== null) loaded.entries.push({ role: "user", text: timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, line, place === "own")), attachments: [], created: true });
+        if (timed !== null) says(timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, line, place === "own")));
         // The empty conversation's greeting turn has to be there BEFORE holdsNewest decides if the picture tool fits.
         if (portrait?.kind === "create" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
         return { loaded, refs };
@@ -1194,36 +1195,37 @@ export class DbAgentPort implements AgentPort {
     const material = entries.map((entry, i) => ({ entry, speaker: lines[i]!, quotedNames: lines[i]!.fileNames }));
     const places = lines.map((l) => l.seq);
     const name = friend ? callName(friend, namesakes) : "";
+    const says = (text: string) => labelledEntry({ role: "user", text, attachments: [], created: true }, null, mark);
     // The chat may begin with the Agent's own words (its hello): a request begins with a turn that is not its own, so what is so comes
     // first, in the system's voice (context assembly drops a leading turn of the Agent's own).
     if (entries[0]?.role === "assistant") {
-      entries.unshift({ role: "user", text: friend ? friendChatOpens(name) : "（系统：下面是这个群里的聊天，从早到晚。）", attachments: [], created: true });
+      entries.unshift(says(friend ? friendChatOpens(name) : "（系统：下面是这个群里的聊天，从早到晚。）"));
       places.unshift(0);
     }
     // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
     // The SDK needs a turn even with empty history. As for a friend's hello and a proactive opening,
     // give it a fact marked as the system's own. The room is in the system text already. There is no
     // speaker to label here and no reason to repeat the judge's notice or invite an answer to the owner.
-    if (opening) entries.push({ role: "user", text: "（系统：群里还没有人说话。）", attachments: [], created: true });
-    else if (start) entries.push({ role: "user", text: groupStartTurn(quiet, lines.length > 0), attachments: [], created: true });
-    else if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
+    if (opening) entries.push(says("（系统：群里还没有人说话。）"));
+    else if (start) entries.push(says(groupStartTurn(quiet, lines.length > 0)));
+    else if (row.opener !== null) entries.push(says(row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name)));
     // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
     if (state.follow_up_of) {
-      finishAction(entries, places);
+      finishAction(entries, places, mark);
     }
-    if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
+    if (friend && row.redraft) entries.push(says(FRIEND_REDRAFT_TURN));
     // The last word is the Agent's own, and a person's older question still waits for it (somebody who came in later was answered first,
     // friends/groups.ts `queueGroup`): it is told which, last, as nothing else here asks it anything.
     const reminder = answer && !cause?.spoke && entries.at(-1)?.role === "assistant" ? write((refs) => {
       const sent = files(answer, refs);
-      return stillOwed(answer.as, answer.said || (sent.length > 1 ? quotedAlbumLabel(sent) : sent.map(attachmentLabel).join("")));
+      return labelledEntry(stillOwed(answer.as, answer.said || (sent.length > 1 ? quotedAlbumLabel(sent) : sent.map(attachmentLabel).join(""))), null, mark);
     }) : null;
     if (reminder) entries.push(reminder);
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     // An answer to one line, no redraft and nothing it announced: what other Agents have just said is no news to anybody.
     if (cause && answer && !row.redraft && !state.follow_up_of && seqsOf(cause).length === 1)
-      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq)));
+      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq)).map((e) => labelledEntry(e, null, mark)));
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     // By name, the cost of each labelled line is known here. Set aside the lines it answers BEFORE the newest
     // replies spend the budget, and before any file's content does (`floor`). A pin alone could be left with no

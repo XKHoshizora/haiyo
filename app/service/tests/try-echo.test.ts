@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { labelledEntry } from "../src/agents/context.ts";
 import { yourTurn } from "../src/agents/friends/said-before.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -53,12 +54,12 @@ describe("the arms", () => {
       const [today, turn] = ["today", "turn"].map((arm) => bench.turnOf(scene, arm) as Turn) as [Turn, Turn];
       expect(plain(turn)).toBe(plain(today));
       expect(said(turn).slice(0, -1)).toEqual(said(today));
-      expect(said(turn).at(-1)).toMatch(/^（系统：轮到你说了/);
+      expect(said(turn).at(-1)).toMatch(/^〔\w+ 系统〕轮到你说了/);
       expect(said(turn).at(-1)).not.toContain(scene.speaker);
       if (scene.room === "agents") expect(plain(turn, turn.withoutTools)).toBe(plain(today, today.withoutTools));
     }
     // It names those who have just spoken, each once: neither the person nor who spoke before the person's last line but one.
-    for (const [id, ...names] of [["wake-zh", "青禾", "南星"], ["bike-zh", "海盐"]]) expect(said(bench.turnOf(all.find((s) => s.id === id), "turn")).at(-1)).toBe(yourTurn(names)[0]!.text);
+    for (const [id, ...names] of [["wake-zh", "青禾", "南星"], ["bike-zh", "海盐"]]) expect(said(bench.turnOf(all.find((s) => s.id === id), "turn")).at(-1)).toBe(labelledEntry(yourTurn(names)[0]!, null, "MARK").text);
   });
 });
 
@@ -94,7 +95,7 @@ describe("a run", () => {
     // A request without the line is answered with a repetition and the older matter, one with it with something new.
     const { code, out, calls, judge, dumped } = await tried(["--only", "wake-zh,fan-zh,loan-zh", "--runs", "2", "--at", "0.5,0.7"], (call) => {
       const s = [scene("wake-zh"), scene("fan-zh"), scene("loan-zh")].find((x) => call.system.startsWith(`你是「${x.speaker}」`))!;
-      return JSON.stringify(call.messages).includes("（系统：轮到你说了") && !s.wanted ? s.fresh : s.again;
+      return JSON.stringify(call.messages).includes(" 系统〕轮到你说了") && !s.wanted ? s.fresh : s.again;
     });
     expect(code, out).toBe(0);
     expect(calls).toHaveLength(2 * 3 * 2);
