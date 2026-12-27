@@ -441,16 +441,38 @@ it("a file from before the person came in is neither shown nor opened for their 
   expect((await reads(y))?.name).toBe("旧照片.png");
 });
 
-it("a model that cannot see is told the picture's name and, in an album, why it was not shown it", async () => {
+it("a model that cannot see is told the picture's name and why it was not shown it, alone or in an album", async () => {
   const { a, x, id } = await room();
   heard({ to: [x] });
   const one = await sends(a, id, [await png("猫.png")], "可爱吗");
   const call = await speaks(id, x);
-  expect(textOf(call)).toContain("[这次发来的图片 〔f1〕：猫.png]");
+  expect(textOf(call)).toContain("[这次发来的图片 〔f1〕：猫.png]（未展示：当前模型看不了图片）");
   expect(parts(call).some((p) => p.type === "image")).toBe(false);
   expect(await record(id)).toEqual([[one, ["no_vision"]]]);
   await sends(a, id, [await png("狗.png"), await png("鸟.png", "#993366")], "这两张呢");
   expect(textOf(await speaks(id, x))).toContain("[这次发来的图片 〔f3〕：鸟.png]（未展示：当前模型看不了图片）\n这两张呢");
+  await sends(a, id, [["合同.pdf", PDF]], "这份呢");
+  expect(textOf(await speaks(id, x))).toContain("[文件 〔f4〕：合同.pdf]（未展示：当前模型读不了 PDF）");
+});
+
+it("what of an album was not looked at is told to its sender, and its documents are to be read first, though the Agent has answered somebody else in between", async () => {
+  expect(await reading(true)).toBe(true);
+  onTestFinished(async () => void (await reading(false)));
+  const { a, x, id } = await room();
+  heard({ to: [x] });
+  const album = await sends(a, id, [await png("图纸.png"), await png("草图.png", "#993366"), ["说明.docx", docx("<w:p><w:r><w:t>押一付三</w:t></w:r></w:p>")]]);
+  const c = await signUp(app, `filec${++n}`);
+  await befriend(app, a, c);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/members`, { principalId: c.id })).status).toBe(201);
+  await app.friends.idle();
+  await say(c, id, "你好，现在几点？");
+  await speaks(id, x, "三点了。");
+  expect(await record(id)).toEqual([]);
+  expect(textOf(await speaks(id, x, "看不到这两张。"))).toContain(`[文件 〔f3〕：说明.docx]${OPEN_FIRST}`);
+  expect(await record(id)).toEqual([[album, ["no_vision", "no_vision", "not_opened"]]]);
+  const newest = async (who: Actor) => (await api(app, who, "GET", `/api/conversations/${id}/messages`)).json.messages.at(-1);
+  expect(await newest(a)).toMatchObject({ text: "看不到这两张。", coverage: { n: 3, shown: 0, reasons: { no_vision: 2, not_opened: 1 } } });
+  expect(await newest(c)).not.toHaveProperty("coverage");
 });
 
 it("a quoted picture is named in the quote with the number it has here", async () => {

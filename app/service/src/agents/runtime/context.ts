@@ -67,6 +67,11 @@ export interface ContextAttachment {
    * label without a number.
    */
   of?: "answered" | "quoted";
+  /**
+   * Sent alone, it says as an album's file does that the model cannot take its kind (`notShownSuffix`), so that nobody is asked to send it
+   * again and nothing is made up about it. A group of Agents alone says so: no tool there takes a picture by its number.
+   */
+  saysWhy?: true;
 }
 
 /**
@@ -972,8 +977,9 @@ export class ContextPlan {
    * Once every content is placed, what is left is spent on an album's files not shown — the newest message first, within an album
    * first to last: first each one's mark (`NOT_SHOWN_MARK`) where it holds it, then, where it holds that too, why instead
    * (`notShownSuffix`; the budget's when nothing was found out), or how to open it (`toOpen`: a message's one file too, which has no
-   * mark; so is the reason of a locked PDF and of a refused one: its sender can do something about it). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
-   * it holds no mark for is its label alone.
+   * mark; so is the reason of a locked PDF and of a refused one: its sender can do something about it; and that the model cannot take its
+   * kind, where the chat says so: `ContextAttachment.saysWhy`). Their labels were planned alone (`nameText`): each step is charged to what is
+   * left, so the call stays within the budget; a file it holds no mark for is its label alone.
    */
   private noteNotShown(): void {
     if (this.notesMade) return;
@@ -987,7 +993,8 @@ export class ContextPlan {
         if (copy) return [{ k, a, at, mark: "", whole: sameFileNote(copy.where, attachmentLabel(copy.file)) }];
         const mark = isAlbumEntry(k.entry) ? NOT_SHOWN_MARK : "";
         const why = k.reasons[at] ?? "budget";
-        return [{ k, a, at, mark, whole: k.opens[at] ?? (mark !== "" || why === "pdf_locked" || why === "pdf_refused" ? notShownSuffix(why) : "") }];
+        const says = mark !== "" || why === "pdf_locked" || why === "pdf_refused" || (a.saysWhy === true && (why === "no_vision" || why === "no_pdf"));
+        return [{ k, a, at, mark, whole: k.opens[at] ?? (says ? notShownSuffix(why) : "") }];
       });
     });
     for (const step of ["mark", "whole"] as const) {
@@ -1019,11 +1026,13 @@ export class ContextPlan {
    * The run's record of the current turn's files (design 2026-12-01 §6.3; messages/model.ts `AttachmentCoverage`): one entry per
    * message of it with files and a `source` — an album, and one file too — oldest first, each file `shown`, `truncated` (a text
    * cut to fit, `AttachmentContent.cut`) or `omitted` with why (the budget's when nothing else was found out, also for a message
-   * left out or cut to its text). The caller decides what of it is stored (agents/port-impl.ts).
+   * left out or cut to its text). The caller decides what of it is stored (agents/port-impl.ts). `answers`: the messages the reply
+   * answers, by seq, where they are known: the record is of these, one older than the Agent's own last word among them.
    */
-  coverage(): AttachmentCoverage {
+  coverage(answers?: readonly number[]): AttachmentCoverage {
     const out: AttachmentCoverage = [];
-    for (const p of [...this.turn].reverse()) {
+    const of = answers === undefined ? [...this.turn].reverse() : this.entries.flatMap((entry, at) => (entry.source !== undefined && answers.includes(entry.source.seq) ? [{ entry, at }] : []));
+    for (const p of of) {
       const files = filesOf(p.entry);
       if (p.entry.source === undefined || p.entry.role !== "user" || files.length === 0) continue;
       const k = this.kept.find((x) => x.at === p.at);

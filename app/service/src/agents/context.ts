@@ -2389,7 +2389,7 @@ export async function buildContext(
       // Left out here, it is not out of the Agent's reach: `read_file` takes it by its number, and its label says so. To be read first when
       // it was sent to the Agent just now (the messages the record names); any other, when it is wanted.
       const opens = attachment.ref === undefined ? undefined : loaded.opens;
-      const sentNow = !older && (loaded.recorded === undefined || (seq !== null && loaded.recorded.includes(seq)));
+      const sentNow = loaded.recorded === undefined ? !older : seq !== null && loaded.recorded.includes(seq);
       if (opens) plan.toOpen(slot, index, sentNow ? OPEN_FIRST : OPEN_WANTED);
       const maxChars = Math.min(FILE_MAX_CHARS, plan.fileCharsLeft);
       if (maxChars === 0) return omit("text_budget");
@@ -2453,7 +2453,7 @@ export async function buildContext(
   // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it
   // is shown) — of the messages addressed to the run alone (`LoadedContext.recorded`).
   const recorded = loaded.recorded;
-  const coverage = [...(loaded.unread ?? []), ...plan.coverage(), ...(loaded.hidden ?? [])].filter((e) => recorded === undefined || recorded.includes(e.seq));
+  const coverage = [...(loaded.unread ?? []), ...plan.coverage(recorded), ...(loaded.hidden ?? [])].filter((e) => recorded === undefined || recorded.includes(e.seq));
   // What the call says about albums follows what it renders, never what was read (T2 rereview 3, item B): an album read but left out
   // (an older one the budget drops) leaves its system text as it was before albums.
   const albums = plan.showsAlbum();

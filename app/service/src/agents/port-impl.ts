@@ -1183,7 +1183,7 @@ export class DbAgentPort implements AgentPort {
     // line means stands at its places in the whole text, so that is written in first (`said`).
     const words = friend ? lines.map((l) => l.said) : saidOnce(lines.map((l) => ({ agent: l.agent, text: l.said })));
     const files = (l: (typeof lines)[number], refs: RunRefs | null) =>
-      l.files.map((a) => toAttachment(a, l.seq, run.conversationId, refs, l.own, owed.has(l.seq) ? "answered" : undefined));
+      l.files.map((a) => ({ ...toAttachment(a, l.seq, run.conversationId, refs, l.own, owed.has(l.seq) ? "answered" : undefined), saysWhy: true as const }));
     // Each entry, and how it is written with its files' numbers, once a reply that may read them is planned.
     const written = new Map<ContextEntry, (refs: RunRefs | null) => ContextEntry>();
     const write = (entry: (refs: RunRefs | null) => ContextEntry): ContextEntry => {

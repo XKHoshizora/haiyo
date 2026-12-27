@@ -7505,7 +7505,7 @@ knows albums reads `attachments` (`attachments ?? [attachment]`) and `caption`, 
 `attachment` and `text`, no `attachments`, no `caption`, the same bytes. A quote of an album: `text` its caption, `attachmentName` its
 first file's, `attachmentCount` N. Both searches match every file's name (`message_file_names`, migration 081), and every file of an
 album downloads by its own id under the message's visibility, as a one-file message's does.
-**The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album of its current turn, what its model
+**The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album it answers (of its current turn, or an older one still owed an answer), what its model
 was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
 a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`): a file shown beside
 them but not addressed to the Agent — someone else's in a group, or its owner's sent without calling an Agent that answers only when
@@ -8573,7 +8573,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   reading is on; a text the call had no room for, always) has its label followed by the way to it, alone or in an album:
   `（这里只有文件名，先用 read_file 读内容）` in a message the reply answers, `（这里只有文件名，要看内容就用 read_file 读）` in any other
   (`runtime/context.ts` `OPEN_FIRST`, `OPEN_WANTED`; from what the budget has left, and not in a request that sends no tools). In
-  an album, a file out of the tool's reach is marked `（未展示：…）` with why. A file is read at most 4 bytes per character it may still
+  an album, a file out of the tool's reach is marked `（未展示：…）` with why; in a group of Agents so is a picture or a PDF sent alone that the model cannot take (`ContextAttachment.saysWhy`). A file is read at most 4 bytes per character it may still
   show, and its first 4 KB decide whether the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
   held for one call, whatever their kind (four images of 5 MiB, or two PDFs of 10 MiB, fill it; an attachment that would
   pass it is named), each checked on its stored size before a byte is read (a PDF's pages, whether it is locked and a digest of its bytes are
