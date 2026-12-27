@@ -99,8 +99,10 @@ export interface ToolRun {
   readonly acknowledged?: boolean;
   /** The posted announcement already spoke for this work. Giving the Agent this turn was
    * also the one repair of that reply. An ordinary retry with an acknowledgement still
-   * has its own repair, so the presence of an acknowledgement alone cannot decide this. */
-  readonly following?: { result(): Promise<void> };
+   * has its own repair, so the presence of an acknowledgement alone cannot decide this.
+   * `result`: a tool answered with something usable. `changed`, that it did something (`ToolOutcome.changed`): the announcement is kept
+   * from then on. Anything else (a lookup, a list read before one is stopped) keeps it only with the answer that goes out. */
+  readonly following?: { result(changed: boolean): Promise<void> };
   /**
    * Tools that answer a repeated call themselves (pictures in chat: `generate_image`, whose every later call is answered from its
    * message's record — design 2026-12-07 §4): a call the loop would answer as a repeat (`REPEATED`) is passed to the tool instead. Its

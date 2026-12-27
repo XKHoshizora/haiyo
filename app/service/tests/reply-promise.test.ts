@@ -379,7 +379,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(await latestRunId(db, id), true, true, true);
   });
 
-  it("keeps the announcement through a refused call and clears it when a later call returns a result", async () => {
+  it("keeps the announcement through a refused call and clears it when what a later call returned is told", async () => {
     const { run } = await own();
     gateway.reply(first).callTools([{ name: GENERATE_IMAGE, input: { prompt: asked } }]).callTools([clock]).reply(last);
     await work();
@@ -391,16 +391,16 @@ describe("a reply that says it will act and ends without doing so", () => {
       return extend(...args);
     });
     await work();
-    expect(marks).toEqual([1, 0]);
+    expect(marks).toEqual([1, 1]);
     expect(await marked(run)).toBe(0);
   });
 
-  it("clears the announcement on a result even if the answering round fails", async () => {
+  it("keeps the announcement marked when it only looked something up and the answering round fails", async () => {
     const { run } = await own();
     gateway.reply(first).callTools([clock]).fail("provider_unavailable");
     await work();
     await work();
-    expect(await marked(run)).toBe(0);
+    expect(await marked(run)).toBe(1);
     await record(run, true, true, true);
   });
 
@@ -683,7 +683,24 @@ describe("a reply that says it will act and ends without doing so", () => {
       expect(JSON.stringify(asks()[3])).toContain('1. \\"提醒背单词\\", every day at 21:00');
       await work();
       expect((await db.query("select state from agent_timers where conversation_id = $1", [id])).rows).toEqual([{ state: "stopped" }]);
+      expect(await marked(run)).toBe(0);
       await record(run, true, true, true);
+    });
+
+    it("stays unkept where the turn only listed them and then failed, and is kept once the turn has stopped it, though it failed after", async () => {
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === CLAIM_STOPPED ? 0.9 : 0.1])));
+      const list = { name: "timer", input: { do: "list" } };
+      for (const [tag, state, left] of [["listed", "on", 1], ["halted", "stopped", 0]] as const) {
+        const { id, run } = await own(tag, "背单词的提醒不用了，停掉吧");
+        await stand(id, "提醒背单词");
+        gateway.reply("好，已经停掉了。").callTools([list]);
+        if (state === "stopped") gateway.callTools([{ name: "timer", input: { do: "stop", number: 1 } }]);
+        gateway.fail("provider_unavailable");
+        await work();
+        await work();
+        expect((await db.query("select state from agent_timers where conversation_id = $1", [id])).rows).toEqual([{ state }]);
+        expect([tag, await marked(run)]).toEqual([tag, left]);
+      }
     });
 
     it("is not asked about where no reminder can be set", async () => {

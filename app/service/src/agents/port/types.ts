@@ -210,9 +210,10 @@ export interface RunFlags {
     room?: number;
     keeper?: Promise<void>;
   };
-  /** Only the first usable answer retires the announcement's private mark. A failed write
-   * can be repeated at settlement without ever calling the tool twice. */
-  following?: { result(): Promise<void>; pending: boolean };
+  /** The first call that changed something retires the announcement's private mark (`parent`: the run that made it). A failed write
+   * can be repeated at settlement without ever calling the tool twice. `looked`: a call answered and changed nothing, which
+   * retires it only with the answer, in its post. */
+  following?: { result(changed: boolean): Promise<void>; pending: boolean; parent: string; looked: boolean };
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
   recent?: RecentFacts;
   /** Private facts given to this reply, independently of replay. An offer alone or an empty tail gives it none. */
