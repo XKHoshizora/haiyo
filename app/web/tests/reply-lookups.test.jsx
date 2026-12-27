@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, group, notice, runOf, syncOf, wire } from "./fixtures.js";
-import { click, elapse, flush, installBrowser, openApp, openAtFoot, push } from "./harness.jsx";
+import { click, elapse, flush, installBrowser, openApp, openInChat, push } from "./harness.jsx";
 import { forgetRevealed } from "../src/pages/AgentChatBits.jsx";
 import { REVEAL_MAX_LAG_MS } from "../src/ui/reveal.js";
 
@@ -361,16 +361,27 @@ describe("what a reply looked up", () => {
   });
 
   it("opened at the chat's foot, what it found comes into sight, and again as each message has loaded", async () => {
-    let load;
-    const getMessage = vi.fn(() => new Promise((resolve) => (load = () => resolve({ message: wire(A1, 2, ME_ID, "在吗"), principals: {} }))));
-    await openChats({ messages: [...BASE, reply(3, { lookups: { search: 1 }, found: [{ conversationId: A1, seq: 2 }] })], api: { getMessage } });
-    expect(await openAtFoot(within(lookupLine(3)).getByRole("button", { name: "查了 1 次聊天记录" }))).toBe(300);
+    const load = {};
+    const getMessage = vi.fn((_, seq) => new Promise((resolve) => (load[seq] = () => resolve({ message: wire(A1, seq, ME_ID, "在吗"), principals: {} }))));
+    await openChats({ messages: [...BASE, reply(3, { lookups: { search: 1 }, found: [{ conversationId: A1, seq: 2 }, { conversationId: A1, seq: 1 }] })], api: { getMessage } });
+    expect(await openInChat(within(lookupLine(3)).getByRole("button", { name: "查了 1 次聊天记录" }))).toBe(112);
     const list = document.querySelector("ol.messages");
-    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 1200 });
+    let ends = 708;
     const from = list.scrollTop;
-    load();
+    let moved = 0;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+      const gone = list.scrollTop - from + moved;
+      return this === list ? { top: 0, bottom: 700 } : { top: 188 - gone, bottom: ends - gone };
+    });
+    load[2]();
     await flush();
-    expect(list.scrollTop - from).toBeGreaterThan(0);
+    expect(list.scrollTop - from).toBe(20);
+    // The reader went elsewhere before the next one came: they are not taken back.
+    moved = -400;
+    ends = 1500;
+    load[1]();
+    await flush();
+    expect(list.scrollTop - from).toBe(20);
   });
 
   it("the line opens what it looked up: in my Agent's own conversation the words first, then each message found — its sender, time and a line of it, loaded as any one message —, and each jumps to its message", async () => {
@@ -844,93 +855,57 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     expect(document.activeElement).toBe(toggle(3));
   });
 
-  it("in a chat scrolled up, opening it moves the chat only when its first row would be out of sight, and never so far that its button leaves", async () => {
-    // (No words: the block holds the list alone — the list and its first row are measured apart. Reply 4 has words.)
-    await openChats({ messages: [...BASE, webReply(3, { webSources: many(12), webCites: [] }), webReply(4, { webSources: many(12), webCites: [], queries: ["天气"] })] });
+  it.each([["at its newest message", 0], ["scrolled up", 3000]])("in a chat %s the button stays where it is and the pages grow into sight: the chat moves only as far as that takes, and never so far that the button (at 显示全部 the row given the focus) leaves", async (_, above) => {
+    await openChats({ messages: [...BASE, webReply(3, { webSources: many(12), webCites: [], queries: ["天气"] })] });
+    await flush();
     const scroller = timeline();
-    // The reader scrolled up (a scroll up, away from the end): the chat no longer follows its newest message.
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
-    scroller.scrollTop = 2000;
-    fireEvent.scroll(scroller);
-    scroller.scrollTop = 1000;
-    fireEvent.scroll(scroller);
-    const rect = (top, bottom) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top });
+    const tall = (height) => Object.defineProperties(scroller, { clientHeight: { configurable: true, value: 600 }, scrollHeight: { configurable: true, value: height } });
+    const rect = (top, bottom) => ({ top, bottom });
     let now = {};
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function measured() {
       if (this === scroller) return rect(0, 600);
       if (this.classList.contains("sources-toggle")) return now.toggle;
       if (this.classList.contains("sources-block")) return now.block;
-      if (this.classList.contains("web-sources")) return now.list ?? now.block;
-      if (this.classList.contains("lookup-words") || this.matches(".web-sources > li:first-child")) return now.first;
-      return rect(0, 0);
-    });
-    const opened = async (rects, seq = 3) => {
-      now = rects;
-      scroller.scrollTop = 1000;
-      await click(toggle(seq));
-      const moved = scroller.scrollTop - 1000;
-      await click(toggle(seq));
-      return moved;
-    };
-    // In sight already (all of it, or its first row): nothing moves.
-    expect(await opened({ toggle: rect(100, 118), block: rect(120, 400), first: rect(120, 164) })).toBe(0);
-    expect(await opened({ toggle: rect(400, 418), block: rect(420, 700), first: rect(420, 464) })).toBe(0);
-    // Its first row below the edge: up by what it takes to show it all.
-    expect(await opened({ toggle: rect(560, 578), block: rect(580, 860), first: rect(580, 624) })).toBe(260);
-    // A long list of messages found lies open between the button and the pages: only as far as the button stays in sight.
-    expect(await opened({ toggle: rect(120, 138), block: rect(2140, 2420), first: rect(2140, 2184) })).toBe(120);
-    // With the words on top, they are the first row: in sight, nothing moves though the list runs below the edge.
-    expect(await opened({ toggle: rect(500, 518), block: rect(520, 800), first: rect(520, 538), list: rect(540, 800) }, 4)).toBe(0);
-    expect(await opened({ toggle: rect(580, 598), block: rect(600, 880), first: rect(600, 618), list: rect(620, 880) }, 4)).toBe(280);
-    // The button already above the edge: nothing moves further.
-    expect(await opened({ toggle: rect(-40, -22), block: rect(900, 1180), first: rect(900, 944) })).toBe(0);
-  });
-
-  it("in a chat at its newest message, opening it (and 显示全部) keeps the chat there, its end in sight — never so far that the button (the row given the focus) leaves", async () => {
-    // With the words on top: in sight, the list running below the edge — the case a chat scrolled up leaves as it is.
-    await openChats({ messages: [...BASE, webReply(3, { webSources: many(12), webCites: [], queries: ["天气"] })] });
-    await flush();
-    const scroller = timeline();
-    const rect = (top, bottom) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top });
-    let now = {};
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function measured() {
-      if (this === scroller) return rect(0, 600);
-      if (this.classList.contains("sources-toggle")) return now.toggle;
+      if (this.classList.contains("web-sources")) return now.list;
       if (this.matches(".web-sources > li:nth-child(6) a")) return now.sixth;
       return rect(0, 0);
     });
-    // (jsdom: the list's end is its scrollHeight, its own height being 0.)
-    const end = (at) => Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: at });
-    const moved = async (press, rects, { from = 4400, to = 4700 } = {}) => {
+    const moved = async (press, rects) => {
       now = rects;
-      // (At the newest message each time, as a reader who scrolled back down there.)
-      end(from);
-      scroller.scrollTop = from;
+      tall(5000);
+      scroller.scrollTop = 4400;
       fireEvent.scroll(scroller);
-      end(to);
+      scroller.scrollTop = 4400 - above;
+      fireEvent.scroll(scroller);
+      tall(5800);
       await click(press());
-      return scroller.scrollTop - from;
+      return scroller.scrollTop - 4400 + above;
     };
-    // Down to the end: the block and what follows it in sight, the button still in sight.
-    expect(await moved(() => toggle(3), { toggle: rect(500, 518) })).toBe(300);
-    await click(toggle(3));
-    // A block taller than what is left above the button: as far as puts the button at the top, no further.
-    expect(await moved(() => toggle(3), { toggle: rect(100, 118) })).toBe(100);
+    const fold = async () => {
+      now = { toggle: rect(100, 118) };
+      await click(toggle(3));
+    };
+    // Wholly in sight: nothing moves.
+    expect(await moved(() => toggle(3), { toggle: rect(100, 118), block: rect(120, 400) })).toBe(0);
+    await fold();
+    // It ends below the edge: up by what it takes to show it all, with a little room.
+    expect(await moved(() => toggle(3), { toggle: rect(400, 418), block: rect(420, 640) })).toBe(52);
+    await fold();
+    // Taller than what is left: as far as puts the button at the top.
+    expect(await moved(() => toggle(3), { toggle: rect(100, 118), block: rect(120, 900) })).toBe(100);
     // It is read from there now: what the reader types meanwhile does not take the list to its end.
+    const at = scroller.scrollTop;
     fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "好" } });
     await flush();
-    expect(scroller.scrollTop).toBe(4500);
-    fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: "" } });
-    await flush();
-    await click(toggle(3));
-    // The button already above the edge: nothing moves further.
-    expect(await moved(() => toggle(3), { toggle: rect(-40, -22) })).toBe(0);
-    // 显示全部 the same: to the end, never so far that the row given the focus (the sixth) leaves.
-    expect(await moved(() => more(3), { sixth: rect(200, 232) }, { to: 9000 })).toBe(200);
+    expect(scroller.scrollTop).toBe(at);
+    await fold();
+    // The button already above the edge: nothing moves.
+    expect(await moved(() => toggle(3), { toggle: rect(-40, -22), block: rect(-20, 900) })).toBe(0);
+    // 显示全部 the same, from the row given the focus (the sixth) on.
+    expect(await moved(() => more(3), { sixth: rect(200, 232), list: rect(20, 1100) })).toBe(200);
     expect(list(3).querySelectorAll("a")).toHaveLength(12);
     expect(document.activeElement).toBe(list(3).querySelectorAll("a")[5]);
   });
-
   /**
    * A chip as it is drawn: its visible text its number alone, no letter of any script (a reader may not read Chinese) —
    * told apart from a message's citation by its class only, the box `.cite-link > span` draws. That box, as the cascade

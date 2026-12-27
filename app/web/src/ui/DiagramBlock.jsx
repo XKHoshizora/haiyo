@@ -105,7 +105,7 @@ function DiagramPicture({ picture, source, alt, name, named = false, saveUrl = n
   const measure = (img) => !picture.width && setLoaded({ url, width: img.naturalWidth, height: img.naturalHeight });
   const image = { id, src: url, text: named ? name : alt, unnamed: !named, surface: true, who: from?.who ?? "", at: from?.at, atTitle: from?.atTitle, createdAt: from?.createdAt };
   return (
-    <figure className="diagram" ref={hostRef}>
+    <figure className={named ? "diagram diagram-file" : "diagram"} ref={hostRef}>
       {code ? (
         <CodeBlock copy={false}>
           <code>{source}</code>
@@ -128,7 +128,7 @@ function DiagramPicture({ picture, source, alt, name, named = false, saveUrl = n
         </WideTable>
       )}
       <div className="diagram-tools">
-        {named && <span className="diagram-name">{name}</span>}
+        {named && <span className="diagram-name" data-line="">{name}</span>}
         {source !== null && (
           <>
             <button type="button" className="btn btn-sm" onClick={() => setCode((was) => !was)}>

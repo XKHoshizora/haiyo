@@ -524,12 +524,12 @@ describe("a message's menu in a conversation", () => {
   });
 
   // (Intended change, several attachments in one message: a file can be replied to — design 2026-12-01 §7.1, §10. It was 下载 alone.)
-  it("a file's menu is 回复 and 下载 (its link), no 复制", async () => {
+  it("a file's menu is 回复, 选择文字 (its name) and 下载 (its link), no 复制", async () => {
     await openGroup();
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const card = document.querySelector(".file-card");
     await hold(card);
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "选择文字", "下载", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载" }));
     expect(click).toHaveBeenCalledTimes(1);
     await hold(card);
@@ -704,7 +704,7 @@ describe("the stylesheet", () => {
   it("on a touch screen the 回复 button is not drawn (the menu is the way) and a bubble, or a card standing in for one, has no callout or selection", () => {
     expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.msg-action \{ position: absolute; width: 1px; height: 1px;[^}]*opacity: 0; \}/);
     expect(css).toMatch(/\.msg-action:focus-visible \{ position: static;[^}]*opacity: 1; \}/);
-    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.table-preview, \.chart-preview, \.doc-preview, \.proposal-card, \.errand-question, \.msg-picture-note \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
+    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.table-preview, \.chart-preview, \.doc-preview, \.diagram-file, \.proposal-card, \.choice-card, \.errand-question, \.msg-picture-note \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
     expect(css).not.toMatch(/@media \(hover: none\) \{ \.msg-action/);
   });
 

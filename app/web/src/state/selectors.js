@@ -74,17 +74,17 @@ export function calledNow(state, id, said) {
 /**
  * A poll's `voters` ({id, name}: `name` what they were called as the card was read, never by my 备注名) with the name I am shown for each now. What the
  * card says behind a name stays: who left the group, and the account name where two are called alike — also two whom I am shown alike only
- * now. One this page does not hold stays as the card says; an erased account has no name left.
+ * now. One this page does not hold stays as the card says; an erased account has no name left. `named`: `ownName` for words that leave my screen.
  */
-export function votersNow(state, voters) {
+export function votersNow(state, voters, named = shownName) {
   const held = voters.map((v) => heldBy(state, v.id));
   const erased = voters.map((v, i) => isErased(held[i], v.name));
-  const names = held.map((p, i) => (p && !erased[i] ? shownName(p) : null));
+  const names = held.map((p, i) => (p && !erased[i] ? named(p) : null));
   return voters.map((v, i) => {
     if (erased[i]) return { ...v, name: ERASED };
     if (names[i] === null) return v;
     const { handle } = held[i];
-    const alike = names.filter((name) => name === names[i]).length > 1 || (!remarkOf(held[i]) && v.name.includes(` ${handle}`));
+    const alike = names.filter((name) => name === names[i]).length > 1 || ((named === ownName || !remarkOf(held[i])) && v.name.includes(` ${handle}`));
     return { ...v, name: `${names[i]}${alike ? ` ${handle}` : ""}${v.name.endsWith(LEFT) ? LEFT : ""}` };
   });
 }

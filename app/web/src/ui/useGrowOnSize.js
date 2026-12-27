@@ -13,21 +13,27 @@ export function useGrowOnSize(width, height) {
 }
 
 /**
- * What the reader opens under a line of the chat (`open`; `loaded`: how much of it has come, when it comes after). Opened at the chat's foot
- * it would stand under the writing box: it is brought into sight, and the element the ref given back is put on — what was pressed — never
- * leaves; scrolled up, nothing moves.
+ * What the reader opens in the chat (`open`; `loaded`: how much of it has come, when it comes after): it stays where it is, and grows into
+ * sight (ChatView `keepNewestInView`). Gives back two refs: for the element it begins with — its top never leaves — and for the one it ends
+ * with, left out where that is one element.
  */
 export function useGrowOnOpen(open, loaded) {
   const grew = useContext(GrowContext);
-  const pressed = useRef(null);
-  const drawn = useRef(false);
+  const from = useRef(null);
+  const to = useRef(null);
+  const was = useRef(open);
+  const left = useRef(null);
   useLayoutEffect(() => {
-    // (One drawn open from the start, as it was left, is nothing opened.)
-    if (open && drawn.current) grew?.(pressed.current);
-    drawn.current = true;
-    // Only its opening moves the list: `grew` is another function at every drawing of the chat.
+    const top = () => from.current?.getBoundingClientRect().top;
+    // (One drawn open from the start, as it was left, is nothing opened. And what comes later moves nothing once the reader has moved on.)
+    if (from.current && (open !== was.current || (open && left.current === top()))) {
+      grew?.(from.current, to.current ?? from.current);
+      left.current = top();
+    }
+    was.current = open;
+    // Only its opening and its folding move the list: `grew` is another function at every drawing of the chat.
   }, [open, loaded]);
-  return pressed;
+  return [from, to];
 }
 
 /**

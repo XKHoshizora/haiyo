@@ -19,12 +19,15 @@ import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
 import { PictureWaitBox } from "../ui/PictureWait.jsx";
 import { TypingStatus } from "../ui/AiTypingIndicator.jsx";
+import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
 import { firstChars } from "../ui/graphemes.js";
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
+import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
 import { useJumpTo } from "./useJumpTo.js";
+import { copiedText, wordActions } from "./messageActions.js";
 import { PROVIDERS_PAGE, agentLevel, hasBalance, modelKey, openModelChoice, siteModelOf } from "./ModelPicker.jsx";
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
 import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
@@ -74,12 +77,22 @@ const StreamCutNote = () => <span className="md-note">{STREAM_CUT_NOTE}</span>;
  * reader keeps their place; shown again later (the conversation left and opened again, a reload) it is folded.
  */
 export function Thinking({ text, startOpen = false }) {
-  const [open] = useState(startOpen);
+  const [open, setOpen] = useState(startOpen);
   if (!text) return null;
   return (
-    <details className="thinking" open={open}>
-      <summary>思考过程</summary>
-      <div className="thinking-text">{text}</div>
+    <ThinkingFold open={open} onOpen={setOpen} summary="思考过程">
+      {text}
+    </ThinkingFold>
+  );
+}
+/** A thinking under its `summary`; `onOpen(open)`: the reader opened it, or folded it again. */
+function ThinkingFold({ open, onOpen, summary, children }) {
+  const [box] = useGrowOnOpen(open);
+  // (Every toggle that differs from what is rendered is the reader's; the one a fold made again open fires matches it.)
+  return (
+    <details className="thinking" open={open} ref={box} onToggle={(event) => onOpen(event.currentTarget.open)}>
+      <summary>{summary}</summary>
+      <div className="thinking-text">{children}</div>
     </details>
   );
 }
@@ -299,19 +312,15 @@ export function forgetRevealed(runId) {
 function LiveThinking({ text, cut, summary, kept }) {
   const [open, setOpen] = useState(kept.thinkingOpen);
   if (!text) return null;
-  // (Every toggle that differs from what is rendered is the reader's; the one a bubble made again open fires matches it.)
-  const toggled = (event) => {
-    kept.thinkingOpen = event.currentTarget.open;
-    setOpen(kept.thinkingOpen);
+  const toggled = (now) => {
+    kept.thinkingOpen = now;
+    setOpen(now);
   };
   return (
-    <details className="thinking" open={open} onToggle={toggled}>
-      <summary>{summary}</summary>
-      <div className="thinking-text">
-        <GrowingText text={text} />
-        {cut && <StreamCutNote />}
-      </div>
-    </details>
+    <ThinkingFold open={open} onOpen={toggled} summary={summary}>
+      <GrowingText text={text} />
+      {cut && <StreamCutNote />}
+    </ThinkingFold>
   );
 }
 
@@ -366,11 +375,12 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * across its words when they change); the dots alone where what it does is said above it. A picture being drawn (`image`) gets its
  * waiting box above the words, where the stored reply has its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then
  * says it is drawing, and with nothing written yet there is no bubble under it — the box is the one sign of the wait (owner, round 5);
- * words written before it stay in their bubble. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that
+ * words written before it stay in their bubble. Its menu (a finger can select nothing in a bubble) has 复制 and 选择文字 for the words that came
+ * by the time it opens. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that
  * ends without one fails its loader, and the box stays: the failed card, until the stored reply carries it on.
  */
 export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null, activity = null }) {
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   const run = finishing ? finishing.run : conv.run;
   const stream = finishing ? finishing.stream : conv.stream;
   const text = stream?.text ?? "";
@@ -401,13 +411,16 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   else if (run.again && !reasoning) status = TRYING_AGAIN;
   else if (thinking) status = thinkingStatus(seconds);
   const waiting = <Writing status={status} />;
+  const menu = useBubbleMenu(() =>
+    text.trim() ? wordActions(dispatch, { conversationId: conv.id, seq: null, copied: copiedText(state, { text, from: conv.agentId }), drawn: { by: "agent", text } }) : [],
+  );
   return (
     <li className="msg theirs streaming" aria-busy="true">
       {/* (No name over it, as over the Agent's messages in its own conversation, a chat between two — state/social.js `isPairChat`: the
           message that takes its place sits where it is. A screen reader hears whose it is.) */}
       <span className="sr-only">{nameOf(state, conv.agentId)}</span>
       <Avatar id={conv.agentId} size={40} />
-      <div className="msg-main">
+      <div className="msg-main" {...menu.bind}>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
         {picture.shown && <PictureWaitBox drawKey={run.id} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={run.progress ?? null} failed={picture.failed} canRetry />}
         {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
@@ -448,6 +461,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <StopButton key={run.id} conversationId={conv.id} runId={run.id} disabled={Boolean(finishing)} onStopping={(on) => setStopped(on ? run.id : null)} />
         </div>
       </div>
+      {menu.element}
     </li>
   );
 }
@@ -936,6 +950,7 @@ export function ProposalCard({ msg, conv }) {
   const { busy, refusal, pending, decide } = useDecision();
   const p = msg.proposal;
   const [expanded, setExpanded] = useState(false);
+  const [personaRef, moreRef] = useGrowOnOpen(expanded);
   const [editing, setEditing] = useState(false);
   const persona = p.persona ?? "";
   // 关于你: what the Agent learned about me, kept out of its persona; offered only while its memory is on (the service sends none else).
@@ -952,51 +967,53 @@ export function ProposalCard({ msg, conv }) {
   const discard = () => decide("discard", actions.discardProposal(conv.agentId, p.id));
   // (The editor says its own refusal; a card that went stale or was superseded meanwhile closes it.)
   const confirmEdited = (edits) => pending("edit", actions.confirmProposal(conv.agentId, p.id, edits));
+  const title = `${nameOf(state, conv.agentId)}的新设定${decidable && !msg.text ? "（确认后生效）" : ""}`;
+  // (`data-line`: what 选择文字 shows of the card, ui/cardLines.js — the whole 人设, folded here or not.)
   return (
     <div className="card proposal-card">
-      <div className="card-head">
+      <div className="card-head" data-line={`${title} · ${label}`}>
         <Sparkles size={18} aria-hidden="true" />
-        <strong>{`${nameOf(state, conv.agentId)}的新设定${decidable && !msg.text ? "（确认后生效）" : ""}`}</strong>
+        <strong>{title}</strong>
         <Tag tone={tone}>{label}</Tag>
       </div>
       <dl className="mini-kv">
         {p.intro && (
-          <div>
+          <div data-line={`简介：${p.intro}`}>
             <dt>简介</dt>
             <dd>{p.intro}</dd>
           </div>
         )}
         {p.field && (
-          <div>
+          <div data-line={`擅长领域：${p.field}`}>
             <dt>擅长领域</dt>
             <dd>{p.field}</dd>
           </div>
         )}
         {p.appellation && (
-          <div>
+          <div data-line={`${nameOf(state, conv.agentId)}怎么称呼你：${p.keptAppellation ?? p.appellation}`}>
             <dt>{`${nameOf(state, conv.agentId)}怎么称呼你`}</dt>
             <dd>
               {p.keptAppellation ?? p.appellation}
-              {p.keptAppellation && <span className="field-hint">{`保留了你在资料里设的称呼，没有改成「${p.appellation}」。`}</span>}
+              {p.keptAppellation && <span className="field-hint" data-line="">{`保留了你在资料里设的称呼，没有改成「${p.appellation}」。`}</span>}
             </dd>
           </div>
         )}
-        <div>
+        <div data-line={persona ? `人设：${persona}` : undefined}>
           <dt>人设</dt>
-          <dd className="proposal-persona">{folded === null || expanded ? persona : folded}</dd>
+          <dd className="proposal-persona" ref={personaRef}>{folded === null || expanded ? persona : folded}</dd>
         </div>
         {about.length > 0 && (
           <div>
-            <dt>关于你</dt>
+            <dt data-line="关于你：">关于你</dt>
             <dd>
               <ul className="proposal-about" aria-label="关于你">
                 {about.map((item, i) => (
-                  <li key={i}>{item}</li>
+                  <li key={i} data-line="">{item}</li>
                 ))}
               </ul>
-              {open && <span className="field-hint">{aboutWhere(state, conv.agentId)}</span>}
+              {open && <span className="field-hint" data-line="">{aboutWhere(state, conv.agentId)}</span>}
               {notKept.map((n, i) => (
-                <span className="field-hint proposal-not-kept" key={i}>
+                <span className="field-hint proposal-not-kept" data-line="" key={i}>
                   {notKeptLine(n, aboutRoom(state, conv.agentId))}
                 </span>
               ))}
@@ -1005,14 +1022,14 @@ export function ProposalCard({ msg, conv }) {
         )}
       </dl>
       {folded !== null && (
-        <Btn small variant="text" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Btn small variant="text" ref={moreRef} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? "收起" : "展开全部"}
         </Btn>
       )}
       {p.status === "stale" && <Reason>配置已变更，请重新生成提议</Reason>}
       {/* Where the settings are changed is the interface's to say, in the interface's words: the Agent only says they are in effect. */}
       {p.status === "confirmed" && !publishBlock(state, conv) && (
-        <span className="field-hint proposal-in-effect">{`已生效。以后可以在${nameOf(state, conv.agentId)}的「资料」里点「编辑」修改。`}</span>
+        <span className="field-hint proposal-in-effect" data-line="">{`已生效。以后可以在${nameOf(state, conv.agentId)}的「资料」里点「编辑」修改。`}</span>
       )}
       {decidable && (
         <div className="card-actions">

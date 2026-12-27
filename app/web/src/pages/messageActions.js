@@ -49,12 +49,14 @@ export const copyAction = (dispatch, words) => ({
 
 /**
  * What a menu offers for words: 复制 all of them (`copied`), and 选择文字 for a part of them — the store's layer (pages/PickWords.jsx
- * `PickWordsHost`) with these words as they are now: what is written or read after does not change them under the finger. `seq` of `conversationId`: the message they are of. `drawn`: `{by: "agent" | "person", text, mentions}`, as its bubble draws
- * them; without it they are plain text there too.
+ * `PickWordsHost`) with these words as they are now: what is written or read after does not change them under the finger. `seq` of `conversationId`: the message they are of
+ * (null: a reply still being written). `drawn`: `{by: "agent" | "person", text, mentions}`, as its bubble draws
+ * them; without it they are plain text there too. `lines`: what the message's cards say, there to be selected with its words (ui/cardLines.js); 复制 is
+ * the message's own words, so with none of its own (`copied` "") only 选择文字 is offered.
  */
-export const wordActions = (dispatch, { conversationId, seq, copied, drawn = null }) => [
-  copyAction(dispatch, copied),
-  { id: "pick", label: "选择文字", icon: TextSelect, run: () => dispatch({ type: "words/open", words: { conversationId, seq, copied, drawn } }) },
+export const wordActions = (dispatch, { conversationId, seq, copied, drawn = null, lines = { above: [], below: [] } }) => [
+  ...(copied ? [copyAction(dispatch, copied)] : []),
+  { id: "pick", label: "选择文字", icon: TextSelect, run: () => dispatch({ type: "words/open", words: { conversationId, seq, copied, drawn, ...lines } }) },
 ];
 
 /**
@@ -118,12 +120,13 @@ export function lookFromMessageAgent(state, conv, msg) {
 }
 
 /**
- * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text, or what is said beside a picture or a file), 选择文字 (the same words), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
+ * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text, or what is said beside a picture or a file), 选择文字 (the same words, and
+ * what its cards say: `lines`, ui/cardLines.js — a file's name, a poll), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
  * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
  * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it (null: nothing can be written here, so nothing is quoted); `dispatch`
  * shows the toast; `actions` is the store's (设为形象 is one).
  */
-export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null }) {
+export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null, lines = { above: [], below: [] } }) {
   const out = [];
   // Asked at the tap, too: a menu may have been open while hello answered. Only the picture and its original can go to Photos;
   // a file's 下载 (and an album's list of files) stays the browser's own download.
@@ -135,9 +138,10 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
   // (A message an operator removed has nothing left to quote or copy.)
   // (Of a file or a picture the name is `text` and the mentions are its caption's: `replyTarget`.)
   const said = msg.kind === "text" ? msg : { ...msg, text: msg.caption ?? "" };
-  if (MESSAGE_KINDS.has(msg.kind) && !msg.removed && plainText(state, said).trim() !== "") {
+  const spoken = plainText(state, said).trim() !== "";
+  if (MESSAGE_KINDS.has(msg.kind) && !msg.removed && (spoken || lines.above.length + lines.below.length > 0)) {
     const by = drawnBy(state, conv, msg);
-    out.push(...wordActions(dispatch, { conversationId: conv?.id, seq: msg.seq, copied: copiedText(state, said), drawn: by && { by, text: said.text, mentions: said.mentions } }));
+    out.push(...wordActions(dispatch, { conversationId: conv?.id, seq: msg.seq, copied: spoken ? copiedText(state, said) : "", drawn: spoken && by ? { by, text: said.text, mentions: said.mentions } : null, lines }));
   }
   if (link) out.push({ ...copyAction(dispatch, link), id: "copy-link", label: "复制链接", icon: Link });
   if (msg.kind === "image" && msg.src) out.push(picture("save", "保存图片", Download, msg.src, msg.text, msg.attachment?.mime));

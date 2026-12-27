@@ -31,9 +31,9 @@ import {
   usageOf,
   wire,
 } from "./fixtures.js";
-import { click, dialog, elapse, flush, installBrowser, mainText, openApp, push, toastText } from "./harness.jsx";
+import { click, dialog, elapse, flush, installBrowser, mainText, openApp, openInChat, push, toastText } from "./harness.jsx";
 import { checkedRow, confirmLevel, levelPill, levelSlider, pickerEmpty, pickerList, pickerPanel, pickerRow, pickerRows, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
-import { useWorkers } from "./markdown-worker.js";
+import { InProcessWorker, useWorkers } from "./markdown-worker.js";
 import { forgetRevealed, thinkingLine, thoughtFor, useThinkingSeconds } from "../src/pages/AgentChatBits.jsx";
 import { REPLY_POINTS_KEY, setShowReplyPoints } from "../src/data/prefs.js";
 import { dateTimeText } from "../src/data/errorTexts.js";
@@ -506,6 +506,12 @@ describe("an Agent conversation with nothing in it yet", () => {
     await openAgentChat();
     expect(within(timeline()).queryByText(HINT)).toBeNull();
   });
+
+  it("not once the Agent is deleted: nothing can be said to it any more, and its page says so", async () => {
+    await openAgentChat({ agent: { deleted: true }, messages: [] });
+    expect(screen.getByText("这个 Agent 已删除，聊天记录仍可查看。")).toBeTruthy();
+    expect(within(timeline()).queryByText(HINT)).toBeNull();
+  });
 });
 
 describe("the streaming bubble", () => {
@@ -547,6 +553,34 @@ describe("the streaming bubble", () => {
     await runPush(transport, runOf(R1, "done"));
     expect(bubbleLi()).toBeNull();
     expect(timeline().querySelectorAll('li[data-msg="m3"]')).toHaveLength(1);
+  });
+
+  it.each([
+    ["the moment it comes", REVEAL_MAX_LAG_MS + 100],
+    ["once the bubble has shown the rest", 200],
+  ])("the stored message goes on from what the bubble showed, %s: drawn as it was, before its own tree is made", async (_when, waits) => {
+    const text = `先去**湖边**。\n\n${"再上山看看，".repeat(60)}`;
+    // (The whole text's tree never comes.)
+    useWorkers(() => {
+      const worker = new InProcessWorker();
+      const post = worker.postMessage.bind(worker);
+      worker.postMessage = (data) => (data.text === text ? worker.sent.push(data) : post(data));
+      return worker;
+    });
+    const { transport } = await openAgentChat();
+    await runPush(transport, runOf(R1, "running"));
+    await deltaPush(transport, { text: text.slice(0, 40) });
+    await revealed();
+    await elapse(400);
+    expect(bubbleLi().querySelector(".md strong").textContent).toBe("湖边");
+    await deltaPush(transport, { text: text.slice(40) });
+    await elapse(waits);
+    await messagePush(transport, wire(A1, 3, AG1, text));
+    expect(bubbleLi() === null).toBe(waits !== 200);
+    for (let i = 0; i < 100 && bubbleLi(); i += 1) await elapse(16);
+    expect(storedLi(3).querySelector(".bubble .md strong").textContent).toBe("湖边");
+    expect(storedLi(3).querySelector(".bubble").textContent).toBe(text.replaceAll("**", "").replace("\n\n", "\n"));
+    useWorkers();
   });
 
   it("a very long reply: the bubble keeps its first 20 000 characters and says so; later pieces touch nothing in it", async () => {
@@ -662,6 +696,69 @@ describe("the streaming bubble", () => {
     expect(thinking.textContent).toContain("想过了");
     expect(storedLi(3).querySelector(".bubble").textContent).toBe("答案");
     expect(storedLi(2).querySelector("details")).toBeNull();
+  });
+
+  it("a thinking opened stays where it is: wholly in sight nothing moves, else it comes into sight; written or being written", async () => {
+    const { transport } = await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "答案", { reasoning: "想过了" })] });
+    const summary = (li) => li.querySelector("details > summary");
+    expect(await openInChat(summary(storedLi(3)), 600)).toBe(0);
+    await click(summary(storedLi(3)));
+    expect(await openInChat(summary(storedLi(3)))).toBe(112);
+    await runPush(transport, runOf(R1, "running"));
+    await deltaPush(transport, { reasoning: "先想一想" });
+    expect(await openInChat(summary(bubbleLi()), 600)).toBe(0);
+    await click(summary(bubbleLi()));
+    expect(await openInChat(summary(bubbleLi()))).toBe(112);
+  });
+
+  it("while a thinking opened higher up pushes the chat's end out of sight, what comes there leaves the list alone; folded again, it follows its newest message", async () => {
+    const { transport } = await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "答案", { reasoning: "想过了" })] });
+    const list = timeline();
+    const tall = (height) => Object.defineProperties(list, { clientHeight: { configurable: true, value: 700 }, scrollHeight: { configurable: true, value: height } });
+    tall(1000);
+    list.scrollTop = 300;
+    fireEvent.scroll(list);
+    const summary = () => storedLi(3).querySelector("details > summary");
+    tall(1200);
+    await click(summary());
+    await messagePush(transport, wire(A1, 4, AG1, "第二条"));
+    expect(list.scrollTop).toBe(300);
+    tall(1000);
+    await click(summary());
+    tall(1060);
+    await messagePush(transport, wire(A1, 5, AG1, "第三条"));
+    expect(list.scrollTop).toBe(1060);
+  });
+
+  it("whoever scrolled a little up from the end keeps their place: a thinking opened, or folded again, does not send them after the newest message", async () => {
+    const { transport } = await openAgentChat({ messages: [...BASE, wire(A1, 3, AG1, "答案", { reasoning: "想过了" })] });
+    const list = timeline();
+    const tall = (height) => Object.defineProperties(list, { clientHeight: { configurable: true, value: 700 }, scrollHeight: { configurable: true, value: height } });
+    const scrollTo = (top) => {
+      list.scrollTop = top;
+      fireEvent.scroll(list);
+    };
+    const summary = () => storedLi(3).querySelector("details > summary");
+    tall(1000);
+    scrollTo(300);
+    scrollTo(290);
+    tall(1031);
+    await click(summary());
+    // (A scroll told of though nothing moved is nobody's scrolling back.)
+    fireEvent.scroll(list);
+    tall(1131);
+    await messagePush(transport, wire(A1, 4, AG1, "第二条"));
+    expect(list.scrollTop).toBe(290);
+    tall(1000);
+    await click(summary());
+    tall(1100);
+    await messagePush(transport, wire(A1, 5, AG1, "第三条"));
+    expect(list.scrollTop).toBe(290);
+    // Scrolled back to the end, they follow again.
+    scrollTo(380);
+    tall(1200);
+    await messagePush(transport, wire(A1, 6, AG1, "第四条"));
+    expect(list.scrollTop).toBe(1200);
   });
 
   it("a reply still running when the page loads shows 正在回复… only, never a bubble starting mid-sentence", async () => {
@@ -2225,7 +2322,7 @@ describe("the proposal card", () => {
     await flush();
     const menu = screen.getByRole("menu", { name: "消息操作" });
     expect(menu.querySelector(".bubble-menu-note").textContent).toBe(storedLi(3).querySelector(".msg-main").title);
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复", "举报"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["回复", "选择文字", "举报"]);
   });
 
   it("a quote of a proposal-only reply, and the chip while replying to one, say [新设定] instead of nothing", async () => {
@@ -2256,6 +2353,9 @@ describe("the proposal card", () => {
     await click(more);
     expect(card().textContent).toContain("第12行");
     expect(cardButton("收起").getAttribute("aria-expanded")).toBe("true");
+    // Opened, it grows into sight.
+    await click(cardButton("收起"));
+    expect(await openInChat(cardButton("展开全部"), 800, true)).toBe(112);
   });
 
   it("确认 confirms the proposal as it is, and the card reads 已采用", async () => {

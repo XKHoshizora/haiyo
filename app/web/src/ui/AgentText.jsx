@@ -6,8 +6,9 @@
 // conversation's element budget (markdownView.jsx); with a note, for a text too complex or too slow to render; without
 // one, where there is no worker. A tree the client already holds (the conversation was open before) is no different
 // from one the worker has yet to make: the text mounts plain, its tree is taken only once it is near, and every tree is
-// shown at an animation frame, a few per frame (markdownView.jsx `inFrame`). Bidirectional controls are taken out of
-// the text before it is shown either way.
+// shown at an animation frame, a few per frame (markdownView.jsx `inFrame`). Only the message that takes the place of the bubble it
+// was written in goes on from what that showed, and what is selected there stays so (`view.writing`). Bidirectional controls are taken
+// out of the text before it is shown either way.
 import React, { Suspense, memo, use, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { displayFences } from "../../../shared/display-fences.mjs";
@@ -15,10 +16,11 @@ import { CardMotion, CardPlaceholder } from "./DisplayCards.jsx";
 import { ChunkBoundary } from "./ChunkBoundary.jsx";
 import { CitesContext, numberedCites } from "./cites.jsx";
 import { addressRanges, mentionsIn, outsideAddresses } from "../data/mentions.js";
-import { growingEnd, splitRest } from "./growingEnd.js";
+import { growingEnd, settled, splitRest } from "./growingEnd.js";
+import { selectAgain, selectionIn } from "./keepSelection.js";
 import { markMentions, withoutMarks, withoutMarksKeeping } from "./mentionMarks.js";
 import { MentionText } from "./MentionText.jsx";
-import { DROPPED, markdownClient, withNote } from "./markdownClient.js";
+import { DEADLINE_MS, DROPPED, markdownClient, withNote } from "./markdownClient.js";
 import { withoutBidiControls } from "./markdownRules.js";
 import { inFrame, useMarkdownView } from "./markdownView.jsx";
 import { useReveal } from "./reveal.js";
@@ -26,6 +28,8 @@ import { PlainWithNote, SLOW_TEXT_NOTE } from "./slowTexts.jsx";
 
 /** A reply being written asks for its tree at most this often, in milliseconds. */
 export const STREAM_EVERY_MS = 300;
+/** Words that wait for the next tree (`splitRest`) wait this long at most, in milliseconds: one that comes in time is there by then. */
+const HOLD_MS = STREAM_EVERY_MS + DEADLINE_MS + 50;
 /** Late answers in a row after which the rest of a reply being written stays plain. */
 const STREAM_LATE_MAX = 2;
 
@@ -110,8 +114,9 @@ const plainOf = (plain, result) => (withNote(result) ? <PlainWithNote text={plai
  * `framed`: the budget is asked at an animation frame, in the frame's turn (a stored text turning rich); otherwise at
  * once (a reply being written, whose trees are taken at a frame already and replace one another without a gap). Returns the result
  * whose tree may be shown, or null: `result` — or, for the one render in which a new `result` has not asked yet, the one before it.
+ * `turning()` is called right before another tree takes the place of what is shown.
  */
-function useBudget(view, host, result, epoch, framed) {
+function useBudget(view, host, result, epoch, framed, turning = null) {
   const [grantedFor, setGrantedFor] = useState(null);
   /** The ticket of the tree shown (or refused) now. */
   const ticket = useRef(null);
@@ -125,6 +130,7 @@ function useBudget(view, host, result, epoch, framed) {
   useLayoutEffect(() => {
     if (!result?.tree || ticket.current?.granted) return undefined;
     const claim = () => {
+      turning?.();
       ticket.current = view.claim(host.current, result.rendered, () => setGrantedFor(null));
       setGrantedFor(ticket.current.granted ? result : null);
     };
@@ -187,16 +193,13 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
   const view = useMarkdownView();
   const host = useRef(null);
   const { near, epoch } = useNear(view, host, id);
-  // The stored bubble mounts before the streaming one is removed. Keep the last checked card tree and its
+  // The stored bubble mounts before the streaming one is removed. Keep the last checked tree and its
   // plain tail in place until the stored text (now with mentions and citations) has its own answer.
   const arrival = useContext(CardMotion);
-  const [held, setHeld] = useState(() => {
-    const live = view.streamingCards;
-    const prior = live && shown.trimStart().startsWith(live.text.trimStart().trimEnd()) ? live : null;
-    return { text: asked, result: plainKnown(client, asked), prior };
-  });
-  const [streamMotion] = useState(() => held.prior?.motion);
-  const prior = held.text === asked && !held.result ? held.prior : null;
+  const [live] = useState(() => (view.writing && id !== null && id === view.heir && shown.trimStart().startsWith(view.writing.text.trim()) ? view.writing : null));
+  const goesOn = live !== null && (live.cards || live.result !== null);
+  const [held, setHeld] = useState(() => ({ text: asked, result: plainKnown(client, asked) }));
+  const streamMotion = goesOn ? live.motion : null;
   const result = held.text === asked ? held.result : null;
 
   useEffect(() => {
@@ -222,8 +225,22 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
     };
   }, [client, view, asked, near, result]);
 
-  const asking = prior?.result ?? result;
-  const granted = useBudget(view, host, asking, epoch, !streamMotion) === asking && Boolean(asking?.tree);
+  // What the reader had selected in the bubble stays selected here, and once more when the text's own tree comes.
+  const picked = useRef(null);
+  useLayoutEffect(() => {
+    // (Once all that follows from this commit is drawn, before it is painted.)
+    if (live) queueMicrotask(() => selectAgain(host.current, live.selection));
+  }, [live]);
+  const asking = result ?? (goesOn && held.text === asked ? live.result : null);
+  const turning = live ? () => (picked.current = result ? selectionIn(host.current) : null) : null;
+  const grantedFor = useBudget(view, host, asking, epoch, !streamMotion, turning);
+  // (For the one render in which its own tree has not asked for its room yet, which is never painted, the bubble's stays.)
+  const prior = goesOn && held.text === asked && (!result || (result.tree && grantedFor !== null && grantedFor === live.result)) ? live : null;
+  const granted = Boolean(grantedFor?.tree) && grantedFor === (prior ? prior.result : asking);
+  useLayoutEffect(() => {
+    selectAgain(host.current, picked.current);
+    picked.current = null;
+  }, [grantedFor]);
   const written = shown.trimStart();
   const cards = useMemo(() => (prior ? [...displayFences(written, { includeOpen: true })] : NO_IDS), [prior, written]);
   const rest = useRest(prior && granted ? prior.result.tree : null, prior?.prefix.trimStart() ?? "", written, written.length, 0, cards);
@@ -335,17 +352,24 @@ function StreamTail({ source, from = 0, to = source.length, epoch = 0, fences = 
 /**
  * What of `source` (up to `to`) comes after a drawn `tree`, made of its beginning (`text`; both null and "": none is drawn): `goesOn`, the
  * words that go on in the tree's last block, put into the place the tree keeps for them there (`endNode`, `endRef`: `Rich`'s) — nothing of
- * the tree is drawn again for them, and it stays there when there are none: a selection may end in it —, and `after`, where what comes under the tree begins. While the tree is not in the page (its chunk
- * is on its way, or could not be loaded: its text is there plain) everything comes right after it.
+ * the tree is drawn again for them, and it stays there when there are none: a selection may end in it —, and `after`, where what comes under the tree begins (what is in neither waits for the next
+ * tree: growingEnd.js — HOLD_MS after this one at the latest it is shown as it was written, whether the next one came or not). While the tree is not in the page (its chunk is on its way, or could not be loaded: its text is there plain) everything comes right after it, but for the rows of a table, which wait here too.
  */
 function useRest(tree, text, source, to, epoch = 0, fences = NO_IDS) {
   const [place, setPlace] = useState(null);
   const end = useMemo(() => (tree ? growingEnd(tree, text) : null), [tree, text]);
-  const rest = tree && place ? splitRest(end, source, text.length, to, fences) : { after: text.length };
+  // (The one place where words are held back, so the one that lets them go: nothing else has to happen for it.)
+  const [waited, setWaited] = useState(null);
+  const rest = tree && (place || end?.node === null) ? splitRest(end, source, text.length, to, fences, waited !== tree) : { after: text.length };
+  useEffect(() => {
+    if (!rest.held) return undefined;
+    const timer = setTimeout(() => setWaited(tree), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [tree, rest.held]);
   return {
     endNode: end?.node ?? null,
     endRef: setPlace,
-    goesOn: end && place ? createPortal(<PlainTail source={source} from={rest.from} to={rest.until} epoch={epoch} />, place, "goes-on") : null,
+    goesOn: end?.node && place ? createPortal(<PlainTail source={source} from={rest.from} to={rest.until} epoch={epoch} />, place, "goes-on") : null,
     after: rest.after,
   };
 }
@@ -374,7 +398,7 @@ const StreamRich = memo(function StreamRich({ current, view, endNode, endRef }) 
  * taken only if what is shown still is the text it was made for — unpaced, unchanged; paced, the same text grown by
  * the frames since (any other text is a stale tree, dropped). Until the next tree, what is shown after the taken one
  * goes on where that one ends, plain (`useRest`). After STREAM_LATE_MAX late answers in a row the rest of the reply is plain (with the note).
- * The stored message that replaces this is rendered on its own.
+ * The stored message that replaces this goes on from the last tree taken here (`view.writing`), until it has its own.
  */
 export function StreamingAgentText({ text, paced = false, ended = false, endWithin = undefined, all = false, resumeAt = 0, placeholder = null, onShown = null }) {
   // (Any mark of mentionMarks.js the text holds itself is taken out: a reply being written has no stored mention, M-1.)
@@ -417,7 +441,7 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
         r.again = true;
         return;
       }
-      const asked = latest.current;
+      const asked = settled(latest.current);
       if (asked === r.asked || asked === "") return;
       const askedIn = r.epoch;
       Object.assign(r, { asking: true, cooling: true, again: false, asked });
@@ -427,7 +451,7 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
       }, STREAM_EVERY_MS);
       loadMarkdown();
       // (Paced, what is shown grows at every frame: the same text grown is still this one.)
-      const current = paced ? () => r.epoch === askedIn && latest.current.length >= asked.length : () => latest.current === asked;
+      const current = paced ? () => r.epoch === askedIn && latest.current.length >= asked.length : () => settled(latest.current) === asked;
       const wanted = () => r.mounted && current();
       client.request(asked, { wanted, priority: () => -1, remember: false }).then((answer) => {
         r.asking = false;
@@ -503,12 +527,19 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
   }
   useShownKind(view, kind);
   const showingCards = previews[0]?.start < upTo;
-  // This belongs only to the active stream in this view. Leaving it removes the handover immediately.
+  // This belongs only to the active stream in this view. Leaving it removes the handover immediately. (What is selected goes with it: read
+  // before the bubble's nodes are taken out, for the stored message drawn in this very moment.)
+  useLayoutEffect(
+    () => () => {
+      if (view.writing) view.writing.selection = selectionIn(host.current);
+    },
+    [view],
+  );
   useLayoutEffect(() => {
-    if (!showingCards) return undefined;
-    view.streamingCards = { text: received, prefix: drawn?.text ?? "", result: drawn?.result ?? null, motion };
-    return () => { delete view.streamingCards; };
-  }, [view, drawn, motion, received, showingCards]);
+    if (upTo === 0) return undefined;
+    view.writing = { text: received, prefix: drawn?.text ?? "", result: drawn?.result ?? null, cards: showingCards, motion, selection: null };
+    return () => { delete view.writing; };
+  }, [view, drawn, motion, received, showingCards, upTo === 0]);
   const waiting = upTo === 0 && placeholder !== null;
   return (
     <div className="md-text" ref={host}>

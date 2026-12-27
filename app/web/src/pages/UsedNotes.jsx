@@ -108,13 +108,13 @@ function UsedNoteRow({ note, agentId }) {
 export function UsedNotes({ msg }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const toggle = useGrowOnOpen(open);
+  const [box] = useGrowOnOpen(open);
   const notes = msg.usedNotes ?? [];
   if (notes.length === 0) return null;
   const line = usedLine(notes);
   return (
-    <div className="shown-notes used-notes">
-      <button type="button" ref={toggle} className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
+    <div className="shown-notes used-notes" ref={box}>
+      <button type="button" className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
         <span className="used-notes-line">{line}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>

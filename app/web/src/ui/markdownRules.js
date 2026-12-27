@@ -142,7 +142,7 @@ export const APP_CLASSES = new Set(
   viewer viewer-bar viewer-meta viewer-name viewer-count viewer-actions viewer-btn viewer-original-btn viewer-stage viewer-img viewer-state viewer-spinner
   viewer-nav viewer-prev viewer-next viewer-who btn-save bubble-menu bubble-menu-note
   connect-cloud connect-command connect-digits connect-owner-chat connect-which composer-field composer-field-off composer-mirror mention mention-agent mention-self mention-gone mention-card mention-card-body mention-card-name mention-card-handle mention-chip
-  cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card errand-question md-link-plain said-link quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
+  cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card choice-card errand-question md-link-plain said-link quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
   auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav
   help-lines help-region help-line help-number help-source
   album album-grid album-cell album-files msg-coverage msg-picture-note
@@ -150,6 +150,6 @@ export const APP_CLASSES = new Set(
   timers-row timers-page timers-new timers-empty timer-cards timer-card timer-card-body timer-card-foot timer-words timer-when timer-when-fields timer-wrong timer-place timer-form timer-picks
   timer-lines timer-line timer-what timer-ended timer-acts timer-change
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
-  diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage
+  diagram diagram-file diagram-open diagram-tools diagram-name diagram-note diagram-stage
   first-new first-new-down pinned row-draft side-choices`.split(/\s+/),
 );

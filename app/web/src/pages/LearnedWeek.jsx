@@ -36,7 +36,7 @@ export function LearnedWeek({ msg, conv }) {
   const { busy, refusal, decide } = useDecision();
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const toggle = useGrowOnOpen(open);
+  const [box] = useGrowOnOpen(open);
   const card = cardOf(msg.system);
   // (A message's own menu: on a touch screen a bubble's text cannot be selected.)
   const menu = useBubbleMenu(() => wordActions(dispatch, { conversationId: conv.id, seq: msg.seq, copied: card.text }), () => msg.atTitle || null);
@@ -49,8 +49,8 @@ export function LearnedWeek({ msg, conv }) {
   const decidable = !publishBlock(state, conv);
   const say = (on) => decide(on ? "back" : "mute", actions.patchAgent(conv.agentId, { learnedDigest: on }));
   const notes = (
-    <div className="shown-notes learned-week">
-      <button type="button" ref={toggle} className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
+    <div className="shown-notes learned-week" ref={box}>
+      <button type="button" className="shown-notes-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen((was) => !was)}>
         <span>{restsOn(name, card.items.length + card.vault)}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>

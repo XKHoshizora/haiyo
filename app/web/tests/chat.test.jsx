@@ -955,11 +955,16 @@ describe("composer", () => {
     const mine = () => within(screen.getByText("还在吗", { selector: ".bubble" }).closest("li"));
     expect(mine().getByText(/没发出去/)).toBeTruthy();
     expect(mine().queryByText("已发送")).toBeNull();
+    expect(mine().getByText("当前无法在这个会话发送新消息")).toBeTruthy();
     canSend = { ok: true };
     await push(transport, { type: "conversation", id: D1 });
     await flush();
     expect(document.querySelector("section.chat").textContent).not.toContain(line);
     expect(screen.getByLabelText("消息内容")).toBeTruthy();
+    // The one turned away meanwhile says so too.
+    expect(mine().queryByText("当前无法在这个会话发送新消息")).toBeNull();
+    expect(mine().getByText("现在可以发了，点重试")).toBeTruthy();
+    expect(mine().getByRole("button", { name: "重试" })).toBeTruthy();
   });
 
   it("a reply is sent with replyToSeq and shows the quote meanwhile", async () => {

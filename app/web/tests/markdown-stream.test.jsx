@@ -13,7 +13,7 @@ import { DEADLINE_MS, markdownClient } from "../src/ui/markdownClient.js";
 import { MarkdownView, setFrameClock } from "../src/ui/markdownView.jsx";
 import { renderToTree } from "../src/ui/markdownPipeline.js";
 import { SLOW_TEXT_NOTE, isSlowText } from "../src/ui/slowTexts.jsx";
-import { SilentWorker, settle, useWorkers } from "./markdown-worker.js";
+import { InList, SilentWorker, settle, useWorkers } from "./markdown-worker.js";
 
 await loadMarkdown();
 
@@ -166,7 +166,17 @@ describe("a reply being written", () => {
       rerender(bubble(text + more));
       await settle();
       expect(sentTexts()).toEqual([text]); // (no tree was asked for these words)
-      return { container, more: (next) => rerender(bubble(text + more + next)) };
+      return {
+        container,
+        more: (next) => rerender(bubble(text + more + next)),
+        /** The next tree is asked for, and taken. */
+        next: async () => {
+          await advance(STREAM_EVERY_MS);
+          expect(sentTexts()).toHaveLength(2);
+          workers[0].answer(1);
+          await settle();
+        },
+      };
     }
     /** What stands under the tree. */
     const under = (container) => [...container.querySelectorAll(".md-text > :not(.md)")].map((el) => el.textContent).join("");
@@ -184,10 +194,103 @@ describe("a reply being written", () => {
       ["code", "```js\nconst a", " = 1;\nconst b", "pre code", "const a = 1;\nconst b"],
       ["code, at a new line", "```js\nconst a\n", "const b", "pre code", "const a\nconst b"],
       ["code whose first line is still written", "```j", "s\nconst a", "pre code", "const a"],
+      ["a formula being written, at a new line", "$$\na\n", "b", "p", "$$\na\nb"],
+      ["a formula being written, after a blank line in it", "$$\na\n", "\nb", "p", "$$\na\n\nb"],
+      ["words after a space only the page keeps", "a&nbsp;", "test", "p", "a\u00a0test"],
+      ["words after a wide space", "甲　", "乙", "p", "甲　乙"],
+      ["a line that begins with a number or a dash", "- 一", "\n2 号\n-3 度", "li", "一\n2 号\n-3 度"],
     ])("%s", async (_what, text, more, where, whole) => {
       const { container } = await grown(text, more);
       expect(container.querySelector(`.md ${where}`).textContent).toBe(whole);
       expect(under(container)).toBe("");
+    });
+
+    /** Rows and points: `whole`, what the place in the tree says meanwhile; `then`, all points or cells once the next tree is there; `plain`, where nothing comes. */
+    const WAITING = [
+      ["the next row of a table", "|一|二|\n|-|-|\n|1|2|", "\n|3", "td", ["1", "2"], ["1", "2", "3", ""], "12|3"],
+      ["the rest of a row", "|一|二|\n|-|-|\n|1|", "2|\n|3|4|", "td", ["1", ""], ["1", "2", "3", "4"], "12|\n|3|4|"],
+      ["a new point", "- 雨伞\n- 充电", "器\n- 外套", "li", ["雨伞", "充电器"], ["雨伞", "充电器", "外套"], "雨伞充电器\n- 外套"],
+      ["a new point after a blank line", "- 一\n\n- 二", "号\n\n- 三", "li", ["一", "二号"], ["一", "二号", "三"], "一二号- 三"],
+      ["points inside a point", "- 要带", "的\n  1. 雨伞\n  2. 外套", "li", ["要带的"], ["要带的雨伞外套", "雨伞", "外套"], "要带的\n  1. 雨伞\n  2. 外套"],
+      ["the first point after a sentence", "要带", "：\n- 雨伞", "p, li", ["要带："], ["要带：", "雨伞"], "要带：\n- 雨伞"],
+    ];
+    const said = (container, where) => [...container.querySelectorAll(`.md :is(${where})`)].map((el) => el.textContent.replaceAll("\n", ""));
+
+    it.each(WAITING)("%s waits for the next tree, which shows it as what it is", async (_what, text, more, where, whole, then) => {
+      const { container, next } = await grown(text, more);
+      expect([said(container, where), under(container)]).toEqual([whole, ""]);
+      await next();
+      expect([said(container, where), under(container)]).toEqual([then, ""]);
+    });
+
+    // The last of a reply: nothing more comes, and nothing else happens that could show it.
+    it.each([
+      ...WAITING,
+      ["the number of a point that never came", "一共\n", "5", "p", [], [], "一共\n5"],
+      ["its mark", "- 雨伞\n- 充电", "器\n-", "li", [], [], "雨伞充电器\n-"],
+    ])("%s is there to read a moment later where the next tree is late: it is not hidden for good", async (_what, text, more, _where, _whole, _then, plain) => {
+      const { container } = await grown(text, more);
+      const shown = () => container.querySelector(".md-text").textContent.replace(/^一二(?=1)/, "");
+      const flat = (words) => words.replaceAll("\n", "");
+      expect(flat(shown())).not.toBe(flat(plain));
+      await advance(STREAM_EVERY_MS + DEADLINE_MS + 100);
+      expect(flat(shown())).toBe(flat(plain));
+      expect(container.querySelector(".md")).not.toBeNull();
+      // (It stays so, whatever became of that answer.)
+      await advance(5000);
+      expect(flat(shown())).toBe(flat(plain));
+    });
+
+    it("so it is where the reply was stopped, its message not there yet", async () => {
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const stopped = (text) => (
+        <div className="bubble">
+          <StreamingAgentText text={text} paced all />
+        </div>
+      );
+      const { container, rerender } = render(stopped("- 雨伞"));
+      await settle();
+      workers.at(-1).answer(0);
+      await advance(STREAM_EVERY_MS);
+      rerender(stopped("- 雨伞\n- 水"));
+      await advance(20);
+      expect(container.querySelector(".md").textContent).not.toContain("水");
+      await advance(STREAM_EVERY_MS + DEADLINE_MS + 100);
+      expect(container.querySelector(".md li").textContent).toBe("雨伞\n- 水");
+    });
+
+    it("words that go on wait no longer than that either, and the next tree in time takes them in", async () => {
+      const { container, more } = await grown("- 雨伞", "\n- 水");
+      await advance(100);
+      more("和");
+      await advance(STREAM_EVERY_MS + DEADLINE_MS + 100);
+      expect(container.querySelector(".md li").textContent).toBe("雨伞\n- 水和");
+      more("和面包");
+      await settle();
+      workers.at(-1).answer(workers.at(-1).sent.length - 1);
+      await settle();
+      expect(said(container, "li")).toEqual(["雨伞", "水和面包"]);
+    });
+
+    it.each([
+      ["a number", "1. 雨伞", "\n2", ". 水", "li", ["雨伞"], ["雨伞", "水"]],
+      ["a dash", "要带：", "\n-", " 水", ":is(p, h2, li)", ["要带："], ["要带：", "水"]],
+      ["the very first number", "", "1", ". 水", "li", [], ["水"]],
+    ])("a tree is never made of a line that may yet begin a point: %s", async (_what, text, mark, more, where, whole, then) => {
+      const { container, rerender } = render(bubble(text));
+      await settle();
+      if (text) workers[0].answer(0);
+      await settle();
+      rerender(bubble(text + mark));
+      await advance(STREAM_EVERY_MS);
+      rerender(bubble(text + mark + more));
+      await settle();
+      expect(sentTexts().filter((asked) => asked.endsWith(mark))).toEqual([]);
+      expect(said(container, where)).toEqual(whole);
+      workers[0].answer(workers[0].sent.length - 1);
+      await settle();
+      expect(said(container, where)).toEqual(then);
     });
 
     it.each([
@@ -199,7 +302,8 @@ describe("a reply being written", () => {
       ["the words after closed code", "```\nconst a\n```", "\n然后", "pre code", "const a\n", "然后"],
       ["the words after code whose closing line was half written", "```\nconst a\n``", "`\n然后", "pre code", "const a\n``", "然后"],
       ["the words after indented code", "看：\n\n    const a", "\n\n然后", "pre code", "const a\n", "然后"],
-      ["the next row of a table", "|一|二|\n|-|-|\n|1|2|", "\n|3", "td:last-child", "2", "|3"],
+      ["the words after a table", "|一|二|\n|-|-|\n|1|2|", "\n|3|4|\n\n然后", "td:last-child", "2", "然后"],
+      ["a paragraph after a point, and the points after that", "- 一", "\n\n然后：\n- 二", "li", "一", "然后：\n- 二"],
     ])("under it: %s", async (_what, text, more, where, whole, below) => {
       const { container } = await grown(text, more);
       expect(container.querySelector(`.md ${where}`).textContent).toBe(whole);
@@ -212,15 +316,22 @@ describe("a reply being written", () => {
       expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
     });
 
+    it("a card after a new point is there while the point waits, also once it is closed", async () => {
+      const { container } = await grown("- 一", "\n- 看图：\n```mermaid\nflowchart LR\nA-->B\n```");
+      expect(container.querySelector(".md li").textContent).toBe("一");
+      expect(container.querySelector('.md-text > [aria-busy="true"]')?.textContent).toBe("图");
+      expect(under(container)).toBe("图");
+    });
+
     it("a card under a sentence keeps its place while the stored message takes the bubble's", async () => {
       const whole = "看图：\n```mermaid\nflowchart LR\nA-->B\n```";
-      const { container, rerender } = render(<StreamingAgentText key="writing" text="看图：" />);
+      const { container, rerender } = render(<InList><StreamingAgentText key="writing" text="看图：" /></InList>);
       await settle();
       workers[0].answer(0);
       await settle();
-      rerender(<StreamingAgentText key="writing" text={whole} />);
+      rerender(<InList><StreamingAgentText key="writing" text={whole} /></InList>);
       await settle();
-      rerender(<AgentText key="stored" text={whole} />);
+      rerender(<InList heir="m2"><AgentText key="stored" id="m2" text={whole} /></InList>);
       expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
       expect(container.textContent).not.toContain("flowchart");
       await settle();
@@ -258,9 +369,18 @@ describe("a reply being written", () => {
       return { container, to };
     }
     const selected = () => document.getSelection().toString();
-    /** Selects the words `words`, which are in one node or in several, inside `el`. */
-    function select(el, words) {
-      const at = el.textContent.indexOf(words);
+    /** Where what is selected begins in the text of `container`. */
+    function placeOf(container) {
+      const before = document.createRange();
+      const { startContainer, startOffset } = document.getSelection().getRangeAt(0);
+      before.setStart(container, 0);
+      before.setEnd(startContainer, startOffset);
+      return before.toString().length;
+    }
+    /** Selects the words `words` (the `nth` of them), which are in one node or in several, inside `el`. */
+    function select(el, words, nth = 0) {
+      let at = el.textContent.indexOf(words);
+      for (let n = 0; n < nth; n += 1) at = el.textContent.indexOf(words, at + 1);
       const point = (offset) => {
         const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         let left = offset;
@@ -383,6 +503,130 @@ describe("a reply being written", () => {
         expect(container.querySelector(".md p").textContent).toBe("先去湖边，再上山看看日落");
         unmount();
       }
+    });
+
+    describe("the stored message takes the bubble's place", () => {
+      /** The reply `text` written and its tree taken; `store(whole)`: its message drawn in the bubble's place; `answer(i)`: the i-th text asked for. */
+      async function written(text, more = "") {
+        const { container, rerender } = render(<InList><StreamingAgentText key="writing" text={text} /></InList>);
+        await settle();
+        workers[0].answer(0);
+        await settle();
+        rerender(<InList><StreamingAgentText key="writing" text={text + more} /></InList>);
+        await settle();
+        return {
+          container,
+          store: (whole) => rerender(<InList heir="m2"><AgentText key="stored" id="m2" text={whole} /></InList>),
+          answer: async (i) => {
+            workers[0].answer(i);
+            await settle();
+            await advance(20);
+          },
+        };
+      }
+
+      it("its text goes on as it was drawn, never as Markdown for a moment, until its own tree is there", async () => {
+        const { container, store, answer } = await written("## 出发\n\n先去**湖边**，再", "上山");
+        const drawn = container.querySelector(".md-text").textContent;
+        store("## 出发\n\n先去**湖边**，再上山。");
+        expect(container.querySelector(".md strong").textContent).toBe("湖边");
+        expect(container.querySelector(".md-text").textContent).toBe(`${drawn}。`);
+        await settle();
+        expect(sentTexts()).toHaveLength(2);
+        await answer(1);
+        expect(container.querySelector(".md p").textContent).toBe("先去湖边，再上山。");
+        expect(container.querySelector(".md-grow")).toBeNull();
+      });
+
+      it.each([
+        ["in a finished block", "说**时间**和人", false],
+        ["from one block to the next", "时间和人。\n第二段说", false],
+        ["backwards, up to the newest words, which no tree holds", "地点，在山", true],
+      ])("words selected %s stay selected, through its own tree too", async (_what, marked, backward) => {
+        const words = marked.replaceAll("**", "");
+        const { container, store, answer } = await written("第一段说**时间**和人。\n\n第二段说地点", "，在山下");
+        select(container, words);
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = document.getSelection();
+        if (backward) document.getSelection().setBaseAndExtent(focusNode, focusOffset, anchorNode, anchorOffset);
+        store("第一段说**时间**和人。\n\n第二段说地点，在山下。");
+        await settle();
+        expect(selected()).toBe(words);
+        await answer(1);
+        expect(container.querySelector(".md p:last-child").textContent).toBe("第二段说地点，在山下。");
+        expect(selected()).toBe(words);
+        const now = document.getSelection();
+        const range = now.getRangeAt(0);
+        expect([now.focusNode, now.focusOffset]).toEqual(backward ? [range.startContainer, range.startOffset] : [range.endContainer, range.endOffset]);
+      });
+
+      it("a reply so short that no tree of it came: what is selected stays, though its markers go", async () => {
+        const { container, rerender } = render(<InList><StreamingAgentText key="writing" text="**好**，周日见" /></InList>);
+        await settle();
+        select(container, "周日");
+        rerender(<InList heir="m2"><AgentText key="stored" id="m2" text="**好**，周日见" /></InList>);
+        await settle();
+        expect(selected()).toBe("周日");
+        workers[0].answer(0);
+        await settle();
+        await advance(20);
+        expect(container.querySelector(".md strong").textContent).toBe("好");
+        expect(selected()).toBe("周日");
+      });
+
+      it.each([
+        ["the first", 0],
+        ["the second", 1],
+      ])("of words that stand there twice, %s stay selected, though the marks before them go", async (_which, nth) => {
+        const text = "**周一**去西湖，西湖边住一晚";
+        const { container, rerender } = render(<InList><StreamingAgentText key="writing" text={text} /></InList>);
+        await settle();
+        select(container, "西湖", nth);
+        rerender(<InList heir="m2"><AgentText key="stored" id="m2" text={text} /></InList>);
+        await settle();
+        expect(placeOf(container)).toBe([7, 10][nth]);
+        workers[0].answer(0);
+        await settle();
+        await advance(20);
+        expect(container.querySelector(".md strong").textContent).toBe("周一");
+        expect([selected(), placeOf(container)]).toEqual(["西湖", [3, 6][nth]]);
+      });
+
+      it("another message that begins alike is like any: older ones loaded meanwhile, or one that comes beside the reply", async () => {
+        const page = (heir, more) => <InList heir={heir}><StreamingAgentText key="writing" text="好的，" />{more}</InList>;
+        const { container, rerender } = render(page(null, null));
+        await settle();
+        workers[0].answer(0);
+        await settle();
+        expect(container.querySelectorAll(".md")).toHaveLength(1);
+        rerender(page(null, <AgentText key="older" id="m1" text="好的，周末见" />));
+        rerender(page("m3", <><AgentText key="older" id="m1" text="好的，周末见" /><AgentText key="beside" id="m2" text="好的，记下了" /></>));
+        await settle();
+        expect(container.querySelectorAll(".md")).toHaveLength(1);
+        expect(container.textContent).toBe("好的，好的，周末见好的，记下了");
+      });
+
+      it("what begins in a message above and ends in the reply keeps both its ends; what the reader selected since is left alone", async () => {
+        const page = (child, heir = null) => (
+          <InList heir={heir}>
+            <p>上一条</p>
+            {child}
+            <p>下一条</p>
+          </InList>
+        );
+        const { container, rerender } = render(page(<StreamingAgentText key="writing" text="先去湖边" />));
+        await settle();
+        workers[0].answer(0);
+        await settle();
+        select(container, "一条先去");
+        rerender(page(<AgentText key="stored" id="m2" text="先去湖边" />, "m2"));
+        await settle();
+        expect(selected()).toBe("一条先去");
+        select(container.querySelector("li > p:last-of-type"), "下一");
+        workers[0].answer(1);
+        await settle();
+        await advance(20);
+        expect(selected()).toBe("下一");
+      });
     });
 
     it("a tree there is no room for is not shown, nor the one before it: the reply is plain", async () => {

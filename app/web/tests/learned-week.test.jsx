@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { A1, AG1, ANN, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, group, notice, syncOf, wire } from "./fixtures.js";
-import { click, elapse, installBrowser, openApp, openAtFoot, push, toastText } from "./harness.jsx";
+import { click, elapse, installBrowser, openApp, openInChat, push, toastText } from "./harness.jsx";
 
 beforeEach(() => {
   installBrowser();
@@ -62,7 +62,7 @@ describe("what my Agent learned, mentioned after its reply", () => {
 
   it("its notes, opened at the chat's foot, come into sight from under the writing box", async () => {
     await openChat(CHAT());
-    expect(await openAtFoot(within(card()).getByRole("button", { name: /记着的/ }))).toBe(300);
+    expect(await openInChat(within(card()).getByRole("button", { name: /记着的/ }))).toBe(112);
   });
 
   it("words no longer sent (a note was taken back or changed): no bubble, only the quiet line with the notes still there and the way to stop it", async () => {

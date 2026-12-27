@@ -66,12 +66,13 @@ function rememberOpened(id, opened) {
 /** One thing a `found_elsewhere` whisper found: where · who · when, then what was said (React text only). */
 function Hit({ hit }) {
   const [open, setOpen] = useState(false);
+  const [box] = useGrowOnOpen(open);
   // (What a model found in a message: drawn as an Agent text is, without marks and bidi controls; the wire carries no mentions for it.)
   const { state } = useStore();
   const drawn = drawnTextOf(state, { text: hit.text, mentions: hit.mentions ?? [], agentText: true });
   const long = [...drawn].length > HIT_FOLD_AT;
   return (
-    <li className="whisper-hit">
+    <li className="whisper-hit" ref={box}>
       <p className="whisper-hit-meta">{[hit.where, hit.who, hit.when].join(" · ")}</p>
       <p className={long && !open ? "whisper-hit-text folded" : "whisper-hit-text"}>{drawn}</p>
       {long && (
@@ -93,7 +94,7 @@ export function Whisper({ whisper, conv }) {
   // A found_elsewhere one with what it found is folded until I open it (and stays as I left it, for this tab's session).
   const foldable = hits.length > 0;
   const [opened, setOpened] = useState(() => foldable && openedWhisper(whisper.id));
-  const item = useGrowOnOpen(opened);
+  const [item] = useGrowOnOpen(opened);
 
   // One that offers no button was never waiting for an answer: expired, it still says what it told.
   if (whisper.status !== "open" && whisper.actions.length > 0) {

@@ -5,7 +5,7 @@ import "./markdown-ready.js";
 import { DB, S, openPersonChat, opening, personFixtures } from "./person-errand.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { ANN, BO, D1, apiError, direct, fakeFile, syncOf, wire } from "./fixtures.js";
+import { ANN, BO, D1, G1, apiError, direct, fakeFile, group, syncOf, wire } from "./fixtures.js";
 import { NOW, click, elapse, flush, goChats, installBrowser, openApp, push, toastText } from "./harness.jsx";
 
 beforeEach(() => {
@@ -186,6 +186,50 @@ describe("an answer still being written when its question ends", () => {
     await row("小帮手");
     expect(kept()).toBeNull();
     expect(line()).toBe("文件没有发出去。");
+  });
+});
+
+describe("删除 and its 撤销", () => {
+  it("an answer to a question: it is that answer again, and goes on to the same person; what it quoted is quoted again", async () => {
+    const app = await openAsP();
+    await act(async () => app.layer.actions.setQuote(S, 1));
+    type("周六可以");
+    await becomes(app, over());
+    await click(within(composer()).getByRole("button", { name: "删除" }));
+    expect(kept()).toBeNull();
+    await click(screen.getByRole("button", { name: "撤销" }));
+    expect(kept().value).toBe("周六可以");
+    expect(line()).toBe(ENDED);
+    expect(buttons()).toEqual(["删除", "发给阿波"]);
+    await becomes(app, open());
+    expect(box().value).toBe("周六可以");
+    expect(composer().querySelector(".reply-chip:not(.errand-reply-chip)").textContent).toContain("回复");
+  });
+
+  it("whom a mention names comes back with the words; a message quoted since stays the one quoted", async () => {
+    const env = { conv: group(G1, { lastSeq: 2, readSeq: 2 }) };
+    const app = await openApp({ sync: () => syncOf([env.conv], [wire(G1, 1, ANN, "周六去爬山"), wire(G1, 2, BO, "带水吗")]) });
+    await row("周末小组");
+    const canWrite = async (canSend) => {
+      env.conv = { ...env.conv, canSend };
+      await push(app.transport, { type: "conversation", id: G1 });
+      await flush();
+    };
+    type("@小");
+    await click(screen.getByRole("option", { name: /小安/ }));
+    fireEvent.change(box(), { target: { value: "@小安 几点见" } });
+    expect(composer().querySelector(".mention-chip").textContent).toBe("@小安");
+    await act(async () => app.layer.actions.setQuote(G1, 1));
+    await canWrite({ ok: false, reason: "account_suspended" });
+    await click(within(composer()).getByRole("button", { name: "删除" }));
+    await act(async () => app.layer.actions.setQuote(G1, 2));
+    await click(screen.getByRole("button", { name: "撤销" }));
+    expect(composer().querySelector(".mention-chip").textContent).toBe("@小安");
+    await canWrite({ ok: true });
+    expect(box().value).toBe("@小安 几点见");
+    expect(composer().querySelector(".reply-chip").textContent).toContain("带水吗");
+    await send();
+    expect(app.api.sendMessage.mock.lastCall).toEqual([G1, expect.objectContaining({ text: "@小安 几点见", replyToSeq: 2, mentions: [{ id: ANN, start: 0, length: 3 }] })]);
   });
 });
 

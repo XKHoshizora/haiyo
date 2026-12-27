@@ -428,15 +428,19 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     if (!name) return;
     if (mention.among) {
       // The name is written already: it becomes that one's tag where it stands, and the caret stays where the words go on.
-      const tag = { id, start: mention.start, length: mention.end - mention.start };
-      const { text: was, tags: held, removals } = current.current;
-      const next = rewritten(was, [...held, tag], t => t === tag ? `@${name}` : was.slice(t.start, t.start + t.length));
       const { end } = selection.current;
-      if (next.text !== was) caretAfter.current = end >= mention.end ? end + next.text.length - was.length : end;
       // (The same name once more in the text is another question; the other names asked about stay asked about.)
       asked.current.delete(mention.query);
-      setDraft({ ...next, removals });
-      setTold(`已提到 ${name}`);
+      if (name === mention.query) {
+        const { text: was, tags: held, removals } = current.current;
+        setDraft({ text: was, tags: [...held, { id, start: mention.start, length: name.length + 1 }].sort((a, b) => a.start - b.start), removals });
+        setTold(`已提到 ${name}`);
+      } else {
+        // (What is written was my 备注名 for them: their own name in its place is an edit like any, and undo gives back what I typed.)
+        picking.current = { id, start: mention.start, length: name.length + 1, text: `@${name}` };
+        insert(`@${name}`, mention);
+        caretAfter.current = end >= mention.end ? end + name.length - mention.query.length : end;
+      }
       setMention(null);
       return;
     }
@@ -579,14 +583,15 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     setReplyTo(null);
   };
   const handOn = () => {
-    actions.handWords(next.id, text);
+    actions.handWords(next.id, { text });
     dropWords();
     openNext();
   };
   // (The box is only to be read here: without this the row in the list would say 草稿 for good.)
   const deleteWords = () => {
+    const deleted = { text, mentions: tags, replyToSeq: quoteSeq, errandReplyOf: question?.replyTo };
     dropWords();
-    dispatch({ type: "toast", text: "已删除", undo: () => actions.handWords(conv.id, text) });
+    dispatch({ type: "toast", text: "已删除", undo: () => actions.handWords(conv.id, deleted) });
   };
   return <footer className="composer" ref={rootRef} onMouseDown={holdFocus} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={removeQuote}><X size={14}/></IconBtn></div>}

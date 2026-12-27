@@ -2256,8 +2256,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     discardFailed,
     /** The composer of `conversationId` took what was put back for it. */
     takeRefill: (conversationId) => setModel(takeRefill(getModel(), conversationId)),
-    /** `text`, written in another chat that is over, goes into the composer of `conversationId` (model.js `handWords`); nothing is sent. */
-    handWords: (conversationId, text) => setModel(handWords(getModel(), conversationId, text)),
+    /** `words` (`{text, …}`), written in another chat that is over or deleted here, go into the composer of `conversationId` (model.js `handWords`); nothing is sent. */
+    handWords: (conversationId, words) => setModel(handWords(getModel(), conversationId, words)),
     // my profile
     /** Resolves the name as stored; throws the route's error (a 401 signs out). */
     updateDisplayName: (displayName) =>

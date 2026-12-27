@@ -1,6 +1,7 @@
 import React, { useEffect, useEffectEvent, useState } from "react";
 import { Avatar } from "../ui/primitives.jsx";
 import { cardWhose } from "../data/errandCopy.js";
+import { ownName } from "../data/remarks.js";
 import { useStore } from "../data/store.jsx";
 import { entity, ownerNameOf, shownNameOf, votersNow } from "../state/selectors.js";
 import { ErrandHead } from "./ErrandCard.jsx";
@@ -10,7 +11,7 @@ function PollNames({ count, index, version, onNames }) {
   const { state } = useStore();
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState(null);
-  const summary = useGrowOnOpen(open, result);
+  const [box] = useGrowOnOpen(open, result);
   const load = useEffectEvent(() => onNames(version));
   useEffect(() => {
     if (!open) return;
@@ -20,14 +21,16 @@ function PollNames({ count, index, version, onNames }) {
     });
     return () => { current = false; };
   }, [open, index, version]);
-  const names = votersNow(state, result?.voters ?? []).filter(v => v.options.includes(index)).map(v => v.name).join("、");
+  const here = open && result?.version === version;
+  const names = (called) => votersNow(state, (here && result.voters) || [], called).filter(v => v.options.includes(index)).map(v => v.name).join("、");
   return (
-    <details className="poll-names" onToggle={e => {
+    // (`data-line`: as in the rows, everybody by their own name.)
+    <details className="poll-names" ref={box} data-line={names(ownName) || undefined} onToggle={e => {
       setOpen(e.currentTarget.open);
       if (!e.currentTarget.open) setResult(null);
     }}>
-      <summary ref={summary}>查看全部 {count} 人</summary>
-      {open && (result?.version === version ? names || "没能加载，请收起再试" : "正在加载…")}
+      <summary>查看全部 {count} 人</summary>
+      {open && (here ? names() || "没能加载，请收起再试" : "正在加载…")}
     </details>
   );
 }
@@ -103,14 +106,17 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     }
     const closed = Boolean(ended || expired);
     const voters = votersNow(state, card.voters);
+    const ownNames = votersNow(state, card.voters, ownName);
     const deadline = new Date(card.closesAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     // (Everybody has voted: the vote ended by itself, before the time it named.)
     const allVoted = card.closed === "all_voted";
     const status = card.closed === "replaced" ? "已被新的投票代替" : allVoted ? "大家都投了，已结束" : closed ? "已结束" : `${deadline} 截止`;
     return (
+      // (`data-line`: what 选择文字 shows of the card, ui/cardLines.js — words that may leave my screen, so everybody by their own name, never by my
+      // 备注名. Of the last row only how the vote ended: before that it says what a tap does.)
       <div className="choice-card poll-card errand-face" role="group" aria-label={card.question}>
         <div className="errand-who-2">{signup ? "认领" : "投票"} · {maker}发起 · Agent</div>
-        <div className="errand-who-1">{card.question}</div>
+        <div className="errand-who-1" data-line={`${signup ? "认领" : "投票"}：${card.question}`}>{card.question}</div>
         {card.options.map((label, index) => {
           const by = voters.filter(v => v.options.includes(index));
           const names = by.map(v => v.name).join("、");
@@ -120,7 +126,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
           // (What a row says when it is mine, and what a tap on any other does.)
           const action = !signup ? "" : picked ? "我带" : closed ? "" : "认领";
           return (
-            <div className="poll-option" key={index}>
+            <div className="poll-option" key={index} data-line={`${picked ? "✓ " : ""}${[label, count, total <= 5 && ownNames.filter((v) => v.options.includes(index)).map((v) => v.name).join("、")].filter(Boolean).join(" · ")}`}>
               <button type="button" className="btn poll-button" disabled={closed || pending} aria-pressed={picked}
                 aria-label={[label, count, names, action].filter(Boolean).join("，")} onClick={() => choose(index)}>
                 <span className="poll-bar" aria-hidden="true" style={{ width: `${100 * total / Math.max(1, card.eligible)}%` }} />
@@ -143,10 +149,10 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
           );
         })}
         <div className="poll-meta errand-who-2">
-          <span>{card.participants} / {card.eligible} 人参与</span>
-          {!closed && <span>{status}</span>}
+          <span data-line="">{card.participants} / {card.eligible} 人参与</span>
+          {!closed && <span data-line="">{status}</span>}
         </div>
-        <div className="errand-who-2" aria-live="polite">
+        <div className="errand-who-2" aria-live="polite" data-line={closed ? "" : undefined}>
           {closed ? notice === "刚刚结束了" && !allVoted ? notice : status : retry ? "没能提交，请再试一次" : notice || said || (signup ? "可选多项，再点一次撤回" : "每人一票，可改选，再点一次撤回")}
         </div>
       </div>
@@ -161,13 +167,14 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
     <div className="choice-card errand-face" role="group" aria-label={card.question}>
       {/* (Whom an errand is for: the question is the reply itself, right above.) */}
       {!card.who && <div className="errand-who-2">{maker}发起 · Agent</div>}
-      {!card.who && <div className="errand-who-1">{card.question}</div>}
+      {!card.who && <div className="errand-who-1" data-line="">{card.question}</div>}
       <div className={card.who ? "choice-who" : "choice-buttons"}>
         {options.map((label, index) => (
           <button
             key={index}
             type="button"
             className={card.who ? "btn poll-button" : "btn"}
+            data-line={card.who ? undefined : label}
             aria-label={card.who ? label : undefined}
             aria-pressed={index === selected}
             disabled={!mine || Boolean(ended) || expired || pending}
@@ -180,7 +187,7 @@ export function ChoiceCard({ card, mine, maker, asked, gone = false, onPick, onN
         ))}
       </div>
       {/* (Once it is over, what a tap came to before says nothing any more, but that it had just ended.) */}
-      <div className="errand-who-2" aria-live="polite">{(ended || expired) && notice !== "刚刚结束了" ? hint : selected !== null ? hint : notice || hint}</div>
+      <div className="errand-who-2" aria-live="polite" data-line={!card.who && selected !== null ? "" : undefined}>{(ended || expired) && notice !== "刚刚结束了" ? hint : selected !== null ? hint : notice || hint}</div>
     </div>
   );
 }

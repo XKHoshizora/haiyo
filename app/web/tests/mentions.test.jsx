@@ -5,7 +5,7 @@
 import { setupChatBrowser, flush } from "./chat-browser.js";
 import React from "react";
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
@@ -255,6 +255,64 @@ describe("a name that several here are called, typed by hand", () => {
     expect([input().selectionStart, input().selectionEnd]).toEqual([5, 5]);
     press("Enter");
     expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: "@安 你呢", mentions: [{ id: ANN, start: 0, length: 2 }] });
+  });
+
+  describe("an undo of the choice", () => {
+    // (What a browser keeps to undo: its own edits, and nothing that is set from outside.)
+    let undone;
+    const edited = (value, inputType) => {
+      input().setRangeText(value.text, value.start, value.end, "end");
+      input().dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
+    };
+    const undo = () => act(() => edited(undone.pop(), "historyUndo"));
+    beforeEach(() => {
+      undone = [];
+      document.execCommand = vi.fn((command, _ui, text) => {
+        const { selectionStart: start, selectionEnd: end, value } = input();
+        undone.push({ text: value.slice(start, end), start, end: start + text.length });
+        edited({ text, start, end }, command);
+        return true;
+      });
+    });
+    afterEach(() => delete document.execCommand);
+    const choose = (account) => fireEvent.click(screen.getAllByRole("option").find((o) => o.querySelector("small").textContent === account));
+
+    it.each([
+      ["安", "小暖"],
+      ["小安", "小安同学"],
+      ["小安同学", "小安"],
+    ])("gives back the 备注名 it was written by, of nobody yet (%s, called %s by me): who is meant is asked again, and only the one chosen then is named", async (name, remark) => {
+      const { api } = await openApp({ principals: [principal(ME_ID, "me_one", "Mei"), { ...principal(ANN, "ann", name), remark }, principal(BO, "bo", remark)] });
+      await openChat("周末小组");
+      edit(`@${remark} 你呢`);
+      press("Enter");
+      choose("@ann");
+      expect(input().value).toBe(`@${name} 你呢`);
+      expect(chips()).toEqual([`@${name}`]);
+      expect([input().selectionStart, input().selectionEnd]).toEqual([name.length + 4, name.length + 4]);
+      expect(undone).toHaveLength(1);
+      undo();
+      expect(input().value).toBe(`@${remark} 你呢`);
+      expect(chips()).toEqual([]);
+      // (The caret stands behind the name again: the @ list is open, as when it was typed.)
+      press("Escape");
+      press("Enter");
+      expect(api.sendMessage).not.toHaveBeenCalled();
+      expect(heading()).toBe(`这里有 2 个“${remark}”，选一个`);
+      choose("@bo");
+      press("Enter");
+      expect(sentBody(api)).toEqual({ clientTxn: "tx-1", text: `@${remark} 你呢`, mentions: [{ id: BO, start: 0, length: remark.length + 1 }] });
+    });
+
+    it("a name typed whole and then picked from the list is of nobody again too", async () => {
+      await openApp({ principals: TWO });
+      await openChat("周末小组");
+      edit("@小暖");
+      fireEvent.click(screen.getAllByRole("option")[0]);
+      expect([input().value, chips()]).toEqual(["@小暖 ", ["@小暖"]]);
+      undo();
+      expect([input().value, chips()]).toEqual(["@小暖", []]);
+    });
   });
 
   it.each(["`@小暖` 是代码", "看 https://x.org/@小暖", "x@小暖"])("not asked in code, in an address or inside a longer word: 「%s」", async (text) => {

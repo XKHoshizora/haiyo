@@ -130,6 +130,8 @@ export function createView({ budget = VIEW_ELEMENTS, list = false, newest: initi
   }
 
   return {
+    /** The id of the message that takes the place of the reply being written (`writing`, AgentText.jsx), as it does; null at any other time. */
+    heir: null,
     attach(element) {
       root = element;
       startObserver();
@@ -212,11 +214,12 @@ export const useMarkdownView = () => useContext(ViewContext);
 /**
  * The view of one conversation's message list: `listRef` the scrolling list, `newest` the ids of the newest Agent
  * texts (used where the browser has no IntersectionObserver), `onChange` called when texts changed how they are shown;
- * `budget`: tests.
+ * `heir`: the id of the message that takes the place of the reply being written in this very render; `budget`: tests.
  */
-export function MarkdownView({ listRef, newest = null, onChange = null, budget = VIEW_ELEMENTS, children }) {
+export function MarkdownView({ listRef, newest = null, heir = null, onChange = null, budget = VIEW_ELEMENTS, children }) {
   const view = useMemo(() => createView({ list: true, newest, budget }), []); // (one view for the list's life)
   view.setNewest(newest, { quiet: true }); // (known to the texts rendered now; they are told of changes below)
+  view.heir = heir;
   view.onChange = onChange;
   useEffect(() => {
     view.attach(listRef.current);

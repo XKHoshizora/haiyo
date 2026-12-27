@@ -12,7 +12,7 @@ export function failureText(error, otherwise = "文件未能发送，请稍后�
     case "rate_limited":
       return "上传太频繁，请稍后再试";
     case "cannot_send":
-      return "当前无法在这个会话发送新消息";
+      return error.lifted ? "现在可以发了，点重试" : "当前无法在这个会话发送新消息";
     case "not_found":
       return "这个会话已不可用";
     case "network_error":
@@ -36,6 +36,11 @@ export function failureText(error, otherwise = "文件未能发送，请稍后�
  */
 export const isTurnedAway = (error) => error?.code === "cannot_send" && error?.reason === "refused";
 export const TURNED_AWAY_TEXT = "消息已发出，但被对方拒收了";
+/**
+ * `error` as it stands now: nothing could be sent in the conversation then, and it can be again (`canSend`: their account is restored, we are
+ * friends again) — `lifted`.
+ */
+export const asOfNow = (error, canSend) => (error?.code === "cannot_send" && !isTurnedAway(error) && canSend?.ok ? { ...error, lifted: true } : error);
 
 /** Why a text was not sent: as a file, but for what would speak of a file. */
 export function textFailureText(error) {
