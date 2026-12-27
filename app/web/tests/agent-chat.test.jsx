@@ -2107,6 +2107,55 @@ describe("a new topic", () => {
     }
   });
 
+  it.each([
+    ["the window made narrower", (narrow) => narrow()],
+    ["the panel opened", () => openDetails()],
+  ])("asked from the head, %s: the question stays, and so does what follows it", async (_what, happens) => {
+    const watching = new Set();
+    let one = false;
+    window.matchMedia = (query) => ({
+      get matches() { return one && query === `(max-width: ${ONE_COLUMN_MAX}px)`; },
+      addEventListener: (_event, tell) => watching.add(tell),
+      removeEventListener: (_event, tell) => watching.delete(tell),
+    });
+    const narrow = () => act(async () => {
+      one = true;
+      for (const tell of [...watching]) tell();
+      window.dispatchEvent(new Event("resize"));
+    });
+    const shown = vi.fn();
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function here() {
+      shown(this.dataset?.msg);
+    });
+    try {
+      const answer = deferred();
+      const { api } = await openAgentChat({ api: { resetTopic: vi.fn(() => answer.promise) } });
+      const inHead = () => within(document.querySelector(".chat-head")).queryByRole("button", { name: "开始新话题" });
+      await click(inHead());
+      await happens(narrow);
+      expect(inHead()).toBeNull();
+      await click(within(dialog()).getByRole("button", { name: "开始新话题" }));
+      expect(api.resetTopic).toHaveBeenCalledWith(A1);
+      answer.resolve({ message: notice(A1, 3, "Mei开始了新话题，之前的对话不再发给小助手", { event: "topic_reset", actorId: ME_ID }) });
+      await elapse(60);
+      expect([dialog(), document.querySelector(".side-col")]).toEqual([null, null]);
+      expect(shown).toHaveBeenCalledWith("m3");
+    } finally {
+      delete window.matchMedia;
+    }
+  });
+
+  it("the question goes with the chat: on another page it is not there, nor on coming back", async () => {
+    await openAgentChat();
+    await click(within(document.querySelector(".chat-head")).getByRole("button", { name: "开始新话题" }));
+    expect(dialog()).not.toBeNull();
+    await click(screen.getByRole("button", { name: "Agent" }));
+    expect(dialog()).toBeNull();
+    await click(screen.getByRole("button", { name: /^消息/ }));
+    await click(document.querySelector(".list-col .row-name"));
+    expect([document.querySelector(".chat-head") === null, dialog()]).toEqual([false, null]);
+  });
+
   it("then the chat is shown at it: the panel that lies over the chat on a phone is gone, and the reader scrolled up is taken there", async () => {
     await openAgentChat();
     await openDetails();

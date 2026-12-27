@@ -681,7 +681,6 @@ export function RunStatusLine({ conv, run, agentId = null }) {
   const payable = !short || (counted && paysFor(siteModelOf(state, model.id)?.tier, state.usage));
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null);
-  const [topicOpen, setTopicOpen] = useState(false);
   const go = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
   const act = async (key, work, quiet = () => false) => {
     setBusy(key);
@@ -737,7 +736,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
               </Btn>
             )}
             {run.error === "content_refused" && !over && !agentId && (
-              <Btn small onClick={() => setTopicOpen(true)}>开始新话题</Btn>
+              <Btn small onClick={() => askNewTopic(dispatch, conv)}>开始新话题</Btn>
             )}
             <IconBtn label="关闭提示" disabled={busy !== null} onClick={dismiss}>
               <X size={16} />
@@ -755,7 +754,6 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         {run.greets && !quota && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent), state.agents[agent]?.replyMode === "mention")}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
-      {topicOpen && <NewTopicModal conv={conv} onClose={() => setTopicOpen(false)} />}
     </li>
   );
 }
@@ -776,10 +774,12 @@ function NewTopicModal({ conv, onClose }) {
   const up = useUp();
   const jumpTo = useJumpTo();
   const here = useMounted();
+  const panel = useRef(false);
+  panel.current = state.nav.detailsOpen;
   const confirm = async () => {
     const res = await run("topic", () => settled(actions.resetTopic(conv.id)), refusalText);
     if (!res.ok || !here.current) return;
-    if (state.nav.detailsOpen) up();
+    if (panel.current) up();
     onClose();
     jumpTo(conv.id, res.value.message.seq);
   };
@@ -803,28 +803,41 @@ function NewTopicModal({ conv, onClose }) {
   );
 }
 
+const askNewTopic = (dispatch, conv) => dispatch({ type: "topic/open", convId: conv.id });
+
+/**
+ * That question (`topic/open`), in the shell: it is the chat's, wherever it was asked in it. The button may go under it, as the window is made
+ * narrower or the panel is opened; another page, and it goes with the chat.
+ */
+export function NewTopicHost() {
+  const { state, dispatch } = useStore();
+  const id = state.topicAsked;
+  const { section, convId, pane } = state.nav;
+  const conv = id !== null && section === "chat" && convId === id && pane === "main" ? state.convs[id] : null;
+  const open = Boolean(conv) && !agentDeleted(state, conv);
+  const close = () => dispatch({ type: "topic/close" });
+  useEffect(() => {
+    if (id !== null && !open) close();
+  }, [id, open]);
+  return open ? <NewTopicModal conv={conv} onClose={close} /> : null;
+}
+
 /**
  * 开始新话题 in the chat with my Agent, until it is deleted: the first thing in its 会话资料 (DetailsPanel.jsx), and its icon in the chat's own head
  * where that has the room (`inHead`: ChatView.jsx).
  */
 export function NewTopic({ conv, inHead = false }) {
-  const { state } = useStore();
-  const [asking, setAsking] = useState(false);
+  const { state, dispatch } = useStore();
   if (conv.type !== "agent" || agentDeleted(state, conv)) return null;
-  const ask = () => setAsking(true);
-  return (
-    <>
-      {inHead ? (
-        <IconBtn label="开始新话题" className="boxed" onClick={ask}>
-          <MessageCirclePlus size={22} />
-        </IconBtn>
-      ) : (
-        <Btn onClick={ask}>
-          <MessageCirclePlus size={16} aria-hidden="true" /> 开始新话题
-        </Btn>
-      )}
-      {asking && <NewTopicModal conv={conv} onClose={() => setAsking(false)} />}
-    </>
+  const ask = () => askNewTopic(dispatch, conv);
+  return inHead ? (
+    <IconBtn label="开始新话题" className="boxed" onClick={ask}>
+      <MessageCirclePlus size={22} />
+    </IconBtn>
+  ) : (
+    <Btn onClick={ask}>
+      <MessageCirclePlus size={16} aria-hidden="true" /> 开始新话题
+    </Btn>
   );
 }
 
