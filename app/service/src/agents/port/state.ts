@@ -361,7 +361,7 @@ export async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "c
   return reach(t, state.caller_id, agent.id, "social", config);
 }
 
-/** A tool returned a result on the extra turn. Match just the announcement. In particular an
+/** A tool did something on the extra turn, or what it found was told there. Match just the announcement. In particular an
  * unsupported delivery claimed by the follow-up itself is a separate fact in history. */
 export async function keptAction(q: Queryable, parent: string, conversationId: string, agentId: string): Promise<void> {
   await q.query(`update messages set body = body - 'unkept'

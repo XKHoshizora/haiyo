@@ -210,9 +210,10 @@ export interface RunFlags {
     room?: number;
     keeper?: Promise<void>;
   };
-  /** Only the first usable answer retires the announcement's private mark. A failed write
-   * can be repeated at settlement without ever calling the tool twice. */
-  following?: { result(): Promise<void>; pending: boolean };
+  /** The first call that changed something retires the announcement's private mark (`parent`: the run that made it). A failed write
+   * can be repeated at settlement without ever calling the tool twice. `looked`: a call answered and changed nothing, which
+   * retires it only with an answer that has words, in its post. */
+  following?: { result(changed: boolean): Promise<void>; pending: boolean; parent: string; looked: boolean };
   /** Set even for an empty read. Replanning history or retrying the window must not move the cutoff mid-run. */
   recent?: RecentFacts;
   /** Private facts given to this reply, independently of replay. An offer alone or an empty tail gives it none. */
@@ -264,9 +265,12 @@ export interface RunFlags {
    * Errands (`ask_agent`): how many rounds of the reply have completed, each handing the model its results — of tools run through
    * `tool`, or made by the worker itself (a malformed call's error, a repeat's or a cap's note): a round completes when the worker asks
    * `extend` for the next call (fix round 1, ruling h). An ask is refused `not_now` once it is above 0 (tools/ask.ts); a call in the same
-   * round as the ask never counts against it.
+   * round as the ask never counts against it, nor does a round whose calls gave the site's own words alone (`ToolOutcome.ours`): the
+   * rule keeps words from outside from starting an errand.
    */
   roundsWithResults: number;
+  /** The round under way: the calls run through `tool`, and how many of them have answered with the site's own words. Absent: none yet. */
+  round?: { calls: number; ours: number };
   /**
    * Errands (B3; v2 §3.2): the reply's request carried material — a replayed web excerpt, a report as material, or a told passage
    * (`carriedMaterial`) — so its message is stored with `material: true` (messages/model.ts `CONTEXT_ONLY_KEYS`: never on any wire).

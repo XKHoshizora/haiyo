@@ -34,7 +34,7 @@ import { lineWithheld } from "../friends/turns.ts";
 import { appendSystem } from "../../conversations/system.ts";
 import type { ErrandStep } from "../../errands/types.ts";
 import type { RunFlags, ErrandNext, Recorded } from "./types.ts";
-import { REFUSED, type RunState, RUN_STATE, type RunIdentity, RUN_IDENTITY, ticketIsRow } from "./state.ts";
+import { keptAction, REFUSED, type RunState, RUN_STATE, type RunIdentity, RUN_IDENTITY, ticketIsRow } from "./state.ts";
 import { isNotBuilt, lockOwedHere } from "./errands.ts";
 import type { PortContext } from "./methods.ts";
 
@@ -457,6 +457,10 @@ export const postingMethods = {
         if (as === "reply" && done !== null && !("refused" in done) && flags?.effortLeftOut) {
           await t.query("update agent_runs set reasoning_left_out = true where id = $1", [run.id]);
         }
+        // What it announced was to look something up, and these words are what came of it. Stopped while it still thought, it told nobody.
+        if (as === "reply" && done !== null && !("refused" in done) && flags?.following?.looked && hasVisibleText(done.message.body.text ?? "")) {
+          await keptAction(t, flags.following.parent, run.conversationId, run.agentId);
+        }
         // The one fact that a recording went to this Agent's model: whatever brings it back later, it goes as its label.
         if (as === "reply" && done !== null && !("refused" in done) && !done.duplicate && flags?.clips?.length) {
           await t.query("insert into agent_heard (agent_id, attachment_id) select $1, unnest($2::uuid[]) on conflict do nothing", [run.agentId, [...flags.clips]]);
@@ -469,6 +473,10 @@ export const postingMethods = {
         // A friend chat's line whose guard items moved before its post (review #2): as the guard's refusal, without telling anyone.
         if ("friendBasis" in posted && posted.friendBasis === true && flags?.friend !== undefined) {
           await this.friendWithheld(run, flags.friend, false);
+          return "refused";
+        }
+        if (posted.refused === "timer_stopped") {
+          this.deps.log.info({ metric: "timer_reply_dropped" }, "a timer's reply was not posted: the timer was stopped while it was written");
           return "refused";
         }
         if ("stale" in posted && posted.stale) this.deps.log.info({ metric: "errand_stale_post" }, "errand run: its claim found the turn gone; nothing was posted");

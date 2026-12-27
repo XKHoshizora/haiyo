@@ -99,8 +99,10 @@ export interface ToolRun {
   readonly acknowledged?: boolean;
   /** The posted announcement already spoke for this work. Giving the Agent this turn was
    * also the one repair of that reply. An ordinary retry with an acknowledgement still
-   * has its own repair, so the presence of an acknowledgement alone cannot decide this. */
-  readonly following?: { result(): Promise<void> };
+   * has its own repair, so the presence of an acknowledgement alone cannot decide this.
+   * `result`: a tool answered with something usable. `changed`, that it did something (`ToolOutcome.changed`): the announcement is kept
+   * from then on. Anything else (a lookup, a list read before one is stopped) keeps it only with the words that go out. */
+  readonly following?: { result(changed: boolean): Promise<void> };
   /**
    * Tools that answer a repeated call themselves (pictures in chat: `generate_image`, whose every later call is answered from its
    * message's record — design 2026-12-07 §4): a call the loop would answer as a repeat (`REPEATED`) is passed to the tool instead. Its
@@ -176,6 +178,12 @@ export interface ToolOutcome {
    * what was asked, leaves it to be told. Said by the tool that did it, never shown to the model.
    */
   changed?: true;
+  /**
+   * The output holds nobody's words: a text of the site's own, or the clock. A round of such answers alone does not keep `ask_agent` from
+   * being asked in the next one (agents/port/tools.ts). Said by the tool that gave it, never shown to the model; left out, the answer
+   * counts as somebody's.
+   */
+  ours?: true;
   /**
    * `ask_agent` came back with several it may mean, and the service hangs them under the reply as buttons (agents/port/tools.ts): the
    * stored instruction, whom each stands for, and the words on it. Never part of `output`.

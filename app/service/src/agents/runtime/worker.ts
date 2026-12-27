@@ -1504,7 +1504,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         // Count the same usable result as the trace. An error, something the loop answered
         // itself, or a call that threw never got one. This is independent of whether the model
         // will finish another round or the conversation keeps traces at all.
-        if (traced && bounds.following) await bounds.following.result();
+        if (traced && bounds.following) await bounds.following.result(changes === true);
         const result: ToolResult = { id: toolCall.id, name: toolCall.name, output };
         results.push(result);
         // Refused (the tool's refusal, the loop's note, garbled, failed): the sentence it got, never its input.
@@ -1579,7 +1579,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       }
       if (outcome !== null) {
         carry(outcome);
-        if (bounds.following && !isRefusal(outcome.output)) await bounds.following.result();
+        if (bounds.following && !isRefusal(outcome.output)) await bounds.following.result(outcome.changed === true);
       }
     }
     // Nothing settling after the grace may publish into a run that has ended. If the model

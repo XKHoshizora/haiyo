@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { postAsAgent, routeBeforePost, type ErrandRefused, type PostedReply, type RoutedPost, type StepPost } from "../src/agents/conversation.ts";
+import { postAsAgent, routeBeforePost, type RoutedPost, type StepPost } from "../src/agents/conversation.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { basisHash, type QueueClamp } from "../src/errands/basis.ts";
@@ -71,7 +71,7 @@ async function answering(tag: string, o: { turn?: number; set?: Record<string, n
 }
 
 const REPLY = { text: "周六可以，几点合适？", reasoning: "", stopped: false, truncated: false };
-type Posted = PostedReply | null | ErrandRefused | { refused: "access_ended" };
+type Posted = Awaited<ReturnType<typeof postAsAgent>>;
 
 const routed = (outcome: RouteOutcome, o: { consults?: boolean; consulted?: boolean } = {}): RoutedPost => ({
   route: { outcome, consults: o.consults === true },

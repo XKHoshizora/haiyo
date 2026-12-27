@@ -87,7 +87,9 @@ export interface GroupCause {
    * back leaves the other standing (`skipGroupHead`). What whoever asked the newer one cannot see, for having come in since, is answered in a
    * turn of its own after it (`queueGroup`). */
   older?: GroupCause;
-  /** It has answered and is back for what it announced (`finishSpeaking`). To the person that was its answer: their next line ends the turn. */
+  /** It has answered this line and is back for what it announced (`finishSpeaking`). To the person that was its answer: their next line ends the
+   * turn. Every line that turn answered has it, so what it announced is done for each of them (its own owner's among them: exchange.ts); an
+   * `older` line without it is still owed an answer (`owedOf`). */
   spoke?: true;
 }
 
@@ -114,6 +116,15 @@ const chainOf = (cause: GroupCause | null | undefined): GroupCause[] => (cause ?
 export const answeredBy = (wrote: Iterable<GroupCause | null>): Set<number> => new Set([...wrote].flatMap(seqsOf));
 
 export const seqsOf = (cause: GroupCause | null | undefined): number[] => chainOf(cause).map((c) => c.seq);
+
+/** What a place still owes an answer to: of an Agent back for what it announced, the lines it has not answered yet (`spoke`). */
+const owedOf = (cause: GroupCause | undefined): GroupCause | undefined => (cause?.spoke ? owedOf(cause.older) : cause);
+
+/** `cause` once its turn has spoken, every line of it answered, with what the Agent still owes (`left`) under it. */
+const spoken = (cause: GroupCause, left: GroupCause | undefined): GroupCause => {
+  const older = cause.older ? spoken(cause.older, left) : left;
+  return { ...cause, spoke: true, ...(older ? { older } : {}) };
+};
 
 /** What is left of a place without the lines `gone`; nothing is left without any. */
 function without(cause: GroupCause | null | undefined, gone: ReadonlySet<number>): GroupCause | undefined {
@@ -424,7 +435,7 @@ function answersAfter(
   const owed = line.quiet ? [] : line.person ? before.waiting.filter((agent) => {
     const cause = before.causes?.[agent];
     // Back for what it announced, it has answered what it was asked, but not what it could not see then.
-    const asked = cause?.spoke ? cause.older : cause, gone = over(asked);
+    const asked = owedOf(cause), gone = over(asked);
     const left = gone.size ? without(asked, gone) : asked;
     if (!owesPerson(left)) return false;
     if (left && left !== cause) changed[agent] = left;
@@ -521,8 +532,9 @@ const asking = new Map<string, Promise<Verdict | null>>();
  * when somebody speaks. An Agent's line that a person's has overtaken is not decided at all: that line ends what other Agents asked for.
  * `PROACTIVE.transcriptMessages`: how far back a decision looks, also here.
  *
- * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it and it
- * makes no place, but it is settled like any other line, so whoever still owes an earlier one goes on. An Agent's line where a person has asked
+ * A line that has lost its words meanwhile (recalled, or removed by an operator) says nothing to answer: no judgement is spent on it, one that
+ * was on its way when it went counts for nothing, and it neither makes a place nor ends one, a person's too; but it is settled like any other
+ * line, so whoever still owes an earlier one goes on. An Agent's line where a person has asked
  * for quiet (`start_due_at` null until one writes again) is settled in the same way: a timer's moment comes there, and nobody takes it up.
  *
  * Only a newer LINE supersedes the question, never a notice. A changed audience invalidates a draft but does not unask the question.
@@ -629,7 +641,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   const verdicts = heard.filter((v) => v !== null);
   if (verdicts.length < lines.length) return null;
 
-  const newest = lines.at(-1)!, { picks, options, answers, room, observed, quiet } = verdicts.at(-1)!;
+  const newest = lines.at(-1)!, { picks, options, answers, room, observed } = verdicts.at(-1)!;
   const unasked = newest.roster.filter((m) => !m.proactive && !newest.picked.includes(m.id)).map((m) => ({ id: m.id, label: callName(m, namesakes) }));
   const checks = placesToCheck({ seq, person: newest.human, picks, options, answers, unasked }, snapshot);
   const redundant = new Set<string>();
@@ -666,18 +678,22 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
                       and b.role = 'speaker' and b.principal_id <> m.principal_id)`, [id, lines[0]!.seq],
     )).rows;
     const since = new Map(present.map((m) => [m.id, m.since]));
+    const gone = await removedOf(t, id, lines.map((line) => line.seq));
+    const said = verdicts.map((verdict, i) => (gone.has(lines[i]!.seq) ? NOTHING_SAID : verdict));
     let { waiting, causes } = current, dropped = 0;
     // What an Agent has answered here so far: nobody can post while this decision has the list.
-    const settled = verdicts.some((v) => v.closing) ? await answeredHere(t, id, causes) : undefined;
+    const settled = said.some((v) => v.closing) ? await answeredHere(t, id, causes) : undefined;
     for (const [i, line] of lines.entries()) {
       // Another call can have applied the earlier ones by now.
       if (line.seq <= current.judged) continue;
-      const verdict = verdicts[i]!;
+      const verdict = said[i]!;
       // Files without a word ask for nothing that could be judged, and whoever sends them here means somebody to look all the same: one does,
       // when nothing was said since (that says what they are for) and nobody owes a person an answer already, who then sees them too.
-      const picks = line.human && !line.text.trim() && !line.removed && line === newest && !current.overtaken && !verdict.picks.length
+      const picks = line.human && !line.text.trim() && line === newest && !current.overtaken && !verdict.picks.length
         && !waiting.some((agent) => owesPerson(causes[agent])) ? bestSuited(verdict.options, verdict.answers) : verdict.picks;
-      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdict.quiet, settled: verdict.closing ? settled : undefined, picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
+      // (One taken back leaves the list as it was. A person's line ends what Agents asked of each other: not one nobody can read any more.)
+      const after = gone.has(line.seq) ? { waiting, causes: {}, dropped: 0 }
+        : placesAfter({ seq: line.seq, person: line.human, quiet: verdict.quiet, settled: verdict.closing ? settled : undefined, picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
       waiting = after.waiting.filter((agent) => (since.get(agent) ?? Infinity) < line.seq);
       causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([agent]) => waiting.includes(agent)));
       dropped += after.dropped;
@@ -690,7 +706,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
         where conversation_id = $1 returning turn_at`,
       // The newer line has its own lease, and decides when somebody speaks. Told to be quiet last, nobody brings anything up here until a
       // person writes again, however long that takes.
-      [id, waiting, JSON.stringify(causes), seq, current.overtaken, config.friends.turnDelayMs, quiet],
+      [id, waiting, JSON.stringify(causes), seq, current.overtaken, config.friends.turnDelayMs, said.at(-1)!.quiet],
     );
     return { due: written.rows[0]?.turn_at ?? null, dropped };
   });
@@ -836,14 +852,17 @@ export async function placeMoment(t: Tx, run: { conversationId: string; agentId:
   return true;
 }
 
-/** Which of the lines a place answers have lost their words since (recalled, or removed by an operator). */
-async function takenBack(q: Queryable, id: string, cause: GroupCause | null | undefined): Promise<Set<number>> {
-  if (cause?.writer !== "person") return new Set();
+/** Which of the lines `seqs` have lost their words (recalled, or removed by an operator). */
+async function removedOf(q: Queryable, id: string, seqs: readonly number[]): Promise<Set<number>> {
   const { rows } = await q.query<{ seq: number }>(
-    "select seq::float8 as seq from messages where conversation_id = $1 and seq = any($2::bigint[]) and removed_at is not null", [id, seqsOf(cause)],
+    "select seq::float8 as seq from messages where conversation_id = $1 and seq = any($2::bigint[]) and removed_at is not null", [id, seqs],
   );
   return new Set(rows.map((r) => r.seq));
 }
+
+/** Which of the lines a place answers have lost their words since. */
+const takenBack = async (q: Queryable, id: string, cause: GroupCause | null | undefined): Promise<Set<number>> =>
+  cause?.writer === "person" ? await removedOf(q, id, seqsOf(cause)) : new Set();
 
 /**
  * Conversation already locked, then the group. Only a turn in this revision can pay the first debt, and never while the last
@@ -934,20 +953,23 @@ export async function groupPosted(t: Tx, config: Config, run: { id: string; conv
 }
 
 /** A yes spends no waiting place. Put back only the speaker and the reason for that
- * turn (`spoke`: it has answered) on top of what it has not answered yet (`groupPosted`), without revisiting a single other member's debt. The regular keeper then makes
+ * turn, all it answered (`spoken`), on top of what it has not answered yet (`groupPosted`), without revisiting a single other member's debt. The regular keeper then makes
  * the run, including its checks for membership, pace and the appropriate owner's share.
  * On refusal roll back the attempted handoff so the keeper's decision stands. */
 export async function finishSpeaking(t: Tx, config: Config, run: { id: string; conversationId: string; agentId: string }, revision: number, seq: number) {
-  await t.query("savepoint speaker");
-  const restored = await t.query(
-    `update agent_groups g set waiting = array_prepend(r.agent_id, array_remove(g.waiting, r.agent_id)), turn_at = now(), judge_at = null,
-            causes = case when r.group_cause is null then g.causes else g.causes || jsonb_build_object(r.agent_id::text, (r.group_cause - 'older') || '{"spoke": true}'
-              || jsonb_strip_nulls(jsonb_build_object('older', g.causes -> r.agent_id::text))) end
-       from agent_runs r where r.id = $1 and g.conversation_id = r.conversation_id and g.revision = $2
-        and not g.fused and g.judge_at is null and g.judged_seq = $3`,
+  const place = (await t.query<{ cause: GroupCause | null; left: GroupCause | null }>(
+    `select r.group_cause as cause, g.causes -> r.agent_id::text as left from agent_runs r join agent_groups g on g.conversation_id = r.conversation_id
+      where r.id = $1 and g.revision = $2 and not g.fused and g.judge_at is null and g.judged_seq = $3 for update of g`,
     [run.id, revision, seq],
+  )).rows[0];
+  if (!place) return null;
+  await t.query("savepoint speaker");
+  await t.query(
+    `update agent_groups set waiting = array_prepend($2::uuid, array_remove(waiting, $2::uuid)), turn_at = now(), causes = causes || $3::jsonb
+      where conversation_id = $1`,
+    [run.conversationId, run.agentId, JSON.stringify(place.cause ? { [run.agentId]: spoken(place.cause, place.left ?? undefined) } : {})],
   );
-  const result = restored.rowCount ? await queueGroup(t, config, run.conversationId, null) : null;
+  const result = await queueGroup(t, config, run.conversationId, null);
   if (result && "queued" in result) return result.queued;
   await t.query("rollback to savepoint speaker");
   return null;

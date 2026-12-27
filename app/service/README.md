@@ -2148,7 +2148,7 @@ and any edit that does not send `"proactive": true`, turning it off included, is
 The owner's 「最近做了什么」. 404 for anyone else's Agent or a deleted Agent. `limit` is 1–50 (default 20).
 Returns `{ items, next }`, latest first. Pass the last page's non-null `next` as `before` for the next page.
 Every item has `at` (UTC) and `kind`. An `errand` names the other party, direction, state and whether a report
-reached this owner (`reported`); on this page one that is over counts as reported too once a closing line told them how it ended. Settlement advances the time even before a report arrives. `askedAt` dates a question to
+reached this owner (`reported`); one that is over is `reported` on this page once they were told so, by its last report (an interim one is not that) or by a line of the site: a closing line, or that nothing was left for its summary. Settlement advances the time even before a report arrives. `askedAt` dates a question to
 this owner (for the initiator, recorded since migration 144). Only the target has an `askOwner` notice,
 `queued` or `delivered`. `threadId` opens the conversation.
 `talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups; a line is
@@ -3210,8 +3210,10 @@ system's own tries used up, is its owner's to see (`missed` `failed`, also when 
 other members of a group. A person's message never folds into a timer's queued
 reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 too — once per
 moment, whoever tries: a moment whose reply was posted is never made again (409 `nothing_to_retry`; a retry that waited ends quietly); one that
-comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits says
-nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's
+comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits, or is
+being written, says nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed
+继续: looked at as the reply begins and again, under its locks, as it is posted (`timedToAnswer`). One whose words or time are changed while
+its reply is being written says this moment as it was asked for, and the change counts from the next one on. In the owner's
 own conversation, when a repeating timer's last three answers since its making or the owner's latest 改 or 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
 own words (`timed.stop`), and the timer pauses (`why` `unread`); a once does its one thing.
 
@@ -4797,7 +4799,7 @@ remembered nowhere and marks nothing), and that request is then handled as any c
 
 **A refused PDF** (`withoutPdfs`, `src/models/gateway.ts`). A vendor refuses a whole request for one PDF it cannot open or finds too long, and
 the file is in every later reply's context too. So a request that carried PDFs and is refused as it was sent (400, 413 or 422; not for its
-content) is made once more without them, each with its line in its place, which says that the file could not be opened this time
+content) is made once more without them, each with its line in its place (the plan keeps room for the longer of the two), which says that the file could not be opened this time
 (`（未展示：这个 PDF 这次没能打开）`): at once when the refusal speaks of a file, a document, its pages or a length, or is a 413; otherwise
 after the fields and the replayed tool use above were tried, or together with them in the last request the call may make when the refusal
 named nothing. The tools and
@@ -6581,7 +6583,8 @@ not yet dealt with); `person` (no Agent read, and the words name the owner's fri
 errand cannot reach yet: the Agent offers one of that friend's Agents it could ask, at most three handles listed, or a draft for the owner
 to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
 `limit`; `in_thread` (the asking Agent is itself the target of an open thread: the owner is to say it there); `unavailable`, `too_often`,
-`busy`, `not_now` (not stored: a 重试 asks again). `busy` when a live thread on the pair is the asker's own or already posted; the reciprocal
+`busy`, `not_now` (not stored: a 重试 asks again). `not_now` once an earlier round of the reply brought it a tool's answer, so that words
+from outside start no errand; the app's guide and the clock hold nobody's words and do not count (`ToolOutcome.ours`). `busy` when a live thread on the pair is the asker's own or already posted; the reciprocal
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
 so that nothing of an unsent errand shows on the other side.
 
@@ -7075,7 +7078,8 @@ a block or a bar as it stands at admission, before each guard call and at the po
 **The list and the run.** migration 142 keeps causes by Agent alongside the waiting list. Each run copies
 `group_cause` with `seq`, `writer` (`person`, `agent`, `notice`) and `why` (`called`, `addressed`, `adds`, `opening`, `start`),
 `each` where the person's line asked each for an answer of their own, `discuss` where it asked them to talk something over, `named` where it names this Agent or is said to nobody else, `older` where the Agent already owed a person an answer when this
-line was said to it too, and `spoke` on the turn in which it does what it has just announced. A timer's moment is `why` `timed` with the
+line was said to it too, and `spoke` on every line it has just answered, in the turn in which it does what it announced for them (an `older`
+one without it is still owed an answer). A timer's moment is `why` `timed` with the
 timer's id and the moment, and never a word of what was asked.
 The run's `triggered_by` is respectively `human`, `agent` or `notice`, and `timed` for a moment. A place owed to a person keeps its cause
 whatever Agents say meanwhile: asked by one of them the Agent goes next, and still answers the person. Something to add to an Agent's line
@@ -7090,7 +7094,8 @@ the exchange (`groupClosingAt`) also end a question that was put to all of them 
 answer). One put to an Agent by name (`called`, `named`), or to each of them, stays. The places of additions, and those an Agent's line made, go. Without an answer to `hush` the same
 places stay. Those the new line is said to go first, then the ones that stayed, in their old order. An Agent in both has ONE place: it
 answers both in one turn, and neither another Agent's line nor the check below takes that place away. A line that is recalled or removed takes
-only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Whoever asked the
+only its own question with it: a draft being written for it is stopped (`callsForRecall`), and the Agent answers what is left. Taken back while
+it is still being judged, it asks for nothing and ends nothing, neither by a wish for quiet nor as a person's line does: whoever waits, waits on. Whoever asked the
 newer line may have come in after the older one was said, and the turn reads only what they can see (`causeLine`). Then it is about the
 newer one alone (the run's `group_cause`), and the older one goes back behind the others once that turn has ended (`groupPosted`,
 `skipGroupHead`). An answer already posted counts as given: an Agent interrupted while it
@@ -7222,9 +7227,9 @@ A person is labelled `你的主人`, `对方的主人` (an owner of another Agen
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order. When the last
 word here is this Agent's own and it still owes a person an older answer, the system quotes that question after all the messages (`stillOwed`).
 Files are shown as in any other group, by the same functions (`filesToOpen`, `buildContext`): each with its number, the pictures and PDFs
-the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why, and what the vendor
-here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
-(`LoadedContext.floor`): nine pictures sent with a question, or after it, never push it out. A file's name is nobody's words, so the
+the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why (asked of a real
+model by `scripts/try-unseen.ts`), and what the vendor here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
+(`LoadedContext.floor`), and with them the system's own last line, with the reply it speaks of: nine pictures sent with a question, or after it, never push it out. Where the words alone are too many for the budget some give way: a line of the system's longer than all of it loses its beginning, and an album whose caption finds no room beside that line is left out. A file's name is nobody's words, so the
 language goes by the caption. A turn that answers a person's line reads the messages after that person came in, and the files of the same
 messages, no others (`turnLine`). A recording stays a name: no Agent here hears. A chat of two Agents is told of a file by its name alone.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
@@ -7528,9 +7533,9 @@ knows albums reads `attachments` (`attachments ?? [attachment]`) and `caption`, 
 `attachment` and `text`, no `attachments`, no `caption`, the same bytes. A quote of an album: `text` its caption, `attachmentName` its
 first file's, `attachmentCount` N. Both searches match every file's name (`message_file_names`, migration 081), and every file of an
 album downloads by its own id under the message's visibility, as a one-file message's does.
-**The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album of its current turn, what its model
+**The asker's line** (`coverage`; `messages/read.ts` `coverageOf`): a reply's run keeps, per album it answers (of its current turn, or an older one still owed an answer), what its model
 was shown of each file (`agent_runs.attachment_coverage`; never sent as it is) — of a one-file message too: the line is also said when
-a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`): a file shown beside
+a single file was not looked at (`n` = 1). Only messages the run accepted as calls are kept (its `call_seqs`; in a group of Agents the lines its turn answers, by its `group_cause`): a file shown beside
 them but not addressed to the Agent — someone else's in a group, or its owner's sent without calling an Agent that answers only when
 called — is never in it. A file the reply then reads with `read_file` counts by the characters model calls that were answered actually
 received of it: the union of the non-empty ranges of its pages (a page cut to fit, what came through the cut; never a round a refusal
@@ -8597,7 +8602,7 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   reading is on; a text the call had no room for, always) has its label followed by the way to it, alone or in an album:
   `（这里只有文件名，先用 read_file 读内容）` in a message the reply answers, `（这里只有文件名，要看内容就用 read_file 读）` in any other
   (`runtime/context.ts` `OPEN_FIRST`, `OPEN_WANTED`; from what the budget has left, and not in a request that sends no tools). In
-  an album, a file out of the tool's reach is marked `（未展示：…）` with why. A file is read at most 4 bytes per character it may still
+  an album, a file out of the tool's reach is marked `（未展示：…）` with why; in a group of Agents so is a picture or a PDF sent alone that the model cannot take (`ContextAttachment.saysWhy`). A file is read at most 4 bytes per character it may still
   show, and its first 4 KB decide whether the rest is read. A message with only an attachment is a turn like any other. At most 20 MiB of attachments are
   held for one call, whatever their kind (four images of 5 MiB, or two PDFs of 10 MiB, fill it; an attachment that would
   pass it is named), each checked on its stored size before a byte is read (a PDF's pages, whether it is locked and a digest of its bytes are
@@ -8656,7 +8661,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   (`REPLY.window`; The rolling summary, *The window*).
 - **The last exchanges** (`runtime/context.ts` `ContextPlan`, [design](../../docs/design/2026-12-13-room-for-the-conversation.md)).
   Before files take room, reserve the newest request and up to two preceding exchanges in answered order, with their
-  eligible replay, within half the window. A group follows the addressed calls, their visible quotes and the calls of
+  eligible replay, within half the window. A last line of the system's own (a timer's moment, what the Agent announced and did not do) is
+  in no exchange and comes before them all: whole, unless it is longer than the whole budget, which cuts its beginning. A group follows the addressed calls, their visible quotes and the calls of
   the runs that answered that asker, including visible rows above the page. The join and topic boundaries still apply.
   A measured line says whether a gist is shown and whether any earlier messages are missing. Only with `search_messages`
   does it speak of looking them up: beside a gist, that the gist is rough and that a date, a number, a name or how a thing
@@ -8999,8 +9005,10 @@ wrote in the conversation after the post, the follow-up ends quietly, free, and 
 taken as usual. Once under way the follow-up takes Stop like any reply. The announcement already serves as
 its acknowledgement. A follow-up gets no copied-label regeneration and no retry, automatic or manual.
 
-The announcing message keeps a private `unkept` mark until a tool of the follow-up returns a usable result.
-Any such result counts, even if the final model call fails. A failed or refused call leaves the mark. Recovery
+The announcing message keeps a private `unkept` mark until a tool of the follow-up has done something
+(`ToolOutcome.changed`), which counts even if the final model call fails, or until an answer of the follow-up that has words is posted after a tool gave it
+something usable: a reminder only listed before the call that should stop it failed, or before its owner stopped the answer while it was
+still being thought about, is still not stopped. A failed or refused call leaves the mark. Recovery
 posting a stored picture also counts, even if the worker never got the result. An answer that copied a delivery
 label without the actual picture or file carries its own fact. In later history these facts follow the answer
 on the input side. Neither the published event nor a reader's copy carries the mark.

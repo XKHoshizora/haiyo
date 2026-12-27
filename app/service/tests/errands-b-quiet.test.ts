@@ -283,6 +283,8 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ["for no key update", "for update", "a lock no longer holds back whoever only checks a foreign key to the row"],
   // 2026-12-25: whether a social conversation takes a message also hangs on the visitor's own account: two columns of the statement there was.
   [` ${shapeOf(accountStandingSql("case when x.with_person then x.who end"))},`, "", "conversations/store.ts `socialCanSendMany` reads whether the visitor's account is stopped or deleted"],
+  // 2026-12-27: a timer's message is posted only while the timer stands: the post's read of its run also says whether a timer made it.
+  ["group_look_shown, timed is not null as timed,", "group_look_shown,", "the post's read of its run says whether a timer made it (agents/conversation.ts `postAsAgent`); nothing more is asked where none did"],
   // 2026-12-24: a read marker is written by the statement that writes several people's at once (messages/read.ts `markReads`), of one here.
   [
     shapeOf(`with prev as (

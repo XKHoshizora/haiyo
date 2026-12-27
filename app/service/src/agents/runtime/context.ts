@@ -67,6 +67,11 @@ export interface ContextAttachment {
    * label without a number.
    */
   of?: "answered" | "quoted";
+  /**
+   * Sent alone, it says as an album's file does that the model cannot take its kind (`notShownSuffix`), so that nobody is asked to send it
+   * again and nothing is made up about it. A group of Agents alone says so: no tool there takes a picture by its number.
+   */
+  saysWhy?: true;
 }
 
 /**
@@ -180,9 +185,9 @@ const NOT_SHOWN: Readonly<Record<CoverageReason, string>> = {
   images_max: "超出一次能看的图片张数",
   image_size: "图片超过 5 MB",
   image_format: "这种图片格式看不了",
-  no_vision: "当前模型看不了图片",
+  no_vision: "你用的模型看不了图片，重发也一样",
   pdf_size: "PDF 超过 10 MB",
-  no_pdf: "当前模型读不了 PDF",
+  no_pdf: "你用的模型读不了 PDF，重发也一样",
   pdf_locked: "这个 PDF 是加密的，打不开",
   pdf_refused: "这个 PDF 这次没能打开",
   no_audio: "本轮未附上这段录音",
@@ -685,6 +690,14 @@ export class ContextPlan {
     // we reach it, so the order of the parts, the attachment slots and the ordinary plan are unchanged. The half-window
     // bound is on the promise only: if everything fits as before, nothing is thrown out for being over that line.
     if (floor) {
+      // The system's own last line (a timer's moment, what the Agent announced and did not do) is what the turn is about, and is in no
+      // exchange: before any of them, so that it is not cut from its front, which would take off that it is the system's. (One longer than
+      // the whole budget still is: `keepNewest`.)
+      const word = last?.created && !last.closes ? minimalTokens(last, ratio) : 0;
+      if (word > 0 && word <= this.left) {
+        this.left -= word;
+        this.reserved.add(entries.length - 1);
+      }
       let room = Math.min(this.left, Math.floor(floor.window / 2));
       let reserving = true;
       const reserve = (unit: number[]) => {
@@ -711,7 +724,7 @@ export class ContextPlan {
             dated.add(at + 1);
           }
         }
-        reserve(unit.filter(at => !dated.has(at)));
+        reserve(unit.filter(at => !dated.has(at) && (at !== entries.length - 1 || !this.reserved.has(at))));
       }
     }
     let fits = true;
@@ -777,10 +790,12 @@ export class ContextPlan {
 
   /**
    * The owner's newest message: as it is when it fits, else cut from the front to what the budget holds (its end, in weight).
-   * (An album that does not fit never reaches a call: `holdsNewest` ends its run first.)
+   * (An album that does not fit never reaches a call: `holdsNewest` ends its run first.) Nothing of it where what was set aside before
+   * it leaves no room for a word.
    */
   private keepNewest(p: Placed): void {
     if (this.keep(p)) return;
+    if (this.floor && this.left < estimateTokens(CUT_FRONT, this.ratio)) return;
     const text = CUT_FRONT + lastToWeight(wholeText(p.entry), weightWithin(this.left, this.ratio) - weight(CUT_FRONT));
     this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
     this.left -= estimateTokens(text, this.ratio);
@@ -864,11 +879,16 @@ export class ContextPlan {
     return this.left + estimateTokens(nameText(filesOf(e)[index]!), this.ratio);
   }
 
-  /** Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). */
+  /**
+   * Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). A PDF or a recording the
+   * vendor refuses gives its place to a line (models/gateway.ts `instead`, `label`), which can be the longer of the two: room is kept for
+   * either.
+   */
   private contentTokens(e: ContextEntry, index: number, content: AttachmentContent): number {
     const a = filesOf(e)[index]!;
     const parts = isAlbumEntry(e) ? albumFileParts(a, content) : fileParts(a, content);
-    return parts.reduce((n, p) => n + partTokens(p, this.ratio), 0);
+    const line = (p: Part): string => (p.type === "file" ? p.instead ?? "" : p.type === "audio" ? p.label : "");
+    return parts.reduce((n, p) => n + Math.max(partTokens(p, this.ratio), estimateTokens(line(p), this.ratio)), 0);
   }
 
   /**
@@ -972,8 +992,9 @@ export class ContextPlan {
    * Once every content is placed, what is left is spent on an album's files not shown — the newest message first, within an album
    * first to last: first each one's mark (`NOT_SHOWN_MARK`) where it holds it, then, where it holds that too, why instead
    * (`notShownSuffix`; the budget's when nothing was found out), or how to open it (`toOpen`: a message's one file too, which has no
-   * mark; so is the reason of a locked PDF and of a refused one: its sender can do something about it). Their labels were planned alone (`nameText`): each step is charged to what is left, so the call stays within the budget; a file
-   * it holds no mark for is its label alone.
+   * mark; so is the reason of a locked PDF and of a refused one: its sender can do something about it; and that the model cannot take its
+   * kind, where the chat says so: `ContextAttachment.saysWhy`). Their labels were planned alone (`nameText`): each step is charged to what is
+   * left, so the call stays within the budget; a file it holds no mark for is its label alone.
    */
   private noteNotShown(): void {
     if (this.notesMade) return;
@@ -987,7 +1008,8 @@ export class ContextPlan {
         if (copy) return [{ k, a, at, mark: "", whole: sameFileNote(copy.where, attachmentLabel(copy.file)) }];
         const mark = isAlbumEntry(k.entry) ? NOT_SHOWN_MARK : "";
         const why = k.reasons[at] ?? "budget";
-        return [{ k, a, at, mark, whole: k.opens[at] ?? (mark !== "" || why === "pdf_locked" || why === "pdf_refused" ? notShownSuffix(why) : "") }];
+        const says = mark !== "" || why === "pdf_locked" || why === "pdf_refused" || (a.saysWhy === true && (why === "no_vision" || why === "no_pdf"));
+        return [{ k, a, at, mark, whole: k.opens[at] ?? (says ? notShownSuffix(why) : "") }];
       });
     });
     for (const step of ["mark", "whole"] as const) {
@@ -1019,11 +1041,13 @@ export class ContextPlan {
    * The run's record of the current turn's files (design 2026-12-01 §6.3; messages/model.ts `AttachmentCoverage`): one entry per
    * message of it with files and a `source` — an album, and one file too — oldest first, each file `shown`, `truncated` (a text
    * cut to fit, `AttachmentContent.cut`) or `omitted` with why (the budget's when nothing else was found out, also for a message
-   * left out or cut to its text). The caller decides what of it is stored (agents/port-impl.ts).
+   * left out or cut to its text). The caller decides what of it is stored (agents/port-impl.ts). `answers`: the messages the reply
+   * answers, by seq, where they are known: the record is of these, one older than the Agent's own last word among them.
    */
-  coverage(): AttachmentCoverage {
+  coverage(answers?: readonly number[]): AttachmentCoverage {
     const out: AttachmentCoverage = [];
-    for (const p of [...this.turn].reverse()) {
+    const of = answers === undefined ? [...this.turn].reverse() : this.entries.flatMap((entry, at) => (entry.source !== undefined && answers.includes(entry.source.seq) ? [{ entry, at }] : []));
+    for (const p of of) {
       const files = filesOf(p.entry);
       if (p.entry.source === undefined || p.entry.role !== "user" || files.length === 0) continue;
       const k = this.kept.find((x) => x.at === p.at);

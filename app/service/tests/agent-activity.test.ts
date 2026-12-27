@@ -505,7 +505,21 @@ describe("what an Agent did", () => {
        update errand_deliveries set message_id = m.id from m where errand_id = $1 and m.seq = case when kind = 'line' then 101 else 102 end`,
       [errand.id, agent.conversationId, y],
     );
+    expect((await incoming()).reported).toBe(true);
+    // It ends, and its last report is still on its way: the one told is of the way there.
     await db.query("update errands set state = 'done', ended_at = now(), consulting = null where id = $1", [errand.id]);
+    expect(await incoming()).toMatchObject({ state: "over", reported: false });
+    await db.query(
+      `with r as (insert into errand_reports (errand_id, side, n, kind, text) values ($1, 'target', 2, 'final', 'PRIVATE_LAST') returning id)
+       insert into errand_deliveries (errand_id, owner_id, agent_id, kind, report_id, n) select $1, $2, $3, 'report', id, 2 from r`,
+      [errand.id, b.id, y],
+    );
+    expect((await incoming()).reported).toBe(false);
+    await db.query(
+      `with m as (insert into messages (conversation_id, seq, sender_id, kind, body) values ($2, 103, $3, 'text', '{"text":"PRIVATE_LAST","report":true}') returning id)
+       update errand_deliveries set message_id = m.id from m where errand_id = $1 and message_id is null`,
+      [errand.id, agent.conversationId, y],
+    );
     const last = await incoming();
     expect(last.reported).toBe(true);
     expect(last.askOwner).toBe("delivered");
@@ -560,6 +574,12 @@ describe("what an Agent did", () => {
     await arrives(a.id, "expired");
     expect([await toldTo(a, x), await toldTo(b, y)]).toEqual([true, false]);
     await arrives(b.id, "ended_b");
+    expect(await toldTo(b, y)).toBe(true);
+    // Told only that the talk is over, nothing being left for a summary: told all the same.
+    await db.query("delete from errand_deliveries where errand_id = $1 and code = 'ended_b'", [errand.id]);
+    await written(b.id, y, "no_summary_b");
+    expect(await toldTo(b, y)).toBe(false);
+    await arrives(b.id, "no_summary_b");
     expect(await toldTo(b, y)).toBe(true);
   });
 

@@ -400,22 +400,23 @@ export async function momentPosted(q: Queryable, agentId: string, conversationId
 }
 
 /**
- * What a run a timer made has to answer as it begins: the fact it was made from (`agent_runs.timed`) — or null when nothing of it is left
- * to do, and it ends quietly. It may have waited (behind a reply, or as the retry of a failed one), and meanwhile: its message was recalled
- * or removed, and the fact with it; another attempt posted its moment's reply; its timer was stopped — but its owner's own 重试 is asked for
- * now, and answered; or it was to say that the timer stops, unread, and its owner has pressed 继续: that would no longer be so.
+ * What a run a timer made has to answer: the fact it was made from (`agent_runs.timed`) — or null when nothing of it is left to do, and it
+ * ends quietly. Asked as it begins and again as its reply is about to be posted (conversation.ts `postAsAgent`), under the locks of each:
+ * it may have waited (behind a reply, or as the retry of a failed one), a reply takes a while to write, and meanwhile: its message was
+ * recalled or removed, and the fact with it; another attempt posted its moment's reply; its timer was stopped — but its owner's own 重试 is
+ * asked for now, and answered; or it was to say that the timer stops, unread, and its owner has pressed 继续: that would no longer be so.
+ * A timer whose words or time its owner changed meanwhile was still asked for at this moment as it was: this reply says it so, and the
+ * change counts from the next one on.
  */
-export async function timedToAnswer(q: Queryable, run: { id: string; agentId: string; conversationId: string }): Promise<Timed | null> {
-  const { rows } = await q.query<{ timed: unknown; owner_retry: boolean; state: TimerState | null }>(
-    "select r.timed, r.owner_retry, t.state from agent_runs r left join agent_timers t on t.id = (r.timed ->> 'id')::uuid where r.id = $1",
-    [run.id],
-  );
+export async function timedToAnswer(t: Tx, run: { id: string; agentId: string; conversationId: string }): Promise<Timed | null> {
+  const { rows } = await t.query<{ timed: unknown; owner_retry: boolean }>("select r.timed, r.owner_retry from agent_runs r where r.id = $1", [run.id]);
   const row = rows[0];
   const timed = timedOf(row?.timed ?? null);
   if (row === undefined || timed === null) return null;
-  const stopped = row.state === null || row.state === "stopped";
-  if ((stopped && !row.owner_retry) || (timed.stop === true && row.state === "on")) return null;
-  return (await momentPosted(q, run.agentId, run.conversationId, timed)) ? null : timed;
+  // (Held to the commit: its owner's 停掉 or 继续 comes wholly before this, or after it.)
+  const timer = await lockTimer(t, timed.id);
+  if (((timer === null || timer.state === "stopped") && !row.owner_retry) || (timed.stop === true && timer?.state === "on")) return null;
+  return (await momentPosted(t, run.agentId, run.conversationId, timed)) ? null : timed;
 }
 
 /**

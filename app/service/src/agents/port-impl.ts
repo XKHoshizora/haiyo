@@ -1183,7 +1183,7 @@ export class DbAgentPort implements AgentPort {
     // line means stands at its places in the whole text, so that is written in first (`said`).
     const words = friend ? lines.map((l) => l.said) : saidOnce(lines.map((l) => ({ agent: l.agent, text: l.said })));
     const files = (l: (typeof lines)[number], refs: RunRefs | null) =>
-      l.files.map((a) => toAttachment(a, l.seq, run.conversationId, refs, l.own, owed.has(l.seq) ? "answered" : undefined));
+      l.files.map((a) => ({ ...toAttachment(a, l.seq, run.conversationId, refs, l.own, owed.has(l.seq) ? "answered" : undefined), saysWhy: true as const }));
     // Each entry, and how it is written with its files' numbers, once a reply that may read them is planned.
     const written = new Map<ContextEntry, (refs: RunRefs | null) => ContextEntry>();
     const write = (entry: (refs: RunRefs | null) => ContextEntry): ContextEntry => {
@@ -1195,7 +1195,8 @@ export class DbAgentPort implements AgentPort {
       const text = l.withQuote(words[i]!, refs);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
-      return labelledEntry({ role: "user", text, attachments: files(l, refs), ...(l.files.length ? { source: { seq: l.seq, senderId: l.senderId } } : {}) }, {
+      // (`pinned`: one it answers that is too long for the room there is, and not the last here, is cut and not left out.)
+      return labelledEntry({ role: "user", text, attachments: files(l, refs), ...(l.files.length ? { source: { seq: l.seq, senderId: l.senderId } } : {}), ...(owed.has(l.seq) ? { pinned: true as const } : {}) }, {
         name: l.name, handle: l.handle, as: l.as, quoted: l.quote !== null,
         role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
       }, mark);
@@ -1253,8 +1254,10 @@ export class DbAgentPort implements AgentPort {
     // words at all. Keep the newest suffix that fits after them, once and in order. If even those
     // alone are too long they get the usual treatment of the newest messages, including the minimum.
     // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers. So is the one that brings an
-    // older question back, and a timer's moment.
-    const pins = entries.flatMap((e, i) => (e.closes || e === reminder || e === moment || owed.has(places[i]!) ? [i] : []));
+    // older question back, and the system's own last line: a timer's moment, what it announced and did not do (with the reply that announced
+    // it), what an opening is for.
+    const announced = state.follow_up_of ? entries.findLastIndex((e) => e.role === "assistant") : -1;
+    const pins = entries.flatMap((e, i) => (e.closes || e === reminder || i === announced || (e.created && i === entries.length - 1) || owed.has(places[i]!) ? [i] : []));
     const history = (budget: number): { entries: ContextEntry[]; places: number[]; floor?: ConversationFloor } => {
       const held = (kept: ContextEntry[], places: number[]) => {
         const units = pins.flatMap((i) => (entries[i]!.closes ? [] : [[kept.indexOf(entries[i]!)]])).reverse();

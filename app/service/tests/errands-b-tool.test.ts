@@ -3,6 +3,8 @@ import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { ASK_RULES_TO_PERSON } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { ASK_AGENT, ASK_MATERIAL, ASK_NOTES, ASK_WHO, askSpec } from "../src/agents/tools/ask.ts";
+import { CURRENT_TIME } from "../src/agents/tools/clock.ts";
+import { APP_GUIDE } from "../src/agents/tools/guide.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
@@ -109,6 +111,24 @@ describe("ask_agent in a reply's rounds", () => {
       expect([name, asked]).toEqual([name, []]);
       expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual(withWho(name, { about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES.not_now }));
     }
+  });
+
+  it("after rounds that read only the app's guide and the clock → the ask runs; a search beside the guide keeps it from running", async () => {
+    const gateway = scriptedGateway();
+    const { worker } = portWith(configWith(), gateway);
+    const { owner, own } = await owned("ebg");
+    await say(owner, own, "定时任务在哪里看？顺便帮我去问阿默周五来不来");
+    gateway.callTools([{ name: APP_GUIDE, input: {} }]).callTools([{ name: CURRENT_TIME, input: {} }]).callTools([{ name: ASK_AGENT, input: {} }]).reply("在「Agent」页最上面。我去问他了。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(resultOf(gateway.calls[1]!, APP_GUIDE)).toMatchObject({ guide: expect.any(String) });
+    expect(asked).toHaveLength(1);
+    expect(resultOf(gateway.calls[3]!, ASK_AGENT)).toEqual(withWho("ebg", { about: ASK_MATERIAL, state: "started", note: ASK_NOTES.started }));
+
+    await say(owner, own, "定时任务在哪里看？再查一下天气，然后去问阿默周五来不来");
+    gateway.callTools([{ name: APP_GUIDE, input: {} }, { name: SEARCH_WEB, input: { query: "北京 天气" } }]).callTools([{ name: ASK_AGENT, input: {} }]).reply("好的。");
+    expect(await worker.runOnce()).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(resultOf(gateway.calls.at(-1)!, ASK_AGENT)).toMatchObject({ state: "not_now" });
   });
 
   it("in the same round as a search → the ask runs (only completed rounds count), with the run and nothing the model wrote", async () => {

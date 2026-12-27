@@ -238,8 +238,12 @@ export const beginMethods = {
         let returned = false;
         mine.following = {
           pending: false,
-          async result() {
-            if (returned) return;
+          parent,
+          looked: false,
+          async result(changed) {
+            // (A list read, and then no answer: what was announced has not been done, and nobody was told anything.)
+            if (!changed) this.looked = true;
+            if (returned || !changed) return;
             returned = true;
             // A lost worker has no settlement of its own. Record the result while we have it,
             // before asking the model for words, even if those words will never be posted.

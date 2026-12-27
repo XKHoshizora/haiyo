@@ -1,15 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
+import { startReading } from "../src/attachments/reading/gate.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { canCheck } from "../src/agents/promise.ts";
 import { CLAIM, CLAIM_KNOWN, CLAIM_STOPPED } from "../src/agents/timers/words.ts";
 import { besideNote } from "../src/agents/runtime/beside.ts";
+import { OPEN_FIRST } from "../src/agents/runtime/context.ts";
 import { afterClaim } from "../src/agents/runtime/deliveries.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import { APP_GUIDE } from "../src/agents/tools/index.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import { hermetic } from "./errands-b-config.ts";
+import { docx } from "./fixtures/reading/make.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -64,6 +67,18 @@ async function posted(id: string, before: string, after: string) {
   const of = (what: (body: (typeof rows)[number]["body"]) => boolean) => rows.filter((r) => what(r.body)).length;
   return { messages: rows.length, acks: of((b) => b.ack === true), first: of((b) => b.text === before), last: of((b) => b.text === after), pictures: of((b) => b.attachment !== undefined) };
 }
+/** `who` sends a file with `asked` to their own Agent. The message's place. */
+async function sends(who: Actor, id: string, filename: string, type: string, data: Buffer): Promise<number> {
+  const upload = await app.inject({
+    method: "POST", url: `/api/conversations/${id}/attachments`,
+    headers: { cookie: who.cookie, "content-type": MULTIPART },
+    payload: multipart([{ name: "file", filename, type, data }]),
+  });
+  const sent = await api(app, who, "POST", `/api/conversations/${id}/messages`, { attachmentId: upload.json().id, text: asked, clientTxn: crypto.randomUUID() });
+  expect(sent.status).toBe(201);
+  return sent.json.message.seq;
+}
+const textsOf = (call: (typeof gateway.calls)[number]) => call.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
 async function record(run: string, asked: boolean, followed_up = false, acted = false) {
   await vi.waitFor(async () => {
     // (Every record is version nine now: the follow-up's mark on the announcing run's record names no version.)
@@ -238,12 +253,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     const owner = await signUp(app, "pr_clip");
     const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "listens" } });
     const id = agent.conversationId as string;
-    const upload = await app.inject({
-      method: "POST", url: `/api/conversations/${id}/attachments`,
-      headers: { cookie: owner.cookie, "content-type": MULTIPART },
-      payload: multipart([{ name: "file", filename: "a.wav", type: "audio/wav", data: wave(1) }]),
-    });
-    expect((await api(app, owner, "POST", `/api/conversations/${id}/messages`, { attachmentId: upload.json().id, text: asked, clientTxn: crypto.randomUUID() })).status).toBe(201);
+    await sends(owner, id, "a.wav", "audio/wav", wave(1));
     gateway.reply(first).reply(last);
     await work();
     await work();
@@ -251,9 +261,29 @@ describe("a reply that says it will act and ends without doing so", () => {
     const clips = (n: number) => gateway.calls[n]!.messages.flatMap((m) => m.parts.filter((p) => p.type === "audio")).length;
     expect([clips(0), clips(1)]).toEqual([1, 0]);
     // The follow-up answers the same call, but the reply before it already had the recording.
-    const texts = gateway.calls[1]!.messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
+    const texts = textsOf(gateway.calls[1]!);
     expect(texts.some((s) => s.includes("a.wav") && s.endsWith("（你在收到它的那一轮听过这段录音；音频只随那一轮发送，这里只留文件名）"))).toBe(true);
     expect(texts.some((s) => s.includes("仅收到文件名"))).toBe(false);
+  });
+
+  it("a document sent with the question is to be read first in the follow-up too, whose record says that it was not opened", async () => {
+    // (The reader of documents runs only on Linux unless a test asks.)
+    const reading = (on: boolean) => startReading({ env: on ? { READING_UNBOUNDED: "1" } : {}, platform: "win32", log: { info: () => {}, warn: () => {} } as never });
+    expect(await reading(true)).toBe(true);
+    try {
+      const owner = await signUp(app, "pr_doc");
+      const id = (await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" } })).conversationId as string;
+      const seq = await sends(owner, id, "合同.docx", "application/octet-stream", docx("<w:p><w:r><w:t>押一付三</w:t></w:r></w:p>"));
+      gateway.reply(first).reply(last);
+      await work();
+      await work();
+      expect(await posted(id, first, last)).toMatchObject({ messages: 2, first: 1, last: 1 });
+      for (const call of gateway.calls) expect(textsOf(call).join("\n")).toContain(`[文件 〔f1〕：合同.docx]${OPEN_FIRST}`);
+      const { rows } = await db.query("select attachment_coverage as files from agent_runs where conversation_id = $1", [id]);
+      expect(rows).toEqual([1, 2].map(() => ({ files: [expect.objectContaining({ seq, n: 1, items: [expect.objectContaining({ state: "omitted", reason: "not_opened" })] })] })));
+    } finally {
+      await reading(false);
+    }
   });
 
   it("keeps the fact if the queued turn cannot run", async () => {
@@ -379,7 +409,7 @@ describe("a reply that says it will act and ends without doing so", () => {
     await record(await latestRunId(db, id), true, true, true);
   });
 
-  it("keeps the announcement through a refused call and clears it when a later call returns a result", async () => {
+  it("keeps the announcement through a refused call and clears it when what a later call returned is told", async () => {
     const { run } = await own();
     gateway.reply(first).callTools([{ name: GENERATE_IMAGE, input: { prompt: asked } }]).callTools([clock]).reply(last);
     await work();
@@ -391,17 +421,35 @@ describe("a reply that says it will act and ends without doing so", () => {
       return extend(...args);
     });
     await work();
-    expect(marks).toEqual([1, 0]);
+    expect(marks).toEqual([1, 1]);
     expect(await marked(run)).toBe(0);
   });
 
-  it("clears the announcement on a result even if the answering round fails", async () => {
+  it("keeps the announcement marked when it only looked something up and the answering round fails", async () => {
     const { run } = await own();
     gateway.reply(first).callTools([clock]).fail("provider_unavailable");
     await work();
     await work();
-    expect(await marked(run)).toBe(0);
+    expect(await marked(run)).toBe(1);
     await record(run, true, true, true);
+  });
+
+  it("keeps the announcement marked when its owner stops the answer to what was looked up before a word of it; one stopped after some words told it", async () => {
+    for (const [tag, words, left] of [["before", "", 1], ["after", "现在是", 0]] as const) {
+      const { owner, id, run } = await own(tag);
+      gateway.reply(first).callTools([clock]);
+      const hold = gateway.hangAfter(words, "想想怎么说");
+      await work();
+      const next = await latestRunId(db, id);
+      const running = work();
+      await hold.reached;
+      expect((await api(app, owner, "POST", `/api/conversations/${id}/runs/${next}/stop`)).status).toBe(200);
+      await running;
+      hold.release();
+      const { rows } = await db.query("select body ->> 'text' as text, body ->> 'reasoning' as thought, body -> 'stopped' as stopped from messages where client_txn = $1", [next]);
+      expect([tag, rows]).toEqual([tag, [{ text: words, thought: "想想怎么说", stopped: true }]]);
+      expect([tag, await marked(run)]).toEqual([tag, left]);
+    }
   });
 
   it("recognises the picture recovered before the tool could return to the worker", async () => {
@@ -683,7 +731,24 @@ describe("a reply that says it will act and ends without doing so", () => {
       expect(JSON.stringify(asks()[3])).toContain('1. \\"提醒背单词\\", every day at 21:00');
       await work();
       expect((await db.query("select state from agent_timers where conversation_id = $1", [id])).rows).toEqual([{ state: "stopped" }]);
+      expect(await marked(run)).toBe(0);
       await record(run, true, true, true);
+    });
+
+    it("stays unkept where the turn only listed them and then failed, and is kept once the turn has stopped it, though it failed after", async () => {
+      judge.answer((_, questions) => Object.fromEntries(questions.map((q) => [q.key, q.key === CLAIM_STOPPED ? 0.9 : 0.1])));
+      const list = { name: "timer", input: { do: "list" } };
+      for (const [tag, state, left] of [["listed", "on", 1], ["halted", "stopped", 0]] as const) {
+        const { id, run } = await own(tag, "背单词的提醒不用了，停掉吧");
+        await stand(id, "提醒背单词");
+        gateway.reply("好，已经停掉了。").callTools([list]);
+        if (state === "stopped") gateway.callTools([{ name: "timer", input: { do: "stop", number: 1 } }]);
+        gateway.fail("provider_unavailable");
+        await work();
+        await work();
+        expect((await db.query("select state from agent_timers where conversation_id = $1", [id])).rows).toEqual([{ state }]);
+        expect([tag, await marked(run)]).toEqual([tag, left]);
+      }
     });
 
     it("is not asked about where no reminder can be set", async () => {
