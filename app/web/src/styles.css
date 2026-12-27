@@ -711,6 +711,9 @@ svg.model-brand { color: var(--ink-3); }
 }
 .select-pop.up { animation-name: model-pop-up; }
 .model-scrim { display: none; }
+/* (Opened from a dialog they are drawn after it in the body, and stand above it.) */
+.modal-backdrop ~ .model-scrim { z-index: 60; }
+.modal-backdrop ~ .select-pop { z-index: 61; }
 .select-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 /* More rows below the edge (ui/moreBelow.js sets data-more): a soft shade over the list's foot, only then, drawn OVER the rows (a sticky strip, so a row with a
    background cannot hide it): a list never ends on a row boundary looking complete. */

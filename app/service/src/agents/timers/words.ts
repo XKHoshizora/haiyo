@@ -78,6 +78,11 @@ export interface Timed {
   firedAt: string;
   /** Its answers went unread: this firing stops it and says so. */
   stop?: true;
+  /**
+   * Which words of the timer these are: the first moment that came with them, kept by each one after it. Absent for its first words. What
+   * the timer did is counted by it (activity.ts): the words themselves are locked, and no two locked texts are equal.
+   */
+  version?: string;
 }
 
 /** A stored `timed` read back, or null (a row written otherwise). */
@@ -88,16 +93,17 @@ export function timedOf(v: unknown): Timed | null {
   const firedAt = typeof t.firedAt === "string" ? t.firedAt : t.at;
   // (`saidSeq`: a row written before every line was kept, the newest alone.)
   const saidSeqs = (Array.isArray(t.saidSeqs) ? t.saidSeqs : [t.saidSeq]).filter((s): s is number => Number.isSafeInteger(s));
-  return { id: t.id, n: t.n, said: t.said, saidSeqs, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}) };
+  return { id: t.id, n: t.n, said: t.said, saidSeqs, what: t.what, setAt: t.setAt, at: t.at, firedAt, ...(t.stop === true ? { stop: true as const } : {}), ...(typeof t.version === "string" ? { version: t.version } : {}) };
 }
 
 /** Whether someone whose view of a room begins after `from` could read every line, standing at `seqs`, that a timer was made from. */
 export const couldRead = (seqs: readonly number[], from: number): boolean => seqs.length > 0 && Math.min(...seqs) > from;
 
 /**
- * Whether the owner's lines may be shown to a reply whose history starts after `from` (its strictest reader's line: in a group the
- * asker's line, in the Agent's own conversation 0): they are history at their own place, as every message is. Lines of unknown place are
- * shown nowhere but the owner's own conversation.
+ * Whether the owner's lines may be shown to a reply whose history starts after `from`: they are history at their own place, as every
+ * message is. (The turn that answers the timer itself goes by its strictest reader's line alone — in a group the asker's, in the Agent's own
+ * conversation 0: what was asked for is its task, whatever topic was begun since.) Lines of unknown place are shown nowhere but the owner's
+ * own conversation.
  */
 export const saidShown = (timed: Pick<Timed, "saidSeqs">, from: number, own: boolean): boolean => (timed.saidSeqs.length === 0 ? own : couldRead(timed.saidSeqs, from));
 

@@ -35,6 +35,7 @@ export function addressOf(nav) {
     case "agents": {
       if (!main) return { path: "/agents", overlay: null };
       if (nav.agentView === "create") return { path: "/agents/new", overlay: null };
+      if (nav.agentView === "timers") return { path: "/agents/timers", overlay: null };
       if (!nav.agentId) return { path: "/agents", overlay: null };
       return { path: `/agents/${nav.agentId}${nav.agentView === "edit" ? "/edit" : ""}`, overlay: null };
     }
@@ -66,6 +67,7 @@ export function navOfAddress({ path, overlay = null }) {
   if ((match = new RegExp(`^/contacts/(${ID})/?$`).exec(path))) return { ...base, section: "contacts", pane: "main", contactId: match[1] };
   if (path === "/agents") return { ...base, section: "agents" };
   if (path === "/agents/new") return { ...base, section: "agents", pane: "main", agentView: "create" };
+  if (path === "/agents/timers") return { ...base, section: "agents", pane: "main", agentView: "timers" };
   if ((match = new RegExp(`^/agents/(${ID})(/edit)?/?$`).exec(path))) return { ...base, section: "agents", pane: "main", agentId: match[1], agentView: match[2] ? "edit" : "detail" };
   if (path === "/settings") return { ...base, section: "settings" };
   if ((match = new RegExp(`^/settings/providers/(${ID})/?$`).exec(path))) return { ...base, section: "settings", pane: "main", settingsPage: "providers", providerId: match[1] };

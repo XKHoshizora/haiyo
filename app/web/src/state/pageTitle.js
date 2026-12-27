@@ -20,6 +20,7 @@ function partsOf(state) {
     }
     case "agents": {
       if (nav.agentView === "create") return ["创建 Agent", section];
+      if (nav.agentView === "timers") return ["定时任务", section];
       const agent = nav.agentId && state.agents?.[nav.agentId];
       if (!agent) return [section];
       return [nav.agentView === "edit" ? `编辑 ${agent.name}` : agent.name, section];

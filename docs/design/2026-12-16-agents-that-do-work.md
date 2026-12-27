@@ -63,7 +63,7 @@ In a group: 「朵朵，每晚九点提醒大家打卡，周日发统计」.
 
 **Unread.** In the owner's own chat, after three unread answers in a row the next one says, in her words, that she stopped; the line offers 继续, which starts the count again.
 
-**What people see.** Under the answer that set it, and under each timed answer while it runs: 「每周一 8:00 · 这周的天气　［改］［停掉］」, in the app's words. A timed answer carries 「定时」 and rings as any message. 改 is one time field in place; no dialog. The Agent's page has 「到点做的事」 beside 「最近做了什么」, which counts timed answers.
+**What people see.** Under the answer that set it, and under each timed answer while it runs: 「每周一 8:00 · 这周的天气　［改］［停掉］」, in the app's words. A timed answer carries 「定时」 and rings as any message. 改 is one time field in place; no dialog. The Agent's page has 「定时任务」 (until 2026-12-27 「到点做的事」) beside 「最近做了什么」, which counts timed answers. (Since 2026-12-27 all of a person's stand on one page of that name, too, where one can be made and wholly changed: app/service/README.md, "An Agent's timers".)
 
 **Spending.** The owner's ordinary reply; nothing extra shown. One far, silent cap: 100 timers per Agent. The definition adds about 410 input tokens (service estimate) to each reply offered it; the question is one decision-model call per timer saved.
 

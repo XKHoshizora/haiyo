@@ -361,6 +361,7 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // column more on statements already made, no statement more, no lock more. (First: the errands entry below expects the foldable's end.)
   [" and r.timed is null) as foldable", ") as foldable", "timers: a call never folds into a timer's reply"],
   ["r.greets is true as greeting, r.timed, ", "r.greets is true as greeting, ", "timers: the page read returns a timer's answer's fact (`agent_runs.timed`)"],
+  [" or r.greets is true or r.timed is not null)) or ", " or r.greets is true)) or ", "timers: an answer to no message is read from where it was posted, also as the first of a chat or a topic"],
   // Migration 163 and stand-ins: the called model's price on the run, its own cost on the record. Columns of the same statements.
   [", cached_input_micro_per_token = $15, site_price = $16::jsonb where id = $1", ", cached_input_micro_per_token = $15 where id = $1", "admission keeps the called model's price when another answers"],
   [" as promised_under, site_price, input_micro_per_token", " as promised_under, input_micro_per_token", "settlement reads it"],

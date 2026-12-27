@@ -13,7 +13,7 @@ import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
 import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
-import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
+import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, timerErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks, holdNames, nameKey, everyoneIn } from "./order.js";
@@ -1643,6 +1643,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
   });
   /** A write to an Agent's 自述: it answers with the whole text. */
+  /** The timers of an answer that lists some. */
+  const timersIn = (answer) => (Array.isArray(answer?.timers) ? answer.timers : []);
   const selfWrite = (agentId) => ({ ...memoryWrite(agentId), text: agentText("selfLine"), map: selfTextOf });
 
   const agentActions = {
@@ -1805,16 +1807,16 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     rewriteSelfLine: (agentId, lineId, text) => attempt(() => api.patchSelfLine(agentId, lineId, text), selfWrite(agentId)),
     dropSelfLine: (agentId, lineId) => attempt(() => api.deleteSelfLine(agentId, lineId), selfWrite(agentId)),
     /**
-     * Timers (pages/Timers.jsx): a conversation's (the lines under its answers) and an Agent's (its page) → value: the list; 停掉, 继续 and
-     * 改 → value: the timer as it is now. 改 to a moment already past says so.
+     * Timers (pages/useTimers.js): a conversation's (the lines under its answers), all of mine (the page 「定时任务」) and an Agent's (its tab) →
+     * value: the list; 新建, 停掉, 继续 and 改 → value: the timer as it is now.
      */
-    loadRoomTimers: (conversationId) =>
-      attempt(() => api.getConversationTimers(conversationId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
-    loadAgentTimers: (agentId) => attempt(() => api.getAgentTimers(agentId), { map: (answer) => (Array.isArray(answer?.timers) ? answer.timers : []), text: commonErrorText }),
+    loadRoomTimers: (conversationId) => attempt(() => api.getConversationTimers(conversationId), { map: timersIn, text: commonErrorText }),
+    loadTimers: () => attempt(() => api.getTimers(), { map: timersIn, text: commonErrorText }),
+    loadAgentTimers: (agentId) => attempt(() => api.getAgentTimers(agentId), { map: timersIn, text: commonErrorText }),
+    createTimer: (body) => attempt(() => api.createTimer(body), { text: (error) => timerErrorText("create", error) }),
     stopTimer: (timerId) => attempt(() => api.stopTimer(timerId), { text: commonErrorText }),
-    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了" : commonErrorText(error)) }),
-    changeTimer: (timerId, body) =>
-      attempt(() => api.changeTimer(timerId, body), { text: (error) => (error.code === "timer_past" ? "这个时间已经过了，换一个吧" : error.code === "timer_same" ? "这个时间已经有同样的一件了" : commonErrorText(error)) }),
+    resumeTimer: (timerId) => attempt(() => api.resumeTimer(timerId), { text: (error) => timerErrorText("resume", error) }),
+    changeTimer: (timerId, body) => attempt(() => api.changeTimer(timerId, body), { text: (error) => timerErrorText("change", error) }),
     confirmManner: (agentId, mannerId) => attempt(() => api.confirmManner(agentId, mannerId), memoryWrite(agentId)),
     forgetManner: (agentId, mannerId) => attempt(() => api.forgetManner(agentId, mannerId), memoryWrite(agentId)),
     /** → value: the room (`memoryRoomOf`), or null when the answer was not one. */

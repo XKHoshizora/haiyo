@@ -2534,7 +2534,7 @@ describe("the Agent's page", () => {
     expect(kv).not.toContain("群内回复方式");
     expect(document.querySelector(".main-col .kv .lab-logo").dataset.brand).toBe("generic");
     const tabs = within(inMain().getByRole("tablist", { name: "Agent 分区" })).getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "到点做的事", "记忆宫殿"]);
+    expect(tabs).toEqual(["资料", "参与的会话", "最近做了什么", "定时任务", "记忆宫殿"]);
     expect(document.querySelector(".main-col input, .main-col select")).toBeNull();
   });
 
@@ -2581,7 +2581,7 @@ describe("the Agent's page", () => {
     await openRow("小助手");
     await click(inMain().getByRole("button", { name: /删除 Agent/ }));
     expect(getAgentTimers).toHaveBeenCalledWith(AG1);
-    expect(within(dialog()).getByText("2 件到点做的事会一起停掉。")).toBeTruthy();
+    expect(within(dialog()).getByText("2 个定时任务会一起停掉。")).toBeTruthy();
   });
 
   it("delete asks first, then the Agent is listed last as 已删除 and offers no actions; its chat stays reachable", async () => {
@@ -2594,7 +2594,7 @@ describe("the Agent's page", () => {
     expect(dialog().textContent).toContain("删除后不可恢复。");
     expect(dialog().textContent).toContain("聊天记录会保留，只能查看。");
     // (Nothing set for a time: not a word of it.)
-    expect(dialog().textContent).not.toContain("到点做的事");
+    expect(dialog().textContent).not.toContain("定时任务");
     await click(within(dialog()).getByRole("button", { name: "取消" }));
     expect(deleteAgent).not.toHaveBeenCalled();
     await click(inMain().getByRole("button", { name: /删除 Agent/ }));

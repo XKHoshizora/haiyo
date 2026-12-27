@@ -4,6 +4,7 @@ export {
   AudioLines,
   BellOff,
   Bot,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronLeft,

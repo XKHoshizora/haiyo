@@ -50,7 +50,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
-  applyMemoryNews, applyWaiting, applyTimers,
+  applyMemoryNews, applyWaiting, applyTimers, applyAllTimers,
   awaitsAnswer,
   behindSync,
   clearStreams,
@@ -436,8 +436,8 @@ export function start(
       if (conv.agentId && !after.agents[conv.agentId]) agentNeed.agents = true;
     }
     if (!lanes.live) for (const id of Object.keys(after.groupRuns)) agentNeed.batch.set(id, false);
-    // A reconnect: what the notes went through meanwhile was told to nobody here.
-    if (agentNeed.cardsAll) setModel(applyMemoryNews(getModel()));
+    // A reconnect: what the notes and the timers went through meanwhile was told to nobody here.
+    if (agentNeed.cardsAll) setModel(applyAllTimers(applyMemoryNews(getModel())));
     agentNeed.cardsAll = false;
   }
 

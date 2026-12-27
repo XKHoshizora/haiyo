@@ -605,6 +605,26 @@ const REPLY = {
 /** Why a reply action was refused. action: stop | retry | dismiss | topic | halt */
 export const replyErrorText = (action, error) => pick(REPLY, action, error);
 
+// 定时任务: one written, changed or set going again. (`timer_full`: an Agent has as many as the service keeps running for one, 100.)
+const TIMER = {
+  create: {
+    timer_past: "这个时间已经过了，换一个吧。",
+    timer_full: "这个 Agent 的定时任务已经太多了，先停掉几个不用的，再来新建。",
+    agent_deleted: AGENT_DELETED,
+    not_offered: "外接的 Agent 还不能定时，换一个吧。",
+    not_found: AGENT_NOT_FOUND,
+  },
+  change: {
+    timer_past: "这个时间已经过了，换一个吧。",
+    timer_same: "这个时间已经有同样的一件了。",
+    timer_ended: "这个已经结束了，改不了。可以新建一个。",
+    not_found: "这个已经不在了。可以新建一个。",
+  },
+  resume: { timer_past: "这个时间已经过了。" },
+};
+/** Why a timer was not made, changed or set going again. action: create | change | resume */
+export const timerErrorText = (action, error) => pick(TIMER, action, error);
+
 /**
  * Why the owner's 重新生成 on a failed picture card was refused (the service's `redrawPicture`): the 重试's sentences, the Agent by its
  * `name` where one is named; a later attempt already made, and a card that may not be pressed, said as what they are.
