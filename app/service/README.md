@@ -4800,7 +4800,7 @@ remembered nowhere and marks nothing), and that request is then handled as any c
 
 **A refused PDF** (`withoutPdfs`, `src/models/gateway.ts`). A vendor refuses a whole request for one PDF it cannot open or finds too long, and
 the file is in every later reply's context too. So a request that carried PDFs and is refused as it was sent (400, 413 or 422; not for its
-content) is made once more without them, each with its line in its place, which says that the file could not be opened this time
+content) is made once more without them, each with its line in its place (the plan keeps room for the longer of the two), which says that the file could not be opened this time
 (`（未展示：这个 PDF 这次没能打开）`): at once when the refusal speaks of a file, a document, its pages or a length, or is a 413; otherwise
 after the fields and the replayed tool use above were tried, or together with them in the last request the call may make when the refusal
 named nothing. The tools and
@@ -7203,7 +7203,7 @@ word here is this Agent's own and it still owes a person an older answer, the sy
 Files are shown as in any other group, by the same functions (`filesToOpen`, `buildContext`): each with its number, the pictures and PDFs
 the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why, and what the vendor
 here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
-(`LoadedContext.floor`): nine pictures sent with a question, or after it, never push it out. A file's name is nobody's words, so the
+(`LoadedContext.floor`), and with them the system's own last line, with the reply it speaks of: nine pictures sent with a question, or after it, never push it out. A file's name is nobody's words, so the
 language goes by the caption. A turn that answers a person's line reads the messages after that person came in, and the files of the same
 messages, no others (`turnLine`). A recording stays a name: no Agent here hears. A chat of two Agents is told of a file by its name alone.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
@@ -8632,7 +8632,8 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   (`REPLY.window`; The rolling summary, *The window*).
 - **The last exchanges** (`runtime/context.ts` `ContextPlan`, [design](../../docs/design/2026-12-13-room-for-the-conversation.md)).
   Before files take room, reserve the newest request and up to two preceding exchanges in answered order, with their
-  eligible replay, within half the window. A group follows the addressed calls, their visible quotes and the calls of
+  eligible replay, within half the window. A last line of the system's own (a timer's moment, what the Agent announced and did not do) is
+  in no exchange and comes before them all, whole. A group follows the addressed calls, their visible quotes and the calls of
   the runs that answered that asker, including visible rows above the page. The join and topic boundaries still apply.
   A measured line says whether a gist is shown and whether any earlier messages are missing. Only with `search_messages`
   does it speak of looking them up: beside a gist, that the gist is rough and that a date, a number, a name or how a thing

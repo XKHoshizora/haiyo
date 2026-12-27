@@ -690,6 +690,13 @@ export class ContextPlan {
     // we reach it, so the order of the parts, the attachment slots and the ordinary plan are unchanged. The half-window
     // bound is on the promise only: if everything fits as before, nothing is thrown out for being over that line.
     if (floor) {
+      // The system's own last line (a timer's moment, what the Agent announced and did not do) is what the turn is about, and is in no
+      // exchange: before any of them, so that it is never cut from its front, which would take off that it is the system's.
+      const word = last?.created && !last.closes ? minimalTokens(last, ratio) : 0;
+      if (word > 0 && word <= this.left) {
+        this.left -= word;
+        this.reserved.add(entries.length - 1);
+      }
       let room = Math.min(this.left, Math.floor(floor.window / 2));
       let reserving = true;
       const reserve = (unit: number[]) => {
@@ -716,7 +723,7 @@ export class ContextPlan {
             dated.add(at + 1);
           }
         }
-        reserve(unit.filter(at => !dated.has(at)));
+        reserve(unit.filter(at => !dated.has(at) && (at !== entries.length - 1 || !this.reserved.has(at))));
       }
     }
     let fits = true;
@@ -782,10 +789,12 @@ export class ContextPlan {
 
   /**
    * The owner's newest message: as it is when it fits, else cut from the front to what the budget holds (its end, in weight).
-   * (An album that does not fit never reaches a call: `holdsNewest` ends its run first.)
+   * (An album that does not fit never reaches a call: `holdsNewest` ends its run first.) Nothing of it where what was set aside before
+   * it leaves no room for a word.
    */
   private keepNewest(p: Placed): void {
     if (this.keep(p)) return;
+    if (this.floor && this.left < estimateTokens(CUT_FRONT, this.ratio)) return;
     const text = CUT_FRONT + lastToWeight(wholeText(p.entry), weightWithin(this.left, this.ratio) - weight(CUT_FRONT));
     this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
     this.left -= estimateTokens(text, this.ratio);
@@ -869,11 +878,16 @@ export class ContextPlan {
     return this.left + estimateTokens(nameText(filesOf(e)[index]!), this.ratio);
   }
 
-  /** Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). */
+  /**
+   * Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). A PDF or a recording the
+   * vendor refuses gives its place to a line (models/gateway.ts `instead`, `label`), which can be the longer of the two: room is kept for
+   * either.
+   */
   private contentTokens(e: ContextEntry, index: number, content: AttachmentContent): number {
     const a = filesOf(e)[index]!;
     const parts = isAlbumEntry(e) ? albumFileParts(a, content) : fileParts(a, content);
-    return parts.reduce((n, p) => n + partTokens(p, this.ratio), 0);
+    const line = (p: Part): string => (p.type === "file" ? p.instead ?? "" : p.type === "audio" ? p.label : "");
+    return parts.reduce((n, p) => n + Math.max(partTokens(p, this.ratio), estimateTokens(line(p), this.ratio)), 0);
   }
 
   /**

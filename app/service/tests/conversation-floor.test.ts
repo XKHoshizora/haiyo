@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { expect, it } from "vitest";
 import { buildContext, historySystem, loadContext, measureHistory, type PairSummary } from "../src/agents/context.ts";
 import type { Queryable } from "../src/db.ts";
+import { estimateTokens } from "../src/metering/tokens.ts";
 import { ContextPlan, minimalTokens, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { FROM_BEFORE, withHistory, systemTokens } from "../src/agents/runtime/prompt.ts";
 
@@ -99,6 +100,43 @@ it("keeps two whole answers and the lines they answered before a file may take t
   expect(plan.shownAt()).toEqual([2, 3, 4, 5, 6, 7]);
   expect(plan.floorKept()).toBe(true);
   expect(plan.build().messages).toHaveLength(5);
+});
+
+it("the system's own last line, which is in no exchange, is set aside before any of them: whole, and the request no longer than its budget", () => {
+  const word: ContextEntry = { role: "user", text: `〔m1 系统〕${"时".repeat(20)}`, attachments: [], created: true };
+  const entries = [...pair(), ...pair(), word];
+  const said = entries.slice(0, 4).reduce((n, e) => n + minimalTokens(e), 0);
+  for (const spare of [0, 5, 100]) {
+    const plan = new ContextPlan(entries, said + spare, 1, { window: 4 * said, units: [[2, 3], [0, 1]] });
+    plan.keepOlder();
+    const { messages, tokens } = plan.build();
+    expect(messages.at(-1)!.parts.at(-1)).toEqual({ type: "text", text: word.text });
+    expect(tokens).toBeLessThanOrEqual(said + spare);
+    expect(plan.shownAt()).toEqual(spare === 100 ? [0, 1, 2, 3, 4] : [2, 3, 4]);
+  }
+  // Somebody's line that finds no room beside what is set aside is left out, not sent as the mark of a cut alone.
+  const full = new ContextPlan([entry("user"), entry("user")], minimalTokens(entry("user")), 1, { window: 1000, units: [[0]] });
+  full.keepOlder();
+  expect(full.build().tokens).toBe(minimalTokens(entry("user")));
+});
+
+it("a PDF or a recording is taken only where the line that would stand in its place fits too", () => {
+  const name = `${"名".repeat(100)}.pdf`;
+  const pdf = { type: "pdf" as const, data: new Uint8Array(10) };
+  const clip = { type: "audio" as const, mime: "audio/wav" as const, data: new Uint8Array(10), windowTokens: 1, billableTokens: 1 };
+  for (const [content, file] of [[pdf, { id: "1", image: false, name }], [clip, { id: "1", image: false, name, audio: true as const }]] as const) {
+    const entries = [{ ...entry("user"), attachment: file }];
+    const takes = (spare: number) => {
+      const plan = new ContextPlan(entries, minimalTokens(entries[0]!) + spare);
+      if (!plan.offer(0, content)) return null;
+      const part = plan.build().messages[0]!.parts.at(-1)!;
+      return part.type === "file" ? part.instead! : part.type === "audio" ? part.label : "";
+    };
+    const line = takes(1000)!;
+    expect(line.length).toBeGreaterThan(name.length);
+    const more = estimateTokens(line) - (minimalTokens(entries[0]!) - minimalTokens(entry("user")));
+    expect([takes(more), more > 0 ? takes(more - 1) : null]).toEqual([line, null]);
+  }
 });
 
 it("counts a replay with its answer before the file takes room and sends the facts beside it", () => {

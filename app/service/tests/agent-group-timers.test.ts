@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { placesAfter, placesToCheck, withMoment, type GroupCause } from "../src/agents/friends/groups.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
-import { canCheck } from "../src/agents/promise.ts";
+import { canCheck, FOLLOW_UP } from "../src/agents/promise.ts";
 import { FRIEND_NO_COMMIT, OWNER_SPEAKS } from "../src/agents/runtime/prompt.ts";
 import { TIMER, TIMER_NOTES, TIMER_QUESTION, timerSpec } from "../src/agents/timers/words.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -198,6 +198,27 @@ describe("setting one", () => {
     // Both are answered: nothing is asked of it again.
     expect((await row(w.id)).waiting).toEqual([]);
     expect((await linesOf(w.id)).slice(-2).map((l) => l.text)).toEqual(["设好了，到时候叫你。明天不下雨。", "现在真的设好了。"]);
+  });
+
+  it("told last that it has not done what it said, though the line it answers would take all the room there is: that one is cut", async () => {
+    const w = await group();
+    judged({}, [w.names[0]!]);
+    await say(w.owner, w.id, `${"长".repeat(5000)}，二十分钟后提醒我出门`);
+    judged({ unkept_b: 1 });
+    await turn("设好了，到时候叫你。");
+    judged();
+    const config = app.deps.config as { agentGroupContextTokens: number }, was = config.agentGroupContextTokens;
+    config.agentGroupContextTokens = 2000;
+    onTestFinished(() => void (config.agentGroupContextTokens = was));
+    gateway.callTools([{ name: TIMER, input: CALL }]);
+    gateway.reply("现在真的设好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    await app.agentWorker.idle();
+    await app.friends.idle();
+    const call = gateway.calls.at(-2)!;
+    expect(shownTo(call).join("\n")).toMatch(/^…长+，二十分钟后提醒我出门\n设好了，到时候叫你。/);
+    expect(lastOf(call).endsWith(`〔${markOf(call)} 系统〕${FOLLOW_UP}`)).toBe(true);
+    expect(await timersOf(w.ids[0]!)).toMatchObject([{ state: "on" }]);
   });
 
   it("a yes a line later is about what the owner had asked this Agent: their earlier line and its question are read with it", async () => {
