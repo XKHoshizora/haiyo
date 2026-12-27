@@ -1,8 +1,11 @@
 // Why a message or its file could not be sent, in the words the timeline and the toasts use. Input: {code, reason, status}
 // as `ApiError`s and the unsent entries carry them.
 
-/** Each person has a fixed room for files (and the site one for everybody's): taking this file off makes none, so it says what still goes. */
-const NO_SPACE = "存附件的空间用完了，文字照常能发";
+/**
+ * Each person has a fixed room for files (and the site one for everybody's), and this file is more than what is left of it: taking it off makes
+ * none, so it says what still goes.
+ */
+const NO_SPACE = "存附件的空间不够了，文字照常能发";
 
 export function failureText(error, otherwise = "文件未能发送，请稍后重试") {
   const code = error?.code;
