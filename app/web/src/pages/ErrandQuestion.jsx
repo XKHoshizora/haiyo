@@ -35,7 +35,7 @@ export function useExpiryTick(expiresAt, { everyMinute = false } = {}) {
 /** The question card at `msg` (X's opening, `msg.question` its errand) in S `conv`. */
 export function ErrandQuestion({ msg, conv }) {
   const { state, dispatch, actions } = useStore();
-  // Its menu, as a message's (long-press, right-click): 复制 its words, under its time in full (回复 is the card's own button).
+  // Its menu, as a message's (long-press, right-click): 复制 its words and 选择文字, under its time in full (回复 is the card's own button).
   const menu = useBubbleMenu(
     (link) => messageActions({ state, dispatch, actions, msg, conv, onReply: null, link }),
     () => msg.atTitle || null,

@@ -6,7 +6,7 @@ import { useStore } from "../data/store.jsx";
 import { BLOCK_MEANS } from "../data/blockCopy.js";
 import { friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { iBlocked } from "../state/social.js";
-import { isMyAgent, nameOf, ownerOf } from "../state/selectors.js";
+import { isMyAgent, messageGone, nameOf, ownerOf } from "../state/selectors.js";
 import { ME } from "../data/identities.js";
 import { Btn, Modal } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
@@ -31,11 +31,8 @@ const titleOf = (target, name) =>
 /** What there is no longer to report, in a sentence, or "": a group I am not in, a message taken back or removed or out of my sight (the
  * service takes a report of neither: social/content-reports.ts). A person can be reported after we parted. */
 function goneText(state, target) {
-  if (target.kind !== "group" && target.kind !== "message") return "";
-  const conv = state.convs[target.conversationId];
-  if (target.kind === "group") return conv ? "" : "你已不在这个群里，不能再举报。";
-  const held = conv && [...conv.messages, ...(conv.window?.messages ?? [])].find((m) => m.seq === target.seq);
-  return !conv || held?.removed ? "这条消息已经看不到了，不能再举报。" : "";
+  if (target.kind === "group") return state.convs[target.conversationId] ? "" : "你已不在这个群里，不能再举报。";
+  return target.kind === "message" && messageGone(state, target.conversationId, target.seq) ? "这条消息已经看不到了，不能再举报。" : "";
 }
 
 /**

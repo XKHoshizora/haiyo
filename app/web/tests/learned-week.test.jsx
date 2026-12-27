@@ -98,9 +98,9 @@ describe("what my Agent learned, mentioned after its reply", () => {
       fireEvent.pointerDown(row().querySelector(".bubble p"), { pointerId: 1, pointerType: "touch", clientX: 5, clientY: 5, isPrimary: true });
       await elapse(HOLD_MS);
       const menu = screen.getByRole("menu");
-      expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["复制"]);
+      expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["复制", "选择文字"]);
       expect(menu.querySelector(".bubble-menu-note").textContent).toBe(row().querySelector(".msg-main").title);
-      await click(within(menu).getByRole("menuitem"));
+      await click(within(menu).getByRole("menuitem", { name: "复制" }));
       expect(writeText.mock.calls).toEqual([[WORDS]]);
       expect([toastText(), screen.queryByRole("menu")]).toEqual(["已复制", null]);
     } finally {

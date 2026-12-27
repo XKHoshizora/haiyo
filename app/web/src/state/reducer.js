@@ -74,6 +74,11 @@ export function reducer(state, action) {
       return { ...state, reportTarget: action.target ?? null };
     case "report/close":
       return { ...state, reportTarget: null };
+    // The words of one message to select from (pages/PickWords.jsx `PickWordsHost`): opened from its menu.
+    case "words/open":
+      return { ...state, pickedWords: action.words };
+    case "words/close":
+      return { ...state, pickedWords: null };
     case "toast/clear":
       return state.toast?.id === action.id ? { ...state, toast: null } : state;
     default:

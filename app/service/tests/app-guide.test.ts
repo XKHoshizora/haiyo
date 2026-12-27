@@ -58,6 +58,10 @@ describe("the guide's text", () => {
     }
   });
 
+  it("says how a part of a message is copied: from the menu anywhere, and with a mouse in the message itself", () => {
+    expect(guideText(ON)).toContain("只要其中几个字，点「选择文字」，电脑上也可以直接拖选。");
+  });
+
   it("takes its numbers from where they are kept", () => {
     expect(guideText(ON)).toContain(`不到 ${RECALL_MINUTES} 分钟的消息`);
     expect(guideText(ON)).toContain(`申请删除后 ${DELETION_GRACE_DAYS} 天内`);

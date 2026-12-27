@@ -51,6 +51,7 @@ export {
   Smile,
   Sparkles,
   Square,
+  TextSelect,
   Trash2,
   Undo2,
   User,
