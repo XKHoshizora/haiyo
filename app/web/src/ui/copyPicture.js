@@ -26,8 +26,11 @@ async function pngOf(url) {
  * given the PNG as a promise: Safari refuses one asked for after the picture was made.
  */
 export async function copyPicture(url) {
+  const png = pngOf(url);
+  // (A clipboard that says no at once asks nothing more of it: a picture that fails then is not news to anybody.)
+  png.catch(() => {});
   try {
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": pngOf(url) })]);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     return true;
   } catch {
     return false;

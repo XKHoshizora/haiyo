@@ -6,6 +6,7 @@ import { AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentPrincipal, group, syncOf, wir
 import { click, flush, installBrowser, openApp, toastText } from "./harness.jsx";
 import { album, storedPdf, storedPng } from "./albums.js";
 import { rulesFor, stylesheet } from "./css-rules.js";
+import { copyPicture } from "../src/ui/copyPicture.js";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -124,6 +125,21 @@ describe("复制图片 in a picture's menu", () => {
     const [[width, height]] = drawnTo;
     expect([width * height <= 16_000_000, Math.abs(width / height - 2) < 0.01, width > 5000]).toEqual([true, true, true]);
     expect(toastText()).toBe("已复制");
+  });
+
+  it("refused at once, of a picture that could not be drawn either: it says no, and nothing goes wrong unheard", async () => {
+    vi.useRealTimers();
+    const unheard = vi.fn();
+    process.on("unhandledRejection", unheard);
+    try {
+      browser().write.mockRejectedValueOnce(new Error("denied"));
+      vi.stubGlobal("Image", class { decode = async () => Promise.reject(new Error("broken")); });
+      expect(await copyPicture("/a.png")).toBe(false);
+      await new Promise((done) => setTimeout(done, 20));
+      expect(unheard).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unheard);
+    }
   });
 
   it("is not there where the browser cannot", async () => {
