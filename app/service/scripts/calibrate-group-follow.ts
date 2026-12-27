@@ -9,6 +9,9 @@
 //   npx tsx scripts/calibrate-group-follow.ts --each --check | --tune | --heldout --at 0.5 --wording zh
 // The same for whether such a line asks each of them for an answer of their own (`eachBench`; calibration/group-each.json, same doc);
 // --each --blind: who gets a place by it, on lines by an author who had not seen the question (`eachBlind`).
+//   npx tsx scripts/calibrate-group-follow.ts --discuss --check | --tune | --heldout --at 0.5 --wording discuss_zh [--new 0.5]
+// Whether a person's line asks them to talk something over (`discussBench`; calibration/group-discuss.json, same doc): every candidate in one
+// request, eight requests at once, with the old lines of --each and --room beside them. Counts, and the ids of the misses only.
 // Use JUDGE_URL, JUDGE_KEY and JUDGE_MODEL from the environment. Never log them.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -16,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { decisionLines } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, EACH, EACH_WORDING, EACH_WORDINGS, eachQuestion, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, whomItCalls, type EachWording, type RoomWording } from "../src/agents/friends/group-decision.ts";
+import { candidates, decideLine, DISCUSS, DISCUSS_WORDINGS, DISCUSSION, discussQuestion, EACH, EACH_WORDING, EACH_WORDINGS, eachQuestion, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, waitingQuestion, whomItCalls, type DiscussWording, type EachWording, type RoomWording } from "../src/agents/friends/group-decision.ts";
 import { publicCard } from "../src/agents/friends/groups.ts";
 import { groupLine, groupRecord } from "../src/agents/proactive/candidates.ts";
 import { FOLLOW, FOLLOW_WORDING, followQuestion, followScore } from "../src/agents/proactive/follow.ts";
@@ -296,12 +299,15 @@ const eachSchema = z.strictObject({
     id: z.string().regex(/^ge\d{3}$/), cast: field, class: z.enum(kinds), agents: z.int().min(2).max(6), tail: z.array(z.tuple([field, field])).max(6).default([]), message: field,
   })),
 });
-const eachWordings = Object.keys(EACH_WORDINGS) as EachWording[];
+/** The wordings that hear one from each. Those that hear a discussion too are measured by --discuss. */
+const eachWordings = ["zh", "en", "others"] as const satisfies readonly EachWording[];
+const eachFile = (): z.infer<typeof eachSchema> => {
+  try { return eachSchema.parse(JSON.parse(readFileSync(new URL("../calibration/group-each.json", import.meta.url), "utf8"))); } catch { return fail("group-each.json"); }
+};
 
 /** Both halves of the one file. A problem names the sample, never its words. */
 function readEach() {
-  let file: z.infer<typeof eachSchema>;
-  try { file = eachSchema.parse(JSON.parse(readFileSync(new URL("../calibration/group-each.json", import.meta.url), "utf8"))); } catch { return fail("group-each.json"); }
+  const file = eachFile();
   if (new Set(file.casts.map((c) => `${c.lang} ${c.heldout}`)).size !== 6) fail("One cast for each language of a half");
   const twice = inBothHalves();
   const ids = new Set<string>();
@@ -414,21 +420,216 @@ async function eachBench(o: { check?: boolean | undefined; heldout?: boolean | u
   return found;
 }
 
+// ───────── --discuss: whether a person's line asks the Agents to talk something over among themselves
+
+/** As `eachClasses`. `talk`: everybody it is said to speaks. The others get the one answer they got before. */
+const discussClasses = {
+  discuss: [8, "talk"], ideas: [5, "talk"], debate: [4, "talk"], chat: [3, "talk"], some: [4, "talk"],
+  question: [5, "crowded"], task: [4, "crowded"], topic: [4, "crowded"], over: [2, "crowded"], sumup: [2, "crowded"],
+  opinion: [5, "loose"], remark: [2, "loose"],
+} as const;
+const discussKinds = Object.keys(discussClasses) as Array<keyof typeof discussClasses>;
+const said = { cast: field, agents: z.int().min(2).max(6), message: field };
+const discussSchema = z.strictObject({
+  about: field,
+  lines: z.array(z.strictObject({ id: z.string().regex(/^gd\d{3}$/), class: z.enum(discussKinds), ...said, tail: z.array(z.tuple([field, field])).max(6).default([]), to: z.array(field).min(1).optional() })),
+  rounds: z.array(z.strictObject({ id: z.string().regex(/^gw\d{3}$/), ...said, tail: z.array(z.tuple([field, field])).min(1).max(6), x: field, new: z.boolean() })),
+});
+const TODAY = `${EACH}_${EACH_WORDING}`;
+/** What may take the place of the question as it is: that question in other words (`each_`), or one of its own beside it (`discuss_`). */
+const discussCandidates: Record<string, Question> = Object.fromEntries([
+  ...(["zhDiscuss", "several"] as const).map((w) => eachQuestion(w, `${EACH}_${w}`)),
+  ...(Object.keys(DISCUSS_WORDINGS) as DiscussWording[]).map((w) => discussQuestion(w, `${DISCUSS}_${w}`)),
+].map((q) => [q.key, q]));
+const discussNames = Object.keys(discussCandidates);
+const discussAsked = [...new Map([eachQuestion(EACH_WORDING, TODAY), ...Object.values(discussCandidates)].map((q) => [q.key, q])).values()];
+
+/** The new lines and rounds, and the old lines of --each and --room they must leave as they are. A problem names the sample, never its words. */
+function readDiscuss() {
+  let file: z.infer<typeof discussSchema>;
+  try { file = discussSchema.parse(JSON.parse(readFileSync(new URL("../calibration/group-discuss.json", import.meta.url), "utf8"))); } catch { return fail("group-discuss.json"); }
+  const { casts } = eachFile(), each = readEach(), rooms = readRooms();
+  const twice = inBothHalves();
+  for (const i of each) twice([...i.tail.map(([, text]) => text), i.message], i.heldout);
+  const ids = new Set<string>();
+  const placed = <T extends { id: string; cast: string; agents: number; message: string; tail: [string, string][] }>(line: T, others: readonly string[]) => {
+    const cast = casts.find((c) => c.id === line.cast) ?? fail(`No such cast at ${line.id}`);
+    const agents = cast.agents.slice(0, line.agents), names = agents.map((a) => a.name);
+    if (ids.has(line.id) || line.tail.some(([who]) => ![...names, ...cast.people].includes(who)) || others.some((name) => !names.includes(name))
+      || cast.agents.some((a) => !names.includes(a.name) && line.message.includes(a.name))) fail(`Invalid id, cast or speaker at ${line.id}`);
+    ids.add(line.id);
+    if (twice([...line.tail.map(([, text]) => text), line.message], cast.heldout)) fail(`A sentence of both halves at ${line.id}`);
+    return { ...line, agents, people: cast.people, sender: cast.people[0]!, lang: cast.lang, heldout: cast.heldout };
+  };
+  const lines = file.lines.map((l) => { const i = placed(l, l.to ?? []); return { ...i, to: i.to ?? i.agents.map((a) => a.name) }; });
+  const rounds = file.rounds.map((r) => { if (r.tail.some(([who]) => who === r.x)) fail(`${r.id} has spoken already`); return placed(r, [r.x]); });
+  for (const heldout of [false, true]) {
+    const half = lines.filter((i) => i.heldout === heldout);
+    for (const kind of discussKinds) if (half.filter((i) => i.class === kind).length !== discussClasses[kind][0]) fail(`${discussClasses[kind][0]} of ${kind} in each half`);
+    for (const [lang, count] of [["zh", 14], ["ja", 5], ["en", 5]] as const) for (const talk of [true, false]) {
+      if (half.filter((i) => i.lang === lang && (discussClasses[i.class][1] === "talk") === talk).length !== count) fail(`${count} of each kind in ${lang} in each half`);
+    }
+    for (const left of [true, false]) if (rounds.filter((r) => r.heldout === heldout && r.new === left).length !== 6) fail("6 rounds of each kind in each half");
+  }
+  return { lines, rounds, each, rooms };
+}
+type DiscussSet = ReturnType<typeof readDiscuss>;
+type DiscussItem = { id: string } & Parameters<typeof lineRequests>[0];
+/** The new lines with every request the service makes, for who gets a place depends on them all; of an old one the request about the line. */
+const discussRequests = (item: DiscussItem) => lineRequests(item, [roomQuestion(), ...discussAsked]).requests;
+const discussGuard = (item: DiscussItem) => lineRequests(item, discussAsked).requests.slice(0, 1);
+const roundRequest = (r: DiscussSet["rounds"][number]) => [{ state: lineRequests(r, []).state(r.x), questions: [waitingQuestion(r.x)] }];
+
+type DiscussReads = ReadonlyMap<string, ReadonlyMap<string, Answer>>;
+/** The bounds of the doc with one candidate at one threshold (null: as it is today). */
+function discussTable({ lines, each, rooms }: Pick<DiscussSet, "lines" | "each" | "rooms">, reads: DiscussReads, candidate: string | null, at: number) {
+  const rules = friendsSchema.parse({});
+  const own = candidate?.startsWith(DISCUSS) ? candidate : null, eachKey = own || !candidate ? TODAY : candidate, eachAt = own || !candidate ? rules.groupEachAt : at;
+  const yes = (id: string, key: string, bar: number | null) => { const a = reads.get(id)?.get(key); return a?.type === "noul" && bar !== null && a.p >= bar; };
+  const taken = (id: string) => yes(id, eachKey, eachAt) || (own !== null && yes(id, own, at));
+  const before = (id: string) => yes(id, TODAY, rules.groupEachAt);
+  const n = { missed: 0, short: 0, astray: 0, crowded: 0, loose: 0, lost: 0 };
+  const wrong: string[] = [];
+  const whole = (item: DiscussItem, requests: ReadonlyArray<{ questions: Question[] }>) => requests.every((r) => r.questions.every((q) => reads.get(item.id)?.has(q.key)));
+  const count = (key: keyof typeof n, id: string) => { n[key]++; wrong.push(id); };
+  for (const item of lines) {
+    if (!whole(item, discussRequests(item))) { count("lost", item.id); continue; }
+    const answers = reads.get(item.id)!;
+    const { options, called } = lineRequests(item, []);
+    const seen = new Map([...answers, [EACH, answers.get(eachKey)!], ...(own ? [[DISCUSS, answers.get(own)!] as const] : [])]);
+    const lasting = decideLine(options, seen, true, rulesFor({ ...rules, groupEachAt: eachAt }, { picked: [], called }, options), called, own ? at : null).picks.filter((m) => m.each || m.discuss).map((m) => m.id);
+    const kind = discussClasses[item.class][1];
+    // A line that asks for no such thing counts as soon as it is taken for one, whether or not anybody would have come of it in this room.
+    if (kind !== "talk") { if (taken(item.id)) count(kind, item.id); }
+    else if (!taken(item.id)) count("missed", item.id);
+    else if (item.to.some((name) => !lasting.includes(name))) count("short", item.id);
+    else if (lasting.some((name) => !item.to.includes(name))) count("astray", item.id);
+  }
+  // What the old lines got and get. One result from all of them (`together`) is what people now want talked over: told, and held to nothing.
+  const old = { each_missed: 0, each_crowded: 0, each_loose: 0, room_taken: 0 }, was = { ...old };
+  let together = 0;
+  const worse: string[] = [];
+  const compare = (id: string, key: keyof typeof old, bad: (is: boolean) => boolean) => {
+    const now = bad(taken(id)), then = bad(before(id));
+    if (now) old[key]++;
+    if (then) was[key]++;
+    if (now && !then) worse.push(id);
+  };
+  for (const item of [...each, ...rooms]) if (!whole(item, discussGuard(item))) count("lost", item.id);
+  for (const { id, class: kind } of each) {
+    if (kind === "together") together += Number(taken(id));
+    else if (eachClasses[kind][1] === "each") compare(id, "each_missed", (is) => !is);
+    else compare(id, `each_${eachClasses[kind][1]}`, (is) => is);
+  }
+  for (const { id, label } of rooms) if (label !== "everybody") compare(id, "room_taken", (is) => is);
+  const met = lines.length > 0 && n.missed + n.short <= Math.floor(lines.filter((i) => discussClasses[i.class][1] === "talk").length / 10) && n.astray <= 1 && n.crowded === 0 && n.loose <= 1
+    && n.lost === 0 && (Object.keys(old) as Array<keyof typeof old>).every((key) => old[key] <= was[key]);
+  return { candidate, at, ...n, errors: n.missed + n.short + n.astray + n.loose, old, was, together, met, wrong, worse };
+}
+/** A discussion under way: whether whoever is next has nothing new. No voice may be lost that had something; as few as can be repeat. */
+function roundTable(rounds: DiscussSet["rounds"], reads: DiscussReads, at: number) {
+  const n = { silenced: 0, repeats: 0, lost: 0 };
+  const wrong: string[] = [];
+  for (const r of rounds) {
+    const answer = reads.get(r.id)?.get("adds_waiting");
+    const error = answer?.type !== "noul" ? "lost" : r.new && answer.p < at ? "silenced" : !r.new && answer.p >= at ? "repeats" : null;
+    if (error) { n[error]++; wrong.push(r.id); }
+  }
+  return { at, ...n, met: rounds.length > 0 && n.silenced + n.lost === 0, wrong };
+}
+
+/** Eight calls at a time: some four hundred lines and Agents one after the other would take several minutes. */
+async function eightAtOnce<T>(all: readonly T[], one: (t: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => { for (let i = next++; i < all.length; i = next++) await one(all[i]!); }));
+}
+
+async function discussBench(o: { check?: boolean | undefined; heldout?: boolean | undefined; at: number; wording: string; newAt: number }, emit: (row: Record<string, unknown>) => void, makeJudge: () => Judge): Promise<boolean> {
+  const all = readDiscuss();
+  const hash = (name: string) => createHash("sha256").update(JSON.stringify(discussCandidates[name])).digest("hex").slice(0, 16);
+  if (o.check) {
+    type Fault = "deaf" | "eager" | "aloof" | "everyone" | "forgetful" | "lost";
+    const talk = (i: { class: string }) => i.class in discussClasses && discussClasses[i.class as keyof typeof discussClasses][1] === "talk";
+    const read = (fault?: Fault): DiscussReads => new Map([
+      ...all.lines.map((i) => [i.id, new Map(discussRequests(i).flatMap(({ x, questions }) => questions.map((q): [string, Answer] => [q.key, { type: "noul", p:
+        q.key.startsWith("addressed_") ? (fault === "everyone" ? 0.9 : fault === "aloof" || !talk(i) || !i.to.includes(x) ? 0.3 : 0.9)
+          : q.key in discussCandidates ? (fault === "eager" || (talk(i) && fault !== "deaf") ? 0.9 : 0.1) : 0.1 }])))] as const),
+      ...all.each.map((i) => [i.id, new Map(discussGuard(i).flatMap(({ questions }) => questions.map((q): [string, Answer] => [q.key, { type: "noul", p:
+        eachClasses[i.class][1] === "each" ? (fault === "forgetful" && q.key !== TODAY && q.key.startsWith(EACH) ? 0.1 : 0.9) : fault === "eager" && q.key in discussCandidates ? 0.9 : 0.1 }])))] as const),
+      ...all.rooms.map((i) => [i.id, new Map(discussGuard(i).flatMap(({ questions }) => questions.map((q): [string, Answer] => [q.key, { type: "noul", p: fault === "eager" && q.key in discussCandidates ? 0.9 : 0.1 }])))] as const),
+      ...all.rounds.map((r) => [r.id, new Map<string, Answer>([["adds_waiting", { type: "noul", p: r.new ? 0.9 : 0.1 }]])] as const),
+    ].slice(fault === "lost" ? 1 : 0));
+    for (const name of discussNames) {
+      const at = (fault?: Fault, step = 0.6) => discussTable(all, read(fault), name, step);
+      const good = at();
+      if (!good.met || good.errors || good.together) fail(`${name}: the bench does not read its own labels`);
+      const [deaf, eager, aloof, everyone, forgetful, lost] = (["deaf", "eager", "aloof", "everyone", "forgetful", "lost"] as const).map((f) => at(f));
+      if (deaf!.missed !== 48 || deaf!.met || eager!.crowded !== 34 || eager!.loose !== 14 || eager!.old.each_crowded !== 34 || !eager!.old.room_taken || eager!.met || aloof!.short === 0 || aloof!.met
+        || everyone!.astray !== all.lines.filter((i) => i.to.length < i.agents.length).length || everyone!.met || lost!.lost !== 1 || lost!.met
+        || (name.startsWith(EACH) && (forgetful!.old.each_missed !== 48 || forgetful!.met)) || discussTable({ lines: [], each: [], rooms: [] }, new Map(), name, 0.5).met) fail(`${name}: a bound does not notice its fault`);
+    }
+    if (discussTable(all, read(), null, 0).missed !== 48) fail("Today's question is not measured as it is");
+    const rounds = (at: number) => roundTable(all.rounds, read(), at);
+    if (!rounds(0.5).met || rounds(0.5).repeats || rounds(0.05).repeats !== 12 || rounds(0.95).silenced !== 12 || rounds(0.95).met || roundTable(all.rounds, new Map(), 0.5).met) fail("The rounds do not notice a fault");
+    emit({ event: "group_discuss_check", lines: all.lines.length, heldout: all.lines.filter((i) => i.heldout).length, rounds: all.rounds.length, old_each: all.each.length, old_room: all.rooms.length,
+      calls: Object.fromEntries([false, true].map((h) => [h ? "heldout" : "tune", discussTasks(ofHalf(all, h)).length])), candidates: Object.fromEntries(discussNames.map((name) => [name, hash(name)])), service: DISCUSSION });
+    return true;
+  }
+  const half = ofHalf(all, !!o.heldout);
+  const judge = makeJudge();
+  const reads = new Map<string, Map<string, Answer>>();
+  await eightAtOnce(discussTasks(half), async ({ id, state, questions }) => {
+    const answers = await judge.ask(JSON.stringify(state), questions, undefined, "json").catch(() => null);
+    reads.set(id, new Map([...(reads.get(id) ?? []), ...(answers ?? [])]));
+  });
+  emit({ event: "group_discuss_today", ...discussTable(half, reads, null, 0), at: friendsSchema.parse({}).groupEachAt });
+  if (o.heldout) {
+    const row = discussTable(half, reads, o.wording, o.at), rounds = roundTable(half.rounds, reads, o.newAt);
+    emit({ event: "group_discuss_heldout", hash: hash(o.wording), ...row });
+    emit({ event: "group_discuss_new_heldout", ...rounds });
+    return row.met && rounds.met;
+  }
+  let found = false;
+  for (const name of discussNames) {
+    const rows = steps.map((s) => discussTable(half, reads, name, s));
+    const chosen = choose(rows, "errors");
+    found ||= chosen !== null;
+    for (const { wrong: _, worse: __, was: ___, ...row } of rows) emit({ event: "group_discuss_tune", ...row });
+    // Where no step holds, the one with the fewest faults shows what stands in the way.
+    const faults = (r: typeof rows[number]) => r.errors + r.crowded + r.lost + r.worse.length;
+    emit({ event: "group_discuss_chosen", hash: hash(name), chosen, ...(chosen ? rows.find((r) => r.at === chosen.at)! : rows.reduce((best, r) => (faults(r) < faults(best) ? r : best))) });
+  }
+  const rounds = steps.map((s) => roundTable(half.rounds, reads, s));
+  for (const { wrong: _, ...row } of rounds) emit({ event: "group_discuss_new_tune", ...row });
+  const chosen = choose(rounds, "repeats");
+  emit({ event: "group_discuss_new_chosen", chosen, wrong: rounds.find((r) => r.at === chosen?.at)?.wrong ?? [] });
+  return found;
+}
+const ofHalf = (all: DiscussSet, heldout: boolean): DiscussSet => ({
+  lines: all.lines.filter((i) => i.heldout === heldout), rounds: all.rounds.filter((i) => i.heldout === heldout), each: all.each.filter((i) => i.heldout === heldout), rooms: all.rooms.filter((i) => i.heldout === heldout),
+});
+const discussTasks = (half: DiscussSet): Array<{ id: string; state: unknown; questions: Question[] }> => [
+  ...half.lines.flatMap((i) => discussRequests(i).map((r) => ({ id: i.id, ...r }))), ...half.rounds.flatMap((i) => roundRequest(i).map((r) => ({ id: i.id, ...r }))),
+  ...[...half.each, ...half.rooms].flatMap((i) => discussGuard(i).map((r) => ({ id: i.id, ...r }))),
+];
+
 export async function calibrate(args: string[], emit: (row: Record<string, unknown>) => void, makeJudge = fromEnvironment) {
   const { values } = parseArgs({ args, options: {
-    room: { type: "boolean" }, each: { type: "boolean" }, blind: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
-    at: { type: "string" }, wording: { type: "string" },
+    room: { type: "boolean" }, each: { type: "boolean" }, discuss: { type: "boolean" }, blind: { type: "boolean" }, check: { type: "boolean" }, tune: { type: "boolean" }, heldout: { type: "boolean" },
+    at: { type: "string" }, wording: { type: "string" }, new: { type: "string" },
   } });
-  const { room, each, blind, check, tune, heldout } = values;
-  if (each && blind && !room && !check && !tune && !heldout) return eachBlind(emit, makeJudge());
+  const { room, each, discuss, blind, check, tune, heldout } = values;
+  if (each && blind && !room && !discuss && !check && !tune && !heldout) return eachBlind(emit, makeJudge());
   const at = Number(values.at);
-  const chosen = values.wording ?? (room ? ROOM_WORDING : each ? EACH_WORDING : FOLLOW_WORDING);
-  const known: readonly string[] = room ? roomWordings : each ? eachWordings : wordings;
-  if ((room && each) || [check, tune, heldout].filter(Boolean).length !== 1 || (heldout
+  const newAt = Number(values.new ?? DISCUSSION.newAt);
+  const chosen = values.wording ?? (room ? ROOM_WORDING : each ? EACH_WORDING : discuss ? `${DISCUSS}_${DISCUSSION.wording}` : FOLLOW_WORDING);
+  const known: readonly string[] = room ? roomWordings : each ? eachWordings : discuss ? discussNames : wordings;
+  if ([room, each, discuss].filter(Boolean).length > 1 || (values.new !== undefined && !(discuss && heldout && values.new.trim() && newAt >= 0 && newAt <= 1)) || [check, tune, heldout].filter(Boolean).length !== 1 || (heldout
     ? !values.at?.trim() || !(at >= 0 && at <= 1) || !known.includes(chosen)
     : values.at !== undefined || values.wording !== undefined)) {
-    fail(`Use --check | --tune | --heldout --at <probability> [--wording zh|en], or the same after --room [--wording ${roomWordings.join("|")}] or --each [--wording ${eachWordings.join("|")}]`);
+    fail(`Use --check | --tune | --heldout --at <probability> [--wording zh|en], or the same after --room [--wording ${roomWordings.join("|")}], --each [--wording ${eachWordings.join("|")}] or --discuss [--wording ${discussNames.join("|")}] [--new <probability>]`);
   }
+  if (discuss) return discussBench({ check, heldout, at, wording: chosen, newAt }, emit, makeJudge);
   if (each) return eachBench({ check, heldout, at, wording: chosen }, emit, makeJudge);
   if (room) return roomBench({ check, heldout, at, wording: chosen }, emit, makeJudge);
   const { items, counts } = read();

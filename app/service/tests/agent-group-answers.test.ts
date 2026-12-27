@@ -1,6 +1,7 @@
 import { friendUseToday } from "../src/metering/others.ts";
 import { expect, it, vi } from "vitest";
 import { GROUP_CONTEXT_MESSAGES } from "../src/agents/context.ts";
+import { DISCUSSION } from "../src/agents/friends/group-decision.ts";
 import { LINE_COLUMNS } from "../src/agents/friends/groups.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -35,6 +36,9 @@ function observation(at: number, dropsOnly = false) {
   expect(event.msg === "possible replies to an Agent").toBe(true);
   return Object.fromEntries(counts.map((key) => [key, event[key]]));
 }
+
+/** Whether the service asks about a discussion is one constant, set by a measurement: nothing here but the test of it goes by that. */
+const discuss = DISCUSSION.at === null ? [] : ["discuss"];
 
 let n = 0;
 async function makeGroup(size: number, twins = false) {
@@ -373,6 +377,39 @@ it.each([
   }
 });
 
+// To the first answer the others have hardly anything new (0.9): that ends a question, and not a discussion.
+it.each([
+  ["the question is not asked", null, 0.9, 1, 2],
+  ["they are to talk it over", 0.5, 0.9, 3, 2],
+  ["they are to talk it over and have clearly nothing new", 0.5, 0.1, 1, 2],
+] as const)("asked to talk something over, three Agents where %s", async (_, at, left, speakers, checks) => {
+  const { id, owner, ids, members } = await makeGroup(3);
+  const was = DISCUSSION.at;
+  DISCUSSION.at = at;
+  try {
+    const before = judge.calls.length;
+    judge.answer(() => ({ hush: 0, closing: 0, room: 0, each: 0, discuss: 1, "addressed_*": 1, "adds_*": 0 }));
+    await say(owner, id, "你们讨论一下，阳台种花还是种菜。");
+    // One question more in a request that went out already, and no request more.
+    const asked = judge.calls.slice(before).map((c) => c.questions.map((q) => q.key));
+    expect([asked.length, asked.flat().filter((k) => k === "discuss").length]).toEqual([3, at === null ? 0 : 1]);
+    expect(await waiting(id)).toEqual(ids);
+    judge.answer(() => ({ closing: 0, "addressed_*": 0, "adds_*": 0, adds_waiting: left }));
+    const later = judge.calls.length;
+    for (const [i, speaker] of ids.slice(0, speakers).entries()) await answer(id, speaker, `第${i + 1}种看法。`);
+    expect(await waiting(id)).toEqual([]);
+    expect(await app.friends.tick()).toBe(0);
+    // Whoever is next is asked with everything said before it in the room.
+    const again = judge.calls.slice(later).filter((c) => c.questions[0]!.key === "adds_waiting").map((c) => JSON.parse(c.state) as { x: string; earlier: Array<{ text: string }> });
+    expect(again).toHaveLength(checks);
+    if (speakers === 3) expect(again.map((s) => [s.x, s.earlier.map((l) => l.text)])).toEqual([[members[1]!.name, ["第1种看法。"]], [members[2]!.name, ["第1种看法。", "第2种看法。"]]]);
+    const runs = await db.query("select triggered_by, group_cause -> 'discuss' as discuss from agent_runs where conversation_id = $1", [id]);
+    expect(runs.rows).toEqual(Array(speakers).fill({ triggered_by: "human", discuss: at === null ? null : true }));
+  } finally {
+    DISCUSSION.at = was;
+  }
+});
+
 it("two of four asked for one each both answer, and a third who only had something to add gives its place up as before", async () => {
   const { id, owner, ids } = await makeGroup(4);
   const friends = app.deps.config.friends;
@@ -585,8 +622,8 @@ it.each([3, 9])("a question to everybody gives each candidate one answer, six of
   expect(requests.length).toBe(size);
   expect(requests.every((r, i) => JSON.parse(r.state).x === members[i]!.name)).toBe(true);
   const keys = requests.flatMap((r) => r.questions.map((q) => q.key));
-  expect(keys.filter((k) => !/^(addressed|adds)_/.test(k))).toEqual(["hush", "closing", "each"]);
-  expect(keys).toHaveLength(size * 2 + 3);
+  expect(keys.filter((k) => !/^(addressed|adds)_/.test(k))).toEqual(["hush", "closing", "each", ...discuss]);
+  expect(keys).toHaveLength(size * 2 + 3 + discuss.length);
   expect(await waiting(id)).toEqual(ids.slice(0, 6));
   judge.answer(() => ({ closing: 0, "adds_*": 0, adds_waiting: 1, "addressed_*": 0 }));
   for (const speaker of ids.slice(0, 6)) {
