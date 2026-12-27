@@ -1,5 +1,6 @@
 // A part of a message's words, selected and copied. With a mouse it is the browser's own work, in the bubble: a drag, Ctrl+C, its own menu on
-// what is selected. A finger's long press on a bubble is the app's menu, so there 选择文字 shows the words in a layer where a press selects.
+// what is selected. A finger's long press on a bubble is the app's menu: its 选择文字 shows the words in a layer where a press selects. The same
+// item is in the menu a right-click opens.
 import { test, expect } from "./support/fixtures.mjs";
 import { sendApi, uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, openChat, sendText } from "./support/app.mjs";
@@ -53,21 +54,22 @@ const selected = (page) => page.evaluate(() => window.getSelection().toString())
 /** What is on the clipboard (Windows keeps its line ends as two characters). */
 const copied = async (page) => (await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n");
 
-/** Where the words `text` lie inside `locator`: their first and last points. */
+/** Where the words `text` lie inside `locator` (in one text node or, in a reply being written, in several): their first and last points. */
 const endsOf = (locator, text) =>
   locator.evaluate((el, wanted) => {
-    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    while (walk.nextNode()) {
-      const at = walk.currentNode.data.indexOf(wanted);
-      if (at < 0) continue;
+    const at = el.textContent.indexOf(wanted);
+    if (at < 0) throw new Error(`no such words: ${wanted}`);
+    const box = (offset) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let left = offset;
+      while (walk.nextNode() && left >= walk.currentNode.length) left -= walk.currentNode.length;
       const range = document.createRange();
-      range.setStart(walk.currentNode, at);
-      range.setEnd(walk.currentNode, at + wanted.length);
-      const boxes = [...range.getClientRects()];
-      const [first, last] = [boxes[0], boxes.at(-1)];
-      return { from: { x: first.left + 1, y: first.top + first.height / 2 }, to: { x: last.right - 1, y: last.top + last.height / 2 } };
-    }
-    throw new Error(`no such words: ${wanted}`);
+      range.setStart(walk.currentNode, left);
+      range.setEnd(walk.currentNode, left + 1);
+      return range.getBoundingClientRect();
+    };
+    const [first, last] = [box(at), box(at + wanted.length - 1)];
+    return { from: { x: first.left + 1, y: first.top + first.height / 2 }, to: { x: last.right - 1, y: last.top + last.height / 2 } };
   }, text);
 
 /** Drags the mouse over the words from `first` to the end of `last` in `locator`. */
@@ -113,6 +115,36 @@ test("with a mouse: a drag over a part of a reply and Ctrl+C copy that part; it 
   expect(await selected(page)).toBe("九点在黄龙洞门口见面");
 });
 
+test("with a mouse, while the reply is still being written: what is selected in it stays selected as more comes, also in the paragraph being written", async ({ people }) => {
+  const ann = await people.member("Ann", { contextOptions: COPIES });
+  const agent = await agentApi(ann, { name: `朵朵${uniq(4)}` });
+  const { page } = ann;
+  const sentence = (n) => `第${n}句慢慢写。`;
+  const slow = ["## 出发", "", "周六上午九点在黄龙洞门口见面。", "", "- 带水", "- 带**雨衣**", "", Array.from({ length: 60 }, (_, i) => sentence(i + 1)).join("")].join("\n");
+  await modelStub.reply(slow, { chunkSize: 4, delayMs: 90 });
+  const chat = await openChat(page, agent.name);
+  await sendText(page, agent.name, "慢慢说");
+  const reply = chat.locator(".md-text").last();
+  /** Once `words` are there and still being added to: what is swept from `first` to `last` is selected. (The list may move under the mouse as it grows.) */
+  const select = (first, last, words) =>
+    expect(async () => {
+      await sweep(page, reply, first, last);
+      expect(await selected(page)).toBe(words);
+    }).toPass({ timeout: 5000 });
+
+  await expect(reply).toContainText(sentence(2));
+  await select("九点在黄龙洞门口见面", "九点在黄龙洞门口见面", "九点在黄龙洞门口见面");
+  await expect(reply).toContainText(sentence(18));
+  expect(await selected(page)).toBe("九点在黄龙洞门口见面");
+  await select("第3句", "第5句", "第3句慢慢写。第4句慢慢写。第5句");
+  await expect(reply).toContainText(sentence(45));
+  expect(await selected(page)).toBe("第3句慢慢写。第4句慢慢写。第5句");
+  await page.keyboard.press("ControlOrMeta+c");
+  expect(await copied(page)).toBe("第3句慢慢写。第4句慢慢写。第5句");
+  // (It was still being written. The message stored at its end is drawn in the place of this bubble, and the selection goes with the bubble.)
+  await expect(reply).not.toContainText(sentence(60));
+});
+
 test("with a mouse: what is swept over a block of code is the words and the code, without the word on its button", async ({ people }) => {
   const { page, bubble } = await withReply(people, COPIES);
   await bubble.locator(".md-code").scrollIntoViewIfNeeded();
@@ -122,6 +154,18 @@ test("with a mouse: what is swept over a block of code is the words and the code
   expect(words).toContain("const days = 3;");
   expect(words).toContain("第 1 条提醒");
   expect(words).not.toContain("复制");
+});
+
+test("with a mouse: 选择文字 is in the menu a right-click opens, and a drag over the words in its layer selects them", async ({ people }) => {
+  const { page, bubble } = await withReply(people, COPIES);
+  await bubble.getByText("周六上午九点").click({ button: "right" });
+  await expect(page.getByRole("menu", { name: "消息操作" }).getByRole("menuitem")).toHaveText(["回复", "复制", "选择文字", "举报"]);
+  await page.getByRole("menuitem", { name: "选择文字" }).click();
+  const layer = page.getByRole("dialog", { name: "选择文字" });
+  await expect(layer.getByRole("cell", { name: "杭州" })).toBeVisible();
+  await sweep(page, layer, "九点在黄龙洞门口见面");
+  await page.keyboard.press("ControlOrMeta+c");
+  expect(await copied(page)).toBe("九点在黄龙洞门口见面");
 });
 
 test("with a finger: 选择文字 shows the reply as its bubble does, large, and there words can be selected; 复制全部 copies them all; Back closes it", async ({ people }) => {

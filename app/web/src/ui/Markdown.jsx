@@ -7,7 +7,7 @@
 //     written with somebody else's text in sight, only an address its run was given opens anything (`Link`);
 //   - a code block has 复制, a table scrolls sideways inside the bubble;
 //   - a closed display fence is a picture or a card (ui/DiagramBlock.jsx).
-import React, { createElement, memo, useContext } from "react";
+import React, { Fragment, createElement, memo, useContext, useRef } from "react";
 import { Cite, CitesContext } from "./cites.jsx";
 import { CodeBlock } from "./CodeBlock.jsx";
 import { DiagramBlock } from "./DiagramBlock.jsx";
@@ -123,8 +123,28 @@ const texts = (text, plain, ids, cites, key) =>
       });
 
 /**
+ * A text of a reply still being written, which the next tree may have more of. The words that were there keep their own text node, and what
+ * came is a node after it: a node written over loses what the reader has selected in it.
+ */
+const GrowingWords = memo(function GrowingWords({ text }) {
+  const parts = useRef([]);
+  if (parts.current.join("") !== text) {
+    let at = 0;
+    const kept = [];
+    for (const part of parts.current) {
+      if (!text.startsWith(part, at)) break;
+      kept.push(part);
+      at += part.length;
+    }
+    parts.current = at < text.length ? [...kept, text.slice(at)] : kept;
+  }
+  return createElement(Fragment, null, ...parts.current);
+});
+
+/**
  * One checked element as React's: the app's parts for links, code blocks and tables; classes joined; a cell's alignment;
- * in its text (not in code or a formula) its mentions as tags and what the message cites as links. `end`: `RichTree`'s.
+ * in its text (not in code or a formula) its mentions as tags and what the message cites as links. `end` (null: the text is whole): the
+ * block that goes on and the `ref` of its end, `RichTree`'s.
  */
 function toElement(node, katex, ids, code = false, cites = null, held = null, end = null) {
   const inKatex = katex || isKatexRoot(node);
@@ -134,14 +154,16 @@ function toElement(node, katex, ids, code = false, cites = null, held = null, en
   // Only a closed fence has a language. The same block draws a person's and an Agent's message.
   const diagram = !inKatex && node.tag === "pre" ? diagramOf(node) : null;
   if (diagram) return createElement(DiagramBlock, diagram);
-  const children = (node.children ?? []).flatMap((child, i) =>
-    typeof child === "string" ? texts(child, inKatex || inCode, ids, cites, `c${i}`) : [toElement(child, inKatex, ids, inCode, cites, held, end)],
-  );
-  if (end?.node === node) {
+  const goesOn = end?.node === node;
+  // (Code grows as the one text it is until it is closed; coloured, its pieces are whole.)
+  const grows = (words) => end !== null && typeof words === "string" && words.trim() !== "" && !inKatex && (!inCode || (node.tag === "code" && node.children.length === 1));
+  const children = (node.children ?? []).flatMap((child, i) => {
+    if (typeof child !== "string") return [toElement(child, inKatex, ids, inCode, cites, held, end)];
     // (The parser ends every block of code with a line break: what is written next comes before it.)
-    if (inCode && typeof children.at(-1) === "string") children.push(children.pop().replace(/\n$/, ""));
-    children.push(createElement("span", { key: "end", className: "md-grow", ref: end.ref }));
-  }
+    const text = goesOn && inCode && i === node.children.length - 1 ? child.replace(/\n$/, "") : child;
+    return texts(text, inKatex || inCode, ids, cites, `c${i}`).map((words) => (grows(words) ? createElement(GrowingWords, { text: words }) : words));
+  });
+  if (goesOn) children.push(createElement("span", { key: "end", className: "md-grow", ref: end.ref }));
   if (!inKatex && node.tag === "pre") return createElement(CodeBlock, null, ...children);
   if (!inKatex && node.tag === "table") return createElement(Table, null, ...children);
   const props = { ...rest };
@@ -162,7 +184,7 @@ export const RichTree = memo(function RichTree({ tree, mentionIds = [], citeList
   const value = useContext(CitesContext);
   const cites = citeList.length > 0 ? { list: citeList, onJump: value?.onJump ?? null } : null;
   const held = value?.plainLinks === true ? value : null;
-  const end = endNode ? { node: endNode, ref: endRef } : null;
+  const end = endRef ? { node: endNode, ref: endRef } : null;
   return createElement(
     "div",
     { className: "md", ref: endNode ? null : endRef },
