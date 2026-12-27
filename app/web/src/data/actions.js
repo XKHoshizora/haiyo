@@ -45,6 +45,7 @@ import {
   applyMyName,
   applyNewerInWindow,
   applyOlder,
+  applyCatchup,
   applyPosted,
   applyMessageUpdate,
   applyPrincipals,
@@ -97,6 +98,7 @@ import {
   selfTextOf,
   memorySettingsOf,
   notificationDetailOf,
+  positionsOf,
   setProposalStatus,
   setUploaded,
   setUploadProgress,
@@ -1364,6 +1366,26 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** The group last asked for that has not been answered with an id: `{ wish, clientTxn }`. */
   let unmadeGroup = null;
 
+  /**
+   * The seq a chat is taken off the list at: the newest message of it here when it was asked. What is said after that is news, and is not taken off
+   * with the rest. My own message can be here before the ones ahead of it (its answer came before their pushes): those are fetched first, so
+   * that nothing goes unseen.
+   */
+  async function shownThrough(conversationId) {
+    const token = tokenFor(conversationId);
+    const position = () => getModel().conversations[conversationId]?.position ?? 0;
+    const newest = Math.max(position(), getModel().messages[conversationId]?.at(-1)?.seq ?? 0);
+    while (position() < newest) {
+      const from = position();
+      const caught = await api.catchUp(positionsOf(getModel(), [conversationId]));
+      if (!staleness(token)) setModel(applyCatchup(getModel(), caught).state);
+      // (I was out of the chat and in again meanwhile: a sync says what there is of the new stay, as after sync.js's own catch-up.)
+      if (staleness(token) === "stale") request({ sync: true });
+      if (staleness(token) || position() <= from) throw new Error("the messages before the newest did not come");
+    }
+    return newest;
+  }
+
   async function call(run, after, onFail) {
     const token = epoch();
     try {
@@ -2438,9 +2460,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** 标为未读, or that mark taken off: mine alone, and it moves no read marker (`markRead` does). */
     setUnread: (conversationId, unread) =>
       call(() => api.setUnread(conversationId, unread), () => request({ conversation: conversationId }), staleConversation(conversationId)),
-    /** 不显示该聊天 (`hidden` false: back on the list). What was said that is not here yet is news: it is not taken off with the rest. */
+    /** 不显示该聊天 (`hidden` false: back on the list). */
     setHidden: (conversationId, hidden) =>
-      call(() => api.setHidden(conversationId, hidden ? getModel().conversations[conversationId]?.position ?? 0 : null), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+      call(async () => api.setHidden(conversationId, hidden ? await shownThrough(conversationId) : null), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),

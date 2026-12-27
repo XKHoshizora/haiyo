@@ -200,8 +200,11 @@ export function useBubbleMenu(getActions, getNote = () => null, of = MESSAGE) {
    * (or auxclick) that completes a press, and replaced by the next press; null when there is none (the live selection then).
    */
   const pressed = useRef(null);
-  /** A long-press opened the menu: the click of its release (however long the hold) is not a tap, until the next press. */
-  const swallow = useRef(false);
+  /**
+   * A long-press opened the menu: the one click of its release (however long the hold) is not a tap. "held" until the finger is lifted, then
+   * "released"; null once that click came, the menu was closed or there is another press.
+   */
+  const swallow = useRef(null);
   const openRef = useRef(null);
   const container = useRef(null);
 
@@ -209,6 +212,7 @@ export function useBubbleMenu(getActions, getNote = () => null, of = MESSAGE) {
     const was = openRef.current;
     openRef.current = null;
     if (closeOpen === close) closeOpen = null;
+    if (swallow.current === "released") swallow.current = null;
     setShown(null);
     if (restore && was?.returnTo?.isConnected) {
       if (!was.returnTo.matches("a, button, input, textarea, select, [tabindex]")) was.returnTo.setAttribute("tabindex", "-1");
@@ -255,11 +259,15 @@ export function useBubbleMenu(getActions, getNote = () => null, of = MESSAGE) {
     clearTimeout(timer.current);
     press.current = null;
   };
+  const lift = () => {
+    cancel();
+    if (swallow.current) swallow.current = "released";
+  };
 
   const bind = {
     ref: container,
     onPointerDown(e) {
-      swallow.current = false;
+      swallow.current = null;
       const at = hit(e);
       pressed.current = at ? { selected: selectedIn(at) } : null;
       if (e.pointerType === "mouse" || !at) return;
@@ -271,7 +279,7 @@ export function useBubbleMenu(getActions, getNote = () => null, of = MESSAGE) {
         press.current = null;
         if (open(target, null, target, pressedOn)) {
           heldAt.current = Date.now();
-          swallow.current = true;
+          swallow.current = "held";
         }
       }, HOLD_MS);
     },
@@ -279,16 +287,17 @@ export function useBubbleMenu(getActions, getNote = () => null, of = MESSAGE) {
       const p = press.current;
       if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > SLOP) cancel();
     },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
+    onPointerUp: lift,
+    onPointerCancel: lift,
     onPointerLeave: cancel,
-    // The release of a long-press is followed by a click: not for the picture's viewer, not for a mention's card.
+    // The release of a long-press is followed by a click: not for the picture's viewer, not for a mention's card. (A click no pointer
+    // made — Enter, a screen reader — says so in its `pointerType`, and is never that one.)
     onClickCapture(e) {
       pressed.current = null;
-      if (swallow.current && hit(e)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      if (!swallow.current || e.nativeEvent.pointerType === "" || !hit(e)) return;
+      swallow.current = null;
+      e.preventDefault();
+      e.stopPropagation();
     },
     onAuxClick() {
       pressed.current = null;

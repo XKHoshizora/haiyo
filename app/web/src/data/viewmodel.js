@@ -12,7 +12,7 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, freePlaces, isTail, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, freePlaces, isOffList, isTail, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { blockedLine } from "./blockCopy.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
@@ -1975,9 +1975,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const viewOf = (m) =>
       messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, groups: model.agentGroups === true, inGroup: group, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
     const messages = latestAttempts(held.map(viewOf));
-    // Off my list (不显示该聊天) while nothing newer was said there than the seq I took it off at: by what its row would show, so a notice that
-    // shows nothing there does not bring it back. (The service leaves it out of the number by the same rule: sync/unread.ts.)
-    const offList = Number.isSafeInteger(conv.hiddenSeq) && !(rowMessage(messages)?.seq > conv.hiddenSeq);
+    const offList = isOffList(conv, held, model);
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
     for (const p of pendingByConv.get(conv.id) ?? []) {

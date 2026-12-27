@@ -19,7 +19,7 @@ afterEach(() => {
 const phone = () => vi.stubGlobal("matchMedia", (query) => ({ matches: query.startsWith("(max-width: "), media: query, addEventListener() {}, removeEventListener() {} }));
 
 /** 阿波 spoke last, then the group, then 小安; the service of it keeps what is chosen, as the real one does. */
-async function world(fields = {}, { api = {}, more = [], messages = [], people = [] } = {}) {
+async function world(fields = {}, { api = {}, more = [], messages = [], people = [], site = null } = {}) {
   const conversations = [direct(D1, ANN, { lastSeq: 1, readSeq: 1, ...fields[D1] }), group(G1, { lastSeq: 2, readSeq: 2, ...fields[G1] }), direct(D2, BO, { lastSeq: 3, readSeq: 3, ...fields[D2] }), ...more];
   const said = [wire(D1, 1, ANN, "早上说的"), wire(G1, 2, BO, "中午说的"), wire(D2, 3, BO, "晚上说的"), ...messages];
   const of = (id) => conversations.find((c) => c.id === id);
@@ -30,7 +30,7 @@ async function world(fields = {}, { api = {}, more = [], messages = [], people =
   };
   const flag = (on) => on || undefined;
   const app = await openApp({
-    sync: () => syncOf(structuredClone(conversations), said, [...PRINCIPALS, ...people]),
+    sync: () => ({ ...syncOf(structuredClone(conversations), said, [...PRINCIPALS, ...people]), ...(site ? { social: site } : {}) }),
     api: {
       setPin: vi.fn(keep("pinned", flag)),
       setMute: vi.fn(keep("muted", flag)),
@@ -95,6 +95,24 @@ describe("the menu", () => {
     touch(chat, "pointerUp");
     await click(chat);
     expect(chatOpen()).toBe(true);
+  });
+
+  it("held down, let go and closed by Esc, the row opens by Enter: only the click of that release is no tap", async () => {
+    for (const follows of [true, false]) {
+      history.replaceState(null, "", "/");
+      await world();
+      const chat = row("小安");
+      touch(chat, "pointerDown");
+      act(() => vi.advanceTimersByTime(HOLD_MS));
+      touch(chat, "pointerUp");
+      if (follows) await click(chat); // (Some browsers send the click of the release, some do not.)
+      expect(chatOpen()).toBe(false);
+      fireEvent.keyDown(document.activeElement, { key: "Escape" });
+      expect(document.activeElement).toBe(chat);
+      await click(chat); // (What Enter on a button does.)
+      expect(chatOpen()).toBe(true);
+      cleanup();
+    }
   });
 
   it("置顶 and 消息免打扰 are the switches of 会话资料, and say what taking them off is called", async () => {
@@ -178,6 +196,63 @@ describe("标为未读", () => {
     await elapse(2000);
     expect(api.setUnread.mock.calls).toEqual([[D1, true]]);
     expect(badge("小安")).toBe("1");
+  });
+
+  it("a mark made while the chat stands open here is not ended by that; a click on its row, or coming back to it, ends it", async () => {
+    const { api, transport, of } = await world();
+    const markedElsewhere = async (id) => {
+      of(id).markedUnread = true;
+      await push(transport, { type: "conversation", id });
+      await elapse(2000);
+    };
+    await click(row("小安"));
+    await elapse(2000);
+    await markedElsewhere(D1);
+    expect(api.setUnread).not.toHaveBeenCalled();
+    expect([badge("小安"), tab(), chatOpen()]).toEqual(["1", "1", true]);
+    await click(row("小安"));
+    expect(api.setUnread.mock.calls).toEqual([[D1, false]]);
+    expect([badge("小安"), tab(), chatOpen()]).toEqual([null, null, true]);
+
+    await markedElsewhere(D1);
+    await click(row("阿波"));
+    await elapse(2000);
+    expect(api.setUnread).toHaveBeenCalledTimes(1);
+    await click(row("小安"));
+    await elapse(600);
+    expect(api.setUnread.mock.calls).toEqual([[D1, false], [D1, false]]);
+    expect(badge("小安")).toBeNull();
+    cleanup();
+
+    // On a phone the chat behind the list is not on screen: opened again, the mark ends.
+    phone();
+    const second = await world();
+    await click(row("小安"));
+    await elapse(600);
+    await click(button("返回列表"));
+    await choose("小安", "标为未读");
+    await elapse(2000);
+    expect(second.api.setUnread.mock.calls).toEqual([[D1, true]]);
+    await click(row("小安"));
+    await elapse(600);
+    expect(second.api.setUnread.mock.calls).toEqual([[D1, true], [D1, false]]);
+  });
+
+  it("made on the chat that is open, it stays however late the answer comes after the news of it", async () => {
+    let answer;
+    const { api, transport, of } = await world({}, { api: { setUnread: vi.fn(() => new Promise((resolve) => (answer = resolve))) } });
+    await click(row("小安"));
+    await elapse(2000);
+    await choose("小安", "标为未读");
+    of(D1).markedUnread = true;
+    await push(transport, { type: "conversation", id: D1 });
+    await elapse(2000);
+    expect(badge("小安")).toBe("1");
+    await act(async () => answer({ ok: true }));
+    await flush();
+    await elapse(2000);
+    expect(api.setUnread.mock.calls).toEqual([[D1, true]]);
+    expect([badge("小安"), chatOpen()]).toEqual(["1", false]);
   });
 
   it("标为已读 takes the mark off and reads what is unread, also of a chat never opened", async () => {
@@ -300,6 +375,97 @@ describe("不显示该聊天", () => {
     await choose("小安", "不显示该聊天");
     expect(rowNames()).toEqual(["阿波", "周末小组"]);
     expect(toastText()).toBe("已从列表移除，有新消息时会再出现撤销");
+  });
+
+  it("put aside, the chat is closed only if it is still the one open when the answer comes; one opened meanwhile stays", async () => {
+    for (const [label, route] of [["不显示该聊天", "setHidden"], ["标为未读", "setUnread"]]) {
+      let answer;
+      await world({}, { api: { [route]: vi.fn(() => new Promise((resolve) => (answer = resolve))) } });
+      await click(row("小安"));
+      await choose("小安", label);
+      await click(row("阿波"));
+      await act(async () => answer({ ok: true }));
+      await flush();
+      expect([chatOpen(), row("阿波").getAttribute("aria-current")]).toEqual([true, "true"]);
+      cleanup();
+    }
+  });
+
+  const G2 = "00000000-0000-4000-8000-0000000000e2";
+  const say = (transport, message) => push(transport, { type: "message", message });
+  it("a chat where nothing was ever said stays off it when its name changes or somebody joins, marked or not; the first words bring it back", async () => {
+    const { transport } = await world({}, {
+      more: [group(G2, { title: "新群", lastSeq: 1, readSeq: 1, markedUnread: true, hiddenSeq: 1 })],
+      messages: [notice(G2, 1, "小安创建了群聊", { event: "group_created", actorId: ANN })],
+    });
+    await say(transport, notice(G2, 2, "小安把群名改为「新名字」", { event: "group_renamed", actorId: ANN, title: "新名字" }));
+    await say(transport, notice(G2, 3, "小安邀请阿波加入了群聊", { event: "member_joined", actorId: ANN, principalId: BO }));
+    expect(rowNames()).toEqual(["阿波", "周末小组", "小安"]);
+    expect(tab()).toBeNull();
+    await say(transport, wire(G2, 4, BO, "在吗", { createdAt: at(50) }));
+    expect(rowNames()).toHaveLength(4);
+    expect(tab()).toBe("1");
+  });
+
+  it("a notice that counts as unread brings it back, whatever was said before it or comes after it, also where I only watch", async () => {
+    const site = { enabled: true, groups: true };
+    const pulled = notice(G1, 3, "阿波把你的小助手拉进了群聊", { event: "agent_pulled", actorId: BO, agentId: AG1, ownerId: ME_ID });
+    for (const [seat, number] of [[{}, "1"], [{ myRole: "observer", watchSeq: 2 }, null]]) {
+      const { transport } = await world({ [G1]: { hiddenSeq: 2, ...seat } }, { site, people: [agentPrincipal()] });
+      expect(rowNames()).toEqual(["阿波", "小安"]);
+      await say(transport, { ...pulled, createdAt: at(50) });
+      expect(rowNames()).toContain("周末小组");
+      expect(tab()).toBe(number);
+      cleanup();
+    }
+    // My own bringing one in is no news to me.
+    const own = await world({ [G1]: { hiddenSeq: 2 } }, { site, people: [agentPrincipal()] });
+    await say(own.transport, { ...pulled, system: { ...pulled.system, actorId: ME_ID } });
+    expect(rowNames()).toEqual(["阿波", "小安"]);
+    cleanup();
+
+    const card = { askedBy: { owner: "阿波", agent: "小米" }, conversationId: null, state: "open", cause: null, endedBy: null, version: 1 };
+    const { transport } = await world({}, {
+      site,
+      more: [agentConv(A1, AG1, { lastSeq: 1, readSeq: 1, hiddenSeq: 1 })],
+      messages: [wire(A1, 1, AG1, "你好")],
+      people: [agentPrincipal()],
+    });
+    expect(rowNames()).not.toContain("小助手");
+    await say(transport, notice(A1, 2, "阿波的小米替阿波来找小助手谈一件事", { event: "errand_received", actorId: AG1, errandId: "00000000-0000-4000-8000-0000000000e9", card }));
+    expect(rowNames()).toContain("小助手");
+    await say(transport, notice(A1, 3, "换了话题", { event: "topic_reset", actorId: ME_ID }));
+    expect(rowNames()).toContain("小助手");
+    expect(tab()).toBe("1");
+  });
+
+  it("my own message is here before one ahead of it: that one is fetched first, and only what was here when I asked goes with the chat", async () => {
+    const mine = wire(D1, 3, ME_ID, "我说的");
+    const missed = [wire(D1, 2, ANN, "没到的一句"), mine, wire(D1, 4, ANN, "刚说的一句", { createdAt: at(50) })];
+    const catchUp = vi.fn(async () => ({ messages: missed, gone: [], more: false }));
+    const { api, layer } = await world({}, { api: { catchUp, sendMessage: vi.fn(async () => ({ message: mine, duplicate: false })) } });
+    await act(async () => void layer.actions.sendText(D1, "我说的"));
+    await flush();
+    expect(row("小安").textContent).toContain("我说的");
+    catchUp.mockImplementationOnce(async () => Promise.reject(apiError(0, "network_error")));
+    await choose("小安", "不显示该聊天");
+    expect(toastText()).toBe("没能从列表移除，请重试。");
+    expect(api.setHidden).not.toHaveBeenCalled();
+
+    catchUp.mockImplementationOnce(async () => ({ messages: missed.slice(0, 2), gone: [], more: false }));
+    await choose("小安", "不显示该聊天");
+    expect(catchUp).toHaveBeenLastCalledWith({ [D1]: 1 });
+    expect(api.setHidden.mock.calls).toEqual([[D1, 3]]);
+    expect(rowNames()).toEqual(["阿波", "周末小组"]);
+    cleanup();
+
+    // What the page had not heard of when I asked is news.
+    const second = await world({}, { api: { catchUp, sendMessage: vi.fn(async () => ({ message: mine, duplicate: false })) } });
+    await act(async () => void second.layer.actions.sendText(D1, "我说的"));
+    await flush();
+    await choose("小安", "不显示该聊天");
+    expect(second.api.setHidden.mock.calls).toEqual([[D1, 3]]);
+    expect(rowNames()).toEqual(["小安", "阿波", "周末小组"]);
   });
 
   it("with every chat off it the list says where they are", async () => {

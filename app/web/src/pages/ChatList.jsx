@@ -77,9 +77,9 @@ function ChatRow({ c, draft, account }) {
   const unread = listUnread(state, c);
 
   const choose = (what, save) => save().catch(() => dispatch({ type: "toast", text: `没能${what}，请重试。` }));
-  /** The chat is put aside: where it is open beside the list, it is closed (left open it would be read again at once). */
+  /** The chat is put aside: where it stands open beside the list, it is closed, if it is still the one open when the answer has come. */
   const putAside = () => {
-    if (open && !oneColumn) dispatch({ type: "nav", patch: { convId: null, view: "chat", detailsOpen: false, pane: "list" } });
+    if (open && !oneColumn) dispatch({ type: "nav/putAside", convId: c.id });
   };
   const markRead = async () => {
     if (c.marked) await actions.setUnread(c.id, false);
@@ -121,7 +121,11 @@ function ChatRow({ c, draft, account }) {
           type="button"
           className={`row ${open ? "active" : ""}${c.pinned ? " pinned" : ""}${quiet(state, c) ? " quiet" : ""}`}
           aria-current={open ? "true" : undefined}
-          onClick={() => dispatch({ type: "nav/openConv", convId: c.id })}
+          onClick={() => {
+            // (Open beside the list already, it does not come on screen by this, which is what ends the mark elsewhere: ChatView.)
+            if (open && !oneColumn && c.marked) actions.setUnread(c.id, false).catch(() => {});
+            dispatch({ type: "nav/openConv", convId: c.id });
+          }}
         >
           <ConvAvatar conv={pictureConv(state, c)} size={48} />
           <span className="row-body">

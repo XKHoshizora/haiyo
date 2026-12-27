@@ -140,6 +140,31 @@ describe("long-press on touch", () => {
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
+  it("only that one click, and never one that no pointer made (Enter, a screen reader)", () => {
+    const opened = vi.fn();
+    render(<Item extra={<button type="button" className="attachment-image" onClick={opened}>图</button>} />);
+    const picture = document.querySelector(".attachment-image");
+    const clicked = (pointerType) => act(() => void picture.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, pointerType })));
+    const hold = () => {
+      touch(picture, "pointerDown");
+      act(() => vi.advanceTimersByTime(HOLD_MS));
+    };
+    hold();
+    clicked("");
+    expect(opened).toHaveBeenCalledTimes(1);
+    touch(picture, "pointerUp");
+    clicked("touch");
+    expect(opened).toHaveBeenCalledTimes(1);
+    clicked("touch");
+    expect(opened).toHaveBeenCalledTimes(2);
+    // Closed before the finger is lifted (Esc on a keyboard beside it): its release is still no tap.
+    hold();
+    fireEvent.keyDown(menu(), { key: "Escape" });
+    touch(picture, "pointerUp");
+    clicked("touch");
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
   it("an item runs its action and closes the menu; a tap elsewhere, a scroll and Esc close it", () => {
     render(<Item />);
     touch(bubble(), "pointerDown");

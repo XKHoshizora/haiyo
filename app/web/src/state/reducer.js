@@ -61,6 +61,9 @@ export function reducer(state, action) {
       );
       return { ...state, nav: { ...next, navIntent: intentOf(action, state.nav, next) } };
     }
+    // A chat put aside (标为未读, 不显示该聊天: pages/ChatList.jsx) is closed, unless another was opened before the answer came.
+    case "nav/putAside":
+      return state.nav.convId === action.convId ? reducer(state, { type: "nav", patch: { convId: null, view: "chat", detailsOpen: false, pane: "list" } }) : state;
     // A message to scroll to, loaded meanwhile: for the conversation it is in, if that is still the one open.
     case "nav/focus":
       return state.nav.convId === action.focus.convId ? { ...state, nav: { ...state.nav, focus: action.focus } } : state;
