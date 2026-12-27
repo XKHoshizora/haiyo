@@ -445,16 +445,38 @@ describe("replies in a group (batch 2C)", () => {
     expect(api.stopRun).toHaveBeenCalledWith(G1, R1);
     transport.socket.emit({ type: "run", conversationId: G1, agentId: OAG, state: "replying" });
     await expect(actions.stopRun(G1, OAG)).resolves.toMatchObject({ ok: false, error: { code: "no_run" }, text: "现在没有正在进行的回复。" });
-    // (The answer to what I asked it, in my chat with it, is mine to stop.)
-    transport.socket.emit({ type: "run", conversationId: G1, agentId: OAG, state: "replying", answer: { id: R2, status: "replying" } });
-    await expect(actions.stopRun(G1, OAG)).resolves.toMatchObject({ ok: true });
-    expect(api.stopRun).toHaveBeenLastCalledWith(G1, R2);
     transport.socket.emit(ownerPush(runOf(R1, "stopped")));
     await expect(actions.stopRun(G1, AG1)).resolves.toMatchObject({ ok: false, error: { code: "no_run" } });
-    expect(api.stopRun).toHaveBeenCalledTimes(2);
+    expect(api.stopRun).toHaveBeenCalledTimes(1);
     // The Agent's own conversation is stopped as before.
     await actions.stopRun(A1);
     expect(api.stopRun).toHaveBeenLastCalledWith(A1, R2);
+  });
+
+  it("in my chat with someone else's Agent stopRun stops the answer to what I asked, the one the last push named; one it writes by itself is not mine to stop", async () => {
+    const SV = "00000000-0000-4000-8000-000000003001";
+    const chat = {
+      id: SV, type: "agent_social", title: null, myRole: "speaker", closed: false, canSend: { ok: true }, lastSeq: 1, readSeq: 1, unread: 0,
+      social: { participants: [ME_ID, OAG], agents: [{ id: OAG, ownerId: ANN }] },
+      members: [{ id: ME_ID, role: "speaker", isCreator: false }, { id: OAG, role: "speaker", isCreator: false }, { id: ANN, role: "observer", isCreator: false }],
+    };
+    const sync = () => {
+      const base = agentSync();
+      return syncOf([chat, ...base.conversations], [wire(SV, 1, ME_ID, "在吗"), ...base.messages], [...base.principals, { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: ANN }]);
+    };
+    const stopRun = vi.fn(async () => ({ ok: true }));
+    const { actions, transport } = await loaded({ api: { stopRun }, transport: fakeTransport({ sync, agents: () => ({ agents: [agentOf()] }) }) });
+    const told = (state, answer) => transport.socket.emit({ type: "run", conversationId: SV, agentId: OAG, state, ...(answer ? { answer } : {}) });
+    told("replying");
+    await expect(actions.stopRun(SV, OAG)).resolves.toMatchObject({ ok: false, error: { code: "no_run" } });
+    told("replying", { id: R1, status: "replying" });
+    // (The system tries it again.)
+    told("replying", { id: R2, status: "replying" });
+    await expect(actions.stopRun(SV, OAG)).resolves.toMatchObject({ ok: true });
+    expect(stopRun.mock.calls).toEqual([[SV, R2]]);
+    told(null, { id: R2, status: "stopped" });
+    await expect(actions.stopRun(SV, OAG)).resolves.toMatchObject({ ok: false, error: { code: "no_run" } });
+    expect(stopRun).toHaveBeenCalledTimes(1);
   });
 
   it("retryRun sends the failure shown, dismissRun the Agent: the retry's run replaces the failed one, the dismissal closes the line", async () => {

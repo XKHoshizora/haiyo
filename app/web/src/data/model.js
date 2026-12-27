@@ -2777,18 +2777,24 @@ export function ownsAgent(state, agentId) {
   return Object.values(state.conversations).some((c) => c.type === "agent" && c.agentId === agentId);
 }
 
+/** Which status of a run each state of an `answer` stands for: `replying` and `stopped`, and no other. */
+const ANSWERS = new Map([["replying", "running"], ["stopped", "stopped"]]);
+/** Whether `conv` is my chat with somebody else's Agent (a group of Agents and the chat of two have Agents alone for participants). */
+const isMyChatWithAgent = (state, conv) => conv.type === "agent_social" && (conv.social?.participants ?? []).includes(state.me?.id);
+
 /**
- * What a push or an answer's entry says of an Agent's latest reply in a group, as this reader may keep it: the Run for
+ * What a push or an answer's entry says of an Agent's latest reply in `conv`, a group, as this reader may keep it: the Run for
  * the owner (`{run}`), only the state for anyone else (`{state}`); null when it says nothing usable. For someone else's
  * Agent nothing but `state` is ever read, whatever else the entry carries — and `answer`, in my chat with it: which reply answers
  * what I asked, so that I can stop it, and whether it was stopped. That is held as a run (`asked`) of which nothing else is known.
  */
-function slotValue(state, agentId, entry) {
+function slotValue(state, conv, agentId, entry) {
   // What its tool is doing now (a push's `activity`), for either: a kind, never more.
   const activity = isActivity(entry.activity) ? { activity: entry.activity, ...(entry.activity === "image" && isProgress(entry.progress) ? { progress: entry.progress } : {}) } : {};
   const after = Number.isSafeInteger(entry.after) ? { after: entry.after } : {};
   if (ownsAgent(state, agentId) && isRun(entry.run)) return { run: wireRun(entry.run), ...after, ...activity };
-  if (isRun(entry.answer)) return { run: { id: entry.answer.id, status: entry.answer.status === "stopped" ? "stopped" : "running", retryable: false }, asked: true, ...after, ...activity };
+  if (isRun(entry.answer) && ANSWERS.has(entry.answer.status) && isMyChatWithAgent(state, conv))
+    return { run: { id: entry.answer.id, status: ANSWERS.get(entry.answer.status), retryable: false }, asked: true, ...after, ...activity };
   if ("state" in entry && isGroupState(entry.state)) return { state: entry.state, ...activity };
   return null;
 }
@@ -2905,7 +2911,7 @@ function putGroupSlot(state, conversationId, agentId, value, { ordered, since })
 export function applyGroupRun(state, conversationId, agentId, push, { ordered = true, since } = {}) {
   const conv = state.conversations[conversationId];
   if (!conv || !holdsGroupRuns(conv.type) || typeof agentId !== "string" || !push || typeof push !== "object") return state;
-  const value = slotValue(state, agentId, push);
+  const value = slotValue(state, conv, agentId, push);
   return value ? putGroupSlot(state, conversationId, agentId, value, { ordered, since }) : state;
 }
 
@@ -2922,7 +2928,7 @@ export function applyGroupRuns(state, conversationId, answer) {
   const listed = new Set();
   for (const entry of answer.runs) {
     listed.add(entry.agentId);
-    const value = slotValue(next, entry.agentId, entry);
+    const value = slotValue(next, conv, entry.agentId, entry);
     if (value) next = putGroupSlot(next, conversationId, entry.agentId, value, { ordered: false });
   }
   for (const [agentId, slot] of Object.entries(next.groupRuns[conversationId] ?? {})) {
