@@ -24,7 +24,7 @@ import { parseArgs } from "node:util";
 import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/agents/context.ts";
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
-import { candidates, closes, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
+import { candidates, closes, decideLine, DISCUSSION, DISCUSS, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
 import { answeredBy, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
 import { saidOnce, spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
@@ -258,11 +258,11 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
     out.wouldSpeak += observed?.would_speak ?? 0;
     const before = { waiting, causes };
     const redundant = new Set<string>();
-    for (const { agent, x, origin } of placesToCheck({ seq: line.seq, person, picks, options, answers }, before)) {
+    for (const { agent, x, origin, discuss } of placesToCheck({ seq: line.seq, person, picks, options, answers }, before)) {
       const question = lines.find((l) => l.seq === origin)!;
       const again = decisionLines(transcript([...lines.filter((l) => l.seq !== origin), question]), SHOWN)!;
       const still = await ask(groupState(facts, watchers, again, x), [waitingQuestion(x)]);
-      const gives = nothingToAdd(still, rules);
+      const gives = nothingToAdd(still, rules, discuss);
       out.said.push(`       ${x} still has something for line ${origin}? ${still ? p(still, "adds_waiting") : "–"}: ${gives ? "gives up its place" : "keeps it"}`);
       if (!gives) break;
       redundant.add(agent);
@@ -277,7 +277,7 @@ export async function playRoom(play: Play, models: Models, rules: FriendsConfig,
       out.agentAsks += named.length;
       out.passedOver += named.filter((m) => !waiting.includes(m.id)).length;
     }
-    out.said.push(`       ${options.map((m, i) => `${m.label} addressed ${p(answers, `addressed_${i}`)} adds ${p(answers, `adds_${i}`)}`).join(" · ")} · closing ${p(answers, "closing")}${person ? ` hush ${p(answers, HUSH)} room ${p(answers, ROOM)} each ${p(answers, EACH)}` : ""} => ${waiting.map((id) => `${byId.get(id)!.name} (${causes[id]!.why})`).join(", ") || "nobody"}`);
+    out.said.push(`       ${options.map((m, i) => `${m.label} addressed ${p(answers, `addressed_${i}`)} adds ${p(answers, `adds_${i}`)}`).join(" · ")} · closing ${p(answers, "closing")}${person ? ` hush ${p(answers, HUSH)} room ${p(answers, ROOM)} each ${p(answers, EACH)}${DISCUSSION.at === null ? "" : ` discuss ${p(answers, DISCUSS)}`}` : ""} => ${waiting.map((id) => `${byId.get(id)!.name} (${causes[id]!.why})`).join(", ") || "nobody"}`);
   };
 
   const post = (line: Omit<Line, "seq">, why = "") => {
@@ -543,6 +543,7 @@ export function stubModels(room: Room, fault?: Fault): Models {
         if (key === ROOM) return said !== null && said.asks !== "each" && !Array.isArray(said.asks) && fault !== "silent";
         if (key === BRINGS.key) return fault !== "hollow";
         if (key === EACH) return said?.asks === "each" && fault !== "shy";
+        if (key === DISCUSS) return false;
         if (key === "adds_waiting") return false;
         if (key.startsWith("addressed_")) return fault === "silent" ? false : asked || !heard;
         if (said) return !asked && !stop && fault !== "silent" && said.asks.length === 0;
@@ -690,7 +691,7 @@ export async function main(args: string[], env: NodeJS.ProcessEnv, write: (line:
   for (const [bound, b] of Object.entries(bounds)) write(JSON.stringify({ bound, ...b }));
   write(JSON.stringify({
     event: "group_ends", verdict, talk, half: o.half, seed, rooms: plays.length, judge: env.JUDGE_MODEL, chat: endpoint.model, wording: wording(rules),
-    at: { hush: rules.groupAt, addressed: rules.groupAddressedAt, adds: rules.groupAddsAt, closing: rules.groupClosingAt, room: rules.groupRoomAt, each: rules.groupEachAt }, ...numbers(played),
+    at: { hush: rules.groupAt, addressed: rules.groupAddressedAt, adds: rules.groupAddsAt, closing: rules.groupClosingAt, room: rules.groupRoomAt, each: rules.groupEachAt, discuss: DISCUSSION.at, new: DISCUSSION.newAt }, ...numbers(played),
     judge_calls: usage.judgeCalls, chat_calls: usage.chatCalls, chat_tokens_in: usage.chatIn, chat_tokens_out: usage.chatOut,
     judge_usd: dollars(usage.judgeTokens * JUDGE_PRICE), chat_usd: price && dollars(usage.chatIn * price.in + usage.chatOut * price.out),
   }));

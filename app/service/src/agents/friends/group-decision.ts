@@ -2,7 +2,7 @@ import type { FriendsConfig } from "../../config.ts";
 import type { Answer, Question } from "../../judge/client.ts";
 import { labelled } from "../mentions.ts";
 import { callName, sameNamed, type Namesakes } from "../runtime/prompt.ts";
-import { HUSH, hushQuestion, type TranscriptLine } from "./continue.ts";
+import { HUSH, hushQuestion, YES, type TranscriptLine } from "./continue.ts";
 
 export interface Candidate {
   id: string;
@@ -95,6 +95,8 @@ export interface Picked {
   why: "called" | "addressed" | "adds";
   /** The line is said to it and asks each for an answer of their own (`EACH`). */
   each?: true;
+  /** The line is said to it and asks them to talk something over among themselves (`DISCUSSION`). */
+  discuss?: true;
   /** A person's line names it (`whomItCalls`), or is said to nobody else: a question of its own, not one put to them all. */
   named?: true;
 }
@@ -156,6 +158,7 @@ export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Q
  * docs/acceptance/agent-friends/groups.md). Who is meant stays with `addressed`, at this question's number (`decideLine`),
  * so 「你们俩都说说」 reaches two; and the places it makes last (groups.ts `placesToCheck`). Wordings to choose from by measuring (scripts/calibrate-group-follow.ts
  * --each): the service asks `EACH_WORDING`, and nothing while `groupEachAt` is null. `others` asks for the consequence, not the kind of line.
+ * `zhDiscuss` and `several` hear 「你们一起讨论一下」 as such a line too; they are measured against a question of its own (`DISCUSSION`, --discuss).
  */
 export const EACH = "each";
 export const EACH_WORDINGS = {
@@ -165,25 +168,51 @@ export const EACH_WORDINGS = {
     criteria: { true: "one from each of them: taking turns, each naming something, each casting a vote, so that one is missing when one of them stays silent", false: "one answer will do, whoever gives it: something to know, a recommendation, a hand, what people think of it, or one result from all of them together" } },
   others: { instructions: "如果只有一位 Agent 回应了 `latest`，说这句话的人会不会接着问「其他几位呢」？",
     criteria: { true: "会：他要每一位都答，还没出声的他在等", false: "不会：有一位答了他就满意了，别的几位不说也没关系" } },
+  zhDiscuss: { instructions: "`latest` 这句话，是不是要听到的 Agent 每一位都给出自己的一份回答？",
+    criteria: { true: "要的是几位都开口：轮流说、各自报一个、各投一票，或者请他们一起讨论、商量、辩论一件事", false: "有一位答了就够：问知识、求推荐、请人帮忙、随口问问大家怎么看，或者只是说起一场讨论，没有请他们现在讨论" } },
+  several: { instructions: "`latest` 这句话，是不是想听到群里的 Agent 有好几位开口，只有一位回答还不够？",
+    criteria: { true: "想听好几位说：一人一份、轮流说、各投一票，或者请他们一起讨论、商量、辩论、出主意", false: "一位回答就够：问知识、求推荐、请人帮忙、随口问问大家怎么看、让某一位来总结或决定，或者只是说起一场讨论" } },
 } as const satisfies Record<string, { instructions: string; criteria: { true: string; false: string } }>;
 export type EachWording = keyof typeof EACH_WORDINGS;
 export const EACH_WORDING: EachWording = "zh";
 export const eachQuestion = (wording: EachWording = EACH_WORDING, key = EACH): Question => ({ key, type: "noul", ...EACH_WORDINGS[wording] });
+
+/**
+ * Whether a person's line asks the Agents to talk something over among themselves (「你们一起讨论一下」). `EACH` hears no such thing in it:
+ * nobody is missing when one stays silent. As a question that one answer settles it got one answer and no discussion, for after that answer
+ * nearly nobody has something new enough to say (`groupAddsAt`). Whoever it is said to is found as for `EACH` and speaks in turn, each
+ * having read those before. Unlike one asked for each, it is a question put to all of them: it reaches six (`GROUP_OPTIONS`), words that only
+ * end the exchange end it (groups.ts `placesAfter`), and an Agent that clearly has nothing new (`newAt`) gives its place up (`nothingToAdd`).
+ *
+ * `DISCUSSION`: the wording and the two numbers belong together and are set by one measurement (scripts/calibrate-group-follow.ts --discuss;
+ * docs/acceptance/agent-friends/groups.md). `at` null: the question is not asked, and neither is it while `groupEachAt` is null.
+ */
+export const DISCUSS_WORDINGS = {
+  zh: { instructions: "`latest` 这句话，是不是在请群里的 Agent 互相讨论一件事？",
+    criteria: { true: "请他们一起讨论、商量、辩论、聊聊，或者一起出主意，要听到几位你一言我一语", false: "不是请他们讨论：问一个问题、求推荐、随口问问大家怎么看、交给一位做的事、让某一位总结或决定，或者只是说起一场讨论（别处的、已经结束的）" } },
+  en: { instructions: "Does `latest` ask the Agents in `room` to talk something over among themselves?",
+    criteria: { true: "it sets several of them talking about one matter: discuss it, debate it, put your heads together, chat about it among yourselves", false: "one answer will do: something to know, what people think of it, a task for one of them, a summary or a decision by one; or a discussion is only what the line tells of, elsewhere or already over" } },
+} as const satisfies Record<string, { instructions: string; criteria: { true: string; false: string } }>;
+export type DiscussWording = keyof typeof DISCUSS_WORDINGS;
+export const DISCUSS = "discuss";
+export const DISCUSSION: { wording: DiscussWording; at: number | null; newAt: number } = { wording: "zh", at: null, newAt: YES };
+export const discussQuestion = (wording: DiscussWording = DISCUSSION.wording, key = DISCUSS): Question => ({ key, type: "noul", ...DISCUSS_WORDINGS[wording] });
 
 /** Once another Agent has answered, the address is already known. The only question left is the
  * measured addition, this time about the original line with that answer in the room. A missing
  * answer cannot take away a place. This check admits nobody, even with continuation switched on. */
 export const waitingQuestion = (x: string): Question => ({ key: "adds_waiting", ...measured({ x }).adds_b });
 
-export function nothingToAdd(answers: ReadonlyMap<string, Answer> | null, rules: Pick<FriendsConfig, "groupAddsAt">): boolean {
+/** `discuss`: its place is in a discussion a person asked for. There one more voice is wanted, so only a clear no takes the place away. */
+export function nothingToAdd(answers: ReadonlyMap<string, Answer> | null, rules: Pick<FriendsConfig, "groupAddsAt">, discuss = false): boolean {
   const answer = answers?.get("adds_waiting");
-  return answer?.type === "noul" && answer.p < rules.groupAddsAt;
+  return answer?.type === "noul" && answer.p < (discuss ? DISCUSSION.newAt : rules.groupAddsAt);
 }
 
 /** All 240 measured states have exactly one x, a member of room. Keep that invariant even with several
  * candidates. The first request carries the questions about the line. When every candidate was called
  * only the line needs judging, so the first name supplies x but no question about that Agent is asked. */
-export function groupQuestions(options: readonly Option[], person: boolean, rules: Pick<Rules, "groupTalk" | "groupRoomAt" | "groupEachAt">) {
+export function groupQuestions(options: readonly Option[], person: boolean, rules: Pick<Rules, "groupTalk" | "groupRoomAt" | "groupEachAt">, discussAt = DISCUSSION.at) {
   const requests: Array<{ x: string; questions: Question[] }> = [];
   for (const [i, m] of options.entries()) {
     if (m.mentioned) continue;
@@ -200,7 +229,7 @@ export function groupQuestions(options: readonly Option[], person: boolean, rule
     // Whoever is called answers: then nobody has to be found.
     if (person && rules.groupRoomAt !== null && !options.some((m) => m.mentioned)) first.questions.push(roomQuestion());
     // A call keeps its place anyway, so with everybody called there is nothing to learn.
-    if (person && rules.groupEachAt !== null && options.some((m) => !m.mentioned)) first.questions.push(eachQuestion());
+    if (person && rules.groupEachAt !== null && options.some((m) => !m.mentioned)) first.questions.push(eachQuestion(), ...(discussAt === null ? [] : [discussQuestion()]));
   }
   return requests;
 }
@@ -221,7 +250,7 @@ export function closes(answers: ReadonlyMap<string, Answer> | null, rules: Pick<
  * speakers an addition would admit. It cannot change even the order of two Agents who were both addressed. A tie keeps
  * the candidates' order (picked mentions, names in prose, then time since speaking). */
 export function decideLine(
-  options: readonly Option[], answers: ReadonlyMap<string, Answer> | null, person: boolean, rules: Rules, called: readonly string[] = [],
+  options: readonly Option[], answers: ReadonlyMap<string, Answer> | null, person: boolean, rules: Rules, called: readonly string[] = [], discussAt = DISCUSSION.at,
 ): { picks: Picked[]; observed?: { candidates: number; would_speak: number; closing: boolean } } {
   const score = (key: string) => {
     const a = answers?.get(key);
@@ -238,9 +267,13 @@ export function decideLine(
   // Asked for one from each, whoever the line is said to is found at that question's own, lower number. The higher one keeps Agents out of
   // remarks put to nobody, which such a line is not: 「One each, please」 is said to everybody at 0.73 to 0.81, and in 24 such lines those
   // it did not mean had 0.45 at the most (2026-12-23).
-  const own = score(EACH);
-  const each = person && rules.groupEachAt !== null && own !== null && own >= rules.groupEachAt;
-  const saidAt = each ? Math.min(rules.groupAddressedAt, rules.groupEachAt!) : rules.groupAddressedAt;
+  const asks = (key: string, at: number | null) => {
+    const p = score(key);
+    return person && rules.groupEachAt !== null && at !== null && p !== null && p >= at;
+  };
+  // A line that asks for both wants one from each, and that is the stronger. To talk it over is no remark either: said to whom the same number finds.
+  const each = asks(EACH, rules.groupEachAt), discuss = !each && asks(DISCUSS, discussAt);
+  const saidAt = each || discuss ? Math.min(rules.groupAddressedAt, rules.groupEachAt!) : rules.groupAddressedAt;
   const ranked: Array<Picked & { p: number }> = [];
   let extra = 0;
   for (const [i, m] of options.entries()) {
@@ -278,7 +311,9 @@ export function decideLine(
   // something to add to that answer is asked about it when it is there.
   const first = person ? ranked.find((r) => r.why === "adds") : undefined;
   const reached = ranked.filter((r, i) => each || r.why === "called" || i < GROUP_OPTIONS);
-  const picks = reached.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({ id, why, ...(each && why !== "adds" ? { each } : why === "addressed" && named.has(id) ? { named: true } : {}) }));
+  const picks = reached.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({
+    id, why, ...(why === "adds" ? {} : each ? { each } : { ...(discuss ? { discuss } : {}), ...(why === "addressed" && named.has(id) ? { named: true as const } : {}) }),
+  }));
   return !person && rules.groupTalk === "observe" && end !== null
     ? { picks, observed: { candidates: options.length, would_speak: extra, closing } }
     : { picks };
