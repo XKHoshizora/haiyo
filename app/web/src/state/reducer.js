@@ -82,6 +82,11 @@ export function reducer(state, action) {
       return { ...state, pickedWords: action.words };
     case "words/close":
       return { ...state, pickedWords: null };
+    // The question of 开始新话题 (pages/AgentChatBits.jsx `NewTopicHost`): asked in the chat `convId`.
+    case "topic/open":
+      return { ...state, topicAsked: action.convId };
+    case "topic/close":
+      return { ...state, topicAsked: null };
     case "toast/clear":
       return state.toast?.id === action.id ? { ...state, toast: null } : state;
     default:

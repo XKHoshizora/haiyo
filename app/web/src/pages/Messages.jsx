@@ -6,7 +6,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { calledNow, entity, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
-import { isPairChat, socialOn, supervisorLabel } from "../state/social.js";
+import { isGroupConv, isObserved, isPairChat, socialOn, supervisorLabel } from "../state/social.js";
 import { noticeWords } from "../state/notices.js";
 import { EXTERNAL_COPY, REMOVED_TEXT, namesAgent, replyPoints } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
@@ -32,7 +32,7 @@ import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
-import { canReply, messageActions, quoteWords, replyTarget } from "./messageActions.js";
+import { canReply, copiedText, copyAction, messageActions, quoteWords, replyTarget, wordsOf } from "./messageActions.js";
 import { useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
@@ -53,7 +53,7 @@ import { ShownNotes } from "./ShownNotes.jsx";
 import { UsedNotes } from "./UsedNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
 import { CitesContext } from "../ui/cites.jsx";
-import { Reply, RotateCw, FileText, ImageOff, Check, CircleAlert } from "../icons.js";
+import { Reply, RotateCw, FileText, ImageOff, Check, CircleAlert, Copy } from "../icons.js";
 import { OTHERS_NOTICE_LINK } from "../data/othersCopy.js";
 
 /**
@@ -483,7 +483,10 @@ function ReplyVia({ via, agentId = null, thought = false }) {
   return (
     <p className="msg-via">
       <LabLogo lab={lab} size={14} />
-      {`${name}${rest}`}
+      <span>
+        <span className="msg-via-name">{name}</span>
+        {rest}
+      </span>
     </p>
   );
 }
@@ -621,9 +624,18 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
     if (msg.system?.event === "memory_changed") return conv.type === "agent" ? <MemoryNotice msg={msg} conv={conv} /> : null;
     // Others' use of my Agents reached my number today: the line, and the entry where the number is seen and changed.
     if (msg.system?.event === "others_limit_reached") return <OthersReachedNotice msg={msg} />;
+    // (What I took back here can be written again where anything can be: its words are in this page's memory alone.)
+    const again = msg.recalled && onReply && state.takenBack?.[conv.id]?.[msg.seq];
     return (
       <li className="msg-system" data-msg={msg.id}>
-        <span>{noticeWords(state, conv, msg)}</span>
+        <span>
+          {noticeWords(state, conv, msg)}
+          {again && (
+            <button type="button" className="msg-again" onClick={() => actions.writeAgain(conv.id, msg.seq)}>
+              重新编辑
+            </button>
+          )}
+        </span>
       </li>
     );
   }
@@ -676,6 +688,15 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   // Where a timer can be set: my Agent's own chat and any group, one of Agents too, also for whoever only watches it.
   const keepsTimers = conv.type === "agent" || conv.type === "group" || conv.social?.kind === "group";
   const meta = named || desk || thread || supervisor || timed;
+  // An Agent's answer to me is copied more than anything else of a chat, and a finger finds no hover: 复制 in sight, though the menu has it too.
+  // Among several it would stand under every line, and where I only watch nobody answers me: there the menu has it alone. It ends the line of the
+  // model, and stands in the foot where the reply has none. (Named in full for a screen reader: a block of code in the answer has a 复制 of its own.)
+  const copy = agent && !isGroupConv(conv) && !isObserved(conv) && !msg.removed && wordsOf(msg).text?.trim() && (
+    <button type="button" className="msg-copy" aria-label="复制整条消息" onClick={() => copyAction(dispatch, copiedText(state, wordsOf(msg))).run()}>
+      <Copy size={13} aria-hidden="true" /> 复制
+    </button>
+  );
+  const via = thinking && msg.via && <ReplyVia via={msg.via} thought={Boolean(msg.reasoning)} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />;
   const who = mine ? "你" : senderName(state, msg.from);
   return (
     // (`from-agent`: an Agent's message — said by the row itself, now that no tag over it says so in a chat between two.)
@@ -730,7 +751,14 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
         {ownChat && agent && <UsedNotes key={`used:${conv.id}:${msg.id}`} msg={msg} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
         {ownChat && agent && msg.lookOffer && lookOfferOpen(state, conv, msg) && <p className="muted msg-coverage">画一张会从你的点数里扣约 {msg.lookOffer} 点。画好后会直接设为形象，看得到资料的人也能看到。</p>}
-        {thinking && msg.via && <ReplyVia via={msg.via} thought={Boolean(msg.reasoning)} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
+        {via && copy ? (
+          <div className="msg-via-row">
+            {via}
+            {copy}
+          </div>
+        ) : (
+          via
+        )}
         {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
             line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}
         {agent && typeof msg.coverage === "string" && <p className="muted msg-coverage">{msg.coverage}</p>}
@@ -810,6 +838,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
               {r.text}
             </span>
           ))}
+          {!via && copy}
           {onReply && canReply(msg) && (
             <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(replyTarget(msg))}>
               <Reply size={15} aria-hidden="true" /> 回复

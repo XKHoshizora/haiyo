@@ -241,7 +241,8 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // its @ (so nothing reads it at send); one that came to sit in an address stays as that text, no tag (the service
   // would refuse it; it reads that text as the address); those over MENTION_LIMIT lose their @. Each says so below the box.
   useEffect(() => {
-    const members = new Set(conv.members);
+    // (I am one of them under the id the service knows me by, too: words put back may name my own account.)
+    const members = new Set([...conv.members, state.account?.id]);
     const stale = withoutStale(current.current, id => members.has(id));
     const addressed = withoutAddressed(stale);
     const after = capped(addressed);

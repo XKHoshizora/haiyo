@@ -824,14 +824,19 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .messages.first-read { animation: first-read 0s 0.25s backwards; }
 .messages.first-read > :first-child { margin-top: auto; }
 @keyframes first-read { from { visibility: hidden; } }
-/* Up to where the unread begins, or down to what came below (ChatView.jsx `NewPill`): over the list's right corner, taking no room of its own. */
+/* Up to where the unread begins, or down to the newest message (ChatView.jsx `NewPill`): over the list's right corner, taking no room of its own.
+   Round where it has nothing new to say. */
 .first-new { position: relative; z-index: 3; flex: none; height: 0; }
 .first-new button {
   position: absolute; top: 8px; right: 26px; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 18px;
   border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--purple-text); box-shadow: var(--shadow-pop); font-size: 14px; white-space: nowrap;
 }
 .first-new-down button { top: auto; bottom: 8px; }
-@media (pointer: coarse), (max-width: 480px) { .first-new button { right: 12px; height: 44px; border-radius: 22px; } }
+.first-new-round button { justify-content: center; width: 36px; padding: 0; }
+@media (pointer: coarse), (max-width: 480px) {
+  .first-new button { right: 12px; height: 44px; border-radius: 22px; }
+  .first-new-round button { width: 44px; }
+}
 .msg { display: flex; gap: 14px; align-items: flex-start; max-width: 100%; }
 .msg.mine { flex-direction: row-reverse; }
 .msg-main { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; min-width: 0; max-width: min(72%, 760px); }
@@ -868,6 +873,18 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-action {
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 6px; font-size: 12px;
   border: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.7); opacity: 0;
+}
+/* 复制 under an Agent's answer: always in sight, so quieter than 回复, and no taller than the line it stands in. */
+.msg-copy { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0; border: 0; background: none; font-size: 12px; color: inherit; white-space: nowrap; }
+@media (hover: hover) { .msg-copy:hover { color: var(--purple-text); } }
+/* (A finger's 44px: most of it goes down, where to the next message nothing is pressed, for over it may stand what is pressed itself. The folded
+   line of a reply's pages, or of a note it used, right over it reaches 13px under itself, and 用量 of a picture not made is as tall as a finger
+   right under it: each stands far enough from it that none lies over the other.) */
+@media (pointer: coarse), (max-width: 480px) {
+  .msg-copy { position: relative; }
+  .msg-copy::after { content: ""; position: absolute; inset: -4px -8px -22px 0; }
+  .msg-lookups:has(> .sources-toggle) + :is(.msg-via-row, .msg-foot:has(> .msg-copy)), .used-notes:has(> [aria-expanded="false"]) + .msg-via-row { margin-top: 12px; }
+  .msg-via-row + .msg-picture-note:has(> .text-link) { margin-top: 17px; }
 }
 /* Mine: the control sits left of the receipt and takes no room, so 已读 stays under the bubble's right edge. */
 .msg.mine .msg-foot { position: relative; justify-content: flex-end; }
@@ -912,6 +929,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-system > span {
   display: inline-block; padding: 4px 12px; border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); color: var(--ink-2); font-size: 13px;
 }
+/* 重新编辑 behind 「你撤回了一条消息」: a word of the line; a finger has its 44px all the same. */
+.msg-again { position: relative; margin-left: 8px; padding: 0; border: 0; background: none; font: inherit; font-weight: 500; color: var(--purple-dark); white-space: nowrap; }
+.msg-again:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .msg-again:hover { text-decoration: underline; text-underline-offset: 3px; } }
+@media (pointer: coarse), (max-width: 480px) { .msg-again::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); } }
 /* An Agent's conversation: a new topic's divider, the folded thinking, a proposal's persona */
 .msg-divider { align-self: stretch; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; }
 .msg-divider::before, .msg-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-strong); }
@@ -1082,6 +1104,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* Under a reply of my own Agent: which model and thinking level it used (and what it cost, when that is shown). */
 .msg-via { display: flex; align-items: center; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-via .lab-logo { margin-right: 4px; }
+/* 复制 ends that line in a chat between two. On a phone a long name of a model gives way to it and to the level, and is cut. */
+.msg-via-row { display: flex; align-items: flex-end; gap: 10px; }
+.msg-via-row > .msg-via { min-width: 0; }
+.msg-via-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+@media (max-width: 480px) { .msg-via-name { max-width: calc(100vw - 224px); } }
 /* Under a reply that looked things up: one quiet line, which opens the words and the messages found when there are any. */
 .msg-lookups { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-lookups > button {
@@ -1229,7 +1256,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .diagram pre code { font-family: Consolas, monospace; }
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 /* None of them is the message's words: a selection that goes over one does not take it. */
-.cite, .md-copy, .diagram-tools .btn { -webkit-user-select: none; user-select: none; }
+.cite, .md-copy, .msg-copy, .diagram-tools .btn { -webkit-user-select: none; user-select: none; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
 /* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; the
@@ -1852,6 +1879,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .app[data-side="open"] .chat-head { gap: 10px; padding: 12px 14px 10px; }
   .app[data-side="open"] .chat-head-actions { gap: 6px; }
   .app[data-side="open"] .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
+}
+
+/* So it does beside the list in a window hardly wider than the two, where 开始新话题 stands in the header as well. */
+@media (min-width: 861px) and (max-width: 980px) {
+  .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
 }
 
 /* ───────── narrower desktop: details panel overlays instead of squeezing (ui/breakpoints.js `SIDE_OVER_MAX`; the chat under it is inert) */

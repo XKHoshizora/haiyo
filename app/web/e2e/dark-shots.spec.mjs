@@ -212,7 +212,7 @@ test("the screens, light and dark, at 390 and 1280", async ({ people }) => {
   await screen(page, "dialog", `/chat/${x.conversationId}`, async () => {
     const details = agentChat.getByRole("button", { name: "会话资料" });
     if ((await details.getAttribute("aria-pressed")) !== "true") await details.click();
-    await page.getByRole("button", { name: "开始新话题" }).click();
+    await page.locator(".side-col").getByRole("button", { name: "开始新话题" }).click();
     await expect(page.getByRole("dialog", { name: "开始新话题" })).toBeVisible();
   });
   await page.keyboard.press("Escape");

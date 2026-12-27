@@ -1,13 +1,13 @@
 import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { agentDeleted, convTitle, isAgent, isMyAgent, lookRevisionFor, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
+import { convTitle, isAgent, isMyAgent, lookRevisionFor, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
 import { iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
 import { Avatar, ConvAvatar, IdentityLine, Btn, Tag, KV } from "../ui/primitives.jsx";
 import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { ReportModal } from "./ReportModal.jsx";
-import { NewTopicModal } from "./AgentChatBits.jsx";
+import { NewTopic } from "./AgentChatBits.jsx";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
 import { FaceButton } from "./FaceButton.jsx";
 import { AgentLook, lookAgentOf } from "./LookPicture.jsx";
@@ -26,13 +26,11 @@ export function DetailsPanel({ conv }) {
   const other = otherMember(conv);
   const agentChat = conv.type === "agent";
   const [blockOpen, setBlockOpen] = useState(false);
-  const [topicOpen, setTopicOpen] = useState(false);
   // A social conversation I speak in (the Agent's card): 举报, 拉黑, 移除; its owner (who only watches) gets none of them. Only while the switch is on.
   const [socialDialog, setSocialDialog] = useState(null);
   const visitorOf = isSocialConv(conv) && !isObserved(conv) && socialOn(state) ? socialEnds(state, conv).agentId : null;
   const watchedAgent = isObserved(conv) && socialOn(state) ? socialEnds(state, conv).agentId : null;
   const blocked = conv.type === "human" && iBlocked(state, other);
-  const deleted = agentChat && agentDeleted(state, conv);
   // My Agent's own conversation: its model, switched right here (as in the header), once its record is loaded.
   const myAgent = agentChat ? state.agents[conv.agentId] : null;
   // (My external Agent has no model here: its row says who replies — my own product, §3.5.)
@@ -65,6 +63,7 @@ export function DetailsPanel({ conv }) {
         <strong>{convTitle(state, conv)}</strong>
         {named && <RealNameLine id={named} />}
         <Tag tone="solid">{TYPE_LABEL[conv.type]}</Tag>
+        <NewTopic conv={conv} />
       </div>
       {named && <RemarkRow id={named} />}
       <ChatChoices conv={conv} />
@@ -99,14 +98,12 @@ export function DetailsPanel({ conv }) {
         {/* 举报 (migration 150): the person of this direct chat — the store's report dialog (ReportModal.jsx). */}
         {conv.type === "human" && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "person", personId: other } })}>举报</Btn>}
         {agentChat && <Btn onClick={() => go({ section: "agents", agentId: other, agentView: "detail", agentTab: "profile" })}>管理这个 Agent</Btn>}
-        {agentChat && !deleted && <Btn onClick={() => setTopicOpen(true)}>开始新话题</Btn>}
         {visitorOf && <Btn onClick={() => setSocialDialog("report")}>举报</Btn>}
         {visitorOf && <Btn variant={iBlocked(state, visitorOf) ? "ghost" : "danger"} onClick={() => setSocialDialog("block")}>{iBlocked(state, visitorOf) ? "解除拉黑" : "拉黑"}</Btn>}
         {visitorOf && <Btn onClick={() => setSocialDialog("leave")}>移除</Btn>}
         {watchedAgent && <Btn onClick={() => go({ section: "agents", agentId: watchedAgent, agentView: "detail", agentTab: "others" })}>管理这个 Agent</Btn>}
       </div>
       {blockOpen && <BlockModal target={other} onClose={() => setBlockOpen(false)} />}
-      {topicOpen && <NewTopicModal conv={conv} onClose={() => setTopicOpen(false)} />}
       {socialDialog === "report" && visitorOf && <ReportModal agentId={visitorOf} onClose={() => setSocialDialog(null)} />}
       {socialDialog === "block" && visitorOf && <BlockModal target={visitorOf} onClose={() => setSocialDialog(null)} />}
       {socialDialog === "leave" && visitorOf && <LeaveAgentModal agentId={visitorOf} onClose={() => setSocialDialog(null)} />}

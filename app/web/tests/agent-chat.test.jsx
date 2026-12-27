@@ -32,6 +32,7 @@ import {
   wire,
 } from "./fixtures.js";
 import { click, dialog, elapse, flush, installBrowser, mainText, openApp, openInChat, push, toastText } from "./harness.jsx";
+import { ONE_COLUMN_MAX } from "../src/ui/breakpoints.js";
 import { checkedRow, confirmLevel, levelPill, levelSlider, pickerEmpty, pickerList, pickerPanel, pickerRow, pickerRows, pickerTabs, rowName, showTab, slideTo, sliderLevel } from "./model-select-helpers.js";
 import { InProcessWorker, useWorkers } from "./markdown-worker.js";
 import { forgetRevealed, thinkingLine, thoughtFor, useThinkingSeconds } from "../src/pages/AgentChatBits.jsx";
@@ -218,7 +219,11 @@ describe("the header and the list row", () => {
     expect(dot.textContent).toBe(" · ");
     const css = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
     const phone = css.slice(css.indexOf("@media (max-width: 640px) {"));
-    expect(phone).toMatch(/\.chat-title p:has\(> \.model-select, > \.head-model\) > :is\(\.chat-sub, \.head-dot\) \{ display: none; \}/);
+    const gives = /\.chat-title p:has\(> \.model-select, > \.head-model\) > :is\(\.chat-sub, \.head-dot\) \{ display: none; \}/;
+    expect(phone).toMatch(gives);
+    // As beside the list where the window is hardly wider than the two: 开始新话题 stands in the header there as well.
+    const narrow = css.slice(css.indexOf(`@media (min-width: ${ONE_COLUMN_MAX + 1}px) and (max-width: 980px) {`));
+    expect(narrow.slice(0, narrow.indexOf("\n}\n"))).toMatch(gives);
   });
 
   it("the header names the Agent's model now, with its brand mark; the model opens the model picker right there; no model reads 未选模型", async () => {
@@ -370,7 +375,7 @@ describe("which model and level a reply of mine used (via)", () => {
     expect(viaLine(3).querySelector("button")).toBeNull();
     // Below the answer, not in it.
     const parts = [...storedLi(3).querySelector(".msg-main").children];
-    expect(parts.indexOf(viaLine(3))).toBeGreaterThan(parts.indexOf(storedLi(3).querySelector(".bubble")));
+    expect(parts.findIndex((part) => part.contains(viaLine(3)))).toBeGreaterThan(parts.indexOf(storedLi(3).querySelector(".bubble")));
     expect(storedLi(3).querySelector(".bubble").textContent).toBe("好的");
   });
 
@@ -2133,6 +2138,83 @@ describe("a new topic", () => {
     expect(divider.textContent).toBe("新话题");
   });
 
+  it("beside the list the chat's head has it too, by its icon, and asks the same; with 会话资料 open it is first there, and there alone", async () => {
+    const { api } = await openAgentChat();
+    const all = () => screen.getAllByRole("button", { name: "开始新话题" });
+    expect(all().map((b) => [Boolean(b.closest(".chat-head")), b.textContent])).toEqual([[true, ""]]);
+    await click(all()[0]);
+    expect(dialog().textContent).toContain("之前的对话不会再发给小助手，聊天记录仍然保留。");
+    await click(within(dialog()).getByRole("button", { name: "开始新话题" }));
+    expect([api.resetTopic.mock.calls, dialog(), storedLi(3).textContent]).toEqual([[[A1]], null, "新话题"]);
+
+    await openDetails();
+    expect(all().map((b) => Boolean(b.closest(".chat-head")))).toEqual([false]);
+    // The first thing that can be done there, not the last.
+    const inPanel = [...document.querySelectorAll(".side-col .side-hero, .side-col .side-hero ~ *")].flatMap((part) => [...part.querySelectorAll("button, input, select, a")]);
+    expect(inPanel[0]).toBe(all()[0]);
+  });
+
+  it("in one column the head has no room for it: 会话资料 has it", async () => {
+    window.matchMedia = (query) => ({ matches: query === `(max-width: ${ONE_COLUMN_MAX}px)`, addEventListener() {}, removeEventListener() {} });
+    try {
+      await openAgentChat();
+      expect(screen.queryByRole("button", { name: "开始新话题" })).toBeNull();
+      await openDetails();
+      expect(screen.getByRole("button", { name: "开始新话题" }).closest(".side-hero")).not.toBeNull();
+    } finally {
+      delete window.matchMedia;
+    }
+  });
+
+  it.each([
+    ["the window made narrower", (narrow) => narrow()],
+    ["the panel opened", () => openDetails()],
+  ])("asked from the head, %s: the question stays, and so does what follows it", async (_what, happens) => {
+    const watching = new Set();
+    let one = false;
+    window.matchMedia = (query) => ({
+      get matches() { return one && query === `(max-width: ${ONE_COLUMN_MAX}px)`; },
+      addEventListener: (_event, tell) => watching.add(tell),
+      removeEventListener: (_event, tell) => watching.delete(tell),
+    });
+    const narrow = () => act(async () => {
+      one = true;
+      for (const tell of [...watching]) tell();
+      window.dispatchEvent(new Event("resize"));
+    });
+    const shown = vi.fn();
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function here() {
+      shown(this.dataset?.msg);
+    });
+    try {
+      const answer = deferred();
+      const { api } = await openAgentChat({ api: { resetTopic: vi.fn(() => answer.promise) } });
+      const inHead = () => within(document.querySelector(".chat-head")).queryByRole("button", { name: "开始新话题" });
+      await click(inHead());
+      await happens(narrow);
+      expect(inHead()).toBeNull();
+      await click(within(dialog()).getByRole("button", { name: "开始新话题" }));
+      expect(api.resetTopic).toHaveBeenCalledWith(A1);
+      answer.resolve({ message: notice(A1, 3, "Mei开始了新话题，之前的对话不再发给小助手", { event: "topic_reset", actorId: ME_ID }) });
+      await elapse(60);
+      expect([dialog(), document.querySelector(".side-col")]).toEqual([null, null]);
+      expect(shown).toHaveBeenCalledWith("m3");
+    } finally {
+      delete window.matchMedia;
+    }
+  });
+
+  it("the question goes with the chat: on another page it is not there, nor on coming back", async () => {
+    await openAgentChat();
+    await click(within(document.querySelector(".chat-head")).getByRole("button", { name: "开始新话题" }));
+    expect(dialog()).not.toBeNull();
+    await click(screen.getByRole("button", { name: "Agent" }));
+    expect(dialog()).toBeNull();
+    await click(screen.getByRole("button", { name: /^消息/ }));
+    await click(document.querySelector(".list-col .row-name"));
+    expect([document.querySelector(".chat-head") === null, dialog()]).toEqual([false, null]);
+  });
+
   it("then the chat is shown at it: the panel that lies over the chat on a phone is gone, and the reader scrolled up is taken there", async () => {
     await openAgentChat();
     await openDetails();
@@ -2156,6 +2238,7 @@ describe("a new topic", () => {
     });
     expect(storedLi(3).classList.contains("msg-divider")).toBe(true);
     expect(storedLi(3).textContent).toBe("新话题");
+    expect(within(document.querySelector(".chat-head")).queryByRole("button", { name: "开始新话题" })).toBeNull();
     await openDetails();
     expect(within(document.querySelector(".side-col")).queryByRole("button", { name: "开始新话题" })).toBeNull();
   });
@@ -2647,6 +2730,18 @@ describe("scrolling", () => {
     list.grow(200);
     await elapse(50);
     expect(list.scrollTop).toBe(1000);
+  });
+
+  it("read from a little way up, a reply that grows takes its end more than a screen away: the way back to it is there, with no piece arriving and no scroll", async () => {
+    const { transport, list } = await streaming();
+    await deltaPush(transport, { text: "第一段".repeat(100) });
+    scrollTo(list, 1900);
+    await elapse(50);
+    expect(screen.queryByRole("button", { name: "回到最新消息" })).toBeNull();
+    list.grow(200);
+    await elapse(50);
+    expect(screen.getByRole("button", { name: "回到最新消息" })).toBeTruthy();
+    expect(list.scrollTop).toBe(1900);
   });
 
   it("content growing under a list kept at its end never unsticks it, even when a scroll event comes meanwhile", async () => {

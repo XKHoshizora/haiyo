@@ -127,8 +127,9 @@ describe("the album route, the sender's lookup and the refusal's ids (api)", () 
 describe("what a chip and a refused album say", () => {
   it("a chip's failure", () => {
     expect(chipFailureText({ code: "too_large" })).toBe("文件太大，请换个小一点的文件");
-    expect(failureText({ code: "too_large", reason: "quota" })).toBe("附件空间已满，请移除这个附件");
-    expect(chipFailureText({ code: "too_large", reason: "quota" })).toBe("附件空间已满，请移除这个附件");
+    // (Taking the file off makes no room: it is no way out, and is not offered as one.)
+    expect(failureText({ code: "too_large", reason: "quota" })).toBe("存附件的空间不够了，文字照常能发");
+    expect(chipFailureText({ code: "too_large", reason: "quota" })).toBe("存附件的空间不够了，文字照常能发");
     expect(chipFailureText({ code: "unreadable" })).toBe("读不出这个文件（是文件夹吗？）");
     expect(chipFailureText({ code: "rate_limited" })).toBe("上传太频繁，稍后重试");
     expect(chipFailureText({ code: "rate_limited", reason: "busy" })).toBe("同时上传的文件太多，稍后重试");

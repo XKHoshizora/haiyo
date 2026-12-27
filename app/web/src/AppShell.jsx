@@ -34,6 +34,7 @@ import { AddFriendModal } from "./pages/AddFriendModal.jsx";
 import { useNow } from "./pages/useAction.js";
 import { useJumpTo } from "./pages/useJumpTo.js";
 import { PickWordsHost } from "./pages/PickWords.jsx";
+import { NewTopicHost } from "./pages/AgentChatBits.jsx";
 import { ReportHost } from "./pages/ReportModal.jsx";
 
 // `counts`: what an entry's number is, as its name says it to a screen reader (「消息，2 条未读」).
@@ -402,6 +403,7 @@ export default function Shell() {
       <ToastRegion />
       <ReportHost />
       <PickWordsHost />
+      <NewTopicHost />
       {/* A share link's Agent (`/a/<id>`): its card over the list (pages/AgentCard.jsx). */}
       <SharedAgent />
       <RefetchLapsed />

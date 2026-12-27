@@ -61,6 +61,8 @@ export function emptyState(me = null) {
     reportTarget: null,
     /** The message whose words are open to select from (pages/PickWords.jsx `PickWordsHost`): `{conversationId, seq, copied, drawn, above, below}`, or null. */
     pickedWords: null,
+    /** The chat in which 开始新话题 asks now (pages/AgentChatBits.jsx `NewTopicHost`), or null. */
+    topicAsked: null,
   };
 }
 

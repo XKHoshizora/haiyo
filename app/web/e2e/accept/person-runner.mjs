@@ -231,7 +231,7 @@ async function readPane(chat) {
         if (report) tags.push(`转述:${text(report.querySelector(".errand-report-label"))}`);
         if (li.classList.contains("streaming")) tags.push("streaming");
         const foot = li.querySelector(".msg-foot");
-        const footText = foot ? [...foot.children].filter((c) => !c.classList.contains("msg-action")).map(text).filter(Boolean) : [];
+        const footText = foot ? [...foot.children].filter((c) => !c.matches(".msg-action, .msg-copy")).map(text).filter(Boolean) : [];
         out.items.push({
           seq,
           kind: "message",

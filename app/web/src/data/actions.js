@@ -68,6 +68,9 @@ import {
   refillComposer,
   takeRefill,
   handWords,
+  keepTakenBack,
+  wordsOfHeld,
+  writeAgain,
   dismissGroupRunOf,
   dismissRunOf,
   dropWhisper,
@@ -2162,13 +2165,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const token = tokenFor(conversationId);
       const pending = { conversationId, seq };
       const model = getModel();
+      const words = wordsOfHeld(model, conversationId, seq);
       setModel({ ...model, recalling: [...(model.recalling ?? []), pending] });
       const result = await attempt(() => api.recallMessage(conversationId, seq), {
         text: (error) => error.code === "recall_expired" ? "消息发出已超过 2 分钟，不能撤回了。" : "没能撤回消息，请再试一次。",
       });
       const current = getModel();
       const next = { ...current, recalling: current.recalling?.filter(item => item !== pending) };
-      if (token.epoch === epoch()) setModel(result.ok && !staleness(token) ? applyRemoved(next, conversationId, seq, true) : next);
+      if (token.epoch === epoch()) setModel(result.ok && !staleness(token) ? keepTakenBack(applyRemoved(next, conversationId, seq, true), conversationId, seq, words) : next);
       return result;
     },
     // Keep the full roster only in the open disclosure. A newer version invalidates it.
@@ -2258,6 +2262,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     takeRefill: (conversationId) => setModel(takeRefill(getModel(), conversationId)),
     /** `words` (`{text, …}`), written in another chat that is over or deleted here, go into the composer of `conversationId` (model.js `handWords`); nothing is sent. */
     handWords: (conversationId, words) => setModel(handWords(getModel(), conversationId, words)),
+    /** 重新编辑 on my line 「你撤回了一条消息」: the words I took back go into the composer of their chat again; nothing is sent. */
+    writeAgain: (conversationId, seq) => setModel(writeAgain(getModel(), conversationId, seq)),
     // my profile
     /** Resolves the name as stored; throws the route's error (a 401 signs out). */
     updateDisplayName: (displayName) =>
