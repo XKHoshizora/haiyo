@@ -228,6 +228,8 @@ export function applyTimers(state, conversationId) {
   const timers = state.timers ?? {};
   return { ...state, timers: { ...timers, [conversationId]: (timers[conversationId] ?? 0) + 1, "*": (timers["*"] ?? 0) + 1 } };
 }
+/** The timers of every conversation may have changed (a reconnect: no push told of it): counted under `all`, for each list there is. */
+export const applyAllTimers = (state) => ({ ...state, timers: { ...state.timers, all: (state.timers?.all ?? 0) + 1 } });
 
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */
 export const stayOf = (state, conversationId) => state.stays[conversationId] ?? 0;

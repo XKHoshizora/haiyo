@@ -1,14 +1,14 @@
 // The one form of 「定时任务」 (pages/TimersPage.jsx): 新建 asks which Agent (left out where there is one to choose, or the tab is one
 // Agent's), what is to be done, in the owner's own words, and when — once, every day, every week or every month, on the owner's clock, with
-// sensible values in it; 改 opens it filled in. What is chosen is done at once: no second question. A refusal is said in the form, with
-// everything typed still there.
+// sensible values in it; 改 opens it filled in, and sends only what was changed. What is chosen is done at once: no second question. A
+// refusal is said in the form, with everything typed still there; so is what was typed when the form was closed by a slip.
 import React, { useId, useRef, useState } from "react";
 import { myAgents } from "../state/selectors.js";
 import { useStore } from "../data/store.jsx";
 import { forgetDraft, peekDraft, saveDraft } from "../data/drafts.js";
 import { Btn, Field, Modal, Notice, focusInvalid } from "../ui/primitives.jsx";
 import { Select } from "../ui/Select.jsx";
-import { nextText } from "./Timers.jsx";
+import { endedText, goesOn, nextText } from "./Timers.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { isHeld, keepTimer } from "./useTimers.js";
 
@@ -45,8 +45,8 @@ const startOf = (timer, agentId) => ({
   date: timer?.rule.date ?? dayFrom(Date.now(), 1),
   weekdays: timer?.rule.weekdays ?? [1],
   day: timer?.rule.day ?? 1,
-  // The new timer's own id, one for each Agent it is asked of: the same request sent again (a lost answer) is the same timer.
-  ids: {},
+  // Of a new one, by the Agent it was asked of: the timer's own id and what was asked for first. Asked again (the answer was lost), it is that one.
+  asked: {},
 });
 
 /** The rule the form says, as the service takes it. */
@@ -55,6 +55,26 @@ function ruleIn({ repeat, time, date, weekdays, day }) {
   if (repeat === "weekly") return { repeat, weekdays: [...weekdays].sort((a, b) => a - b), time };
   if (repeat === "monthly") return { repeat, day, time };
   return { repeat, time };
+}
+
+/** What a timer, or the form, says: `{what, rule}`. */
+const saidBy = (timer) => ({ what: timer.what, rule: ruleIn(timer.rule) });
+const saidIn = (form) => ({ what: form.what.trim(), rule: ruleIn(form) });
+/** What of `to` is another than in `from`, or null. */
+function changes(from, to) {
+  const changed = Object.entries(to).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(from[key]));
+  return changed.length > 0 ? Object.fromEntries(changed) : null;
+}
+
+/**
+ * What the form `key` was closed with by a slip (×, Back and a tap beside it keep it, 取消 lets it go), or null. A new one asked for whose
+ * answer was lost, and that is in a list here after all, is done with; other words typed since then are for another new one.
+ */
+function keptAs(key, actions) {
+  const kept = peekDraft(key);
+  const there = Object.values(kept?.asked ?? {}).filter((one) => isHeld(actions, one.id));
+  if (there.length === 0) return kept;
+  return there.some((one) => !changes(one, saidIn(kept))) ? null : { ...kept, asked: {} };
 }
 
 /** What is missing, at its place: `{[field]: text}`, or null. The first alone: one thing to put right at a time. */
@@ -94,23 +114,25 @@ export function TimerForm({ timer = null, agent = null, onClose }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const choice = timerAgents(state);
-  const fixed = agent ?? (timer ? state.agents[timer.agentId] : choice.length === 1 ? choice[0] : null);
-  // (A new one closed by a slip is there again: ×, Back and a tap beside it keep what was typed, 取消 lets it go. A change begins from the timer as it is.)
-  const draftKey = timer ? null : `timer.${agent?.id ?? "any"}`;
-  const [form, setForm] = useState(() => {
-    const kept = draftKey && peekDraft(draftKey);
-    // (Kept because its answer was lost, and it is there after all: these words are done with, and its id is that timer's.)
-    const done = kept && Object.values(kept.ids).some((id) => isHeld(actions, id));
-    return { ...startOf(timer, (choice.find((a) => cannotAct(a) === null) ?? choice[0])?.id ?? null), ...(done ? null : kept) };
-  });
+  const draftKey = timer ? `timer.change.${timer.id}` : `timer.${agent?.id ?? "any"}`;
+  const [start] = useState(() => startOf(timer, agent?.id ?? (choice.find((a) => cannotAct(a) === null) ?? choice[0])?.id ?? null));
+  const [form, setForm] = useState(() => ({ ...start, ...keptAs(draftKey, actions) }));
   const [wrong, setWrong] = useState({});
   const [refused, setRefused] = useState("");
   const body = useRef(null);
-  const by = fixed ?? choice.find((a) => a.id === form.agentId) ?? choice[0] ?? null;
-  const set = (patch) => {
-    const next = { ...form, ...patch };
+  const lone = choice.length === 1 && (form.agentId ?? choice[0].id) === choice[0].id ? choice[0] : null;
+  const fixed = agent ?? (timer ? state.agents[timer.agentId] : lone);
+  const by = fixed ?? choice.find((a) => a.id === form.agentId) ?? null;
+  // (What was written for one Agent is never another's by itself: with that one gone the person chooses. One not read yet is no such one.)
+  const meant = state.agents[form.agentId];
+  const gone = !timer && !by && form.agentId !== null && (!meant || meant.loaded || meant.deleted) ? `${meant?.name ?? "原来选的 Agent "}已经不在了${choice.length > 0 ? "，选一下让谁来做" : ""}。` : null;
+  const keep = (next) => {
     setForm(next);
-    if (draftKey) saveDraft(draftKey, next);
+    // (Of a change only what was changed is kept: the rest is the timer's, as it is when the form is opened again.)
+    saveDraft(draftKey, timer ? changes(start, next) : next);
+  };
+  const set = (patch) => {
+    keep({ ...form, ...patch });
     setWrong({});
     setRefused("");
   };
@@ -118,43 +140,57 @@ export function TimerForm({ timer = null, agent = null, onClose }) {
   const close = () => {
     if (busy === null) onClose();
   };
-  const cancel = () => {
-    if (draftKey) forgetDraft(draftKey);
+  /** The form closes with nothing left to keep: 取消, or saved. */
+  const done = () => {
+    forgetDraft(draftKey);
     onClose();
   };
 
+  /**
+   * 新建. Sent again because its answer was lost, it is the same request (`id`): the service answers with the timer it made, as it is by now.
+   * What was typed since it was first asked for is then a change of that one — or a new one, had it ended meanwhile.
+   */
+  const create = async (said) => {
+    const ask = (one) => {
+      keep({ ...form, asked: { ...form.asked, [by.id]: one } });
+      return settled(actions.createTimer({ id: one.id, agentId: by.id, ...said }));
+    };
+    const anew = () => ({ id: globalThis.crypto.randomUUID(), ...said });
+    const { id, ...first } = form.asked[by.id] ?? anew();
+    const made = await ask({ id, ...first });
+    const typedSince = changes(first, said);
+    const lacks = typedSince && changes(saidBy(made), typedSince);
+    if (!lacks) return made;
+    return goesOn(made) ? settled(actions.changeTimer(id, lacks)) : ask(anew());
+  };
+
   const send = async () => {
-    const missing = missingIn(form);
+    const missing = timer || by ? missingIn(form) : { agentId: gone ?? "选一下让谁来做。" };
     if (missing) {
       setWrong(missing);
       focusInvalid(body.current);
       return;
     }
-    const said = { what: form.what.trim(), rule: ruleIn(form) };
+    const said = saidIn(form);
+    const changed = timer && changes(saidBy(timer), said);
     // (Saved as it was: it stays as it is. One that had paused goes on.)
-    if (timer?.state === "on" && said.what === timer.what && JSON.stringify(said.rule) === JSON.stringify(ruleIn(startOf(timer, null)))) return onClose();
-    let id = null;
-    if (!timer) {
-      id = form.ids[by.id] ?? globalThis.crypto.randomUUID();
-      const next = { ...form, ids: { ...form.ids, [by.id]: id } };
-      setForm(next);
-      saveDraft(draftKey, next);
-    }
+    if (timer?.state === "on" && !changed) return done();
     setRefused("");
     const res = await run(
       "send",
-      () => settled(timer ? actions.changeTimer(timer.id, said) : actions.createTimer({ id, agentId: by.id, ...said })),
+      () => (!timer ? create(said) : settled(changed ? actions.changeTimer(timer.id, changed) : actions.resumeTimer(timer.id))),
       (error) => {
         setRefused(refusalText(error));
         return "";
       },
     );
     if (!res.ok) return;
-    if (draftKey) forgetDraft(draftKey);
-    keepTimer(actions, res.value);
-    const when = res.value.next ? `${form.repeat === "once" ? "" : "下次 "}${nextText(res.value.next, Date.now())}` : "";
-    dispatch({ type: "toast", text: [timer ? "改好了" : "定好了", when].filter(Boolean).join("，") });
-    onClose();
+    const now = res.value;
+    keepTimer(actions, now);
+    const when = now.next ? `${now.rule.repeat === "once" ? "" : "下次 "}${nextText(now.next, Date.now())}` : "";
+    // (One asked for before, its answer lost, may have ended by now.)
+    dispatch({ type: "toast", text: goesOn(now) ? [timer ? "改好了" : "定好了", when].filter(Boolean).join("，") : `之前已经定过了，${endedText(now)}` });
+    done();
   };
 
   const group = timer?.where?.own === false ? `「${timer.where.title ?? "群聊"}」` : null;
@@ -166,20 +202,21 @@ export function TimerForm({ timer = null, agent = null, onClose }) {
       locked={busy !== null}
       footer={
         <>
-          <Btn disabled={busy !== null} onClick={cancel}>取消</Btn>
-          <Btn variant="primary" disabled={busy !== null || !by} onClick={send}>
+          <Btn disabled={busy !== null} onClick={done}>取消</Btn>
+          <Btn variant="primary" disabled={busy !== null || (!timer && !by && choice.length === 0)} onClick={send}>
             {timer ? (busy ? "保存中…" : "保存") : busy ? "新建中…" : "新建"}
           </Btn>
         </>
       }
     >
-      <div className="timer-form" ref={body}>
+      <fieldset className="timer-form" ref={body} disabled={busy !== null}>
         {fixed ? (
           <p className="muted">{group ? `由${fixed.name}在${group}里做，群里的人看得到要做什么。` : `由${fixed.name}来做，在你们的私聊里告诉你。`}</p>
-        ) : (
-          <Field label="让谁来做">
+        ) : timer ? null : (
+          <Field label="让谁来做" error={wrong.agentId ?? gone}>
             <Select
               value={by?.id ?? null}
+              placeholder="选一个"
               listLabel="让谁来做"
               options={choice.map((a) => ({ value: a.id, label: choice.some((b) => b.id !== a.id && b.name === a.name) ? `${a.name} ${a.handle}` : a.name }))}
               onChange={(agentId) => set({ agentId })}
@@ -217,7 +254,7 @@ export function TimerForm({ timer = null, agent = null, onClose }) {
           </Field>
         </div>
         {refused && <p className="field-msg" role="alert">{refused}</p>}
-      </div>
+      </fieldset>
     </Modal>
   );
 }

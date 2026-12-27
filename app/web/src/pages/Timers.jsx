@@ -40,6 +40,9 @@ export function ruleText(rule) {
   return `每天 ${time}`;
 }
 
+/** Whether a timer still has something to do: it runs, or it paused and may go on. */
+export const goesOn = (timer) => timer.state === "on" || timer.state === "paused";
+
 /**
  * How a timer that is no longer running ended, said short: stopped; a one-off done only when a reply it made was posted — else not done,
  * with why when it is known (its owner's alone: a member is never sent an ended timer).
@@ -186,7 +189,7 @@ function TimerLine({ timer }) {
  */
 export function TimerLines({ ids, conv, running = false }) {
   const { timers, failed, read } = useRoomTimers(conv.id);
-  const shown = ids.map((id) => timers?.find((t) => t.id === id)).filter((t) => t && (!running || t.state === "on" || t.state === "paused"));
+  const shown = ids.map((id) => timers?.find((t) => t.id === id)).filter((t) => t && (!running || goesOn(t)));
   // (Read after the reply is there: a list at its newest message stays there when the line comes under it.)
   useGrowOnSize(shown.length);
   if (failed && ids.length) return <ReadFailure retry={read}>定时任务暂时无法读取。</ReadFailure>;

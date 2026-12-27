@@ -2136,7 +2136,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     social: { enabled: model.socialOn === true, ...(model.agentGroups ? { groups: true } : {}) },
     /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
     waitingNews: model.waiting ?? {},
-    /** Conversation id (and `*`, all) → how many `timers` pushes came (model.js `applyTimers`): the lines and the Agent's page read again. */
+    /** Conversation id (and `*`, any) → how many `timers` pushes came, and `all`: how often every one may have changed (model.js `applyTimers`, `applyAllTimers`). */
     timersNews: model.timers ?? {},
     /** How many `memory` pushes came: an open 关于我 is read again. */
     memoryNews: model.memoryNews ?? 0,

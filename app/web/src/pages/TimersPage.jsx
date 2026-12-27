@@ -11,14 +11,13 @@ import { CalendarClock, ChevronLeft, ChevronRight, Plus } from "../icons.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { TimerForm, cannotAct, timerAgents } from "./TimerForm.jsx";
-import { WHY_NOT, endedText, nextText, ruleText } from "./Timers.jsx";
+import { WHY_NOT, endedText, goesOn, nextText, ruleText } from "./Timers.jsx";
 import { useAgentTimers, useMyTimers, useTimerActs } from "./useTimers.js";
 import { useNow } from "./useAction.js";
 
 /** What the page, its row and the tab are called. */
 export const TIMERS = "定时任务";
 
-const goesOn = (timer) => timer.state === "on" || timer.state === "paused";
 /** What goes on first: what runs by its next moment, then what paused; then what ended, the latest first, as the service lists it. */
 const inOrder = (timers) => {
   const rank = (t) => (t.state === "on" ? 0 : t.state === "paused" ? 1 : 2);

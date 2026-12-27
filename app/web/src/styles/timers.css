@@ -45,6 +45,7 @@ span.timer-place { display: inline-flex; align-items: center; color: var(--ink-3
 
 /* The form (pages/TimerForm.jsx). A few choices in one row of equal boxes, each a finger tall, the gap between two half of each; the chosen
    ones filled. The seven days take two rows where one would leave them narrower than a finger. */
+.timer-form { min-width: 0; margin: 0; padding: 0; border: 0; }
 .timer-form > .muted { margin: 0 0 4px; }
 .timer-form .field { margin: 14px 0; }
 .timer-picks { min-width: 0; margin: 0; padding: 0; border: 0; }

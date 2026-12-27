@@ -3,7 +3,7 @@
 // Agent list, 新建 and 改 in one form, and the same list and form in one Agent's own tab — over the real data layer with the fake
 // transport and fake routes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, A2, AG1, AG2, G1, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, deferred, group, syncOf } from "./fixtures.js";
 import { NOW, button, click, dialog, flush, inMain, installBrowser, mainText, openApp, push, toastText } from "./harness.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
@@ -55,7 +55,8 @@ async function openAt(path = "/agents/timers", { agents = [HELPER, COOK], timers
   const routes = {
     getTimers: vi.fn(async () => ({ timers: held.timers })),
     getAgentTimers: vi.fn(async (id) => ({ timers: held.timers.filter((t) => t.agentId === id) })),
-    createTimer: vi.fn(async ({ id, agentId, what, rule }) => put(timer(0, { id, agentId, conversationId: agentId === AG2 ? A2 : A1, what, rule, next: wall(17, 8) }))),
+    // (The same id again: that timer, as it is by now.)
+    createTimer: vi.fn(async ({ id, agentId, what, rule }) => one(id) ?? put(timer(0, { id, agentId, conversationId: agentId === AG2 ? A2 : A1, what, rule, next: wall(17, 8) }))),
     stopTimer: vi.fn(async (id) => put({ ...one(id), state: "stopped", why: "owner", next: null })),
     resumeTimer: vi.fn(async (id) => put({ ...one(id), state: "on", why: null, next: wall(17, 8) })),
     changeTimer: vi.fn(async (id, body) => put({ ...one(id), state: "on", why: null, ...body, next: wall(18, 9) })),
@@ -199,6 +200,40 @@ describe("the page", () => {
     await flush();
     expect(routes.getTimers).toHaveBeenCalledTimes(2);
     expect(cards()).toEqual([]);
+  });
+
+  it("after a reconnect they are read again: what changed meanwhile was told to nobody here", async () => {
+    const { routes, held, layer } = await openAt("/agents/timers", { timers: [timer(1)] });
+    held.timers = [timer(1, { what: "告诉我后天的天气" }), timer(2, { what: "喝水", next: wall(17, 9) })];
+    await act(async () => layer.pause());
+    await act(async () => layer.resume());
+    await flush();
+    expect(routes.getTimers).toHaveBeenCalledTimes(2);
+    expect(words(running())).toEqual(["告诉我后天的天气", "喝水"]);
+    expect(row().textContent).toContain("2 个进行中");
+  });
+
+  it("a list asked for before something was done here, and answered after it, does not undo it on the page", async () => {
+    const late = deferred();
+    const { transport, held, routes } = await openAt("/agents/timers", { timers: [timer(1), timer(2, { what: "喝水", next: wall(17, 9) })] });
+    const before = [timer(1), timer(2, { what: "喝水", rule: { repeat: "daily", time: "09:30" }, next: wall(17, 9, 30) })];
+    routes.getTimers.mockImplementationOnce(() => late.promise);
+    await push(transport, { type: "timers", conversationId: A1 });
+    await click(within(running()[0]).getByRole("button", { name: "停掉" }));
+    await click(inMain().getByRole("button", { name: "新建" }));
+    type("要做什么", "浇花");
+    await press("新建");
+    late.resolve({ timers: before });
+    await flush();
+    // (What it says of the others is news.)
+    expect(words(running())).toEqual(["浇花", "喝水"]);
+    expect(running()[1].textContent).toContain("每天 9:30");
+    expect(words(ended())).toEqual(["告诉我今天的天气"]);
+    // One asked for later has the last word.
+    held.timers = [timer(1)];
+    await push(transport, { type: "timers", conversationId: A1 });
+    await flush();
+    expect([words(running()), words(ended())]).toEqual([["告诉我今天的天气"], []]);
   });
 
   it("empty: one sentence of what one can do here, and the button", async () => {
@@ -369,6 +404,110 @@ describe("新建", () => {
     expect(routes.createTimer.mock.calls[1][0].id).not.toBe(id);
   });
 
+  describe("asked for, its answer lost, and there after all", () => {
+    /** 新建 of 「喝水」 whose answer is lost; then `since` is done to that timer elsewhere. The page has not heard of either. */
+    const lostOne = async (since) => {
+      const app = await open({});
+      const make = app.routes.createTimer.getMockImplementation();
+      app.routes.createTimer.mockImplementationOnce(async (body) => {
+        await make(body);
+        throw apiError(0, "network_error");
+      });
+      type("要做什么", "喝水");
+      await press("新建");
+      expect(alerts()).toEqual(["连不上服务，请检查网络后重试。"]);
+      app.held.timers = app.held.timers.map((t) => ({ ...t, ...since }));
+      return { ...app, id: app.routes.createTimer.mock.calls[0][0].id };
+    };
+
+    it("sent again it is that timer as it is by now: what was changed elsewhere since stays", async () => {
+      const { routes, id } = await lostOne({ rule: { repeat: "daily", time: "10:00" } });
+      await press("新建");
+      expect(routes.createTimer.mock.calls.map(([body]) => body.id)).toEqual([id, id]);
+      expect(routes.changeTimer).not.toHaveBeenCalled();
+      expect(dialog()).toBeNull();
+      expect(running()[0].textContent).toContain("每天 10:00");
+    });
+
+    it("what was typed since the first try is a change of that one, of nothing else in it", async () => {
+      const { routes, id } = await lostOne({ rule: { repeat: "daily", time: "10:00" } });
+      type("要做什么", "喝一大杯水");
+      await press("新建");
+      expect(routes.changeTimer.mock.calls).toEqual([[id, { what: "喝一大杯水" }]]);
+      expect(words(running())).toEqual(["喝一大杯水"]);
+      expect(running()[0].textContent).toContain("每天 10:00");
+    });
+
+    it("ended meanwhile, it is said to be; other words typed since are a new one, never lost", async () => {
+      await lostOne({ state: "stopped", why: "owner", next: null });
+      await press("新建");
+      expect(toastText()).toBe("之前已经定过了，已停掉");
+      expect(running()).toEqual([]);
+      cleanup();
+      forgetDrafts();
+      const { routes, id } = await lostOne({ state: "stopped", why: "owner", next: null });
+      type("要做什么", "喝一大杯水");
+      await press("新建");
+      expect(routes.changeTimer).not.toHaveBeenCalled();
+      expect(routes.createTimer.mock.calls.at(-1)[0]).toMatchObject({ what: "喝一大杯水" });
+      expect(routes.createTimer.mock.calls.at(-1)[0].id).not.toBe(id);
+      expect(words(running())).toEqual(["喝一大杯水"]);
+      expect(toastText()).toBe("定好了，下次 明天 8:00");
+    });
+
+    it("seen in the list by now: other words typed since are there when 新建 is opened again, for a new one", async () => {
+      const { transport, routes, id } = await lostOne({});
+      type("要做什么", "喝一大杯水");
+      await push(transport, { type: "timers", conversationId: A1 });
+      await flush();
+      await press("关闭");
+      await click(inMain().getByRole("button", { name: "新建" }));
+      expect(field("要做什么").value).toBe("喝一大杯水");
+      await press("新建");
+      expect(routes.createTimer.mock.calls.at(-1)[0].id).not.toBe(id);
+      expect(words(running()).sort()).toEqual(["喝一大杯水", "喝水"]);
+    });
+  });
+
+  it("what was written for an Agent that is gone by now goes to no other by itself: said, and one is chosen", async () => {
+    const { transport, routes } = await open({});
+    pickOption(field("让谁来做"), AG2);
+    type("要做什么", "想一道晚饭");
+    transport.handlers.agent = (id) => (id === AG2 ? { ...COOK, deleted: true } : HELPER);
+    transport.handlers.agents = () => ({ agents: [HELPER, { ...COOK, deleted: true }] });
+    await push(transport, { type: "agent", id: AG2 });
+    await flush();
+    const asks = async () => {
+      expect(alerts()).toEqual(["厨师已经不在了，选一下让谁来做。"]);
+      expect(field("让谁来做").textContent).toBe("选一个");
+      await press("新建");
+      expect(routes.createTimer).not.toHaveBeenCalled();
+      expect(field("要做什么").value).toBe("想一道晚饭");
+    };
+    await asks();
+    // Opened again it is the same.
+    await press("关闭");
+    await click(inMain().getByRole("button", { name: "新建" }));
+    await asks();
+    pickOption(field("让谁来做"), AG1);
+    expect(alerts()).toEqual([]);
+    await press("新建");
+    expect(routes.createTimer.mock.calls[0][0]).toMatchObject({ agentId: AG1, what: "想一道晚饭" });
+  });
+
+  it("while it is being saved nothing in the form can be changed; refused, all of it can", async () => {
+    const answer = deferred();
+    await open({ api: { createTimer: vi.fn(() => answer.promise) } });
+    type("要做什么", "喝水");
+    await press("新建");
+    const closed = () => [field("让谁来做"), field("要做什么"), field("每天"), field("几点")].map((el) => el.matches(":disabled"));
+    expect(closed()).toEqual([true, true, true, true]);
+    answer.reject(apiError(409, "timer_full"));
+    await flush();
+    expect(closed()).toEqual([false, false, false, false]);
+    expect(field("要做什么").value).toBe("喝水");
+  });
+
   it("one Agent alone is not asked about; one that would not act says so before it is set", async () => {
     await open({ agents: [{ ...HELPER, paused: true }] });
     expect(within(dialog()).queryByLabelText("让谁来做")).toBeNull();
@@ -403,8 +542,62 @@ describe("改", () => {
     expect(routes.changeTimer).not.toHaveBeenCalled();
     await click(within(running()[1]).getByRole("button", { name: "改" }));
     await press("保存");
-    expect(routes.changeTimer).toHaveBeenCalledWith(idOf(2), { what: "讲个笑话", rule: { repeat: "daily", time: "08:00" } });
+    expect(routes.changeTimer).not.toHaveBeenCalled();
+    expect(routes.resumeTimer).toHaveBeenCalledWith(idOf(2));
     expect(running().every((c) => c.textContent.includes("下次"))).toBe(true);
+  });
+
+  it("only what was changed is sent: what another device changed meanwhile stays", async () => {
+    const { routes, held } = await openAt("/agents/timers", { timers: [timer(1, { rule: { repeat: "weekly", weekdays: [1, 3], time: "21:00" } })] });
+    await click(within(running()[0]).getByRole("button", { name: "改" }));
+    held.timers = [timer(1, { what: "告诉我北京的天气", rule: { repeat: "weekly", weekdays: [1, 3], time: "21:00" } })];
+    // (A day taken out and put in again is no change.)
+    await choose("周一");
+    await choose("周一");
+    type("几点", "20:00");
+    await press("保存");
+    expect(routes.changeTimer.mock.calls).toEqual([[idOf(1), { rule: { repeat: "weekly", weekdays: [1, 3], time: "20:00" } }]]);
+    expect(words(running())).toEqual(["告诉我北京的天气"]);
+    await click(within(running()[0]).getByRole("button", { name: "改" }));
+    type("要做什么", "告诉我上海的天气");
+    await press("保存");
+    expect(routes.changeTimer.mock.calls[1]).toEqual([idOf(1), { what: "告诉我上海的天气" }]);
+  });
+
+  it("closed by a slip, what was typed is there when the same timer's 改 is opened again, over the timer as it is by now; 取消 lets it go, and so does saving", async () => {
+    const { transport, held, routes } = await openAt("/agents/timers", { timers: [timer(1), timer(2, { what: "喝水", next: wall(17, 9) })] });
+    const change = (n) => click(within(running()[n]).getByRole("button", { name: "改" }));
+    await change(0);
+    type("要做什么", "告诉我北京的天气");
+    await press("关闭");
+    held.timers = [timer(1, { rule: { repeat: "daily", time: "07:00" } }), held.timers[1]];
+    await push(transport, { type: "timers", conversationId: A1 });
+    await flush();
+    // (Another one's is its own.)
+    await change(1);
+    expect(field("要做什么").value).toBe("喝水");
+    await press("关闭");
+    await change(0);
+    expect([field("要做什么").value, field("几点").value]).toEqual(["告诉我北京的天气", "07:00"]);
+    await press("取消");
+    await change(0);
+    expect(field("要做什么").value).toBe("告诉我今天的天气");
+    type("要做什么", "告诉我上海的天气");
+    await press("关闭");
+    await change(0);
+    const answer = deferred();
+    routes.changeTimer.mockImplementationOnce(() => answer.promise);
+    await press("保存");
+    expect(field("要做什么").matches(":disabled")).toBe(true);
+    answer.resolve(timer(1, { what: "告诉我上海的天气", rule: { repeat: "daily", time: "07:00" } }));
+    await flush();
+    expect(routes.changeTimer.mock.calls).toEqual([[idOf(1), { what: "告诉我上海的天气" }]]);
+    expect(dialog()).toBeNull();
+    held.timers = [timer(1, { what: "告诉我广州的天气" })];
+    await push(transport, { type: "timers", conversationId: A1 });
+    await flush();
+    await change(0);
+    expect(field("要做什么").value).toBe("告诉我广州的天气");
   });
 
   it("one that speaks in a group says who will read the words; what the service refuses is said in the form", async () => {
