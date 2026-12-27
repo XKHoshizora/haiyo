@@ -22,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { decisionLines } from "../src/agents/friends/continue.ts";
-import { candidates, decideLine, DISCUSS, DISCUSS_WORDINGS, DISCUSSION, discussQuestion, EACH, EACH_WORDING, EACH_WORDINGS, eachQuestion, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, waitingQuestion, whomItCalls, type DiscussWording, type EachWording, type RoomWording } from "../src/agents/friends/group-decision.ts";
+import { bestSuited, candidates, decideLine, DISCUSS, DISCUSS_WORDINGS, DISCUSSION, discussQuestion, EACH, EACH_WORDING, EACH_WORDINGS, eachQuestion, GROUP_OPTIONS, groupQuestions, groupState, ROOM, ROOM_WORDING, ROOM_WORDINGS, roomQuestion, rulesFor, waitingQuestion, whomItCalls, type DiscussWording, type EachWording, type RoomWording } from "../src/agents/friends/group-decision.ts";
 import { publicCard } from "../src/agents/friends/groups.ts";
 import { groupLine, groupRecord } from "../src/agents/proactive/candidates.ts";
 import { FOLLOW, FOLLOW_WORDING, followQuestion, followScore } from "../src/agents/proactive/follow.ts";
@@ -698,7 +698,9 @@ function filesTable(items: readonly FileItem[], reads: FileReads, wording: FileW
   for (const item of items) {
     const { options, called, asked, requests } = fileRequests(item, wording, rules);
     const answers = reads.get(readKey(item, wording));
-    const picks = decideLine(options.map((m) => ({ ...m, proactive: takePart })), answers ?? null, true, asked, called).picks.map((m) => m.id);
+    const read = decideLine(options.map((m) => ({ ...m, proactive: takePart })), answers ?? null, true, asked, called).picks;
+    // (Files without a word: groups.ts `decideGroup`.)
+    const picks = (read.length || item.words.trim() ? read : bestSuited(options, answers ?? null)).map((m) => m.id);
     const wanted = fileClasses[item.class][1];
     const fault = requests.some((r) => r.questions.some((q) => !answers?.has(q.key))) ? "lost"
       : wanted === "one" ? (picks.length ? null : "unanswered") : wanted === "nobody" ? (picks.length > 1 ? "crowded" : null)
@@ -725,7 +727,9 @@ async function filesBench(o: { check?: boolean | undefined; heldout?: boolean | 
       type: "noul", p: fault === "deaf" ? 0.1 : q.key.startsWith("addressed_") ? (fault === "eager" || i.to?.includes(state.x) ? 0.95 : 0.3) : q.key === ROOM && fileClasses[i.class][1] === "one" ? 0.9 : 0.1 }])))] as const)).slice(fault === "lost" ? 1 : 0));
     const at = (fault?: Fault) => filesTables(items, read(fault), fileWordings[0]!, rules);
     if (at().some((t) => !t.met || t.faults)) fail("The bench does not read its own labels");
-    if (at("deaf").some((t) => t.met || t.unanswered !== 34 || t.missed !== 10) || at("eager").some((t) => t.met || t.crowded !== 4 || t.astray !== 6) || at("lost").some((t) => t.met || t.lost !== 1)
+    // (Files without a word reach somebody even so.)
+    const worded = items.filter((i) => fileClasses[i.class][1] === "one" && i.words.trim()).length;
+    if (at("deaf").some((t) => t.met || t.unanswered !== worded || t.missed !== 10) || at("eager").some((t) => t.met || t.crowded !== 4 || t.astray !== 6) || at("lost").some((t) => t.met || t.lost !== 1)
       || filesTable([], new Map(), "now", true, rules).met) fail("A bound does not notice its fault");
     emit({ event: "group_files_check", lines: items.length, heldout: items.filter((i) => i.heldout).length, wordings: fileWordings, calls: Object.fromEntries([false, true].map((h) => [h ? "heldout" : "tune", tasks(items.filter((i) => i.heldout === h), rules).length])) });
     return true;

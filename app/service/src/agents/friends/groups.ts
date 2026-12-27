@@ -42,7 +42,7 @@ import { namesakesHere } from "../names.ts";
 import { callName, labelName, labelSafe, oneLine, type Named, type Namesakes } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
-import { candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
+import { bestSuited, candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
 import { askFriendJudge, reserveGroupJudgement } from "./judge.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { friendRoom, type Queued } from "./turns.ts";
@@ -425,11 +425,14 @@ async function answeredHere(t: Tx, id: string, causes: Record<string, GroupCause
 }
 
 /** The other Agents who have said something to line `seq`, each once, in the order they did: by what each of the lines `since` was written
- * for, never by who has spoken. Null when one of those lines has no record of that. */
-export function answeredLine(since: ReadonlyArray<Named & { wrote: GroupCause | null }>, seq: number, self: string): Named[] | null {
+ * for, never by who has spoken. Null when one of those lines has no record of that, or only announced what never came (`unkept`): neither an
+ * answer nor nothing. */
+export function answeredLine(since: ReadonlyArray<Named & { wrote: GroupCause | null; unkept?: boolean }>, seq: number, self: string): Named[] | null {
   const others = since.filter((l) => l.id !== self);
   if (others.some((l) => l.wrote === null)) return null;
-  return [...new Map(others.filter((l) => seqsOf(l.wrote).includes(seq)).map(({ id, name, handle }) => [id, { id, name, handle }])).values()];
+  const said = others.filter((l) => seqsOf(l.wrote).includes(seq)), kept = said.filter((l) => !l.unkept);
+  if (said.length && !kept.length) return null;
+  return [...new Map(kept.map(({ id, name, handle }) => [id, { id, name, handle }])).values()];
 }
 
 /** `answeredLine`, from what is stored. */
@@ -620,7 +623,12 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     for (const [i, line] of lines.entries()) {
       // Another call can have applied the earlier ones by now.
       if (line.seq <= current.judged) continue;
-      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdicts[i]!.quiet, settled: verdicts[i]!.closing ? settled : undefined, picks: verdicts[i]!.picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
+      const verdict = verdicts[i]!;
+      // Files without a word ask for nothing that could be judged, and whoever sends them here means somebody to look all the same: one does,
+      // when nothing was said since (that says what they are for) and nobody owes a person an answer already, who then sees them too.
+      const picks = line.human && !line.text.trim() && !line.removed && line === newest && !current.overtaken && !verdict.picks.length
+        && !waiting.some((agent) => owesPerson(causes[agent])) ? bestSuited(verdict.options, verdict.answers) : verdict.picks;
+      const after = placesAfter({ seq: line.seq, person: line.human, quiet: verdict.quiet, settled: verdict.closing ? settled : undefined, picks, wrote: line.wrote }, { waiting, causes }, line === newest ? redundant : new Set());
       waiting = after.waiting.filter((agent) => (since.get(agent) ?? Infinity) < line.seq);
       causes = Object.fromEntries(Object.entries({ ...causes, ...after.causes }).filter(([agent]) => waiting.includes(agent)));
       dropped += after.dropped;

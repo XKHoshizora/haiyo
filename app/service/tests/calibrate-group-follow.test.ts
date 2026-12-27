@@ -207,12 +207,12 @@ it("--discuss is no pass with a call lost, and its held-out half is judged at on
 
 type FileSaid = string | { files: string[]; text?: string };
 const filesFile = JSON.parse(readFileSync(new URL("../calibration/group-files.json", import.meta.url), "utf8")) as { lines: Array<{ id: string; cast: string; class: string; tail?: Array<[string, FileSaid]>; message: FileSaid; to?: string[] }> };
-/** Hears a file only where it is told what kind it is; words, and whoever a line is said to, it always hears. */
+/** Hears what is asked of all of them with a file only where it is told what kind it is; words alone, and whoever a line is said to, it always hears. */
 const filesJudge = () => scriptedJudge().answer((state, questions) => {
   const { earlier, latest, x } = JSON.parse(state) as { earlier: Array<{ text: string }>; latest: { text: string }; x: string };
   const seen = JSON.stringify([...earlier, latest].map((l) => l.text));
   const line = filesFile.lines.find((l) => Object.values(FILE_WORDINGS).some((tell) => JSON.stringify([...(l.tail ?? []).map(([, said]) => said), l.message].map((m) => (typeof m === "string" ? m : tell(m)))) === seen))!;
-  const heard = line.class !== "remark" && !line.to && !(typeof line.message !== "string" && !line.message.text && latest.text.startsWith("[文件] "));
+  const heard = line.class !== "remark" && !line.to && !(typeof line.message !== "string" && latest.text.startsWith("[文件] "));
   return Object.fromEntries(questions.map((q) => [q.key, q.key === "room" ? (heard ? 0.9 : 0.1) : q.key.startsWith("addressed_") && line.to?.includes(x) ? 0.95 : 0.1]));
 });
 
@@ -227,11 +227,12 @@ it("--files tells the decision of a file in both ways, eight calls at a time, an
   expect(await calibrate(["--files", "--tune"], (r) => rows.push(r), () => counting)).toBe(true);
   expect(most).toBe(8);
   const of = (wording: string) => rows.filter((r) => r.event === "group_files_tune" && r.wording === wording);
-  // Alone, an album, a document, a recording: nine without a word of their own in this half reach nobody here as they are told now.
-  expect(of("now").map((r) => [r.take_part, r.unanswered, r.missed, r.crowded, r.lost, r.met])).toEqual([[true, 9, 0, 0, 0, false], [false, 9, 0, 0, 0, false]]);
-  expect(of("now")[0]!.classes).toEqual({ alone: 4, album: 1, document: 2, recording: 2 });
+  // The five asked of all of them in the words with a file reach nobody here as they are told now. The nine without a word somebody takes up
+  // whatever the judge says (groups.ts `decideGroup`).
+  expect(of("now").map((r) => [r.take_part, r.unanswered, r.missed, r.crowded, r.lost, r.met])).toEqual([[true, 5, 0, 0, 0, false], [false, 5, 0, 0, 0, false]]);
+  expect(of("now")[0]!.classes).toEqual({ room: 3, album: 2 });
   expect(of("kind").map((r) => [r.unanswered, r.missed, r.astray, r.crowded, r.lost, r.met, r.wrong])).toEqual([[0, 0, 0, 0, 0, true, []], [0, 0, 0, 0, 0, true, []]]);
-  expect(rows.at(-1)).toEqual({ event: "group_files_chosen", chosen: "kind", faults: { now: 18, kind: 0 } });
+  expect(rows.at(-1)).toEqual({ event: "group_files_chosen", chosen: "kind", faults: { now: 10, kind: 0 } });
   // Counts, and ids of the tuning half alone.
   const said = JSON.stringify(rows);
   for (const { message: m } of filesFile.lines) for (const text of typeof m === "string" ? [m] : [...m.files, ...(m.text ? [m.text] : [])]) expect(said.includes(text)).toBe(false);

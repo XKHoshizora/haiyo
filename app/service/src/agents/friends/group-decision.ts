@@ -246,6 +246,17 @@ export function closes(answers: ReadonlyMap<string, Answer> | null, rules: Pick<
   return closing?.type === "noul" && closing.p >= rules.groupClosingAt;
 }
 
+/** The one of `options` a line put to all of them suits best: how far it is said to that Agent and how sure that Agent has something of its
+ * own to say count alike, and an even score goes by the candidates' order. It is put to them, so it is an address, whether or not they take
+ * part by themselves; but to all of them, so it is not this one's alone (`named`). */
+export function bestSuited(options: readonly { id: string }[], answers: ReadonlyMap<string, Answer> | null): Picked[] {
+  const score = (key: string) => {
+    const a = answers?.get(key);
+    return a?.type === "noul" ? a.p : 0;
+  };
+  return options.map((m, i) => ({ id: m.id, p: score(`addressed_${i}`) + score(`adds_${i}`) })).sort((a, b) => b.p - a.p).slice(0, 1).map(({ id }) => ({ id, why: "addressed" }));
+}
+
 /** Decide only NEW places. An unanswered judgement cannot take an older place away. Observation counts just the extra
  * speakers an addition would admit. It cannot change even the order of two Agents who were both addressed. A tie keeps
  * the candidates' order (picked mentions, names in prose, then time since speaking). */
@@ -297,16 +308,10 @@ export function decideLine(
   }
   const addressed = ranked.filter((r) => r.why !== "adds");
   const named = new Set(person ? addressed.filter((r) => called.includes(r.id) || addressed.length === 1).map((r) => r.id) : []);
-  // Nobody answers so far, and the person asked the room for something. As among friends one of them takes it, the one it suits best: how
-  // far it is said to that Agent and how sure that Agent has something of its own to say count alike, and an even score goes by the
-  // candidates' order. It is put to them, so it is an address, whether or not they take part by themselves. A second is free to add. It was
-  // put to all of them, though, so it is not this one's alone (`named`).
+  // Nobody answers so far, and the person asked the room for something. As among friends one of them takes it. A second is free to add.
   const room = score(ROOM);
   const asked = person && stop === false && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt;
-  if (asked && !ranked.length) {
-    const suits = options.map((m, i) => ({ id: m.id, why: "addressed" as const, p: (score(`addressed_${i}`) ?? 0) + (score(`adds_${i}`) ?? 0) }));
-    ranked.push(...suits.sort((a, b) => b.p - a.p).slice(0, 1));
-  }
+  if (asked && !ranked.length) ranked.push(...bestSuited(options, answers).map((m) => ({ ...m, p: 1 })));
   ranked.sort((a, b) => b.p - a.p);
   // A remark nobody put to anyone is taken up by one, as among friends: 「闹钟响了三次我都没醒」 drew three answers at once. Whoever has
   // something to add to that answer is asked about it when it is there.

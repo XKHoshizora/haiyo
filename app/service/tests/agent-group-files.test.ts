@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { FILE_WORDINGS } from "../scripts/calibrate-group-follow.ts";
 import { leaseQuietGroup } from "../src/agents/friends/group-start.ts";
 import { decideGroup, judgementsDue, type GroupCause } from "../src/agents/friends/groups.ts";
@@ -163,6 +163,43 @@ it("a picture without a word is judged as any line is, and whoever it is for ans
   }
 });
 
+// What it is for cannot be read from a file's name: with nothing said, half of them had nobody (docs/acceptance/agent-friends/groups.md).
+it("files without a word are taken up by the one Agent they suit best, unless somebody owes a person an answer already or words follow at once", async () => {
+  const { a, x, y, z, id } = await room();
+  const suits = (who: Member) => judge.answer((state, questions) => {
+    const about = (JSON.parse(state) as { x?: string }).x;
+    return Object.fromEntries(questions.map(({ key }) => [key, key.startsWith("adds_") && about === who.name ? 0.6 : key.startsWith("addressed_") ? 0.3 : key === "closing" ? 0.9 : 0]));
+  });
+  suits(y);
+  const seq = await sends(a, id, [await png()]);
+  expect(await list(id)).toMatchObject({ waiting: [y.id], causes: { [y.id]: { seq, writer: "person", why: "addressed", asked: [seq] } } });
+  expect((await list(id)).causes[y.id]).not.toHaveProperty("named");
+  // Another before that one has spoken: it sees both.
+  suits(x);
+  await sends(a, id, [["合同.pdf", PDF]]);
+  expect((await list(id)).waiting).toEqual([y.id]);
+  await speaks(id, y);
+  expect((await list(id)).waiting).toEqual([]);
+  // A caption is words: judged like any others.
+  await sends(a, id, [await png()], "月亮真圆");
+  expect((await list(id)).waiting).toEqual([]);
+  // Words sent while the picture is still being judged say what it is for, and whom.
+  const real = judge.ask, held: Array<() => void> = [];
+  judge.ask = async (...args) => { await new Promise<void>((go) => held.push(go)); return real.apply(judge, args); };
+  onTestFinished(() => { judge.ask = real; });
+  await posts(a, id, [await png()]);
+  await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
+  const first = held.splice(0);
+  heard({ to: [z] });
+  const text = await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "这个印子用什么能擦掉？", clientTxn: `gf${++n}` });
+  judge.ask = real;
+  for (const go of first) go();
+  await app.friends.idle();
+  for (const go of held) go();
+  await app.friends.idle();
+  expect(await list(id)).toMatchObject({ waiting: [z.id], causes: { [z.id]: { seq: text.json.message.seq } } });
+});
+
 it("a picture sent while a line before it is being decided is a newer line: each is decided once, in the order they were said", async () => {
   const { a, b, x, y, id } = await room();
   const held: Array<() => void> = [];
@@ -231,7 +268,7 @@ it("a picture ends a quiet: the group has been quiet since it, it is the line wh
   expect(await app.agentWorker.runOnce()).toBe(true);
   await app.friends.idle();
   const opener = (await written(id)).at(-1)!;
-  const picture = await sends(a, id, [await png()]);
+  const picture = await sends(a, id, [await png()], "摆好了，就这样");
   await age(id, picture - 1, 60);
   await db.query("update messages set created_at = now() - interval '7 hours' where conversation_id = $1 and seq = $2", [id, picture]);
   const lease = await leaseQuietGroup({ db, judge, config: app.deps.config, log: app.log } as never);
@@ -380,9 +417,10 @@ it("a model that cannot see is told the picture's name and, in an album, why it 
 });
 
 it("a quoted picture is named in the quote with the number it has here", async () => {
-  const { a, b, x, id } = await room("eyes");
-  heard({ closing: 1 });
+  const { a, b, x, y, z, id } = await room("eyes");
   const picture = await sends(b, id, [await png("图纸.png")]);
+  const [first] = (await list(id)).waiting;
+  await speaks(id, [x, y, z].find((m) => m.id === first)!);
   heard({ to: [x] });
   await say(a, id, "这张能看懂吗", picture);
   const call = await speaks(id, x);
