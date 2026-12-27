@@ -7,7 +7,7 @@ import { drawnText } from "../ui/drawnText.js";
 import { accountHold, PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
-import { remarkOf, shownName } from "../data/remarks.js";
+import { ownName, remarkOf, shownName } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
 import { noticeWords } from "./notices.js";
 
@@ -216,7 +216,7 @@ export const copiedTextOf = (state, msg) => {
     fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)),
     known: (id) => {
       const who = known(id);
-      return who ? { displayName: who.displayName, name: who.name } : null;
+      return who ? { displayName: ownName(who), name: ownName(who) } : null;
     },
   });
 };

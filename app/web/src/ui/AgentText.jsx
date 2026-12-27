@@ -304,8 +304,12 @@ function PlainTail({ source, from, to, epoch }) {
     if (h && h.epoch === epoch && h.from === from && to >= h.to) {
       if (to > h.to) node.appendData(source.slice(h.to, to));
     } else {
-      if (h && h.epoch === epoch && from > h.from) moveSelection(node, from - h.from);
-      node.data = source.slice(from, to);
+      // What the tree took is cut off, not written over: words selected in the rest stay so.
+      if (h && h.epoch === epoch && from > h.from && from <= h.to && to >= h.to) {
+        moveSelection(node, from - h.from);
+        node.deleteData(0, from - h.from);
+        node.appendData(source.slice(h.to, to));
+      } else node.data = source.slice(from, to);
     }
     held.current = { epoch, from, to };
   }, [source, from, to, epoch]);

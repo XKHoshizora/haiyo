@@ -342,6 +342,49 @@ describe("a reply being written", () => {
       expect(container.querySelector(".md-grow").textContent).toBe("");
     });
 
+    it("they stay when the words after them, that came at once with them, turn bold", async () => {
+      const { container, to } = await writing("先去湖边，再**上");
+      select(container.querySelector(".md p"), "湖边");
+      await to("先去湖边，再**上山**，看`日");
+      expect(selected()).toBe("湖边");
+      select(container.querySelector(".md p"), "，看");
+      await to("先去湖边，再**上山**，看`日落`");
+      expect(container.querySelector(".md p").textContent).toBe("先去湖边，再上山，看日落");
+      expect(selected()).toBe("，看");
+    });
+
+    it("words of the newest that the next tree does not hold yet stay selected too, alone or from before", async () => {
+      // (Paced: a tree is taken also when more has come since it was asked for. Its frames tell the time by Date.now().)
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const all = (text) => (
+        <div className="bubble">
+          <StreamingAgentText text={text} paced all />
+        </div>
+      );
+      for (const picked of ["日落", "湖边，再上山看看"]) {
+        const { container, rerender, unmount } = render(all("先去湖边"));
+        await settle();
+        const worker = workers.at(-1);
+        const first = worker.sent.length - 1;
+        worker.answer(first);
+        await advance(STREAM_EVERY_MS);
+        rerender(all("先去湖边，再上山"));
+        await advance(20);
+        rerender(all("先去湖边，再上山看看日落"));
+        await advance(20);
+        expect(container.querySelector(".md-grow").textContent).toBe("，再上山看看日落");
+        select(container.querySelector(".md p"), picked);
+        worker.answer(first + 1);
+        await settle();
+        await advance(50);
+        expect(container.querySelector(".md-grow").textContent).toBe("看看日落");
+        expect(selected()).toBe(picked);
+        expect(container.querySelector(".md p").textContent).toBe("先去湖边，再上山看看日落");
+        unmount();
+      }
+    });
+
     it("a tree there is no room for is not shown, nor the one before it: the reply is plain", async () => {
       function Room({ text }) {
         const list = useRef(null);

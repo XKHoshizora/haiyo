@@ -23,3 +23,9 @@ export function shownName(p) {
   if (!p) return "";
   return remarkOf(p) ?? (p.displayName || p.name || "");
 }
+
+/**
+ * The name everyone else reads for them: their own, or their account name while they have none. Never my 备注名 (an entry's `name` may be it):
+ * for words that leave my screen.
+ */
+export const ownName = (p) => p.displayName || (remarkOf(p) === null && p.name) || String(p.handle ?? "").replace(/^@/, "");

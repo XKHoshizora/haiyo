@@ -124,8 +124,10 @@ const texts = (text, plain, ids, cites, key) =>
 
 /**
  * A text of a reply still being written, which the next tree may have more of. The words that were there keep their own text node, and what
- * came is a node after it: a node written over loses what the reader has selected in it.
+ * came is a node after it: a node written over loses what the reader has selected in it. A mark that may turn into something (`**`, a
+ * backtick, a link's bracket) begins a node of its own, so the words before it keep theirs when it does.
  */
+const MAY_TURN = /(?<![*_~`$[|])(?=[*_~`$[|])/;
 const GrowingWords = memo(function GrowingWords({ text }) {
   const parts = useRef([]);
   if (parts.current.join("") !== text) {
@@ -136,7 +138,7 @@ const GrowingWords = memo(function GrowingWords({ text }) {
       kept.push(part);
       at += part.length;
     }
-    parts.current = at < text.length ? [...kept, text.slice(at)] : kept;
+    parts.current = at < text.length ? [...kept, ...text.slice(at).split(MAY_TURN)] : kept;
   }
   return createElement(Fragment, null, ...parts.current);
 });

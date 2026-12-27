@@ -7,7 +7,7 @@ import React, { Fragment, createContext, useContext } from "react";
 import { mailOf, writtenLinks } from "../../../shared/addresses.mjs";
 import { Cite, textPieces } from "./cites.jsx";
 import { mentionName, mentionsIn } from "../data/mentions.js";
-import { shownName } from "../data/remarks.js";
+import { ownName, shownName } from "../data/remarks.js";
 import { useStore } from "../data/store.jsx";
 import { entity, isAgent } from "../state/selectors.js";
 import { MentionChip } from "./MentionCard.jsx";
@@ -38,7 +38,7 @@ export function MentionTag({ text, id }) {
     );
   }
   // (A selection of it — copied or dragged out — carries their own name, what everyone else reads: never my 备注名.)
-  const theirs = `@${known.displayName || known.name}`;
+  const theirs = `@${ownName(known)}`;
   if (plain) return <span className="mention">{theirs}</span>;
   return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${shownName(known)}`} copied={theirs} agent={isAgent(state, id)} />;
 }
