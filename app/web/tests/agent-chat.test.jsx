@@ -375,7 +375,7 @@ describe("which model and level a reply of mine used (via)", () => {
     expect(viaLine(3).querySelector("button")).toBeNull();
     // Below the answer, not in it.
     const parts = [...storedLi(3).querySelector(".msg-main").children];
-    expect(parts.indexOf(viaLine(3))).toBeGreaterThan(parts.indexOf(storedLi(3).querySelector(".bubble")));
+    expect(parts.findIndex((part) => part.contains(viaLine(3)))).toBeGreaterThan(parts.indexOf(storedLi(3).querySelector(".bubble")));
     expect(storedLi(3).querySelector(".bubble").textContent).toBe("好的");
   });
 

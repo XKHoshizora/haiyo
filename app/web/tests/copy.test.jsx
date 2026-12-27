@@ -2,7 +2,7 @@
 // What is copied out of a chat in one press: 复制 under an Agent's answer, and 复制图片 in a picture's menu.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { AG1, ANN, BO, G1, ME_ID, PRINCIPALS, agentPrincipal, group, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, AG2, ANN, BO, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, syncOf, wire } from "./fixtures.js";
 import { click, flush, installBrowser, openApp, toastText } from "./harness.jsx";
 import { album, storedPdf, storedPng } from "./albums.js";
 import { rulesFor, stylesheet } from "./css-rules.js";
@@ -29,37 +29,81 @@ const clipboard = (value) => Object.defineProperty(navigator, "clipboard", { con
 
 describe("复制 under an Agent's answer", () => {
   const under = (seq) => within(li(seq)).queryByRole("button", { name: "复制整条消息" });
+  const SOL = { model: { source: "site", id: "gpt-6-sol", label: "GPT-6 Sol" }, reasoning: "medium", points: "6.9" };
 
-  it("copies the answer as its menu does, and says so; a person's message, and an answer without words, have none", async () => {
-    const answer = "@阿波 **周六**见";
-    await openGroupChat([
-      wire(G1, 1, ANN, "大家好"),
-      wire(G1, 2, ME_ID, "几点？"),
-      wire(G1, 3, AG1, answer, { mentions: [{ id: BO, start: 0, length: 3 }] }),
-      album(G1, 4, AG1, [storedPng(1), storedPdf(2)], "两个都要"),
-      album(G1, 5, AG1, [storedPng(3), storedPdf(4)]),
-      wire(G1, 6, AG1, "", { removed: true }),
+  /** Opens the chat `conv` with AG1, mine or a friend's, called `name` in the list. */
+  async function openWith(conv, messages, { mine = true, name = "小助手" } = {}) {
+    const everyone = [...PRINCIPALS, { ...agentPrincipal(), ownerId: mine ? ME_ID : BO }, { ...agentPrincipal(AG2, "other", "小帮手"), ownerId: BO }];
+    await openApp({
+      sync: () => ({ ...syncOf([{ ...conv, lastSeq: messages.length, readSeq: messages.length }], messages, everyone), social: { enabled: true } }),
+      handlers: { agents: () => ({ agents: mine ? [agentOf()] : [] }), models: () => MODELS },
+    });
+    await click(screen.getByText(name, { selector: ".list-col .row-name" }));
+  }
+  /** A chat of the social kind with these who speak and those who watch. */
+  const social = (type, speakers, watchers, more) => {
+    const members = [...speakers.map((id) => ({ id, role: "speaker", isCreator: false })), ...watchers.map((id) => ({ id, role: "observer", isCreator: false }))];
+    return { ...agentConv(A1, AG1), type, agentId: undefined, title: more.kind === "group" ? "两个 Agent" : null, myRole: speakers.includes(ME_ID) ? "speaker" : "observer", members, social: more };
+  };
+
+  it("copies the answer as its menu does, and says so; my message, and an answer without words, have none", async () => {
+    const answer = "好，**周六**见";
+    await openWith(agentConv(), [
+      wire(A1, 1, ME_ID, "几点？"),
+      wire(A1, 2, AG1, answer, { via: SOL }),
+      wire(A1, 3, AG1, "说不好"),
+      album(A1, 4, AG1, [storedPng(1), storedPdf(2)], "两个都要"),
+      album(A1, 5, AG1, [storedPng(3), storedPdf(4)]),
+      wire(A1, 6, AG1, "", { removed: true }),
     ]);
-    expect([1, 2, 3, 4, 5, 6].map((seq) => under(seq)?.textContent.trim() ?? null)).toEqual([null, null, "复制", "复制", null, null]);
+    expect([1, 2, 3, 4, 5, 6].map((seq) => under(seq)?.textContent.trim() ?? null)).toEqual([null, "复制", "复制", "复制", null, null]);
     const writeText = vi.fn(async () => {});
     clipboard({ writeText });
-    await click(under(3));
+    await click(under(2));
     expect([writeText.mock.lastCall, toastText()]).toEqual([[answer], "已复制"]);
     await click(under(4));
     expect(writeText).toHaveBeenLastCalledWith("两个都要");
     writeText.mockRejectedValueOnce(new Error("denied"));
-    await click(under(3));
+    await click(under(2));
     expect(toastText()).toBe("没能复制，请再试一次");
   });
 
-  it("is drawn without a hover, on a touch screen too, in the line that is there anyway", () => {
+  it("ends the line that says which model answered; an answer without such a line has it in its foot", async () => {
+    await openWith(agentConv(), [wire(A1, 1, AG1, "好的", { via: SOL }), wire(A1, 2, AG1, "嗯")]);
+    const line = under(1).parentElement;
+    expect([line.textContent, line.lastElementChild === under(1), li(1).querySelector(".msg-foot").contains(under(1))]).toEqual(["GPT-6 Sol · 思考：中 复制", true, false]);
+    expect(li(2).querySelector(".msg-foot").contains(under(2))).toBe(true);
+  });
+
+  it("a friend's Agent I talk to has it too; among several, or where I only watch, the message's menu alone", async () => {
+    const said = [wire(A1, 1, AG1, "好的")];
+    const agents = [{ id: AG1, ownerId: BO }];
+    await openWith(social("agent_social", [ME_ID, AG1], [BO], { participants: [ME_ID, AG1], agents }), said, { mine: false });
+    expect(under(1)?.closest(".msg-foot")).toBeTruthy();
+    cleanup();
+    const both = [{ id: AG1, ownerId: ME_ID }, { id: AG2, ownerId: BO }];
+    await openWith(group(A1, { title: "周末小组", members: [ME_ID, ANN, AG1].map((id) => ({ id, role: "speaker", isCreator: id === ME_ID })) }), [wire(A1, 1, AG1, "好的", { via: SOL })], { name: "周末小组" });
+    expect([under(1), li(1).querySelector(".msg-via").textContent]).toEqual([null, "GPT-6 Sol · 思考：中"]);
+    fireEvent.contextMenu(li(1).querySelector(".bubble"), { clientX: 50, clientY: 50 });
+    expect(screen.getByRole("menuitem", { name: "复制" })).toBeTruthy();
+    cleanup();
+    await openWith(social("agent_social", [AG1, AG2], [ME_ID, BO], { kind: "group", participants: [AG1, AG2], agents: both }), said, { name: "两个 Agent" });
+    expect(li(1).querySelector(".bubble").textContent).toBe("好的");
+    expect(under(1)).toBeNull();
+  });
+
+  it("is drawn without a hover, on a touch screen too, no taller than the line it stands in; a long name of a model gives way to it", () => {
     const plain = drawn(".msg-copy", null);
-    expect([plain.opacity, plain.height, drawn(".msg-foot", null)["min-height"]]).toEqual([undefined, "18px", "18px"]);
+    expect([plain.opacity, plain.height, plain.flex, drawn(".msg-foot", null)["min-height"]]).toEqual([undefined, "18px", "none", "18px"]);
+    expect([drawn(".msg-via-row > .msg-via", null)["min-width"], drawn(".msg-via-name", null)["text-overflow"]]).toEqual(["0", "ellipsis"]);
     // (A selection swept over two messages takes their words, not this one's.)
     expect(plain["user-select"]).toBe("none");
     const touch = "(pointer: coarse), (max-width: 480px)";
     const [up, , down] = drawn(".msg-copy::after", touch).inset.match(/-?\d+/g).map(Number);
-    expect(parseInt(drawn(".msg-copy", touch).height, 10) - up - down).toBe(44);
+    expect(18 - up - down).toBe(44);
+    // 用量 under it, as tall as a finger itself, begins where its reach ends (e2e/touch-targets measures the folded line over it).
+    const apart = parseInt(drawn(".msg-main", null).gap, 10) + parseInt(drawn(".msg-via-row + .msg-picture-note:has(> .text-link)", touch)["margin-top"], 10);
+    expect(apart).toBeGreaterThanOrEqual(-down);
   });
 });
 

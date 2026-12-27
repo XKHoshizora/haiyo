@@ -1,19 +1,21 @@
 /**
  * How wide and how high the place is where a finger hits `locator`, in px: asked of the page point by point from its middle outwards, so that a reach
- * that something clips, or that lies under a neighbour, does not count — which the numbers of a stylesheet cannot say.
+ * that something clips, or that lies under a neighbour, does not count — which the numbers of a stylesheet cannot say. `x`: asked there across the
+ * page, not at its middle (where a neighbour is that is not as wide).
  */
-export const hitArea = (locator) =>
-  locator.evaluate((el) => {
+export const hitArea = (locator, x = null) =>
+  locator.evaluate((el, at) => {
     el.scrollIntoView({ block: "center" });
     const { left, top, width, height } = el.getBoundingClientRect();
-    const hits = (x, y) => el.contains(document.elementFromPoint(x, y));
+    const middle = at ?? left + width / 2;
+    const hits = (px, py) => el.contains(document.elementFromPoint(px, py));
     const reach = (dx, dy) => {
       let far = 0;
-      while (far < 60 && hits(left + width / 2 + dx * (far + 0.5), top + height / 2 + dy * (far + 0.5))) far += 0.5;
+      while (far < 60 && hits(middle + dx * (far + 0.5), top + height / 2 + dy * (far + 0.5))) far += 0.5;
       return far;
     };
     return { width: reach(-1, 0) + reach(1, 0), height: reach(0, -1) + reach(0, 1) };
-  });
+  }, x);
 
 /** The engine `page` runs in: "chromium" or "webkit". */
 export const engineOf = (page) => page.context().browser().browserType().name();

@@ -872,13 +872,17 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 6px; font-size: 12px;
   border: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.7); opacity: 0;
 }
-/* 复制 under an Agent's answer: always in sight, so quieter than 回复 beside it, and no taller than the line it stands in. */
-.msg-copy { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0; border: 0; background: none; font-size: 12px; color: inherit; white-space: nowrap; }
+/* 复制 under an Agent's answer: always in sight, so quieter than 回复, and no taller than the line it stands in. */
+.msg-copy { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0; border: 0; background: none; font-size: 12px; color: inherit; white-space: nowrap; }
 @media (hover: hover) { .msg-copy:hover { color: var(--purple-text); } }
-/* (A finger's 44px: most of it goes down, over the gap to the next message, for over it may stand what is pressed itself.) */
+/* (A finger's 44px: most of it goes down, where to the next message nothing is pressed, for over it may stand what is pressed itself. The folded
+   line of a reply's pages, or of a note it used, right over it reaches 13px under itself, and 用量 of a picture not made is as tall as a finger
+   right under it: each stands far enough from it that none lies over the other.) */
 @media (pointer: coarse), (max-width: 480px) {
-  .msg-copy { position: relative; height: 22px; }
-  .msg-copy::after { content: ""; position: absolute; inset: -4px -8px -18px 0; }
+  .msg-copy { position: relative; }
+  .msg-copy::after { content: ""; position: absolute; inset: -4px -8px -22px 0; }
+  .msg-lookups:has(> .sources-toggle) + :is(.msg-via-row, .msg-foot:has(> .msg-copy)), .used-notes:has(> [aria-expanded="false"]) + .msg-via-row { margin-top: 12px; }
+  .msg-via-row + .msg-picture-note:has(> .text-link) { margin-top: 17px; }
 }
 /* Mine: the control sits left of the receipt and takes no room, so 已读 stays under the bubble's right edge. */
 .msg.mine .msg-foot { position: relative; justify-content: flex-end; }
@@ -1098,6 +1102,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* Under a reply of my own Agent: which model and thinking level it used (and what it cost, when that is shown). */
 .msg-via { display: flex; align-items: center; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-via .lab-logo { margin-right: 4px; }
+/* 复制 ends that line in a chat between two. On a phone a long name of a model gives way to it and to the level, and is cut. */
+.msg-via-row { display: flex; align-items: flex-end; gap: 10px; }
+.msg-via-row > .msg-via { min-width: 0; }
+.msg-via-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+@media (max-width: 480px) { .msg-via-name { max-width: calc(100vw - 224px); } }
 /* Under a reply that looked things up: one quiet line, which opens the words and the messages found when there are any. */
 .msg-lookups { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-lookups > button {

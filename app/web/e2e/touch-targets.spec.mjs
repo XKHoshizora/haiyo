@@ -5,6 +5,7 @@ import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, goTo, openChat, sendText } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
+import { addWebSources } from "./support/db.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { agentApi } from "./support/tools.mjs";
 import { hitArea } from "./support/touch.mjs";
@@ -34,6 +35,57 @@ for (const width of [320, 390]) {
       // (Half a pixel is lost at each edge of a whole one.)
       expect(Math.min(w, h), `${name}: ${w}×${h}`).toBeGreaterThanOrEqual(43);
     }
+  });
+}
+
+for (const width of [320, 390]) {
+  test(`at ${width} px the answer's 复制 and the folded line of its pages right over it each take a finger where both are, and a long name of a model gives way`, async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: { viewport: { width, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+    const agent = await agentApi(ann, { name: `朵朵${uniq(4)}` });
+    const chat = await openChat(ann.page, agent.name);
+    const tag = uniq(4);
+    await modelStub.reply(`晴，有点凉。${tag}`);
+    await sendText(ann.page, agent.name, `明天的天气 ${tag}`);
+    const reply = agentMessagesWith(chat, tag);
+    await expect(reply).toHaveCount(1);
+    const stored = (await (await ann.request.get(`/api/conversations/${agent.conversationId}/messages`)).json()).messages.find((m) => m.senderId === agent.id && m.text.includes(tag));
+    await addWebSources(agent.conversationId, stored.seq, [1, 2, 3].map((n) => ({ n, url: `https://news.example.com/${n}`, title: `第 ${n} 条` })));
+    const copy = reply.getByRole("button", { name: "复制整条消息" });
+    const pages = reply.getByRole("button", { name: /3 个来源/ });
+    const eachTakesAFinger = async (where) => {
+      await expect(pages).toBeVisible();
+      const x = (await copy.boundingBox()).x + 8;
+      for (const [name, control] of Object.entries({ 复制: copy, 来源: pages })) {
+        const { height } = await hitArea(control, x);
+        expect(height, `${name}, ${where}`).toBeGreaterThanOrEqual(43);
+      }
+    };
+    // As a friend of the Agent's owner is sent it, without what it was made with: 复制 stands in the foot, right under that line.
+    const read = /\/api\/(sync|conversations\/[^/]+\/messages)(\?|$)/;
+    await ann.page.route(read, async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const message of json.messages ?? []) delete message.via;
+      await route.fulfill({ response, json });
+    });
+    await ann.page.reload();
+    await eachTakesAFinger("in the foot");
+    await expect(reply.locator(".msg-via")).toHaveCount(0);
+    await ann.page.unroute(read);
+    await ann.page.reload();
+    await expect(reply.locator(".msg-via")).toBeVisible();
+    await eachTakesAFinger("in the model's line");
+    // At the end of the model's line, however long a name stands in it: cut, not the button.
+    const line = reply.locator(".msg-via-row");
+    const before = (await line.boundingBox()).height;
+    const cut = await line.locator(".msg-via-name").evaluate((name) => {
+      name.textContent = "a-model-of-a-provider-with-a-very-long-name-2026-12";
+      return name.scrollWidth > name.clientWidth;
+    });
+    const [row, button, column] = await Promise.all([line, copy, reply.locator(".msg-main")].map((part) => part.boundingBox()));
+    expect(cut).toBe(true);
+    expect(row.height).toBe(before);
+    expect(button.x + button.width).toBeLessThanOrEqual(column.x + column.width + 0.5);
   });
 }
 
