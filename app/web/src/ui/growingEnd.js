@@ -77,7 +77,7 @@ export function splitRest(end, source, length, to, fences) {
   }
   if (end.node === null) return { from, until: from, after };
   const point = end.over === BLANK_LINE ? POINT.exec(source.slice(from, to)) : null;
-  // (One further down, under another block, is that block's.)
-  if (point && from + point.index < after) return { from, until: Math.min(until, from + point.index), after: to };
+  // (One further down, under another block, is that block's; a card after it is under the tree while the point waits.)
+  if (point && from + point.index < after) return { from, until: Math.min(until, from + point.index), after: Math.min(card, to) };
   return { from, until, after };
 }

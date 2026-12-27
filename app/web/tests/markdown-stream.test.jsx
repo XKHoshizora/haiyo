@@ -225,6 +225,13 @@ describe("a reply being written", () => {
       expect(container.querySelector('.md-text > [aria-busy="true"]').textContent).toBe("图");
     });
 
+    it("a card after a new point is there while the point waits, also once it is closed", async () => {
+      const { container } = await grown("- 一", "\n- 看图：\n```mermaid\nflowchart LR\nA-->B\n```");
+      expect(container.querySelector(".md li").textContent).toBe("一");
+      expect(container.querySelector('.md-text > [aria-busy="true"]')?.textContent).toBe("图");
+      expect(under(container)).toBe("图");
+    });
+
     it("a card under a sentence keeps its place while the stored message takes the bubble's", async () => {
       const whole = "看图：\n```mermaid\nflowchart LR\nA-->B\n```";
       const { container, rerender } = render(<StreamingAgentText key="writing" text="看图：" />);
