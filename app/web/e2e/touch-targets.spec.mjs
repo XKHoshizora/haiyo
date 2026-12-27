@@ -1,5 +1,6 @@
-// What a finger really has of the small controls of an Agent's chat, at the narrowest phone and at an ordinary one: 44 px each way, by the point it
+// What a finger really has of the small controls of an Agent's chat and of the page 「定时任务」, at the narrowest phone and at an ordinary one: 44 px each way, by the point it
 // touches (support/touch.mjs). They are drawn smaller, and reach further than they are drawn: whether that reach is there, only the page can say.
+import { randomUUID } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
 import { agentMessagesWith, goTo, openChat, sendText } from "./support/app.mjs";
@@ -33,6 +34,36 @@ for (const width of [320, 390]) {
       // (Half a pixel is lost at each edge of a whole one.)
       expect(Math.min(w, h), `${name}: ${w}×${h}`).toBeGreaterThanOrEqual(43);
     }
+  });
+}
+
+for (const width of [320, 390]) {
+  test(`at ${width} px what can be pressed on the page 「定时任务」 and in its form each takes a finger`, async ({ people }) => {
+    const ann = await people.member("Ann", { contextOptions: { viewport: { width, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } });
+    const { page } = ann;
+    const agent = await agentApi(ann, { name: `朵朵${uniq(4)}` });
+    const made = await ann.request.post("/api/timers", { data: { id: randomUUID(), agentId: agent.id, what: "这周的天气", rule: { repeat: "weekly", weekdays: [1], time: "08:00" } } });
+    expect(made.status()).toBe(201);
+    const takesAFinger = async (name, control) => {
+      const { width: w, height: h } = await hitArea(control);
+      expect(Math.min(w, h), `${name}: ${w}×${h}`).toBeGreaterThanOrEqual(43);
+    };
+    await goTo(page, "Agent");
+    await page.getByRole("button", { name: /^定时任务/ }).tap();
+    const card = page.getByRole("region", { name: "定时任务" }).getByRole("listitem");
+    for (const name of ["改", "停掉"]) await takesAFinger(name, card.getByRole("button", { name }));
+    // (As wide as the name of its Agent, however short: its height is what can be too small.)
+    expect((await hitArea(card.getByRole("button", { name: agent.name }))).height).toBeGreaterThanOrEqual(43);
+    await card.getByRole("button", { name: "改" }).tap();
+    const form = page.getByRole("dialog", { name: "改定时任务" });
+    await takesAFinger("每月", form.getByRole("radio", { name: "每月" }));
+    for (const day of ["周一", "周四", "周日"]) await takesAFinger(day, form.getByRole("checkbox", { name: day }));
+    // The list of days is a sheet over the form: a day chosen, the form is there as it was.
+    await form.getByRole("radio", { name: "每月" }).tap();
+    await form.getByRole("combobox", { name: "几号" }).tap();
+    await page.getByRole("option", { name: "3 日", exact: true }).tap();
+    await form.getByRole("button", { name: "保存" }).tap();
+    await expect(card).toContainText("每月 3 日 8:00");
   });
 }
 

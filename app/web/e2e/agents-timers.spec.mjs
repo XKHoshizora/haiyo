@@ -4,10 +4,11 @@
 // now in the suite's own database (support/db.mjs `timersDueNow`); the service's timers' worker looks every
 // second in the local suite (tests/helpers/e2e-server.ts). In the owner's own chat: the line under the reply that set it, the reply that
 // comes by itself with its mark 「定时」 and the fact it was given, 停掉. In a group: the owner sets it, every member sees the line and
-// the reply, a member's own ask is refused to the model, and a member's 停掉 reaches the owner's page by the push.
+// the reply, a member's own ask is refused to the model, and a member's 停掉 reaches the owner's page by the push. On the page 「定时任务」:
+// one is written there, comes in the owner's own chat with the Agent, is changed whole and stopped.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, sendApi, uniq } from "./support/accounts.mjs";
-import { agentMessagesWith, chatPane, openChat, sendText } from "./support/app.mjs";
+import { agentMessagesWith, chatPane, goTo, openChat, sendText } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { timersDueNow } from "./support/db.mjs";
 import { modelStub } from "./support/model-stub.mjs";
@@ -110,4 +111,73 @@ test("in a group: the owner's own words set it; every member sees the line and t
   await expect(lineUnder(timed)).toHaveCount(0);
   await expect(lineUnder(annSetting)).toContainText("已停掉");
   await expect(chatPane(ann.page, group.title)).toBeVisible();
+});
+
+test("on the page 「定时任务」: one is written there without a word in the chat, comes in the owner's own chat, is changed whole, and stopped", async ({ people }) => {
+  const ann = await people.member("Ann");
+  const agent = await agentApi(ann, { name: `阿默${uniq(4)}` });
+  const { page } = ann;
+  const tag = uniq(4);
+  await goTo(page, "Agent");
+  const row = page.getByRole("button", { name: /^定时任务/ });
+  await expect(row).toContainText("还没有进行中的");
+  await row.click();
+  await expect(page).toHaveURL(/\/agents\/timers$/);
+  const main = page.getByRole("region", { name: "定时任务" });
+  await main.getByRole("button", { name: "新建" }).click();
+
+  // Every Friday, in the owner's own words; one Agent of theirs is not asked about.
+  const form = page.getByRole("dialog", { name: "新建定时任务" });
+  await expect(form).toContainText(`由${agent.name}来做`);
+  await form.getByLabel("要做什么").fill(`提醒我交周报\n别忘了附上数字 ${tag}`);
+  await form.getByRole("radio", { name: "每周" }).check();
+  await form.getByRole("checkbox", { name: "周一" }).uncheck();
+  await form.getByRole("checkbox", { name: "周五" }).check();
+  await form.getByLabel("几点").fill("09:30");
+  await form.getByRole("button", { name: "新建" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.locator(".toast")).toContainText("定好了，下次 ");
+  const card = main.getByRole("listitem").filter({ hasText: tag });
+  await expect(card).toContainText("每周五 9:30 · 下次 ");
+  await expect(card).toContainText(agent.name);
+  await expect(row).toContainText("1 个进行中");
+
+  // At the hour: in the owner's own chat, marked 定时, the model given their words as the fact they are.
+  const said = `周报时间到，数字别忘了。${tag}`;
+  await modelStub.reply(said);
+  expect(await timersDueNow(agent.id)).toBe(1);
+  await card.getByRole("button", { name: agent.name }).click();
+  const timed = agentMessagesWith(chatPane(page, agent.name), said);
+  await expect(timed).toHaveCount(1, { timeout: 20_000 });
+  await expect(timed.locator(".msg-meta .tag", { hasText: "定时" })).toHaveCount(1);
+  await expect(lineUnder(timed)).toContainText("每周五 9:30 · 提醒我交周报");
+  const fired = sentText((await modelStub.calls()).at(-1));
+  expect(fired).toContain("（系统：主人在");
+  expect(fired).toContain(`别忘了附上数字 ${tag}`);
+
+  // 改 on the page: the words and the rule, its day chosen from the list that opens over the form.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/agents\/timers$/);
+  await card.getByRole("button", { name: "改" }).click();
+  const change = page.getByRole("dialog", { name: "改定时任务" });
+  await expect(change.getByLabel("要做什么")).toHaveValue(`提醒我交周报\n别忘了附上数字 ${tag}`);
+  await change.getByLabel("要做什么").fill(`提醒我写日报 ${tag}`);
+  await change.getByRole("radio", { name: "每月" }).check();
+  await change.getByRole("combobox", { name: "几号" }).click();
+  await page.getByRole("option", { name: "31 日", exact: true }).click();
+  await expect(change).toContainText("在当月最后一天做");
+  await change.getByRole("button", { name: "保存" }).click();
+  await expect(change).toHaveCount(0);
+  await expect(card).toContainText(`提醒我写日报 ${tag}`);
+  await expect(card).toContainText("每月 31 日 9:30 · 下次 ");
+
+  // 停掉: under the others, with nothing left to press but the way to its chat; the Agent's own tab says the same.
+  await card.getByRole("button", { name: "停掉" }).click();
+  await expect(main.getByRole("heading", { name: "最近结束的" })).toBeVisible();
+  await expect(card).toContainText("已停掉");
+  await expect(card.getByRole("button")).toHaveText([agent.name]);
+  await expect(row).toContainText("还没有进行中的");
+  await page.getByRole("button").filter({ has: page.locator(".row-name", { hasText: agent.name }) }).click();
+  await page.getByRole("tab", { name: "定时任务" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: tag })).toContainText("已停掉");
 });

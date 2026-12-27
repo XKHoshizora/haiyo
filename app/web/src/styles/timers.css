@@ -1,5 +1,5 @@
-/* An Agent does something at a set time (pages/Timers.jsx): the quiet line under an answer — when and what, then its buttons — and the
-   same line on the Agent's page. One line where it fits; the buttons wrap under it on a narrow screen. */
+/* An Agent does something at a set time (pages/Timers.jsx): the quiet line under an answer — when and what, then its buttons. One line where
+   it fits; the buttons wrap under it on a narrow screen. Its owner's own words may be long: three lines of them, whole on the page 「定时任务」. */
 .timer-lines { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; max-width: 100%; }
 .timer-line {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0;
@@ -11,4 +11,52 @@
 .timer-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .timer-change { display: inline-flex; gap: 6px; }
 .timer-change input { font: inherit; color: var(--ink); background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: 8px; padding: 2px 6px; }
-.memory-body .timer-line { padding: 0; background: transparent; }
+.timer-line .timer-what { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+
+/* 「定时任务」 (pages/TimersPage.jsx). Its row over my Agents: a row of the settings' kind, its mark as wide as an Agent's picture, so that the
+   names stand in one line. */
+.timers-row { flex: none; margin-bottom: 10px; }
+.timers-row > svg:first-child { flex: none; margin: 0 13px; color: var(--purple-text); }
+/* (A short title and one button: they share a row on a phone too.) */
+.timers-page > .profile-head { flex-wrap: nowrap; }
+.timers-page > .profile-head > div:not(.head-actions) { flex: 1 1 0; min-width: 0; }
+.timers-page > .profile-head > .head-actions { flex: none; }
+/* One timer: the Agent's picture, what it does, when, what is wrong, and at the foot the way to its chat and what can be done with it. */
+.timer-cards { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.timer-card { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(var(--glass-rgb), 0.6); }
+.timer-card .avatar { flex: none; }
+.timer-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.timer-card-body p { margin: 0; }
+.timer-words { font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.timer-when { font-size: 14px; color: var(--ink-2); }
+.timer-when b { color: var(--ink); font-weight: 600; }
+.timer-wrong { font-size: 13px; color: var(--ink-2); padding: 4px 10px; border-radius: 8px; background: rgba(var(--purple-soft-rgb), 0.35); align-self: flex-start; }
+.timer-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-top: 4px; }
+.timer-place { min-width: 0; min-height: 36px; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--purple-text); text-align: left; overflow-wrap: anywhere; }
+@media (pointer: coarse), (max-width: 480px) { .timer-place { min-height: 44px; } .timer-card .timer-acts { gap: 10px; } }
+span.timer-place { display: inline-flex; align-items: center; color: var(--ink-3); }
+@media (hover: hover) { button.timer-place:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.timer-card.timer-ended { padding-block: 10px; background: transparent; }
+.timer-ended .timer-words { font-size: 15px; }
+.timer-ended .timer-words, .timer-ended .timer-when, .timer-ended .timer-when b { color: var(--ink-3); }
+.timers-new { display: flex; justify-content: flex-end; max-width: 760px; margin: 4px 0 12px; }
+.timers-empty { display: flex; flex-direction: column; align-items: center; gap: 16px; max-width: 420px; margin: 12vh auto 0; padding: 0 12px; text-align: center; color: var(--ink-2); font-size: 15px; line-height: 1.6; }
+.timers-empty p { margin: 0; text-wrap: balance; }
+
+/* The form (pages/TimerForm.jsx). A few choices in one row of equal boxes, each a finger tall, the gap between two half of each; the chosen
+   ones filled. The seven days take two rows where one would leave them narrower than a finger. */
+.timer-form > .muted { margin: 0 0 4px; }
+.timer-form .field { margin: 14px 0; }
+.timer-picks { min-width: 0; margin: 0; padding: 0; border: 0; }
+.timer-picks legend { padding: 0; margin-bottom: 5px; }
+.timer-picks > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0 -3px; }
+.timer-picks label { position: relative; display: block; padding: 0 3px; }
+@media (max-width: 385px) { .timer-picks[role="group"] > div { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 6px; } }
+.timer-picks input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; }
+.timer-picks span { display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(var(--glass-rgb), 0.8); font-weight: 400; font-size: 15px; }
+.timer-picks input:checked + span { border-color: var(--purple); background: var(--purple-soft); color: var(--purple-dark); font-weight: 700; }
+.timer-picks input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (forced-colors: active) { .timer-picks input:checked + span { background: Highlight; color: HighlightText; } }
+.timer-when-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 12px; }
+.timer-form .timer-when-fields > .field { margin-top: 0; }
+.timer-when-fields input { width: 100%; min-height: 44px; }

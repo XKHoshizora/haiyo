@@ -25,7 +25,7 @@ import { LearnedStrip } from "./LearnedStrip.jsx";
 import { SelfText } from "./SelfText.jsx";
 import { firstChars } from "../ui/graphemes.js";
 import { AgentActivity } from "./AgentActivity.jsx";
-import { AgentTimers } from "./Timers.jsx";
+import { AgentTimers, TIMERS, TimersPage, TimersRow } from "./TimersPage.jsx";
 import { AgentOthersChats, AgentOthersTab } from "./AgentOthers.jsx";
 import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
@@ -652,6 +652,7 @@ export function AgentsList() {
         }
       />
       <OthersNotice use={use} settle={settle} reload={reload} />
+      <TimersRow />
       {/* The number is one for all my Agents: when the day is used up it is said ONCE here, not on every card. */}
       {othersStateOf(use) === "reached" && <p className="list-note others-reached" role="status">{othersStateText(use)}</p>}
       {/* (Before the first one, what an Agent is: the word is new to whoever arrives.) */}
@@ -790,7 +791,7 @@ function DeleteModal({ agent, onClose }) {
         <li>删除后不可恢复。</li>
         <li>聊天记录会保留，只能查看。</li>
         <li>{agent.name}不会再回复。账号名 {agent.handle} 可以给你的新 Agent 再用。</li>
-        {due > 0 && <li>{due} 件到点做的事会一起停掉。</li>}
+        {due > 0 && <li>{due} 个定时任务会一起停掉。</li>}
       </ul>
     </Modal>
   );
@@ -823,6 +824,8 @@ function AgentDetail({ agent }) {
   // 留言 is for a live external Agent of the local family (§8.4), and for an assistant connected by URL, which is shown none of them and
   // answers none: its owner reads them here. A hosted assistant its vendor pays for has none (fix round 1, finding 9).
   const external = agent.external ?? null;
+  // (An external Agent has no timers: its own product has the like, or not.)
+  const timersOn = live && external === null;
   const waitingOn = live && (external?.family === "local" || connectedByUrl(external));
   // 新 on the 留言 tab: a 留言 push came for this Agent since its list was last open (W1 carried K3). Only the list open advances what was
   // seen, per Agent — opening the Agent's page does not (fix round 1, finding 11).
@@ -830,7 +833,7 @@ function AgentDetail({ agent }) {
   const seenNews = waitingSeen(actions, agent.id, news);
   // The memory tab is for a live Agent: one deleted while it is open falls back to the profile, as a tab not offered does (so does 「别人」).
   const tab =
-    ((nav.agentTab === "memory" || nav.agentTab === "activity" || nav.agentTab === "timers") && !live) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
+    ((nav.agentTab === "memory" || nav.agentTab === "activity") && !live) || (nav.agentTab === "timers" && !timersOn) || (nav.agentTab === "others" && !othersOn) || (nav.agentTab === "waiting" && !waitingOn) ? "profile" : (nav.agentTab ?? "profile");
   const note = nav.agentNote?.agentId === agent.id ? nav.agentNote.text : null;
   const listShown = tab === "waiting" && waitingOn;
   useEffect(() => {
@@ -907,7 +910,7 @@ function AgentDetail({ agent }) {
             options={[
               ["profile", "资料"],
               ["convs", "参与的会话"],
-              ...(live ? [["activity", "最近做了什么"], ["timers", "到点做的事"], ["memory", "记忆宫殿"]] : []),
+              ...(live ? [["activity", "最近做了什么"], ...(timersOn ? [["timers", TIMERS]] : []), ["memory", "记忆宫殿"]] : []),
               ...(othersOn ? [["others", "别人"]] : []),
               ...(waitingOn ? [["waiting", waitingLabel]] : []),
             ]}
@@ -962,7 +965,7 @@ function AgentDetail({ agent }) {
             )}
             {tab === "convs" && <Conversations agent={agent} />}
             {tab === "activity" && live && <AgentActivity key={agent.id} agent={agent} />}
-            {tab === "timers" && live && <AgentTimers key={agent.id} agent={agent} />}
+            {tab === "timers" && timersOn && <AgentTimers key={agent.id} agent={agent} />}
             {tab === "memory" && live && <AgentMemory key={agent.id} agent={agent} />}
             {tab === "others" && othersOn && <AgentOthersTab key={agent.id} agent={agent} />}
             {tab === "waiting" && waitingOn && <WaitingList key={agent.id} agent={agent} />}
@@ -984,6 +987,7 @@ export function AgentMain() {
   // the view model carries one.
   const externalOn = typeof state.externalAvailable === "boolean" ? state.externalAvailable : actions.externalOn?.() === true;
   if (nav.agentView === "create") return <AgentForm key="create" connectOffered={externalOn} />;
+  if (nav.agentView === "timers") return <TimersPage />;
   if (!agent) return state.loaded && !state.agentListFailed && myAgents(state).length === 0 ? <StartHere line="还没有 Agent" friends={false} /> : <div className="empty-main">选择一个 Agent</div>;
   // A form opens only on a loaded record (never an empty form that could wipe the persona) of an Agent not deleted.
   if (nav.agentView === "edit" && agent.loaded && !agent.deleted) return <AgentForm key={agent.id} agent={agent} />;

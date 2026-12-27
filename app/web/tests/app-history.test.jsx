@@ -28,6 +28,7 @@ const TABLE = [
   [{ section: "agents", pane: "main", agentId: AG, agentView: "detail" }, `/agents/${AG}`, null, "/agents", null],
   [{ section: "agents", pane: "main", agentId: AG, agentView: "edit" }, `/agents/${AG}/edit`, null, `/agents/${AG}`, null],
   [{ section: "agents", pane: "main", agentView: "create" }, "/agents/new", null, "/agents", null],
+  [{ section: "agents", pane: "main", agentView: "timers" }, "/agents/timers", null, "/agents", null],
   [{ section: "settings", pane: "list" }, "/settings", null, "/", null],
   ...["profile", "providers", "usage", "memory", "blocks"].map((page) => [{ section: "settings", pane: "main", settingsPage: page }, `/settings/${page}`, null, "/settings", null]),
 ];

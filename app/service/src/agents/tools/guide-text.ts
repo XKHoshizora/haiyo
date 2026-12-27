@@ -26,7 +26,7 @@ export interface GuideSwitches {
 export function guideText(on: GuideSwitches): string {
   const told = [
     "记住、忘掉、改正一件事（主人没有关掉你的记忆时）",
-    ...(on.timers ? ["到点提醒、定期做一件事（在你的「到点做的事」里能看、能停）"] : []),
+    ...(on.timers ? ["到点提醒、定期做一件事，改时间、不要了也一样（主人所有的都在「Agent」页最上面的「定时任务」里：在那里能「新建」「改」「停掉」）"] : []),
     "查以前的聊天记录",
     ...(on.web ? ["上网查"] : []),
     ...(on.pictures ? ["画图"] : []),

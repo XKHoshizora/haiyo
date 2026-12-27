@@ -100,7 +100,7 @@ export const KATEX_CLASS = /^[A-Za-z][\w-]{0,40}$/;
 export const isKatexRootClass = (name) => name === "katex" || name === "katex-display" || name === "katex-error";
 
 /**
- * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css, styles/chart.css) style: one in KaTeX's output would take the app's look (KaTeX's
+ * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css, styles/chart.css, styles/timers.css) style: one in KaTeX's output would take the app's look (KaTeX's
  * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
@@ -147,6 +147,8 @@ export const APP_CLASSES = new Set(
   help-lines help-region help-line help-number help-source
   album album-grid album-cell album-files msg-coverage msg-picture-note
   picture-wait picture-frame picture-loader picture-stage picture-sources typing-status typing-host typing-indicator typing-wave ati-root typing-after ail ail-frame ail-fail ail-retry
+  timers-row timers-page timers-new timers-empty timer-cards timer-card timer-card-body timer-card-foot timer-words timer-when timer-when-fields timer-wrong timer-place timer-form timer-picks
+  timer-lines timer-line timer-what timer-ended timer-acts timer-change
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
   diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage
   first-new first-new-down pinned row-draft side-choices`.split(/\s+/),

@@ -258,13 +258,19 @@ export const patchMemoryNote = (noteId, patch) => request("PATCH", `/api/memory/
 // `updatedAt` (here and in a patch): the version of the note the page shows; another one by now is 409 `note_changed`, nothing written.
 const heldTo = (updatedAt) => (updatedAt === undefined ? undefined : { updatedAt });
 export const deleteMemoryNote = (noteId, updatedAt) => request("DELETE", `/api/memory/notes/${seg(noteId)}`, heldTo(updatedAt));
-// ───────── timers (an Agent does something at a set time): the line under an answer, an Agent's page, and 停掉 / 继续 / 改
-/** → {timers: [{id, agentId, conversationId, where: {own, title}, words, repeat, time, date, what, state, why, next, last, missed, mine}]} */
+// ───────── timers (an Agent does something at a set time): the line under an answer, the page of all of mine, an Agent's own, and 新建 / 停掉 / 继续 / 改
+/**
+ * Each → {timers: [{id, agentId, conversationId, where: {own, title}, rule, what, state, why, next, last, missed, outcome, mine}]}; `rule`:
+ * {repeat: "once", date, time} | {repeat: "daily", time} | {repeat: "weekly", weekdays: [1–7], time} | {repeat: "monthly", day, time}, on its owner's clock.
+ */
+export const getTimers = () => request("GET", "/api/timers");
 export const getConversationTimers = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}/timers`);
 export const getAgentTimers = (agentId) => request("GET", `/api/agents/${seg(agentId)}/timers`);
 export const stopTimer = (timerId) => request("POST", `/api/timers/${seg(timerId)}/stop`, {});
 export const resumeTimer = (timerId) => request("POST", `/api/timers/${seg(timerId)}/resume`, {});
-/** body: {time: "HH:MM", date?: "YYYY-MM-DD"} (a once's day) → the timer */
+/** body: {id, agentId, what, rule} → the timer. `id` is this page's own: the same one sent again is the same timer. */
+export const createTimer = (body) => request("POST", "/api/timers", body);
+/** body: {time: "HH:MM", date?: "YYYY-MM-DD"} (a once's day), or {what, rule} (all of it) → the timer */
 export const changeTimer = (timerId, body) => request("PATCH", `/api/timers/${seg(timerId)}`, body);
 /** → {items, next}. The cursor is opaque and belongs to this Agent's list. */
 export const getAgentActivity = (agentId, before) => request("GET", withQuery(`/api/agents/${seg(agentId)}/activity`, { before }));
