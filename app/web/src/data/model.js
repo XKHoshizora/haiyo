@@ -38,7 +38,8 @@
 // `groupRuns[conversationId][agentId]` is the latest reply of each Agent member of a group, as this reader may know
 // it: for one of my Agents its Run (`{run, …}`: the `run` push to its owner), for anyone else's
 // only its state (`{state: "replying" | "unavailable" | null, …}`: the reduced push every other member gets — whatever
-// else such a push carries is never read). Nothing streams in a group. The flags are those of `runs`: `since` (the
+// else such a push carries is never read, but for the `answer` to what I asked somebody else's Agent in our chat: held as a run,
+// `asked`, by which I can stop it). Nothing streams in a group. The flags are those of `runs`: `since` (the
 // group's lastSeq when a push of this connection first named it), `joined` (known from an answer, `GET …/runs`, or from
 // before this connection), `posted` (its reply is held: the Agent's next message after `since`, or any of its pushed
 // messages), `unknown` (could not be fetched), and `dismissed` (the failed run I closed). A slot goes with its Agent:
@@ -2562,7 +2563,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, af
   let next = run === null ? null : wireRun(run);
   if (next && next.status === "failed" && state.dismissed[conversationId] === next.id) next = null;
   if (!ordered && prev && !prev.joined && (next === null || next.id !== prev.id)) return state;
-  // (An older frame, as `ownerSlot` says: none ends while another is active.)
+  // (An older frame, as `runSlot` says: none ends while another is active.)
   if (ordered && next && prev && next.id !== prev.id && isActive(prev.status) && !isActive(next.status)) return state;
   const from = typeof since === "number" ? since : conv.lastSeq;
   let placed = false;
@@ -2778,12 +2779,15 @@ export function ownsAgent(state, agentId) {
 /**
  * What a push or an answer's entry says of an Agent's latest reply in a group, as this reader may keep it: the Run for
  * the owner (`{run}`), only the state for anyone else (`{state}`); null when it says nothing usable. For someone else's
- * Agent nothing but `state` is ever read, whatever else the entry carries.
+ * Agent nothing but `state` is ever read, whatever else the entry carries — and `answer`, in my chat with it: which reply answers
+ * what I asked, so that I can stop it, and whether it was stopped. That is held as a run (`asked`) of which nothing else is known.
  */
 function slotValue(state, agentId, entry) {
   // What its tool is doing now (a push's `activity`), for either: a kind, never more.
   const activity = isActivity(entry.activity) ? { activity: entry.activity, ...(entry.activity === "image" && isProgress(entry.progress) ? { progress: entry.progress } : {}) } : {};
-  if (ownsAgent(state, agentId) && isRun(entry.run)) return { run: wireRun(entry.run), ...(Number.isSafeInteger(entry.after) ? { after: entry.after } : {}), ...activity };
+  const after = Number.isSafeInteger(entry.after) ? { after: entry.after } : {};
+  if (ownsAgent(state, agentId) && isRun(entry.run)) return { run: wireRun(entry.run), ...after, ...activity };
+  if (isRun(entry.answer)) return { run: { id: entry.answer.id, status: entry.answer.status === "stopped" ? "stopped" : "running", retryable: false }, asked: true, ...after, ...activity };
   if ("state" in entry && isGroupState(entry.state)) return { state: entry.state, ...activity };
   return null;
 }
@@ -2799,8 +2803,11 @@ function heldMessageOf(state, conversationId, agentId, since) {
   return shown.some((m) => m.seq > since && m.senderId === agentId && m.kind !== "system" && m.ack !== true);
 }
 
-/** My Agent's slot after `run` (or none): `applyRun`'s rules, for one Agent of the group (`activity` likewise). */
-function ownerSlot(prev, { run, after, activity, progress }, ordered, from, heldReply) {
+/**
+ * The slot after `run` (or none) of my Agent, or of the one I asked in my chat with it (`asked`): `applyRun`'s rules, for one Agent of the
+ * group (`activity` likewise).
+ */
+function runSlot(prev, { run, asked, after, activity, progress }, ordered, from, heldReply) {
   const prevRun = prev && "run" in prev ? prev.run : null;
   let next = run;
   if (next && next.status === "failed" && prev?.dismissed === next.id) next = null;
@@ -2810,7 +2817,7 @@ function ownerSlot(prev, { run, after, activity, progress }, ordered, from, held
   // reply queued or running in a conversation, and none ends while another is active, so that frame is older than what is
   // held (a failed told reply's slot pushed again late, say). One held but not known for sure (`unknown`) gives way.
   if (ordered && next && prevRun && !prev.unknown && next.id !== prevRun.id && isActive(prevRun.status) && !isActive(next.status)) return prev;
-  const slot = { run: next };
+  const slot = { run: next, ...(asked ? { asked: true } : {}) };
   if (prev?.dismissed) slot.dismissed = prev.dismissed;
   let placed = false;
   if (next && prevRun && prevRun.id === next.id) {
@@ -2884,13 +2891,13 @@ function putGroupSlot(state, conversationId, agentId, value, { ordered, since })
   const from = typeof since === "number" ? since : conv.lastSeq;
   const heldReply = (after) => heldMessageOf(state, conversationId, agentId, after);
   const next =
-    "run" in value ? ownerSlot(prev, value, ordered, from, heldReply) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity, value.progress);
+    "run" in value ? runSlot(prev, value, ordered, from, heldReply) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity, value.progress);
   if (next === prev) return state;
   return putGroupSlots(state, conversationId, emptySlot(next) ? without(slots, agentId) : { ...slots, [agentId]: next });
 }
 
 /**
- * A `run` push of a group (`{conversationId, agentId, run}` to the Agent's owner, `{conversationId, agentId, state}` to
+ * A `run` push of a group (`{conversationId, agentId, run}` to the Agent's owner, `{conversationId, agentId, state, answer?}` to
  * everyone else), or my own retry's answer (`{run}`, in order). `ordered`, `since`: as for `applyRun`. A push that names
  * no Agent, no usable run or state, or a conversation that is not a held group changes nothing.
  */
@@ -2902,7 +2909,7 @@ export function applyGroupRun(state, conversationId, agentId, push, { ordered = 
 }
 
 /**
- * `GET /api/conversations/:id/runs` (`{runs: [{agentId, state?, run?, after?}]}`): an answer, applied by the rules that make a
+ * `GET /api/conversations/:id/runs` (`{runs: [{agentId, state?, run?, answer?, after?}]}`): an answer, applied by the rules that make a
  * late one harmless. An Agent it does not list has nothing to show (unless a push of this connection said otherwise).
  * A malformed answer changes nothing.
  */

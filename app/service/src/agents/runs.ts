@@ -290,6 +290,24 @@ export type GroupRunState = "replying" | "unavailable" | null;
 const retryHere = (social: boolean, external: boolean) => !social || external;
 
 /**
+ * SQL: who asked for run `r` in their own chat with somebody else's Agent and waits for its answer there — the one person besides its owner
+ * who may stop it (`stopRun`). Null for any other run: a group's, one nobody asked for (sent by itself, a timer's), an errand's, one its owner
+ * called for.
+ */
+const askerSql = (r: string): string =>
+  `(select ${r}.caller_id from social_pairs sp where sp.conversation_id = ${r}.conversation_id and ${r}.caller_id in (sp.a_id, sp.b_id)
+      and ${r}.lane = 'others' and ${r}.triggered_by = 'human' and ${r}.errand_id is null)`;
+
+/** What whoever asked for a reply (`askerSql`) is told of it beside its state: which one to stop, and that it was stopped. Nothing else of the run. */
+export interface AskedAnswer {
+  id: string;
+  status: "replying" | "stopped";
+}
+/** `AskedAnswer` of a run whose state for them is `state`; undefined when there is nothing to stop and nothing was stopped. */
+const answerTo = (r: { id: string; status: RunStatus }, state: GroupRunState): AskedAnswer | undefined =>
+  state === "replying" ? { id: r.id, status: "replying" } : r.status === "stopped" ? { id: r.id, status: "stopped" } : undefined;
+
+/**
  * The state of an Agent's reply in a group `to` its owner or to any other member (`GroupRunState`). A reply nobody had
  * asked for (lane `proactive`) that failed shows the others nothing — nobody asked them anything of it — while its owner
  * is told it failed. While it is queued or running the others see `replying`, the same as for any reply — an external Agent's
@@ -328,7 +346,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.auto_attempt, x.source, x.model, x.route, x.site_price, x.lane, x.triggered_by, x.group_cause from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.auto_attempt, x.source, x.model, x.route, x.site_price, x.lane, x.triggered_by, x.group_cause, ${askerSql("x")} as asker_id from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -337,11 +355,13 @@ const latestInStay = (m: StayAlias): string =>
 /** One Agent's line in `GET /api/conversations/:id/runs`. */
 export interface GroupRunEntry {
   agentId: string;
-  /** Absent on a reply that was stopped, which is told to the Agent's owner alone. */
+  /** Absent on a reply that was stopped, which is told to the Agent's owner and to whoever asked for it (`askerSql`) alone. */
   state?: Exclude<GroupRunState, null>;
   /** Only for the Agent's owner. */
   run?: WireRun;
-  /** Of a stopped `run`: the seq of the message under which its owner reads that none comes (`stoppedAfter`). */
+  /** Only for whoever asked for it, in their chat with somebody else's Agent. */
+  answer?: AskedAnswer;
+  /** Of a stopped `run` or `answer`: the seq of the message under which its reader reads that none comes (`stoppedAfter`). */
   after?: number;
   /**
    * `image` while that reply is drawing (images/records.ts `drawingRuns`), to whoever is told it is replying: what its `activity` push
@@ -353,8 +373,8 @@ export interface GroupRunEntry {
 /**
  * `GET /api/conversations/:id/runs` for `readerId` (wire contract "Run state"): 404, as for a conversation that does not
  * exist, unless it is a group or a social conversation (`placeOf`) the reader is a current member of (a visitor, a supervising owner). One entry per current Agent member whose latest run
- * there in its current stay (`latestInStay`) has a state for the reader (`groupRunState`) or, the reader's own, was stopped, in `agentId` order; the run
- * itself on the reader's own Agents' entries only, `retryable` by the Agent's model as it is now (`retryable`). With the external seam
+ * there in its current stay (`latestInStay`) has a state for the reader (`groupRunState`) or, the reader's own or asked for by them (`askerSql`), was stopped, in `agentId` order; the run
+ * itself on the reader's own Agents' entries only (`answer` on those of the replies they asked for), `retryable` by the Agent's model as it is now (`retryable`). With the external seam
  * (`config.external`), each Agent's standing is spliced into the same statement (`standingSql`): an external Agent's queued run is shown
  * to nobody as replying (`groupRunState`), and an external Agent of the reader's is offered 重试 exactly when `retryRun` would take it —
  * bound (`canReply`) and THE evaluator's verdict on the copy (`externalRetry`, the same function `retryRun` calls). `o.pictures`: the
@@ -388,8 +408,8 @@ export async function groupRunsIn(
   const entries = new Map<string, GroupRunEntry[]>([...places.keys()].map((id) => [id, []]));
   if (places.size === 0) return entries;
   const seam = config.external;
-  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { conversation_id: string; agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; external?: unknown }>(
-    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { conversation_id: string; agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; asker_id: string | null; external?: unknown }>(
+    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause, r.asker_id${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
@@ -422,17 +442,19 @@ export async function groupRunsIn(
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
   await withTellable(q, mine, config.whispers.elsewhereTtlHours);
   const drawing = o.pictures ? await drawingRuns(q, rows.filter((row) => row.status === "running").map((row) => row.id)) : new Set<string>();
-  const stopped = await stoppedAfter(q, mine.filter((row) => row.status === "stopped").map((row) => row.id));
+  const stopped = await stoppedAfter(q, rows.filter((row) => row.status === "stopped" && (row.owner_id === readerId || row.asker_id === readerId)).map((row) => row.id));
   for (const row of rows) {
     const owns = row.owner_id === readerId;
+    const asked = !owns && row.asker_id === readerId;
     const external = standings.get(row.agent_id) != null;
     const state = groupRunState({ ...row, external }, owns ? "owner" : "member");
-    // (A stopped reply that posted nothing leaves its owner one line in its place, by which they know that none comes: as in their own chat with it.)
-    if (owns && row.status === "stopped") entries.get(row.conversation_id)!.push({ agentId: row.agent_id, run: toWireRun(row, undefined), after: stopped.get(row.id)! });
+    const answer = asked ? answerTo(row, state) : undefined;
+    // (A stopped reply that posted nothing leaves its owner, and whoever asked for it, one line in its place, by which they know that none comes: as in an owner's own chat with it.)
+    if ((owns || asked) && row.status === "stopped") entries.get(row.conversation_id)!.push({ agentId: row.agent_id, ...(owns ? { run: toWireRun(row, undefined) } : { answer: answer! }), after: stopped.get(row.id)! });
     if (state === null) continue;
     const draws = state === "replying" && drawing.has(row.id) ? { activity: "image" as const } : {};
     const social = places.get(row.conversation_id) === "social";
-    entries.get(row.conversation_id)!.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row)!], { social, external }) } : {}), ...draws });
+    entries.get(row.conversation_id)!.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row)!], { social, external }) } : answer ? { answer } : {}), ...draws });
   }
   return entries;
 }
@@ -513,6 +535,8 @@ export interface RunAudience {
   seq: number;
   /** Of a stopped run in a group or a social conversation its owner is in: where they read that no reply comes (`stoppedAfter`). */
   after?: number;
+  /** Whoever asked for the Agent's latest reply there (`askerSql`), while it is replying or was stopped: what they alone are told beside `state`. */
+  asker?: { id: string; answer: AskedAnswer; after?: number };
 }
 
 /**
@@ -529,6 +553,8 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     agent_id: string;
     owner_id: string;
     members: string[] | null;
+    latest_id: string | null;
+    asker_id: string | null;
     status: RunStatus | null;
     dismissed_at: Date | null;
     lane: Lane | null;
@@ -544,7 +570,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     `select c.type, c.seq, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report, a.status = 'stopped' as stopped,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
-            r.status, r.dismissed_at, r.lane, r.triggered_by, r.group_cause${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
+            r.id as latest_id, r.asker_id, r.status, r.dismissed_at, r.lane, r.triggered_by, r.group_cause${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
             (select ac.conversation_id from agent_conversations ac where ac.agent_id = a.agent_id) as own_conversation
        from agent_runs a
        join conversations c on c.id = a.conversation_id
@@ -556,8 +582,14 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   const row = rows[0];
   if (!row) return null;
   const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane, triggered_by: row.triggered_by, group_cause: row.group_cause, external: row.external === true };
-  const after = row.stopped && row.members?.includes(row.owner_id) ? (await stoppedAfter(q, [runId.toLowerCase()])).get(runId.toLowerCase()) : undefined;
-  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report, seq: Number(row.seq), ...(after === undefined ? {} : { after }) };
+  const state = groupRunState(latest, "member");
+  const answer = row.asker_id !== null && row.members?.includes(row.asker_id) ? answerTo({ id: row.latest_id!, status: row.status! }, state) : undefined;
+  const id = runId.toLowerCase();
+  const told = new Set([...(row.stopped && row.members?.includes(row.owner_id) ? [id] : []), ...(answer?.status === "stopped" ? [answer.id] : [])]);
+  const stopped = await stoppedAfter(q, [...told]);
+  const after = told.has(id) ? stopped.get(id) : undefined;
+  const asker = answer && { id: row.asker_id!, answer, ...(answer.status === "stopped" ? { after: stopped.get(answer.id)! } : {}) };
+  return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state, whisperId: row.whisper_id, errand: row.errand, report: row.report, seq: Number(row.seq), ...(after === undefined ? {} : { after }), ...(asker ? { asker } : {}) };
 }
 
 /** A run to push to its owner after the transaction that changed it commits. */
@@ -3634,28 +3666,29 @@ async function failedRunOf(t: Tx, runId: string): Promise<FailedRun | null> {
  * `POST …/runs/:runId/stop`: a queued run is stopped at once (it never reached a model: nothing to settle), and what waited behind
  * it is taken in the same transaction (`takeDeferred`); a running one is reported, so the caller can flag it for the worker working
  * on it, or release it when nobody here is (its end takes what waited); a finished one is left as it is. 404 unless the run is of the
- * caller's Agent conversation — or, in a group the caller is a current member of (whose row is locked first, `lockForWrite`, as
- * every writer of runs there does), one of the caller's Agents' runs there: another member's Agent's run is the 404 of a run that
- * does not exist.
+ * caller's Agent conversation — or, in a group or a social conversation the caller is a current member of (whose row is locked first,
+ * `lockForWrite`, as every writer of runs there does), one of the caller's Agents' runs there, or, in a person's chat with somebody else's
+ * Agent, the answer to what that person asked (`askerSql`): any other run is the 404 of a run that does not exist.
  */
 export async function stopRun(
   t: Tx,
-  ownerId: string,
+  personId: string,
   conversationId: string,
   runId: string,
   config: RunLimits,
 ): Promise<StopResult> {
-  // A group or a social conversation: the owner is a current member there (an observer in a social one), under its row.
-  if ((await runSitePlace(t, conversationId)) !== "own") await lockForWrite(t, conversationId, ownerId);
-  else if (!(await ownedAgentOf(t, ownerId, conversationId))) throw notFound();
+  // A group or a social conversation: the person is a current member there (its owner an observer in a social one), under its row.
+  if ((await runSitePlace(t, conversationId)) !== "own") await lockForWrite(t, conversationId, personId);
+  else if (!(await ownedAgentOf(t, personId, conversationId))) throw notFound();
+  const theirs = `r.id = $1 and r.conversation_id = $2 and (r.owner_id = $3 or ${askerSql("r")} = $3) and r.purpose = 'reply'`;
   // The run's Agent row before the run's (the lock order): the stop of a queued run may take what waited behind it.
   // (A run that serves an errand is stopped by no one here: the 404 of a run that does not exist; its errand ends it, errands B4a.)
-  const peek = (await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' and errand_id is null", [runId, conversationId, ownerId])).rows[0];
+  const peek = (await t.query<{ agent_id: string }>(`select r.agent_id from agent_runs r where ${theirs} and r.errand_id is null`, [runId, conversationId, personId])).rows[0];
   if (!peek) throw notFound();
   const agent = await lockAgent(t, peek.agent_id, conversationId, config.external?.standingSql);
   const { rows } = await t.query<{ status: RunStatus; covers: string | null }>(
-    "select status, covers_seq::text as covers from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' for update",
-    [runId, conversationId, ownerId],
+    `select r.status, r.covers_seq::text as covers from agent_runs r where ${theirs} for update of r`,
+    [runId, conversationId, personId],
   );
   if (!rows[0]) throw notFound();
   return stopLockedRun(t, agent, conversationId, runId, rows[0], config);

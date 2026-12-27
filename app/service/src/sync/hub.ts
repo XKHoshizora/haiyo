@@ -2,7 +2,7 @@ import type { WebSocket } from "@fastify/websocket";
 import type { FastifyBaseLogger } from "fastify";
 import { STREAM_CHARS } from "../../../shared/stream.mjs";
 import type { WithExternal } from "../agents/external/authority.ts";
-import { runAudience, toldSlotOf, type GroupRunState, type RunAudience, type WireRun } from "../agents/runs.ts";
+import { runAudience, toldSlotOf, type AskedAnswer, type GroupRunState, type RunAudience, type WireRun } from "../agents/runs.ts";
 import type { Activity, Delta } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
@@ -97,9 +97,10 @@ export type PushEvent =
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`). `after`, of a
   // running one: its message, when it is posted, has a seq above this one.
   | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | "gist" | null; gistAt?: number | null; progress?: number; after?: number }
-  // A group: to the Agent's owner, and what every other current member is told of it.
+  // A group: to the Agent's owner, and what every other current member is told of it. `answer` (`after` with a stopped one): to whoever asked for
+  // the reply in their chat with somebody else's Agent, who may stop it.
   | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null; progress?: number; after?: number }
-  | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; activity?: Activity | null; progress?: number }
+  | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; answer?: AskedAnswer; after?: number; activity?: Activity | null; progress?: number }
   | ({ type: "delta"; conversationId: string; runId: string } & Delta)
   | { type: "read"; conversationId: string; principalId: string; seq: number }
   // A whisper of yours, made or changed (answered, expired): to its owner only.
@@ -988,7 +989,8 @@ export class Hub {
    * - An Agent's own conversation: `{type, conversationId, run}` to its owner, a running one with `after` and remembered (`writing`).
    * - A group, or a social conversation (its members are its participants and its supervising owners): `{…, agentId, run}` to the Agent's owner — also when they have just left the group with it, so its last
    *   run there ends what their client showed —, a stopped one with `after` while they are in it; `{…, agentId, state}` to every other
-   *   current member, the Agent's state there now (wire contract "Run state": never the run, its id, `error`, `retryable` or `resetsAt`); nobody else.
+   *   current member, the Agent's state there now (wire contract "Run state": never the run, its id, `error`, `retryable` or `resetsAt`) — with `answer`, its id and
+   *   whether it was stopped, to whoever asked for it in their chat with somebody else's Agent —; nobody else.
    * - What a running reply's tool is doing (`pushActivity`): `activity` with each of those, the kind only; to the others
    *   only while the Agent's state there is `replying` (it is that reply's, then).
    */
@@ -1028,7 +1030,7 @@ export class Hub {
     }
     // Even the owner gets no activity or place in a group. Only the final reply may carry the private caption.
     if (task.gist) return;
-    const { agentId, state, after } = audience;
+    const { agentId, state, after, asker } = audience;
     if (run) this.push(ownerId, { type: "run", conversationId, agentId, run, ...tool, ...(run.status === "stopped" && after !== undefined ? { after } : {}) });
     // A told reply (`告诉他们`): its whisper as its owner reads it then — telling, told, or open again —, to them alone, on
     // their whispers' own queue (nothing is read for it here, before what the others are told).
@@ -1036,7 +1038,9 @@ export class Hub {
     if (task.ownerOnly) return;
     if (task.activity !== undefined && state !== "replying") return;
     for (const id of this.connectedAmong(audience.memberIds)) {
-      if (id !== ownerId) this.push(id, { type: "run", conversationId, agentId, state, ...tool });
+      if (id === ownerId) continue;
+      const asked = id === asker?.id ? { answer: asker.answer, ...(asker.after === undefined ? {} : { after: asker.after }) } : {};
+      this.push(id, { type: "run", conversationId, agentId, state, ...asked, ...tool });
     }
   }
 

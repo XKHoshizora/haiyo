@@ -445,9 +445,13 @@ describe("replies in a group (batch 2C)", () => {
     expect(api.stopRun).toHaveBeenCalledWith(G1, R1);
     transport.socket.emit({ type: "run", conversationId: G1, agentId: OAG, state: "replying" });
     await expect(actions.stopRun(G1, OAG)).resolves.toMatchObject({ ok: false, error: { code: "no_run" }, text: "现在没有正在进行的回复。" });
+    // (The answer to what I asked it, in my chat with it, is mine to stop.)
+    transport.socket.emit({ type: "run", conversationId: G1, agentId: OAG, state: "replying", answer: { id: R2, status: "replying" } });
+    await expect(actions.stopRun(G1, OAG)).resolves.toMatchObject({ ok: true });
+    expect(api.stopRun).toHaveBeenLastCalledWith(G1, R2);
     transport.socket.emit(ownerPush(runOf(R1, "stopped")));
     await expect(actions.stopRun(G1, AG1)).resolves.toMatchObject({ ok: false, error: { code: "no_run" } });
-    expect(api.stopRun).toHaveBeenCalledTimes(1);
+    expect(api.stopRun).toHaveBeenCalledTimes(2);
     // The Agent's own conversation is stopped as before.
     await actions.stopRun(A1);
     expect(api.stopRun).toHaveBeenLastCalledWith(A1, R2);

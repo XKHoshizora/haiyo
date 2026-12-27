@@ -2511,7 +2511,7 @@ An Agent's replies, as runs (how they start, end and fail: Agents and runs below
 every route here is the owner's and takes the conversation id: for anybody else, for a conversation that is not an
 Agent's or a group, and for a run of another conversation, it answers the JSON 404 `not_found` byte for byte as for an
 id that does not exist. In a group (In a group, below) the Agent's owner sees and acts on its runs there, and every
-other current member learns only whether it is replying. Failures are never messages: they live on the run, which the
+other current member learns only whether it is replying (whoever asked for it, in their chat with somebody else's Agent, may also stop it). Failures are never messages: they live on the run, which the
 owner learns from the `run` push and from `GET /api/conversations/:id/run` (in a group, `GET …/runs`).
 
 **Automatic retry** (`src/agents/runs.ts` `scheduleAutoRetry`, migration `063_greeting_and_auto_retry.sql`;
@@ -2634,6 +2634,12 @@ for — Proactive replies —, no run in this stay, or the Agent is no longer in
 retry and dismiss of a group run are its Agent's owner's; for anybody else they answer exactly as for a run (or an
 Agent) that does not exist. `GET …/run` is not a group's: there it is the 404 of an unknown id.
 
+**In a person's chat with somebody else's Agent** (Agent social) it is as in a group, but for whoever asked: the reply to what that person
+wrote there is theirs to stop too (`runs.ts` `askerSql`: their call, `lane` `others`, in the chat of that pair). They are told which one it
+is, `"answer": {"id", "status": "replying" | "stopped"}`, beside the state, and once it was stopped, by them or by its owner, under which
+message no reply comes (`after`) — nothing else of the run. What it used is its owner's to pay, as of any reply there. One they did not ask
+for (sent by itself, a timer's, an errand's) is told and refused as in a group; 重试 is nobody's there.
+
 #### `GET /api/runs/latest`
 
 *Session required.* Returns 200 `{"conversations": {"<conversationId>": <single read>}}`. Each value is the complete
@@ -2658,10 +2664,11 @@ had said when it was stopped, and with no message above it the reply was stopped
 #### `GET /api/conversations/:id/runs`
 
 *Session: required.* A group's Agent replies as you may see them (In a group, above) → 200 `{"runs": [{"agentId",
-"state"?: "replying" | "unavailable", "run"?: Run, "activity"?: "image", "after"?: 41}]}`: one entry per Agent that is a current member of
-the group and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `activity` `"image"`
+"state"?: "replying" | "unavailable", "run"?: Run, "answer"?: {"id", "status": "replying" | "stopped"}, "activity"?: "image", "after"?: 41}]}`: one entry per Agent that is a current member of
+the group and whose state is not null, in `agentId` order; `run` (that latest Run) only on the entries of your own Agents; `answer` only on
+the reply to what you asked somebody else's Agent in your chat with it (above); `activity` `"image"`
 on a `replying` entry whose running reply is drawing, to every member told it is replying (as `GET …/run` says it). Your own Agent whose
-latest reply here was stopped has an entry too, with that `run`, its `after` and no `state`: nobody else is told. `after` is here the seq of the last
+latest reply here was stopped has an entry too, with that `run`, its `after` and no `state`, and so has the `answer` to you: nobody else is told. `after` is here the seq of the last
 message there was when it was stopped, others' too: with nothing below it the page says there that no reply comes. When more was written since, when
 the Agent had said something before it was stopped, or when what it answered was recalled, it is the last message it answers. A page loaded
 during a reply shows it, and one loaded after a failure shows it to everyone (its reason to its owner only); fetch it
@@ -2685,7 +2692,8 @@ answer of it that arrives after the stop was asked is not posted (`run.stale`). 
 `{"ok": true}`. In a group: a run of one of your Agents in that group, while you are a current member of it (the other
 members are pushed its state: `null` once it is stopped, `"unavailable"` when it was released as `failed`); a run of another member's Agent, of another conversation, or
 an unknown id is the 404 of a run that does not exist, and a group you are not in that of a conversation that does not
-exist. Limit: 60 per minute with retry and dismiss.
+exist. In your chat with somebody else's Agent: the reply to what you asked it there, too (`tests/social-places-runs.test.ts`); any other run
+of that Agent's is that same 404. Limit: 60 per minute with retry and dismiss.
 
 #### `POST /api/conversations/:id/pictures/redraw`
 
@@ -7660,7 +7668,9 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // GET …/runs says it
 { "type": "run", "conversationId": "…", "agentId": "…", "state": "replying" | "unavailable" | null }
                                         // a group: another member's Agent `agentId` is replying, cannot reply now, or
-                                        // shows nothing (Replies, In a group)
+                                        // shows nothing (Replies, In a group). In your chat with somebody else's Agent, for
+                                        // the reply to what you asked: also "answer": {"id", "status": "replying" |
+                                        // "stopped"}, and "after" with a stopped one, as GET …/runs says them
                                         // any of the three, while a reply runs tools: also "activity": "search" | "file"
                                         // | "time" | "web" | "ask" | "image" — what the tool now running does — or null once
                                         // the model writes again; "picture" or "picture_failed" for a drawing's result (below)
@@ -7690,7 +7700,8 @@ just left the group with their Agent, so its last run there (`cancelled`, `agent
 showed (usually one frame after their `gone`; their client drops the group at its `gone` anyway), and every other
 current member gets `agentId` and `state` only: the state of that Agent's latest run there now (Replies, In a group:
 `queued` or `running` → `"replying"`, `failed` → `"unavailable"`; `done`, `stopped`, `cancelled`, a failure its owner
-dismissed, or an Agent no longer in the group → `null`), never the Run, its id, `error`, `retryable` or `resetsAt`.
+dismissed, or an Agent no longer in the group → `null`), never the Run, its id, `error`, `retryable` or `resetsAt` (its id as
+`answer`, to whoever asked for it in their chat with somebody else's Agent, alone).
 Anybody else, a former member included, gets nothing. When its owner dismisses a failure the others are pushed
 `"state": null` (the owner is not told). The same state may come again unchanged (an Agent over its owner's replies a
 minute keeps one `rate_limited` run in a group, announced again at each mention): apply it as a state. That read is

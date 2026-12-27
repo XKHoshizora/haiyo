@@ -706,6 +706,13 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     ", a.errand_report is not null as report",
     "who is told of a run also reads whether it was stopped (agents/runs.ts `runAudience`): a column more, no lock more; only a stopped run of a group asks one statement more, where its line stands (`stoppedAfter`), and none of these eight is stopped",
   ],
+  [
+    `, ${shapeOf(`(select x.caller_id from social_pairs sp where sp.conversation_id = x.conversation_id and x.caller_id in (sp.a_id, sp.b_id)
+      and x.lane = 'others' and x.triggered_by = 'human' and x.errand_id is null)`)} as asker_id`,
+    "",
+    "who is told of a run also reads who asked for it in their chat with somebody else's Agent, who may stop it (agents/runs.ts `askerSql` in `latestInStay`): a column more of the same statement, no statement more, no lock more",
+  ],
+  ["r.id as latest_id, r.asker_id, r.status", "r.status", "the same, returned with the id of the run it is of"],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,

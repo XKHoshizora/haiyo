@@ -859,6 +859,25 @@ describe("an Agent's reply in a group (batch 2C)", () => {
     expect(rows(answered)).toEqual([{ agentId: OAG, mine: false, kind: "unavailable" }]);
   });
 
+  it("the answer to what I asked someone else's Agent is held by its id, to stop it, and nothing else of it; the next that is no answer to me has none", () => {
+    const answer = (status) => ({ id: R1, status, error: "no_quota", retryable: true });
+    let s = put(inGroup(), { ...memberPush("replying"), answer: answer("replying") });
+    expect(rows(s)).toEqual([{ agentId: OAG, mine: false, kind: "replying", run: { id: R1, status: "running", retryable: false } }]);
+    // Read again by an answer, and once it is stopped: where the page says that none comes.
+    expect(rows(M.applyGroupRuns(inGroup(), G1, { runs: [{ agentId: OAG, state: "replying", answer: answer("replying") }] }))).toEqual(rows(s));
+    const stopped = { agentId: OAG, answer: answer("stopped"), after: 2 };
+    for (const held of [put(s, { type: "run", conversationId: G1, state: null, ...stopped }), M.applyGroupRuns(inGroup(), G1, { runs: [stopped] })]) {
+      expect(rows(held)).toEqual([]);
+      expect(view(held).convs[G1].stopped).toEqual([OAG]);
+      expect(JSON.stringify(held.groupRuns)).not.toContain("no_quota");
+    }
+    // It could not reply, it was posted, or it writes by itself: only the state, as ever.
+    expect(rows(put(s, memberPush("unavailable")))).toEqual([{ agentId: OAG, mine: false, kind: "unavailable" }]);
+    s = put(s, memberPush(null));
+    expect([rows(s), view(s).convs[G1].stopped]).toEqual([[], []]);
+    expect(rows(put(s, memberPush("replying")))).toEqual([{ agentId: OAG, mine: false, kind: "replying" }]);
+  });
+
   it("the store never keeps someone else's Agent's thinking in a group; mine keeps it; it stays while the sender is unknown", () => {
     const base = inGroup();
     const think = (seq, sender) => wire(G1, seq, sender, "答", { reasoning: "想" });

@@ -162,6 +162,50 @@ describe("the Agent replying", () => {
   });
 });
 
+describe("停止生成 for the answer to what I asked", () => {
+  const RUN = "00000000-0000-4000-8000-00000000d001";
+  const reply = (state, status, fields = {}) => ({ type: "run", conversationId: SV, agentId: AGB, state, ...(status ? { answer: { id: RUN, status } } : {}), ...fields });
+  const stopButton = () => within(messageList()).queryByRole("button", { name: "停止生成" });
+  const none = () => within(messageList()).queryByText("已停止，小帮手没有回复");
+  const ASKED = [wire(SV, 1, AGB, "你好呀"), wire(SV, 2, BO, "我是它的主人"), wire(SV, 3, ME_ID, "讲个长故事")];
+
+  it("shown while it is being written, pressed once, and gone with it; what was written stays, marked, with no 重试", async () => {
+    const stopRun = vi.fn(async () => ({ ok: true }));
+    const { transport } = await openVisitor(visiting(), ASKED, { api: { stopRun } });
+    await push(transport, reply("replying", "replying"));
+    await click(stopButton());
+    expect(stopRun).toHaveBeenCalledWith(SV, RUN);
+    expect(stopButton().disabled).toBe(true);
+    await push(transport, { type: "message", message: { ...wire(SV, 4, AGB, "很久很久以前"), stopped: true } });
+    await push(transport, reply(null, "stopped", { after: 4 }));
+    expect(stopButton()).toBeNull();
+    expect(messageList().querySelector("li.streaming")).toBeNull();
+    expect(messageList().textContent).toContain("已停止");
+    expect(none()).toBeNull();
+    expect(within(messageList()).queryByRole("button", { name: /重试/ })).toBeNull();
+  });
+
+  it("stopped before its first word: the page says that none comes, until something is said, and says it again when opened anew", async () => {
+    const { transport } = await openVisitor(visiting(), ASKED);
+    await push(transport, reply("replying", "replying"));
+    expect(none()).toBeNull();
+    await push(transport, reply(null, "stopped", { after: 3 }));
+    expect(none()).toBeTruthy();
+    await push(transport, { type: "message", message: wire(SV, 4, ME_ID, "算了") });
+    expect(none()).toBeNull();
+    cleanup();
+    await openVisitor(visiting(), ASKED, { handlers: { groupRuns: () => ({ runs: [{ agentId: AGB, answer: { id: RUN, status: "stopped" }, after: 3 }] }) } });
+    expect(none()).toBeTruthy();
+  });
+
+  it("none for what it writes by itself", async () => {
+    const { transport } = await openVisitor(visiting(), ASKED);
+    await push(transport, reply("replying"));
+    expect(messageList().querySelector("li.streaming")).toBeTruthy();
+    expect(stopButton()).toBeNull();
+  });
+});
+
 describe("the composer", () => {
   it.each([
     ["no_access", "你现在不能和小帮手聊天了。"],
