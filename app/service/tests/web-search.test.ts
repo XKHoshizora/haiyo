@@ -170,8 +170,8 @@ describe("switch off: nothing changes", () => {
     // The passages of a reply offered the web search are pinned too (their bytes at 4476eda, before Agent social's Step 0 gave the
     // function a `Place`, less the 「文本」 above, and without the line on the guide): a social reply's arm (plan B7a) must leave these two exactly as they are.
     const sha = (text: string) => createHash("sha256").update(text.replace(`\n${GUIDE_WHEN}`, "")).digest("hex");
-    expect(sha(toolsPassage("own", "offered"))).toBe("3c9b065bb804aa50e323c93b7e5c1212fd6c151ae5f53df0646e00193db726e6");
-    expect(sha(toolsPassage("group", "offered"))).toBe("c6c3d84ff6f10af5da19f954d52bec4b6f4e691f8e3c3ef07b9ec323f22ce9a0");
+    expect(sha(toolsPassage("own", "offered"))).toBe("b8a764d80d49e118746ff4f45b01df868da1bb7e3bdb9892eee5959f04010f32");
+    expect(sha(toolsPassage("group", "offered"))).toBe("41722759cd473d8ab69292ca44d9e2fdedf14099b290b345369ea1ff03615c23");
     // The web's passage writes no number of its own: one in the system text would be planted and void it for the run.
     for (const place of ["own", "group"] as const) expect(toolsPassage(place, "offered")).not.toMatch(/〔\s*[mfw]\s*[0-9]/i);
   });

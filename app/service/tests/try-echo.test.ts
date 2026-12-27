@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { labelledEntry } from "../src/agents/context.ts";
 import { yourTurn } from "../src/agents/friends/said-before.ts";
 import type { ModelCall, ModelEvent } from "../src/models/gateway.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -58,7 +59,7 @@ describe("the arms", () => {
       if (scene.room === "agents") expect(plain(turn, turn.withoutTools)).toBe(plain(today, today.withoutTools));
     }
     // It names those who have just spoken, each once: neither the person nor who spoke before the person's last line but one.
-    for (const [id, ...names] of [["wake-zh", "青禾", "南星"], ["bike-zh", "海盐"]]) expect(said(bench.turnOf(all.find((s) => s.id === id), "turn")).at(-1)).toBe(yourTurn(names)[0]!.text);
+    for (const [id, ...names] of [["wake-zh", "青禾", "南星"], ["bike-zh", "海盐"]]) expect(said(bench.turnOf(all.find((s) => s.id === id), "turn")).at(-1)).toBe(labelledEntry(yourTurn(names)[0]!, null, "MARK").text);
   });
 });
 
