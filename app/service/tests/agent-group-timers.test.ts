@@ -514,6 +514,7 @@ describe("at its moment", () => {
       expect(await timersOf(w.ids[0]!)).toMatchObject([{ state: how === "stop" ? "stopped" : "done", missed: null }]);
     }
   });
+
   it("its owner stopping the reply ends that moment: it is not made again", async () => {
     const w = await group();
     const { timer } = await asked(w);

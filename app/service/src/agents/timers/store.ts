@@ -382,7 +382,6 @@ export async function timedAt(t: Tx, timer: TimerRow, at: Date, now: Date, stop 
     at: at.toISOString(),
     firedAt: now.toISOString(),
     ...(stop ? { stop: true as const } : {}),
-    rule: timer.rule,
     ...(version !== undefined ? { version } : {}),
   };
 }
@@ -400,42 +399,24 @@ export async function momentPosted(q: Queryable, agentId: string, conversationId
   return rowCount !== 0;
 }
 
-/** Whether `timed` was made from what `timer` says now: the same thing to do, at the same times. */
-export const saysStill = (timer: Pick<TimerRow, "what" | "rule">, timed: Timed): boolean =>
-  timer.what === timed.what && (timed.rule === undefined || JSON.stringify(ruleOf(timer.rule)) === JSON.stringify(ruleOf(timed.rule)));
-
 /**
  * What a run a timer made has to answer: the fact it was made from (`agent_runs.timed`) — or null when nothing of it is left to do, and it
  * ends quietly. Asked as it begins and again as its reply is about to be posted (conversation.ts `postAsAgent`), under the locks of each:
  * it may have waited (behind a reply, or as the retry of a failed one), a reply takes a while to write, and meanwhile: its message was
- * recalled or removed, and the fact with it; another attempt posted its moment's reply; its timer was stopped; it was to say that the timer
- * stops, unread, and its owner has pressed 继续: that would no longer be so; or its owner changed what it does, or when: then this moment is
- * taken back (`takeBack`) and comes by what stands now. Its owner's own 重试 of a timer stopped or changed since is asked for now, and answered.
+ * recalled or removed, and the fact with it; another attempt posted its moment's reply; its timer was stopped — but its owner's own 重试 is
+ * asked for now, and answered; or it was to say that the timer stops, unread, and its owner has pressed 继续: that would no longer be so.
+ * A timer whose words or time its owner changed meanwhile was still asked for at this moment as it was: this reply says it so, and the
+ * change counts from the next one on.
  */
 export async function timedToAnswer(t: Tx, run: { id: string; agentId: string; conversationId: string }): Promise<Timed | null> {
   const { rows } = await t.query<{ timed: unknown; owner_retry: boolean }>("select r.timed, r.owner_retry from agent_runs r where r.id = $1", [run.id]);
   const row = rows[0];
   const timed = timedOf(row?.timed ?? null);
   if (row === undefined || timed === null) return null;
-  // (Held to the commit: what a person does with it comes wholly before this, or after it.)
+  // (Held to the commit: its owner's 停掉 or 继续 comes wholly before this, or after it.)
   const timer = await lockTimer(t, timed.id);
   if (((timer === null || timer.state === "stopped") && !row.owner_retry) || (timed.stop === true && timer?.state === "on")) return null;
-  if (await momentPosted(t, run.agentId, run.conversationId, timed)) return null;
-  if (timer === null || row.owner_retry || saysStill(timer, timed)) return timed;
-  await takeBack(t, timer, timed);
-  return null;
-}
-
-/**
- * The moment of `timer` that `timed` came of, as if it had not come: nothing was said of it, and the timer was changed since. Its next one is
- * counted by what stands now, from just before that moment: other words come at once, another time when it is that time. Only the last moment
- * that came, and only where the timer has moved on from it (fire.ts `moveOn`: in a group of Agents it does so when its moment is over).
- */
-async function takeBack(t: Tx, timer: TimerRow, timed: Timed): Promise<void> {
-  if (timer.state !== "on" || timer.last_at?.getTime() !== Date.parse(timed.firedAt)) return;
-  const next = countFrom({ rule: timer.rule, last_on: null }, await ownerClock(t, timer.owner_id), new Date(Date.parse(timed.at) - 1));
-  if (next === null) return;
-  await t.query("update agent_timers set next_at = $2, zone = $3, from_at = $4, last_on = null, last_at = null, changed_at = now() where id = $1", [timer.id, next.nextAt, next.clock.held, next.from]);
+  return (await momentPosted(t, run.agentId, run.conversationId, timed)) ? null : timed;
 }
 
 /**

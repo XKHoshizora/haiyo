@@ -373,6 +373,7 @@ describe("its owner sees to the timer while its reply is being written", () => {
     expect(await posted(w)).toEqual(["该吃药了。"]);
   });
 });
+
 describe("the moment a timer says it stops, its answers unread", () => {
   /** Three answers left unread, then the moment that stops it — whose reply failed for a passing reason, its retry queued. */
   async function stopping(name: string) {

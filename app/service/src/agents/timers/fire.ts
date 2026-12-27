@@ -5,9 +5,8 @@ import { canReply } from "../external/authority.ts";
 import { groupRoster, placeMoment } from "../friends/groups.ts";
 import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
 import { lockAgent } from "../store.ts";
-import { countFrom, lockTimer, momentPosted, ownerClock, saysStill, stopTimer, timedAt, TIMER_COLUMNS, type Missed, type OwnerClock, type TimerRow } from "./store.ts";
+import { countFrom, lockTimer, momentPosted, ownerClock, stopTimer, timedAt, TIMER_COLUMNS, type Missed, type OwnerClock, type TimerRow } from "./store.ts";
 import { localDate, momentAfter, ruleOf } from "./when.ts";
-import { timedOf } from "./words.ts";
 
 /**
  * At the hour (design 2026-12-16, step 2 as built): one due timer, in one transaction under its conversation's row, its Agent's, then
@@ -155,19 +154,17 @@ export async function fireTimer(t: Tx, config: FireConfig, due: { id: string; co
  * and is looked at again whenever it has no place there. So a restart loses nothing and brings nothing twice, and what became of the runs
  * that carried this moment says what is next:
  * - its reply was posted: over, it came (`fireTimer`);
- * - cut short by a person's words, a pause taken back, a change of the group, or no run yet: a place, again (a run made from other words than
- *   the timer's now, changed by its owner while it was being written, is none);
+ * - cut short by a person's words, a pause taken back, a change of the group, or no run yet: a place, again;
  * - no model answered: a place again after a while, as often as any reply is tried again by itself (`AGENTS.autoRetryDelaysMs`), and by
  *   then it is over, remembering that it failed;
  * - its owner stopped it: over, nothing to remember; ended in any other way: over, remembering why (store.ts `timedRunEnded`).
  */
 async function toKeeper(t: Tx, config: FireConfig, timer: TimerRow, at: Date, clock: OwnerClock, now: Date): Promise<Fired> {
-  const { rows: made } = await t.query<{ status: string; error: string | null; finished_at: Date; timed: unknown }>(
-    `select status, error, finished_at, timed from agent_runs
+  const { rows: tries } = await t.query<{ status: string; error: string | null; finished_at: Date }>(
+    `select status, error, finished_at from agent_runs
       where agent_id = $1 and conversation_id = $2 and triggered_by = 'timed' and timed ->> 'id' = $3 and timed ->> 'at' = $4 order by created_at`,
     [timer.agent_id, timer.conversation_id, timer.id, at.toISOString()],
   );
-  const tries = made.filter((r) => { const of = timedOf(r.timed); return of === null || saysStill(timer, of); });
   const last = tries.at(-1);
   // (What cut a run short is written on it; one that ended quietly by itself says nothing.)
   if (last !== undefined && !(last.status === "cancelled" && last.error !== null)) {

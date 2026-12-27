@@ -473,8 +473,8 @@ export const postingMethods = {
           await this.friendWithheld(run, flags.friend, false);
           return "refused";
         }
-        if (posted.refused === "timer_changed") {
-          this.deps.log.info({ metric: "timer_reply_dropped" }, "a timer's reply was not posted: the timer was stopped or changed while it was written");
+        if (posted.refused === "timer_stopped") {
+          this.deps.log.info({ metric: "timer_reply_dropped" }, "a timer's reply was not posted: the timer was stopped while it was written");
           return "refused";
         }
         if ("stale" in posted && posted.stale) this.deps.log.info({ metric: "errand_stale_post" }, "errand run: its claim found the turn gone; nothing was posted");
