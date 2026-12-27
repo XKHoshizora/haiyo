@@ -157,7 +157,7 @@ describe("重新编辑 on my line 「你撤回了一条消息」", () => {
   const quoting = { replyTo: { seq: 1, senderId: BO, visible: true, kind: "text", text: "几点？" } };
   const recallMessage = async () => ({ ok: true });
 
-  it("puts the words behind what the box holds, with whom they name and what they quoted, the cursor after them; once, and nothing of them is stored before", async () => {
+  it("puts the words behind what the box holds, with whom they name, the cursor after them; what they quoted stays away: the draft was no reply; once, and nothing of them is stored before", async () => {
     const { api } = await chat([wire(G1, 1, BO, "几点？"), mine(2, quoting)], { recallMessage });
     fireEvent.change(box(), { target: { value: "写了一半" } });
     await takeBack(2);
@@ -168,10 +168,36 @@ describe("重新编辑 on my line 「你撤回了一条消息」", () => {
     expect(box().value).toBe(`写了一半\n${said}`);
     expect([document.activeElement === box(), box().selectionStart, box().selectionEnd]).toEqual([true, box().value.length, box().value.length]);
     expect(document.querySelector(".composer .mention-chip").textContent).toBe("@小安");
-    expect(document.querySelector(".composer .reply-chip").textContent).toContain("几点？");
+    expect(document.querySelector(".composer .reply-chip")).toBeNull();
     expect(again()).toBeNull();
     await click(screen.getByRole("button", { name: "发送" }));
-    expect(api.sendMessage.mock.lastCall).toEqual([G1, expect.objectContaining({ text: `写了一半\n${said}`, replyToSeq: 1, mentions: [{ id: ANN, start: 5, length: 3 }] })]);
+    const [, sent] = api.sendMessage.mock.lastCall;
+    expect(sent).toMatchObject({ text: `写了一半\n${said}`, mentions: [{ id: ANN, start: 5, length: 3 }] });
+    expect(sent.replyToSeq ?? null).toBeNull();
+  });
+
+  it("into an empty box it is the reply it was", async () => {
+    const { api } = await chat([wire(G1, 1, BO, "几点？"), mine(2, quoting)], { recallMessage });
+    await takeBack(2);
+    await click(again());
+    expect(document.querySelector(".composer .reply-chip").textContent).toContain("几点？");
+    await click(screen.getByRole("button", { name: "发送" }));
+    expect(api.sendMessage.mock.lastCall).toEqual([G1, expect.objectContaining({ text: said, replyToSeq: 1, mentions: [{ id: ANN, start: 0, length: 3 }] })]);
+  });
+
+  it("the question it answered comes back with the words into an empty box alone: over a draft, words on their way there or files, these go where they were going", () => {
+    const words = { text: said, mentions: [], replyToSeq: 1, errandReplyOf: "errand" };
+    const taken = M.keepTakenBack(M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 2 })], [wire(G1, 1, BO, "几点？")])), G1, 2, words);
+    const goesTo = (before) => {
+      const after = M.writeAgain(before, G1, 2);
+      expect(after.refills[G1].text.endsWith(said)).toBe(true);
+      return [after.replyTo[G1] ?? null, M.stagedOf(after, G1).quote];
+    };
+    expect(goesTo(taken)).toEqual(["errand", 1]);
+    expect(goesTo(M.setDraft(taken, G1, "写了一半"))).toEqual([null, null]);
+    expect(goesTo(M.handWords(taken, G1, { text: "先放回来的" }))).toEqual([null, null]);
+    expect(goesTo(M.stageItems(taken, G1, [{ key: "k", name: "a.pdf", size: 5, status: "done" }]))).toEqual([null, null]);
+    expect(goesTo(M.setStagedQuote(M.setDraft(taken, G1, "写了一半"), G1, 1))).toEqual([null, 1]);
   });
 
   it("of a message with files its words alone; none where it had no words, and none on what was taken back elsewhere", async () => {
@@ -211,6 +237,8 @@ describe("重新编辑 on my line 「你撤回了一条消息」", () => {
     const held = M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 1 })], [mine(1)]));
     const kept = M.keepTakenBack(M.applyRemoved(held, G1, 1, true), G1, 1, M.wordsOfHeld(held, G1, 1));
     expect(M.applySync(kept, syncOf([group(G1, { lastSeq: 1 })], [])).takenBack[G1][1].text).toBe(said);
-    for (const after of [M.resetKeepingDrafts(kept), M.applyGone(kept, G1), M.applySync(kept, syncOf([], []))]) expect(JSON.stringify(after.takenBack)).toBe("{}");
+    // (Taken out and added again while away: what is caught up with is a stay of its own, before anything is synced.)
+    const back = M.applyCatchup(kept, { messages: [wire(G1, 9, ANN, "欢迎回来")] }).state;
+    for (const after of [M.resetKeepingDrafts(kept), M.applyGone(kept, G1), M.applySync(kept, syncOf([], [])), back]) expect(JSON.stringify(after.takenBack)).toBe("{}");
   });
 });

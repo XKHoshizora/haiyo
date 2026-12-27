@@ -261,6 +261,7 @@ function startNewStay(state, conversationId) {
     whispers: without(state.whispers ?? {}, conversationId),
     // (Files staged in the stay that ended were uploaded into it: they go, as chips of a conversation left do.)
     staged: without(state.staged ?? {}, conversationId),
+    takenBack: without(state.takenBack ?? {}, conversationId),
   };
   const conv = next.conversations[conversationId];
   if (conv) next = putConversation(next, backToConfirmedRead({ ...conv, readsInFlight: 0 }, next));
@@ -1592,7 +1593,7 @@ export function discardPending(state, clientTxn) {
  * A failed text message goes back to its composer: its text and mentions are put there (`refills`, which the composer
  * takes, Composer.jsx) and the unsent entry goes. Fix round 1, I-2: a message the service refused for a stale mention
  * is never sent again as it is, nor without its mentions. `ended`: a reply refused because its question has ended (`errand_closed`): the words
- * come back with that question where no other is chosen, so the composer says that it is over (etp-P6 review 12); one chosen since stays.
+ * come back with that question where no other is chosen, over a draft too, so the composer says that it is over (etp-P6 review 12).
  */
 export function refillComposer(state, clientTxn, { ended = false } = {}) {
   const p = state.pending[clientTxn];
@@ -1601,14 +1602,16 @@ export function refillComposer(state, clientTxn, { ended = false } = {}) {
 }
 
 /**
- * Words back in a composer, and with them what they replied to — the message quoted (`replyToSeq`), and the question card they answered
- * (`errandReplyOf`) — unless the composer holds another already (a draft begun since keeps its own).
+ * Words back in a composer, and with them, where it holds nothing, what they replied to: the message quoted (`replyToSeq`; not in place of one
+ * quoted since) and the question card they answered (`errandReplyOf`). Over a draft — words in the box or on their way there, or files — they are
+ * words alone: it goes where it was going (a question that has `ended` takes nothing anywhere).
  */
-function putBack(state, conversationId, { text, mentions, replyToSeq, errandReplyOf }, ended) {
+function putBack(state, conversationId, { text, mentions, replyToSeq, errandReplyOf }, ended = false) {
+  const { items, quote } = stagedOf(state, conversationId);
+  const free = !state.drafts[conversationId] && !state.refills?.[conversationId] && items.length === 0;
   let next = putRefill(state, conversationId, text ?? "", mentions);
-  const busy = Boolean(state.drafts[conversationId]);
-  if (Number.isSafeInteger(replyToSeq) && stagedOf(next, conversationId).quote === null) next = setStagedQuote(next, conversationId, replyToSeq);
-  if (typeof errandReplyOf === "string" && (!state.replyTo?.[conversationId] || (!busy && !ended))) next = setReplyTo(next, conversationId, errandReplyOf);
+  if (free && quote === null && Number.isSafeInteger(replyToSeq)) next = setStagedQuote(next, conversationId, replyToSeq);
+  if (typeof errandReplyOf === "string" && (ended ? !state.replyTo?.[conversationId] : free)) next = setReplyTo(next, conversationId, errandReplyOf);
   return next;
 }
 
@@ -1627,7 +1630,7 @@ function putRefill(state, conversationId, text, mentions) {
  * Words for `conversationId` (`{text}`), gone on to from another chat, or deleted there and taken back (then with their `mentions`, `replyToSeq`
  * and `errandReplyOf`): its composer takes them as words put back, under what already stands in it.
  */
-export const handWords = (state, conversationId, words) => (state.conversations[conversationId] && words.text !== "" ? putBack(state, conversationId, words, true) : state);
+export const handWords = (state, conversationId, words) => (state.conversations[conversationId] && words.text !== "" ? putBack(state, conversationId, words) : state);
 
 /** The words of the message `seq` held here, as its composer would have them again (`putBack`): a text, or what was said beside files; null without any. */
 export function wordsOfHeld(state, conversationId, seq) {
