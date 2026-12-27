@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2; pages/Timers.jsx): the line under the
 // reply that set a timer and under the replies it made, the mark 「定时」, 停掉 / 改 / 继续 in place, the `timers` push, the Agent's page
-// 「到点做的事」 and the activity row — over the real data layer with the fake transport and fake routes.
+// 「定时任务」 and the activity row — over the real data layer with the fake transport and fake routes.
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
@@ -129,7 +129,7 @@ describe("the line under an answer", () => {
     await openChat({ api: { resumeTimer: vi.fn(async () => Promise.reject(apiError(409, "timer_past"))) } });
     await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));
     await click(within(toast()).getByRole("button", { name: "撤销" }));
-    expect(toast().textContent).toBe("这个时间已经过了");
+    expect(toast().textContent).toBe("这个时间已经过了。");
     cleanup();
     await openChat({ api: { stopTimer: vi.fn(async () => Promise.reject(apiError(500, "internal"))) } });
     await click(within(lineIn(3)).getByRole("button", { name: "停掉" }));
@@ -214,7 +214,7 @@ describe("the line under an answer", () => {
     fireEvent.keyDown(within(lineIn(2)).getByLabelText("几点"), { key: "Enter" });
     await flush();
     expect(routes.changeTimer).toHaveBeenCalledWith(T1, { time: "09:00" });
-    expect(within(lineIn(2)).getByRole("alert").textContent).toBe("这个时间已经有同样的一件了");
+    expect(within(lineIn(2)).getByRole("alert").textContent).toBe("这个时间已经有同样的一件了。");
     expect(lineIn(2).textContent).toContain("每周一 8:00");
   });
 
@@ -260,7 +260,7 @@ describe("when the room's members change", () => {
 });
 
 describe("the Agent's page", () => {
-  it("到点做的事 lists what is set: where, the next time, why the last one did not run, and what ended", async () => {
+  it("定时任务 lists what is set: where, the next time, why the last one did not run, and what ended", async () => {
     const list = [
       timer({ missed: "points" }),
       timer({ id: "00000000-0000-4000-8000-0000000000d2", where: { own: false, title: "打卡群" }, rule: { repeat: "daily", time: "21:00" }, what: "提醒大家打卡", state: "stopped", why: "member", next: null }),
@@ -270,19 +270,16 @@ describe("the Agent's page", () => {
     const { routes } = await openChat({ timers: list });
     await click(screen.getByRole("button", { name: /^Agent/ }));
     await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
-    await click(inMain().getByRole("tab", { name: "到点做的事" }));
+    await click(inMain().getByRole("tab", { name: "定时任务" }));
     expect(routes.getAgentTimers).toHaveBeenCalledWith(AG1);
     const rows = inMain().getAllByRole("listitem");
-    expect(rows[0].textContent).toContain("每周一 8:00 · 这周的天气 · 私聊");
-    expect(rows[0].textContent).toContain("下次 ");
-    expect(rows[0].textContent).toContain("上次没做 · 到点时点数不够");
-    expect(rows[1].textContent).toContain("每天 21:00（按主人时间） · 提醒大家打卡 · 「打卡群」");
-    expect(rows[1].textContent).toContain("已停掉");
+    expect(rows[0].textContent).toContain("这周的天气每周一 8:00 · 下次 ");
+    expect(rows[0].textContent).toContain("上次没做 · 到点时点数不够私聊");
+    expect(rows[1].textContent).toBe("最近结束的");
+    expect(rows[2].textContent).toBe("提醒大家打卡每天 21:00 · 已停掉「打卡群」");
     // A one-off that was skipped is not done, and says why; 已做完 only when its reply was posted.
-    expect(rows[2].textContent).toContain("12月17日 周四 15:00 · 给妈妈打电话");
-    expect(rows[2].textContent).toContain("没做 · 到点时暂停中");
-    expect(rows[2].textContent).not.toContain("已做完");
-    expect(rows[3].textContent).toContain("已做完");
+    expect(rows[3].textContent).toBe("给妈妈打电话12月17日 周四 15:00 · 没做 · 到点时暂停中私聊");
+    expect(rows[4].textContent).toBe("交房租12月18日 周五 9:00 · 已做完私聊");
   });
 
   it("最近做了什么 counts what a timer made", async () => {

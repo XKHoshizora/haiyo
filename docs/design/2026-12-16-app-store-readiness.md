@@ -57,7 +57,7 @@
 | 照片或视频 `PhotosorVideos` | 图片、视频 `attachments`，头像 `principals.avatar_key`，形象图 `agent_looks` | 能看图的模型；画图服务商（照图画时） | 是 | App 功能 |
 | 音频数据 `AudioData` | 发来的录音文件：`attachments`（`src/attachments/audio.ts`）。应用里还没有录音按钮 | 能听录音的模型（只在和自己 Agent 的对话里） | 是 | App 功能 |
 | 客户支持 `CustomerSupport` | 举报说明和附上的消息：`agent_reports`、`look_reports`；寄到 support 的信 | — | 是 | App 功能 |
-| 其他用户内容 `OtherUserContent` | Agent 设定 `agents.persona`，记忆 `owner_notes`、`agent_notes`、`agent_hearsay`，摘要 `conversation_summaries`，到点做的事 `agent_timers`，群名、文件 | 模型服务商、判断模型 | 是 | App 功能、产品个性化 |
+| 其他用户内容 `OtherUserContent` | Agent 设定 `agents.persona`，记忆 `owner_notes`、`agent_notes`、`agent_hearsay`，摘要 `conversation_summaries`，定时任务 `agent_timers`，群名、文件 | 模型服务商、判断模型 | 是 | App 功能、产品个性化 |
 | 搜索历史记录 `SearchHistory` | Agent 联网搜的词，随回复存在 `messages.body` 的 `queries`（`src/messages/lookups.ts`）。自己搜聊天记录的词不存 | Exa 或 DeepSeek | 是 | App 功能 |
 | 用户 ID `UserID` | 账号名和内部编号：`principals.handle`、`principals.id`、`user.id` | Apple 推送（发送人编号） | 是 | App 功能 |
 | 设备 ID `DeviceID` | 推送令牌和应用版本：`push_devices`（苹果没写明令牌算不算，按算处理） | Apple 推送 | 是 | App 功能 |

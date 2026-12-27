@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Select } from "../src/ui/Select.jsx";
 import { optionsOf, pickOption } from "./select-helpers.js";
+import { rulesFor, stylesheet } from "./css-rules.js";
 
 afterEach(cleanup);
 
@@ -204,5 +205,14 @@ describe("Select", () => {
     expect(css).toMatch(/\n\.select-option\s*\{/);
     const phone = css.slice(css.indexOf("/* A phone: the list is a sheet"));
     expect(phone).toMatch(/\.select-pop[^{]*\{[^}]*height:\s*auto/);
+  });
+
+  it("in a dialog its list (and a phone's dimmed page under the sheet) stands above the dialog, and under the picture viewer", () => {
+    const rules = stylesheet();
+    const z = (selector) => Number(Object.assign({}, ...rulesFor(rules, selector, null).map((r) => r.decl))["z-index"]);
+    // (The dimmed page is drawn after the dialog in the body: the same number is above it.)
+    expect(z(".modal-backdrop ~ .model-scrim")).toBeGreaterThanOrEqual(z(".modal-backdrop"));
+    expect(z(".modal-backdrop ~ .select-pop")).toBeGreaterThan(z(".modal-backdrop ~ .model-scrim"));
+    expect(z(".modal-backdrop ~ .select-pop")).toBeLessThan(z(".viewer"));
   });
 });

@@ -711,6 +711,9 @@ svg.model-brand { color: var(--ink-3); }
 }
 .select-pop.up { animation-name: model-pop-up; }
 .model-scrim { display: none; }
+/* (Opened from a dialog they are drawn after it in the body, and stand above it.) */
+.modal-backdrop ~ .model-scrim { z-index: 60; }
+.modal-backdrop ~ .select-pop { z-index: 61; }
 .select-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 /* More rows below the edge (ui/moreBelow.js sets data-more): a soft shade over the list's foot, only then, drawn OVER the rows (a sticky strip, so a row with a
    background cannot hide it): a list never ends on a row boundary looking complete. */
@@ -871,7 +874,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg:focus-within .msg-action { opacity: 1; }
 @media (hover: hover) { .msg:hover .msg-action { opacity: 1; } }
 /* A touch screen has no hover and no always-drawn 回复: a long-press on the bubble opens its menu (ui/BubbleMenu.jsx). The press must not start the
-   browser's own callout or text selection (复制 is in the menu); a mouse keeps selecting text. */
+   browser's own callout or text selection (复制 and 选择文字 are in the menu); a mouse keeps selecting text. */
 @media (pointer: coarse) {
   /* (Not drawn, but still there for a keyboard on a touch device: it shows when it has the focus.) */
   .msg-foot { position: relative; }
@@ -1223,6 +1226,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md pre code { padding: 0; border-radius: 0; background: none; font-size: inherit; }
 .diagram pre code { font-family: Consolas, monospace; }
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
+/* None of them is the message's words: a selection that goes over one does not take it. */
+.cite, .md-copy, .diagram-tools .btn { -webkit-user-select: none; user-select: none; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
 /* Without a hover 复制 is always there, so it gets a strip of its own above the code instead of standing over the end of its first line; the
@@ -1799,6 +1804,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .modal-steady > .modal-body { flex: 1; }
 /* A line about what is chosen, over the buttons. */
 .modal-steady > .modal-foot > p { flex: 1 1 100%; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+/* 选择文字 (pages/PickWords.jsx): a message's words at their bubble's size, to select from — which a bubble on a touch screen lets nobody do. */
+.pick-words {
+  font-size: 16px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; cursor: text;
+  -webkit-touch-callout: default; -webkit-user-select: text; user-select: text;
+}
+.pick-words .mention { cursor: text; }
 /* 保存 -> 保存中…: the button keeps the width of the longer one, so 重置 / 取消 beside it do not move. */
 .btn-save { min-width: calc(4em + 34px); }
 /* 同步模型: the provider's own model list */

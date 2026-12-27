@@ -202,7 +202,7 @@ test("a first conversation: a reminder, what is remembered, another model", asyn
   await chip.first().click();
   await look(page, "325-what-it-noted");
 
-  // Its page: 到点做的事, 记忆宫殿 with what it learned (the ways of speaking as the service answers them), then mine in 设置.
+  // Its page: 定时任务, 记忆宫殿 with what it learned (the ways of speaking as the service answers them), then mine in 设置.
   for (const [text, vault] of [["周末一般早起", false], ["对花生过敏", true]]) {
     expect((await lin.request.post("/api/memory/notes", { data: { text, vault } })).status()).toBe(201);
   }
@@ -211,7 +211,7 @@ test("a first conversation: a reminder, what is remembered, another model", asyn
     await route.fulfill({ json: { ...real, manners: { active: [{ id: "m1", text: "消息里不用表情", said: ["以后别用表情"] }], watching: [{ id: "m2", text: "回答短一点", said: ["太长了"] }] } } });
   });
   const detail = await agentPage(page, "阿厨");
-  await detail.getByRole("tab", { name: "到点做的事" }).click();
+  await detail.getByRole("tab", { name: "定时任务" }).click();
   await look(page, "326-timers-tab");
   await detail.getByRole("tab", { name: "记忆宫殿" }).click();
   await expect(detail.getByText("怎么跟你说话")).toBeVisible();

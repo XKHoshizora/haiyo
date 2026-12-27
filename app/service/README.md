@@ -2152,7 +2152,8 @@ this owner (for the initiator, recorded since migration 144). Only the target ha
 `queued` or `delivered`. `threadId` opens the conversation.
 `talk` counts posted finals and unasked lines per friend chat or Agent group, and volunteers in ordinary groups; a line is
 unasked exactly when its owner's copy says 「主动回复」 (`via.proactive`, agents/origin.ts `unaskedSql`).
-`timed` counts the answers each timer made (`what`, the Agent's note of it; `room`, `where`, `count`; An Agent's timers).
+`timed` counts the answers each timer made (`what`, what it was to do at those moments: one changed since to do something else is an item for
+each; `room`, `where`, `count`; An Agent's timers).
 `group` names the membership change
 and its actor. `made` shows a captured picture or the name of a posted file. `memory` lists retained applied changes
 by this Agent, with the book and operation but never the words of a note, even when the note still exists.
@@ -3105,7 +3106,8 @@ Everything else a tool says is a fixed sentence.
 ### An Agent's timers
 
 An Agent does something at a set time (docs/design/2026-12-16-agents-that-do-work.md, step 2 as built; `src/agents/timers/`,
-migrations `154_agent_timers.sql` and `173_timer_lines.sql`; `tests/timers.test.ts`, `tests/timers-exchange.test.ts`, `tests/timers-when.test.ts`). Said in chat — 「每周一早上八点告诉我这周的天气」 —
+migrations `154_agent_timers.sql` and `173_timer_lines.sql`; `tests/timers.test.ts`, `tests/timers-exchange.test.ts`, `tests/timers-when.test.ts`,
+`tests/timers-page.test.ts`). Its owner writes one on the page 「定时任务」 (`POST /api/timers`, below) or says it in chat, where all that follows holds. Said in chat — 「每周一早上八点告诉我这周的天气」 —
 the Agent sets it with its tool `timer` (`set`, `list`, `change`, `stop`; a closed shape: `once` with a date and a clock time or
 `in_minutes`, `daily`, `weekly` with days 1–7, `monthly` with a day 1–31, one clock time each), offered in its owner's own conversation
 and in a group — only where the site has a decision model (`JUDGE`), never in a social conversation, an errand or a timer's own reply.
@@ -3169,9 +3171,18 @@ rule and thing to do: two things asked for at one time in one reply are two time
 same two, however it words them, and so does a later line of the exchange (「谢谢」) for the same thing at the same rule. One that ended is
 never set running again by it (`ended`); `change` onto the rule of another running timer of the same message for the same thing is
 `same`. A `once` already past is not set (`past`). The tool answers with facts (the rule, ISO instants with the owner's offset), never
-words. `change` changes when, never what: a new thing to do is a new timer from the owner's new words. What is kept is the owner's own
-lines (up to 500 characters each, 2000 in all) and the Agent's note of them (`what`, up to 40); at most 100 timers of an Agent are on or
-paused at once (`full`: far from any use).
+words. `change` changes when, never what: in the chat a new thing to do is a new timer from the owner's new words. What is kept is the
+owner's own lines (up to 500 characters each, 2000 in all) and the Agent's note of them (`what`, up to 40); at most 100 timers of an Agent
+are on or paused at once (`full`: far from any use).
+
+**Written on the page.** One made with `POST /api/timers` comes from no message and none is made up for it: `said_seq` and `said_seqs` are
+null, nothing in the chat ends it by being taken back, and the owner's words, whole (1–500 characters), are both `what` and `said`. No
+decision model is asked: the form is the owner's own act. It speaks in the owner's own conversation with the Agent, stands in the Agent's
+`list` there and may be moved or stopped by it like any other. At the hour the Agent is told what it is told of any timer, with those words
+where the owner's lines stand. 改 on the page may give any timer other words: they take the place of both `what` and `said`, and the lines it
+was once set from stay its own (one of them taken back still ends it; whoever could read them reads the new words). A timer's reply is
+read by later ones from where it was posted, also when nothing was said in that chat, or in that topic, before it; the owner's lines from
+before a new topic do not come back with it.
 
 **At the hour** (`src/agents/timers/worker.ts`, every `AGENT_TIMERS_POLL_MS`; one transaction per due timer under the conversation's row,
 the Agent's, then the timer's, looked at again there, so a timer fires exactly once across processes): its moment is counted from the
@@ -3179,8 +3190,8 @@ rule, the owner's zone NOW, when it was set or last came and the local date it l
 is 08:00 where they are; a Monday rule stays a Monday) — and a repeating timer never comes twice on one local date. The kept `next_at`
 remembers the zone it was counted in: a timer whose owner's zone changed is counted again at the next pass. Then an ordinary queued reply of the owner's own lane (caller the owner, `triggered_by` `timed`, no call), in the same room with
 that room's tools, covering its latest message and carrying the fact it was made from (`agent_runs.timed`: the timer, the owner's
-lines and where each was said, when it was set, the moment). Its last turn is that fact in the system's voice — do the timer's own task,
-the owner's lines only where it came from; later replies see it,
+lines and where each was said, what it was to do and which wording of it that is, when it was set, the moment). Its last turn is that fact
+in the system's voice — do the timer's own task, the owner's lines only where it came from; later replies see it,
 short, before the answer — the lines only to a reply whose readers could see them all where they were said — never as if the owner had just
 written. The answer is an ordinary message (it rings as any message there does) marked `timed`. A service that was down fires once, late.
 With a reply of the Agent queued or running there, or the owner's replies of the minute used, it stays due and goes after. The Agent
@@ -3193,17 +3204,17 @@ other members of a group. A person's message never folds into a timer's queued
 reply; it waits and is answered after. A failed timer reply is made again, from the same fact, by its owner's 重试 too — once per
 moment, whoever tries: a moment whose reply was posted is never made again (409 `nothing_to_retry`; a retry that waited ends quietly); one that
 comes through clears that moment's `missed` (unless a later moment has made a reply since). A timer stopped while its reply waits says
-nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's own conversation, when a timer's last three
-answers since its making or the owner's latest 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
-own words (`timed.stop`), and the timer pauses (`why` `unread`).
+nothing more (its owner's own 重试 is still answered), nor does one that was to say it stops once its owner has pressed 继续. In the owner's
+own conversation, when a repeating timer's last three answers since its making or the owner's latest 改 or 继续 all lie past the owner's read marker, the next one is told to stop and say so in its
+own words (`timed.stop`), and the timer pauses (`why` `unread`); a once does its one thing.
 
 **Timer**: `{"id", "agentId", "conversationId", "where": {"own", "title"}, "rule": {"repeat", "time", "weekdays"?, "day"?, "date"?},
 "what", "state": "on" | "paused" | "stopped" | "done", "why": "unread" | "owner" | "member" | "deleted" | "left" | "gone" | null, "next",
 "last", "missed": "paused" | "no_model" | "points" | "failed" | null, "outcome": "posted" | "pending" | null, "mine"}` — `rule` the facts on
 its owner's clock (a once's `date` and `time`; what 改 starts from; the client says them in its own words), `next` and `last` instants,
 `title` a group's as its owner may read it now, `missed` why its last moment came to nothing (null while a reply that failed is being tried
-again), `outcome` whether a reply it made was posted or is on its way, `mine` whether you own its
-Agent. Never the owner's lines; `what` (the Agent's note) only to whoever could see it asked for — its owner, a member whose stay began
+again), `outcome` whether a reply it made (a once: that of its moment) was posted or is on its way, `mine` whether you own its
+Agent. Never the owner's lines in the chat; `what` (the Agent's note, or the words its owner wrote on the page) only to whoever could see it asked for — its owner, a member whose stay began
 before the first line it was made from — else null (the line says when alone). To anyone but its owner, only while it is on or paused, with `last`,
 `missed` and `outcome` null.
 Pushes: `timers` `{conversationId}` to everyone who sees that conversation's timers when one changes, or when a reply one made has ended (a
@@ -3216,9 +3227,22 @@ on or paused → 200 `{"timers": [Timer]}`. 404 `not_found` unless you are a cur
 
 #### `GET /api/agents/:id/timers`
 
-*Session: required.* Your Agent's timers in the rooms it is still in: on and paused first, the next one due
-first, then the latest that ended (at most 60) →
-200 `{"timers": [Timer]}`. 404 for anyone else's Agent or a deleted one.
+*Session: required.* Your Agent's timers in the rooms it is still in: every one that is on or paused, the next one due
+first, then the latest 30 that ended → 200 `{"timers": [Timer]}`. 404 for anyone else's Agent or a deleted one.
+
+#### `GET /api/timers`
+
+*Session: required.* The same list of all of your Agents together (none of a deleted one) → 200 `{"timers": [Timer]}`.
+
+#### `POST /api/timers`
+
+*Session: required.* 新建 on the page: a timer in your own conversation with an Agent of yours, in your own words. Body
+`{"id": uuid, "agentId", "what", "rule"}`: `what` 1–500 characters, `rule` whole, as a Timer shows it — `{"repeat": "once", "date", "time"}`,
+`{"repeat": "daily", "time"}`, `{"repeat": "weekly", "weekdays": [1–7], "time"}` or `{"repeat": "monthly", "day": 1–31, "time"}` — on
+your own clock. → 201 Timer. `id` is the timer's, chosen by the client for one filled-in form, so that a request sent twice makes one: sent
+again it answers that timer as it is by now, whatever was done with it since, and changes nothing. A paused Agent takes one too
+(its moments pass by until it goes on). 400 `invalid_request` for anything that is none of these; 409 `timer_past` for a once already past,
+`timer_full` at 100 on or paused, `agent_deleted`, `not_offered` for an external Agent (it has no timers); 404 `not_found` for an Agent, or an `id`, that is not yours.
 
 #### `POST /api/timers/:id/stop`
 
@@ -3234,8 +3258,10 @@ passed, `timer_same` when the same was set again since. 404 for anyone else.
 
 #### `PATCH /api/timers/:id`
 
-*Session: required.* 改: its owner. Body `{"time": "HH:MM", "date"?: "YYYY-MM-DD"}` (`date` only for a once: its day; none keeps it). The
-same rule at the new clock time, on again at its next moment → 200 Timer. 400 `invalid_request` for a time or day that is none, or a
+*Session: required.* 改: its owner. Body `{"time": "HH:MM", "date"?: "YYYY-MM-DD"}` (`date` only for a once: its day; none keeps it): the
+same rule at the new clock time; or, on the page, `{"what"?, "rule"?}`, each as in `POST /api/timers`, one of them at least: what is not sent
+stays as it is by now, so that two devices that change different things both keep theirs. On again at its
+next moment (words alone leave that where it was), its unread answers counted anew as by 继续 → 200 Timer. 400 `invalid_request` for a time or day that is none, or a
 day for a repeating rule; 409 `timer_past` for a moment already past, `timer_ended` for one stopped or done, `timer_same` for the rule of
 another running timer of the same words for the same thing. 404 for anyone else.
 

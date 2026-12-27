@@ -100,7 +100,7 @@ export const KATEX_CLASS = /^[A-Za-z][\w-]{0,40}$/;
 export const isKatexRootClass = (name) => name === "katex" || name === "katex-display" || name === "katex-error";
 
 /**
- * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css, styles/chart.css) style: one in KaTeX's output would take the app's look (KaTeX's
+ * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css, styles/chart.css, styles/timers.css) style: one in KaTeX's output would take the app's look (KaTeX's
  * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
@@ -118,7 +118,7 @@ export const APP_CLASSES = new Set(
   member-actions member-body member-open member-rows people-rows contact-main contact-go contact-quiet quiet-action quiet-danger start-here start-line start-actions in-list row-skeleton rows-skeleton sk-face sk-lines mention-copied mention-empty mention-heading mention-picker mention-shown menu menu-anchor messages mine
   mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-steady modal-wide model-panel msg msg-action msg-divider msg-foot msg-lookups msg-main msg-meta msg-offers msg-time msg-via
   msg-system muted n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
-  order-list owner pad page page-body persona-card picture-again pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
+  order-list owner pad page page-body persona-card pick-words picture-again pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows remark-real remark-rows reply-chip reply-points row row-account row-actions row-body
   row-name row-preview hit-sender row-sub row-top rows rows-empty rows-label rows-note rows-setting run-status screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
@@ -147,6 +147,8 @@ export const APP_CLASSES = new Set(
   help-lines help-region help-line help-number help-source
   album album-grid album-cell album-files msg-coverage msg-picture-note
   picture-wait picture-frame picture-loader picture-stage picture-sources typing-status typing-host typing-indicator typing-wave ati-root typing-after ail ail-frame ail-fail ail-retry
+  timers-row timers-page timers-new timers-empty timer-cards timer-card timer-card-body timer-card-foot timer-words timer-when timer-when-fields timer-wrong timer-place timer-form timer-picks
+  timer-lines timer-line timer-what timer-ended timer-acts timer-change
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
   diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage
   first-new first-new-down pinned row-draft side-choices`.split(/\s+/),

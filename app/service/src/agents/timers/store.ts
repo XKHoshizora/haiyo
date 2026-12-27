@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ianaZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import { keyed } from "../../words/lock.ts";
@@ -41,7 +42,7 @@ export interface TimerRow {
   last_at: Date | null;
   missed: Missed | null;
   created_at: Date;
-  /** Its answers left unread are counted from here (its making, or the owner's 继续). */
+  /** Its answers left unread are counted from here (its making, or its owner's latest 改 or 继续). */
   unread_from: Date;
   /** Stopped within the last ten minutes: 撤销 may still take that back (routes.ts). */
   just_stopped: boolean;
@@ -133,28 +134,68 @@ export async function createTimer(
     [input.conversationId, input.agentId, newest],
   );
   if (stay.rowCount === 0) return "taken_back";
-  const count = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [input.agentId]);
-  if (count.rows[0]!.n >= TIMERS_PER_AGENT) return "full";
+  const said = cut(input.from.map((l) => cut(l.text, SAID_MAX)).join("\n"), SAID_ALL_MAX);
+  const made = await insertTimer(t, { ...input, id: randomUUID(), what, said, lines: input.from.map((l) => l.seq) });
+  return made === null ? "full" : { made };
+}
+
+/** A new timer's row, numbered after the Agent's last, or null at `TIMERS_PER_AGENT` (under `lockTimersOf`). `lines`: where its owner's lines stand, the newest last; null: made from none. */
+async function insertTimer(
+  t: Tx,
+  row: { id: string; agentId: string; ownerId: string; conversationId: string; rule: Rule; what: string; said: string; lines: number[] | null; count: Count },
+): Promise<TimerRow | null> {
+  const running = await t.query<{ n: number }>("select count(*)::int as n from agent_timers where agent_id = $1 and state in ('on', 'paused')", [row.agentId]);
+  if (running.rows[0]!.n >= TIMERS_PER_AGENT) return null;
   const { rows } = await t.query<TimerRow>(
-    `insert into agent_timers as t (agent_id, owner_id, conversation_id, n, rule, what, said, said_seq, said_seqs, next_at, zone, from_at, created_at, what_mac)
-     values ($1, $2, $3, (select coalesce(max(n), 0) + 1 from agent_timers where agent_id = $1), $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $11, $12)
+    `insert into agent_timers as t (id, agent_id, owner_id, conversation_id, n, rule, what, said, said_seq, said_seqs, next_at, zone, from_at, created_at, what_mac)
+     values ($13, $1, $2, $3, (select coalesce(max(n), 0) + 1 from agent_timers where agent_id = $1), $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $11, $12)
      returning ${TIMER_COLUMNS}`,
     [
-      input.agentId,
-      input.ownerId,
-      input.conversationId,
-      JSON.stringify(input.rule),
-      what,
-      cut(input.from.map((l) => cut(l.text, SAID_MAX)).join("\n"), SAID_ALL_MAX),
-      newest,
-      input.from.map((l) => l.seq),
-      input.count.nextAt,
-      input.count.clock.held,
-      input.count.from,
-      keyed(input.agentId, what),
+      row.agentId,
+      row.ownerId,
+      row.conversationId,
+      JSON.stringify(row.rule),
+      row.what,
+      row.said,
+      row.lines?.at(-1) ?? null,
+      row.lines,
+      row.count.nextAt,
+      row.count.clock.held,
+      row.count.from,
+      keyed(row.agentId, row.what),
+      row.id,
     ],
   );
-  return { made: rows[0]! };
+  return rows[0]!;
+}
+
+/** Why a timer written on the page is none: its moment has passed, the Agent has as many as it may, is deleted, or is one that has no timers. */
+export type NotWritten = "past" | "full" | "deleted" | "not_offered";
+
+/**
+ * A timer `ownerId` writes on the page 「定时任务」 (routes.ts), of their Agent `agentId` and in their own chat with it. It is made from no
+ * message: `what` is their own words, whole, and what they are taken to have said (`said`); no line of the chat carries them
+ * (`said_seq` null), so nothing taken back there ends it. `id` is the page's, chosen as the form was sent: the same request again (its answer
+ * was lost) is the same timer, as it is by now — whatever was done with it since is not undone by it. Null: no such Agent of theirs, or the
+ * id is another timer's.
+ */
+export async function writeTimer(t: Tx, input: { id: string; agentId: string; ownerId: string; rule: Rule; what: string; clock: OwnerClock; now: Date }): Promise<TimerRow | NotWritten | null> {
+  await lockTimersOf(t, input.agentId);
+  const was = await lockTimer(t, input.id);
+  if (was !== null) return was.owner_id === input.ownerId && was.agent_id === input.agentId ? was : null;
+  const { rows } = await t.query<{ deleted: boolean; producer: string; conversation_id: string }>(
+    `select a.deleted_at is not null as deleted, a.producer, ac.conversation_id
+       from agents a join principals p on p.id = a.principal_id join agent_conversations ac on ac.agent_id = a.principal_id
+      where a.principal_id = $1 and p.owner_id = $2`,
+    [input.agentId, input.ownerId],
+  );
+  const agent = rows[0];
+  if (agent === undefined) return null;
+  if (agent.deleted) return "deleted";
+  if (agent.producer !== "site") return "not_offered";
+  const count = countFrom({ rule: input.rule, last_on: null }, input.clock, input.now);
+  if (count === null) return "past";
+  return (await insertTimer(t, { ...input, conversationId: agent.conversation_id, said: input.what, lines: null, count })) ?? "full";
 }
 
 /** Timers of one talk asked about at most: the newest. */
@@ -202,27 +243,43 @@ export async function lockTimer(t: Tx, id: string): Promise<TimerRow | null> {
   return rows[0] ?? null;
 }
 
+/** A timer's WHEN replaced (`$2`–`$5`): on again, its unread answers counted anew from here, as by 继续: its owner has just seen to it. */
+const MOVED = `rule = $2::jsonb, state = 'on', why = null, next_at = $3, zone = $4, from_at = $5, missed = null, changed_at = now(), unread_from = now()`;
+
 /**
- * The timer's WHEN replaced: on again at `count`. What it does — the owner's sentence and the note made of it — never changes here: a new
- * thing to do is a new timer, set from the owner's new words. The same rule as another running timer for the same thing from the same
- * message would be that one twice: nothing changes, and that one is named (`same`).
+ * The timer's WHEN replaced: on again at `count`. What it does — the owner's sentence and the note made of it — stays, but for `what`: the
+ * words its owner wrote in its place on the page (routes.ts), which are then what they said, too. (In the chat a new thing to do is a new
+ * timer, set from the owner's new words.) The lines it was set from stay its own: who could read them reads the note, and one of them
+ * taken back ends it. The same rule as another running timer for the same thing from the same message would be that one twice: nothing
+ * changes, and that one is named (`same`).
  */
-export async function changeTimer(t: Tx, row: TimerRow, rule: Rule, count: Count): Promise<TimerRow | { same: TimerRow }> {
+export async function changeTimer(t: Tx, row: TimerRow, rule: Rule, count: Count, what: string = row.what): Promise<TimerRow | { same: TimerRow }> {
   if (row.said_seq !== null) {
     const twins = await t.query<TimerRow>(
       `select ${TIMER_COLUMNS} from agent_timers t
         where t.agent_id = $1 and t.conversation_id = $2 and t.said_seq = $3::bigint and t.rule = $4::jsonb and t.state in ('on', 'paused') and t.id <> $5`,
       [row.agent_id, row.conversation_id, row.said_seq, JSON.stringify(rule), row.id],
     );
-    const twin = twins.rows.find((r) => r.what === row.what);
+    const twin = twins.rows.find((r) => r.what === what);
     if (twin) return { same: twin };
   }
-  const { rows } = await t.query<TimerRow>(
-    `update agent_timers t set rule = $2::jsonb, state = 'on', why = null, next_at = $3, zone = $4, from_at = $5, missed = null, changed_at = now()
-      where t.id = $1 returning ${TIMER_COLUMNS}`,
-    [row.id, JSON.stringify(rule), count.nextAt, count.clock.held, count.from],
-  );
+  const when = [row.id, JSON.stringify(rule), count.nextAt, count.clock.held, count.from];
+  const { rows } =
+    what === row.what
+      ? await t.query<TimerRow>(`update agent_timers t set ${MOVED} where t.id = $1 returning ${TIMER_COLUMNS}`, when)
+      : await t.query<TimerRow>(`update agent_timers t set ${MOVED}, what = $6, said = $7, what_mac = $8 where t.id = $1 returning ${TIMER_COLUMNS}`, [...when, what, what, keyed(row.agent_id, what)]);
   return rows[0]!;
+}
+
+/**
+ * A running timer with what its owner changed of it, the words, the rule or both (routes.ts). At the rule it is on at already its next
+ * moment stays the one it has, though that be due by now and its reply yet to begin: new words are no other time.
+ */
+export async function rewriteTimer(t: Tx, row: TimerRow, to: { rule: Rule; what: string }, clock: OwnerClock, now: Date): Promise<TimerRow | { same: TimerRow } | "past"> {
+  const stays = row.state === "on" && JSON.stringify(ruleOf(row.rule)) === JSON.stringify(to.rule);
+  if (stays && to.what === row.what) return row;
+  const count = stays ? { nextAt: row.next_at!, clock: { ...clock, held: row.zone }, from: row.from_at } : countFrom({ rule: to.rule, last_on: row.last_on }, clock, now);
+  return count === null ? "past" : changeTimer(t, row, to.rule, count, to.what);
 }
 
 /** The timer stopped for good (`why`), or paused while its answers go unread. */

@@ -3,7 +3,7 @@ import { usageView } from "../accounts/routes.ts";
 import { personZone } from "../accounts/zone.ts";
 import { ownAgents } from "../agents/routes.ts";
 import { NO_GROUP_TITLE } from "../agents/runtime/prompt.ts";
-import { timersOfAgent } from "../agents/timers/routes.ts";
+import { timersOfAgents } from "../agents/timers/routes.ts";
 import { agentRoom, learnedView, ownerRoom } from "../memory/routes.ts";
 import { selfPage } from "../memory/self.ts";
 import { listMessages } from "../messages/read.ts";
@@ -50,7 +50,7 @@ export async function readFacts(deps: FastifyInstance["deps"], me: Principal) {
     const learned = await learnedView(deps, { ...a, ownerId: me.id });
     const self = await selfPage(db, config, { id: a.id, ownerId: me.id }, now);
     // (Its page lists no reminder and nobody to talk to once it is deleted; its notes are still the owner's to read.)
-    const timers = a.deleted ? [] : await timersOfAgent(db, me.id, a.id);
+    const timers = a.deleted ? [] : await timersOfAgents(db, me.id, [a.id]);
     const contacts = a.deleted || !on ? null : await contactsOfAgent(db, me.id, a.id);
     mine.push({
       name: a.name,

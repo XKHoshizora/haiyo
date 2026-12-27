@@ -108,7 +108,8 @@ const plainOf = (plain, result) => (withNote(result) ? <PlainWithNote text={plai
  * Shows `rendered` elements of a tree if the conversation's budget allows (it may push others far from view back to
  * plain), until the tree changes, the text goes, or this text is pushed back itself; asks again when it comes near.
  * `framed`: the budget is asked at an animation frame, in the frame's turn (a stored text turning rich); otherwise at
- * once (a reply being written, whose trees are taken at a frame already and replace one another without a gap).
+ * once (a reply being written, whose trees are taken at a frame already and replace one another without a gap). Returns the result
+ * whose tree may be shown, or null: `result` — or, for the one render in which a new `result` has not asked yet, the one before it.
  */
 function useBudget(view, host, result, epoch, framed) {
   const [grantedFor, setGrantedFor] = useState(null);
@@ -131,7 +132,7 @@ function useBudget(view, host, result, epoch, framed) {
     claim();
     return undefined;
   }, [view, host, result, epoch, framed]);
-  return Boolean(result?.tree) && grantedFor === result;
+  return grantedFor;
 }
 
 /** Whether the element is near the visible part of its conversation; `epoch` counts its comings near. */
@@ -221,7 +222,8 @@ export const AgentText = memo(function AgentText({ text, id = null, mentions = n
     };
   }, [client, view, asked, near, result]);
 
-  const granted = useBudget(view, host, prior?.result ?? result, epoch, !streamMotion);
+  const asking = prior?.result ?? result;
+  const granted = useBudget(view, host, asking, epoch, !streamMotion) === asking && Boolean(asking?.tree);
   const written = shown.trimStart();
   const cards = useMemo(() => (prior ? [...displayFences(written, { includeOpen: true })] : NO_IDS), [prior, written]);
   const rest = useRest(prior && granted ? prior.result.tree : null, prior?.prefix.trimStart() ?? "", written, written.length, 0, cards);
@@ -274,6 +276,19 @@ function useEpoch(text) {
 }
 
 /**
+ * The first `taken` characters of `node` (the newest words of a reply being written, in the place its tree keeps for them) stand in the tree
+ * now, right before that place. A selection that begins or ends in them is moved there with them: left behind, it would take in all that is
+ * written after.
+ */
+function moveSelection(node, taken) {
+  const words = node.parentNode.parentNode.previousSibling;
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = document.getSelection();
+  if (words?.nodeType !== Node.TEXT_NODE || !words.data.endsWith(node.data.slice(0, taken))) return;
+  const moved = (at, offset) => (at === node && offset <= taken ? [words, words.length - taken + offset] : [at, offset]);
+  if (anchorNode === node || focusNode === node) document.getSelection().setBaseAndExtent(...moved(anchorNode, anchorOffset), ...moved(focusNode, focusOffset));
+}
+
+/**
  * `source` from `from` to `to`, as one text node this keeps itself: while the text is the same (`epoch`) and only grows
  * at its end, what was added is appended to the node (work for the characters added, however long the text is); any
  * other change sets the node's text once.
@@ -289,7 +304,12 @@ function PlainTail({ source, from, to, epoch }) {
     if (h && h.epoch === epoch && h.from === from && to >= h.to) {
       if (to > h.to) node.appendData(source.slice(h.to, to));
     } else {
-      node.data = source.slice(from, to);
+      // What the tree took is cut off, not written over: words selected in the rest stay so.
+      if (h && h.epoch === epoch && from > h.from && from <= h.to && to >= h.to) {
+        moveSelection(node, from - h.from);
+        node.deleteData(0, from - h.from);
+        node.appendData(source.slice(h.to, to));
+      } else node.data = source.slice(from, to);
     }
     held.current = { epoch, from, to };
   }, [source, from, to, epoch]);
@@ -315,7 +335,7 @@ function StreamTail({ source, from = 0, to = source.length, epoch = 0, fences = 
 /**
  * What of `source` (up to `to`) comes after a drawn `tree`, made of its beginning (`text`; both null and "": none is drawn): `goesOn`, the
  * words that go on in the tree's last block, put into the place the tree keeps for them there (`endNode`, `endRef`: `Rich`'s) — nothing of
- * the tree is drawn again for them —, and `after`, where what comes under the tree begins. While the tree is not in the page (its chunk
+ * the tree is drawn again for them, and it stays there when there are none: a selection may end in it —, and `after`, where what comes under the tree begins. While the tree is not in the page (its chunk
  * is on its way, or could not be loaded: its text is there plain) everything comes right after it.
  */
 function useRest(tree, text, source, to, epoch = 0, fences = NO_IDS) {
@@ -325,7 +345,7 @@ function useRest(tree, text, source, to, epoch = 0, fences = NO_IDS) {
   return {
     endNode: end?.node ?? null,
     endRef: setPlace,
-    goesOn: rest.from < rest.until ? createPortal(<PlainTail source={source} from={rest.from} to={rest.until} epoch={epoch} />, place, "goes-on") : null,
+    goesOn: end && place ? createPortal(<PlainTail source={source} from={rest.from} to={rest.until} epoch={epoch} />, place, "goes-on") : null,
     after: rest.after,
   };
 }
@@ -444,7 +464,14 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
 
   // (What is shown extends the taken text while it is the same text: no comparison of the texts here, at every frame.)
   const current = taken && taken.epoch === epoch && taken.text.length <= shown.length ? taken : null;
-  const granted = useBudget(view, host, current?.result ?? null, 0, false);
+  const grantedFor = useBudget(view, host, current?.result ?? null, 0, false);
+  // A tree asks for its room once it is rendered. For that one render, which is never painted, the tree before it stays: taken down, every
+  // element of the reply would be made again at each tree, and what the reader has selected in it would be gone.
+  const before = useRef(null);
+  const drawn = current?.result.tree ? [current, before.current].find((t) => t?.epoch === epoch && t.result === grantedFor) ?? null : null;
+  useLayoutEffect(() => {
+    before.current = current;
+  }, [current]);
   // A reply being revealed grows at every frame: the list keeps it in view as it grows (once per frame at most).
   const grown = useRef(upTo);
   useLayoutEffect(() => {
@@ -457,10 +484,10 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
     told.current?.(upTo, received.length);
   }, [upTo, received.length]);
 
-  const tree = !plainRest && granted ? (current?.result.tree ?? null) : null;
+  const tree = plainRest ? null : drawn?.result.tree ?? null;
   // If the worker has given up, closed blocks get the same plain fallback as the rest of the text.
   const previews = plainRest || current?.result.plain ? (pending ? [pending] : []) : fences;
-  const rest = useRest(tree, tree ? current.text : "", received, upTo, epoch, previews);
+  const rest = useRest(tree, tree ? drawn.text : "", received, upTo, epoch, previews);
   let rich = null;
   let note = false;
   let kind = "plain";
@@ -471,7 +498,7 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
     note = withNote(current.result);
     kind = note ? "note" : "plain";
   } else if (tree) {
-    rich = <StreamRich key="rich" current={current} view={view} endNode={rest.endNode} endRef={rest.endRef} />;
+    rich = <StreamRich key="rich" current={drawn} view={view} endNode={rest.endNode} endRef={rest.endRef} />;
     kind = "rich";
   }
   useShownKind(view, kind);
@@ -479,9 +506,9 @@ export function StreamingAgentText({ text, paced = false, ended = false, endWith
   // This belongs only to the active stream in this view. Leaving it removes the handover immediately.
   useLayoutEffect(() => {
     if (!showingCards) return undefined;
-    view.streamingCards = { text: received, prefix: granted ? current.text : "", result: granted ? current.result : null, motion };
+    view.streamingCards = { text: received, prefix: drawn?.text ?? "", result: drawn?.result ?? null, motion };
     return () => { delete view.streamingCards; };
-  }, [view, current, granted, motion, received, showingCards]);
+  }, [view, drawn, motion, received, showingCards]);
   const waiting = upTo === 0 && placeholder !== null;
   return (
     <div className="md-text" ref={host}>

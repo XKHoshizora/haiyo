@@ -665,7 +665,7 @@ describe("what an Agent's Markdown never renders", () => {
   });
 
   it("the classes left out of KaTeX's output are every class styles.css (and the album's stylesheet) styles", () => {
-    const css = ["src/styles.css", "src/styles/album.css", "src/styles/staging.css", "src/styles/display-cards.css"].map((file) => readFileSync(file, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+    const css = ["src/styles.css", "src/styles/album.css", "src/styles/staging.css", "src/styles/display-cards.css", "src/styles/timers.css"].map((file) => readFileSync(file, "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
     const styled = new Set([...css.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1]).filter((name) => !/^(katex|hljs)/.test(name)));
     expect(styled.size).toBeGreaterThan(100);
     for (const name of styled) expect(APP_CLASSES.has(name), name).toBe(true);

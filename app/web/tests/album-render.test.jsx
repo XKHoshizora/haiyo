@@ -420,19 +420,19 @@ describe("回复 and 下载 on files (W3)", () => {
     expect(await chipOf(3)).toBe("回复 阿波：2 个附件");
   });
 
-  it("an album's menu: 回复, then 下载 of each file under its own name", async () => {
+  it("an album's menu: 回复, its own words, then 下载 of each file under its own name", async () => {
     await openGroup(LIST());
     const saved = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
       saved.push([this.getAttribute("href"), this.getAttribute("download")]);
     });
     await hold(item(2).querySelector(".album-grid button"));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载 图2.png", "下载 价目.pdf", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "下载 图2.png", "下载 价目.pdf", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载 价目.pdf" }));
     expect(saved).toEqual([[`/api/attachments/${aid(3)}`, "价目.pdf"]]);
   });
 
-  it("a one-file message's menu: 回复, 下载 under its name", async () => {
+  it("a one-file message's menu: 回复, its own words, 下载 under its name", async () => {
     await openGroup(LIST());
     const saved = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
@@ -440,7 +440,7 @@ describe("回复 and 下载 on files (W3)", () => {
     });
     await hold(item(1).querySelector(".file-card"));
     // (Someone else's message ends with 举报: migration 150, tests/content-report.test.jsx.)
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "下载", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载" }));
     expect(saved).toEqual(["单个.pdf"]);
   });

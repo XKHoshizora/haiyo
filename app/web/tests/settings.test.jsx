@@ -678,7 +678,8 @@ describe("the Agent entry", () => {
     expect(document.querySelector(".list-col h1").textContent).toBe("我的 Agent");
     expect(document.querySelector(".list-col .start-here .start-line").textContent).toBe("还没有 Agent");
     expect(document.querySelector(".main-col .start-here .start-line").textContent).toBe("还没有 Agent");
-    expect(document.querySelectorAll(".list-col .row")).toHaveLength(0);
+    // (The one row there is leads to 「定时任务」.)
+    expect([...document.querySelectorAll(".list-col .row .row-name")].map((n) => n.textContent)).toEqual(["定时任务"]);
   });
 });
 

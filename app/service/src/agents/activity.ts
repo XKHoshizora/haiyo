@@ -134,18 +134,20 @@ const memory = `
    where h.status = 'applied' and coalesce(h.resolved_at, h.created_at) > s.since and coalesce(h.resolved_at, h.created_at) < s.until
      and op ->> 'kind' in ('owner', 'self') and op ->> 'op' in ('add', 'replace', 'remove', 'lock', 'unlock', 'merge', 'split')`;
 
-// What a timer made (agents/timers): its answers, counted per timer and room within the interval, by the run that posted each. The
-// Agent's note of the timer (`what`) names it; never the owner's sentence.
+// What a timer made (agents/timers): its answers, counted per timer and room within the interval, by the run that posted each. What it was
+// to do (`what`) at those moments names them, never the owner's sentence in the chat: a timer changed since to do something else did not do
+// that then, so each of its wordings is a line of its own (`Timed.version`). Once the words were taken back, what the timer says in their place.
 const timed = `
-  select max(m.created_at) as at, 'd.' || tm.id || '.' || c.id as key,
-         jsonb_build_object('kind', 'timed', 'what', tm.what, 'room', case when c.id = s.own then 'own' else c.type end,
+  select max(m.created_at) as at, 'd.' || tm.id || '.' || c.id || '.' || min(m.seq) as key,
+         jsonb_build_object('kind', 'timed', 'what', (array_agg(coalesce(r.timed ->> 'what', tm.what) order by m.seq desc))[1],
+                            'room', case when c.id = s.own then 'own' else c.type end,
                             'where', ${visible.room}, 'count', count(*)) as fact, c.id as place
     from scope s join messages m on m.sender_id = s.agent and m.created_at > s.since and m.created_at < s.until
     join agent_runs r on ${postingRun("m", "r")} and m.client_txn = r.id::text
     join agent_timers tm on tm.id = (r.timed ->> 'id')::uuid and tm.agent_id = s.agent
     join conversations c on c.id = m.conversation_id
    where m.kind = 'text' and r.triggered_by = 'timed'
-   group by tm.id, c.id, s.own, s.owner`;
+   group by tm.id, r.timed ->> 'version', c.id, s.own, s.owner`;
 
 // What it mentioned to its owner of its own accord right after that reply (memory/digest.ts), in this very chat. It is stored as a notice,
 // which the chat's history does not carry: without this line, "no, that is my brother" would reach an Agent that does not know what it had

@@ -581,9 +581,14 @@ function probesFor(
   const at = (values: Record<string, string>, query = baseQuery) => fill(url, values) + qs(query);
   const out: Array<Omit<InjectOptions, "method"> & { label: string }> = [];
 
-  // Paths: each parameter in turn takes every malformed value, the others stay real.
+  // Paths: each parameter in turn takes every malformed value, the others stay real. (`..` is gone from an address before any route is looked
+  // up: where what is left is a route of its own, /api/agents/../timers, that one answers, by its own rules.)
+  const another = (address: string) => app.routeList.some((r) => r.method === method && r.url === new URL(address, "http://localhost").pathname);
   for (const name of params(url)) {
-    for (const bad of BAD_PATH) out.push({ label: `path ${name}=${bad.slice(0, 40)}`, url: at({ ...good, [name]: bad }) });
+    for (const bad of BAD_PATH) {
+      const address = at({ ...good, [name]: bad });
+      out.push({ label: `${another(address) ? "another route's " : ""}path ${name}=${bad.slice(0, 40)}`, url: address });
+    }
   }
 
   // Queries: each known key in turn takes every malformed value, repeated, or nested; plus unknown keys.

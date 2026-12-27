@@ -16,6 +16,8 @@ import React, { createContext } from "react";
  * run was given (`givenLinks`) open anything. `writing`: the reply is still being written, and which are which is not known yet.
  */
 export const CitesContext = createContext(null);
+/** For a Markdown nothing opens from (a file's, ui/FileViewer.jsx; a message's words to select from, pages/PickWords.jsx): no citation, every link as text. */
+export const PLAIN_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true });
 
 /**
  * `cites` (ascending) numbered for showing: `[{ ...cite, n }]`, `n` from 1 by the message each points to, in the order

@@ -413,6 +413,8 @@ describe("what leaves my screen never carries my 备注名", () => {
     expect([plainText(remarked, msg), copiedText(remarked, msg)]).toEqual(["@阿安 你看", "@小安 你看"]);
     const plain = state(entry({ name: "小安", displayName: "小安" }));
     expect([plainText(plain, msg), copiedText(plain, msg)]).toEqual(["@小安 你看", "@小安 你看"]);
+    // Held without her own name, she goes by her account name.
+    expect(copiedText(state(entry({ name: "阿安", displayName: "", remark: "阿安" })), msg)).toBe("@ann 你看");
   });
 
   it("a selection of the bubble (copied or dragged out) takes her own name: the 备注名 drawn is left out of it, her name drawn nowhere is taken instead", async () => {
@@ -434,6 +436,14 @@ describe("what leaves my screen never carries my 备注名", () => {
     const plain = document.querySelector('li[data-msg="m1"] .mention');
     expect([plain.querySelector(".mention-shown"), plain.querySelector(".mention-copied")]).toEqual([null, null]);
     expect(plain.querySelector('[aria-hidden="true"]').textContent).toBe("@小安");
+  });
+
+  it("copied words never carry a 备注名: a mention of one held without its own name goes by its account name", async () => {
+    await openApp({ sync: () => syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, BO, "@小安 你看", { mentions: [{ id: ANN, start: 0, length: 3 }] })], [principal(ME_ID, "me_one", "Mei"), { id: ANN, handle: "ann", displayName: "", kind: "human", remark: "阿安" }, principal(BO, "bo", "阿波")]) });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const tag = document.querySelector('li[data-msg="m1"] .mention');
+    expect(tag.querySelector(".mention-shown").textContent).toBe("@阿安");
+    expect(tag.querySelector(".mention-copied").textContent).toBe("@ann");
   });
 
   it("the @ list never writes a 备注名 into the text: one held without its own name goes by its account name", async () => {
