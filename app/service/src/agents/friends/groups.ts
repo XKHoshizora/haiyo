@@ -309,10 +309,19 @@ function holds(pick: Picked, before: Places): boolean {
   return pick.why === "adds" && cause !== undefined && !(cause.writer === "agent" && cause.why === "adds");
 }
 
+/** Whether `pick` speaks before the places that stand. While some of them take turns for a person (`each`, `discuss`), whoever has spoken and
+ * has more to say waits until everybody has had theirs. */
+const goesFirst = (pick: Picked, places: Places): boolean => !holds(pick, places)
+  && !(pick.why === "adds" && places.waiting.some((agent) => places.causes?.[agent]?.each || places.causes?.[agent]?.discuss));
+
 /** The earlier places a line lets us ask about again, in order: whether anything is left to add to what each of them answers (`origin`).
+ * `unasked`: who takes no part by itself and is not called by an Agent's line, so that nothing was asked about it: the line cannot be put to it.
  * Pure, as `placesAfter` is: the bench of whole conversations (scripts/simulate-agent-groups.ts) goes by the same two. */
 export function placesToCheck(
-  line: { seq: number; person: boolean; picks: readonly Picked[]; options: ReadonlyArray<{ id: string; label: string }>; answers: ReadonlyMap<string, Answer> | null },
+  line: {
+    seq: number; person: boolean; picks: readonly Picked[]; answers: ReadonlyMap<string, Answer> | null;
+    options: ReadonlyArray<{ id: string; label: string }>; unasked?: ReadonlyArray<{ id: string; label: string }>;
+  },
   before: Places,
 ): Array<{ agent: string; x: string; origin: number; discuss: boolean }> {
   const checks: ReturnType<typeof placesToCheck> = [];
@@ -322,13 +331,14 @@ export function placesToCheck(
   // for the address on THIS line before a no about the older question can cost anyone a turn.
   // A question a person put to this Agent stays its own to answer (`named`, `each`): only one put to all of them can have been settled by
   // another's answer. A place that answers two lines of people's (`older`) stays as well: a no would be about one of them.
-  if (line.person || line.picks.some((m) => !holds(m, before))) return checks;
+  if (line.person || line.picks.some((m) => goesFirst(m, before))) return checks;
   for (const agent of before.waiting) {
     const cause = before.causes?.[agent];
     if (!cause || cause.seq >= line.seq || cause.why === "called" || cause.named || cause.each || cause.older || cause.writer === "notice") break;
     const i = line.options.findIndex((m) => m.id === agent);
-    if (i < 0 || line.answers?.get(`addressed_${i}`)?.type !== "noul") break;
-    checks.push({ agent, x: line.options[i]!.label, origin: cause.seq, discuss: cause.discuss === true });
+    const about = i < 0 ? line.unasked?.find((m) => m.id === agent) : line.answers?.get(`addressed_${i}`)?.type === "noul" ? line.options[i] : undefined;
+    if (!about) break;
+    checks.push({ agent, x: about.label, origin: cause.seq, discuss: cause.discuss === true });
     // With something to add to this line it speaks next whatever becomes of its older place: a fresh invitation after all.
     if (line.picks.some((m) => m.id === agent)) break;
   }
@@ -364,9 +374,7 @@ export function placesAfter(
   }) : before.waiting;
   const kept = owed.filter((agent) => !redundant.has(agent));
   const standing = { waiting: kept, causes: { ...before.causes, ...changed } };
-  // They are taking turns for the person: whoever has spoken and has more to say waits until everybody has had theirs.
-  const turns = kept.some((agent) => standing.causes[agent]?.each || standing.causes[agent]?.discuss);
-  const fresh = line.picks.filter((m) => !holds(m, standing) && !(turns && m.why === "adds"));
+  const fresh = line.picks.filter((m) => goesFirst(m, standing));
   // The speaker answering second can still be answering the person, even though the last line is now another Agent's. No line of an
   // Agent's takes that from the person: asked by another Agent, whoever owes a person goes next and still answers the person. Any other
   // place answers the line that made it. Either way keep the people it answers (`GroupCause.asked`), the ONE place a cause is made from
@@ -541,7 +549,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
   if (verdicts.length < lines.length) return null;
 
   const newest = lines.at(-1)!, { picks, options, answers, room, observed, quiet } = verdicts.at(-1)!;
-  const checks = placesToCheck({ seq, person: newest.human, picks, options, answers }, snapshot);
+  const unasked = newest.roster.filter((m) => !m.proactive && !newest.picked.includes(m.id)).map((m) => ({ id: m.id, label: callName(m, namesakes) }));
+  const checks = placesToCheck({ seq, person: newest.human, picks, options, answers, unasked }, snapshot);
   const redundant = new Set<string>();
   if (checks.length) {
     const byLine = await waitingLines(db, id, seq, new Set(checks.map((m) => m.origin)), config.proactive, namesakes);

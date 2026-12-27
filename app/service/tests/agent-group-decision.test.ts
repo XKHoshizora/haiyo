@@ -176,7 +176,8 @@ it("a person's line that any of them may take up is taken by the one Agent it su
   for (const quiet of [picks({ room: 0.49 }), picks({}), picks({ room: 1, hush: 0.5 }), picks({ room: 1, closing: 0.5 }), picks({ room: 1 }, { groupRoomAt: null }), picks({ room: 1 }, {}, false)]) expect(quiet).toEqual([]);
   // Whoever is addressed or has enough to add answers already, and everybody where everybody is asked.
   expect(picks({ room: 1, addressed_2: 0.8 })).toEqual([[four[2]!.id, "addressed"]]);
-  expect(picks({ room: 1, adds_0: 0.85 })).toEqual([[four[0]!.id, "adds"]]);
+  // Its answer to the question, not something said on top of it.
+  expect(picks({ room: 1, adds_0: 0.85 })).toEqual([[four[0]!.id, "addressed"]]);
   expect(picks({ room: 1, addressed_0: 0.95, addressed_1: 0.95, addressed_2: 0.95, addressed_3: 0.95 })).toHaveLength(4);
   // Nothing is known of anybody but that the room was asked: whoever comes first in the ordinary order.
   expect(decideLine(four, votes({ hush: 0, room: 1 }), true, rules).picks.map((m) => m.id)).toEqual([four[0]!.id]);
@@ -277,8 +278,8 @@ it("a person's line that asks them to talk it over makes a place in the discussi
   const picks = (more: Record<string, number>, at: number | null = 0.5, person = true, over: Partial<typeof rules> = {}, called: string[] = []) =>
     decideLine(options, votes({ ...said, ...more }), person, { ...rules, ...over }, called, at).picks;
   const place = (id: string | undefined) => ({ id, why: "addressed", discuss: true });
-  // Said to whoever the number of `each` finds: no remark either. Who only had something to add takes no part in it by that.
-  expect(picks({ discuss: 0.5 })).toEqual([{ id: volunteer, why: "adds" }, place(a), place(b), place(c)]);
+  // Said to whoever the number of `each` finds: no remark either. Who only had something to add does not open it for them.
+  expect(picks({ discuss: 0.5 })).toEqual([place(a), place(b), place(c)]);
   // Not asked for, nobody could say, the question is not asked, an Agent's line, or `each` switched off: as before.
   const before = [{ id: volunteer, why: "adds" }, { id: a, why: "addressed", named: true }];
   for (const plain of [picks({ discuss: 0.49 }), picks({}), picks({ discuss: 1 }, null), picks({ discuss: 1 }, 0.5, true, { groupEachAt: null })]) expect(plain).toEqual(before);
@@ -311,16 +312,41 @@ it("a place in a discussion goes to a clear no alone, ends with words that end t
   // Whoever has spoken waits with more until everybody has had their turn; asked by another Agent it goes next.
   const more = (why: "adds" | "addressed") => placesAfter({ ...line, picks: [{ id: "a", why }] }, { waiting: ["b"], causes: { b: talk } }, new Set()).waiting;
   expect([more("adds"), more("addressed")]).toEqual([["b"], ["a", "b"]]);
+  // It waits, so B is next: asked again like any other.
+  expect(placesToCheck({ ...line, picks: [{ id: "a", why: "adds" }] }, { waiting: ["b"], causes: { b: talk } }).map((m) => m.agent)).toEqual(["b"]);
+  // A person's remark leaves the round alone; what they ask the room meanwhile has an answer of its own, by whoever has one, and first.
+  const meanwhile = (room: number) => {
+    const { picks } = decideLine(options.map((m) => ({ ...m, mentioned: false })), votes({ hush: 0, closing: 0, each: 0, discuss: 0, room, addressed_0: 0.5, adds_0: 0.1, addressed_1: 0.4, adds_1: 0.99 }), true,
+      { ...settings, groupAddressedAt: 0.95, groupAddsAt: 0.97, groupRoomAt: 0.75, groupEachAt: 0.6 });
+    return [picks, placesAfter({ ...line, person: true, wrote: null, picks }, { waiting: ["b"], causes: { b: talk } }, new Set()).waiting];
+  };
+  expect(meanwhile(0.2)).toEqual([[{ id: "c", why: "adds" }], ["b"]]);
+  expect(meanwhile(0.8)).toEqual([[{ id: "c", why: "addressed" }], ["c", "b"]]);
+  // One that takes no part by itself was not asked about, for an Agent's line is not put to it: its place is checked all the same. Not known why
+  // nothing was asked about it, or no answer about one that was: it keeps the place.
+  const quiet = (more: object) => placesToCheck({ ...line, options: options.slice(1), answers: votes({ addressed_0: 0 }), ...more }, { waiting: ["b", "c"], causes: { b: talk, c: plain } }).map((m) => [m.agent, m.x]);
+  expect(quiet({ unasked: [{ id: "b", label: "B" }] })).toEqual([["b", "B"], ["c", "C"]]);
+  expect([quiet({}), quiet({ unasked: [{ id: "b", label: "B" }], answers: null })]).toEqual([[], [["b", "B"]]]);
   // 「好，就这么办」 ends it once somebody has spoken, not before; one asked by name still owes it.
   const closed = (cause: GroupCause, settled: number[]) => placesAfter({ seq: 9, person: true, picks: [], wrote: null, settled: new Set(settled) }, { waiting: ["b"], causes: { b: cause } }, new Set()).waiting;
   expect([closed(talk, [5]), closed(talk, []), closed({ ...talk, named: true }, [5])]).toEqual([[], ["b"], ["b"]]);
 });
 
-it("a discussion reaches six of a big group, for nobody is missing where one is not heard", () => {
+it("the measured question and its two numbers are what is asked (docs/acceptance/agent-friends/groups.md): another needs another measurement", () => {
+  expect(DISCUSSION).toEqual({ wording: "zh", at: 0.5, newAt: 0.8 });
+  const options = candidates(roster, "person", "", [], true).slice(0, 2), rules: typeof settings = { ...settings, groupAddressedAt: 0.95, groupEachAt: 0.6 };
+  const talks = (discuss: number) => decideLine(options, votes({ hush: 0, closing: 0, each: 0, discuss, addressed_0: 0.7, addressed_1: 0.7 }), true, rules).picks.filter((m) => m.discuss).length;
+  expect([talks(0.49), talks(0.5)]).toEqual([0, 2]);
+  expect([0.79, 0.8].map((p) => nothingToAdd(votes({ adds_waiting: p }), { groupAddsAt: 0.97 }, true))).toEqual([true, false]);
+});
+
+it("a discussion reaches six of a big group, beside whoever is called, for nobody is missing where one is not heard", () => {
   const options = Array.from({ length: 9 }, (_, i) => ({ id: `m${i}`, label: `M${i}`, mentioned: false, proactive: true }));
   const answers = votes({ hush: 0, closing: 0, room: 0, each: 0, discuss: 1, ...Object.fromEntries(options.flatMap((_, i) => [[`addressed_${i}`, 0.7 + i / 100], [`adds_${i}`, 0]])) });
   const picks = decideLine(options, answers, true, { ...settings, groupAddressedAt: 0.95, groupEachAt: 0.6 }, [], 0.5).picks;
   expect(picks.map((m) => [m.id, m.discuss])).toEqual(["m8", "m7", "m6", "m5", "m4", "m3"].map((id) => [id, true]));
+  const called = decideLine(options.map((m) => ({ ...m, mentioned: m.id === "m0" })), answers, true, { ...settings, groupAddressedAt: 0.95, groupEachAt: 0.6 }, ["m0"], 0.5).picks;
+  expect(called.map((m) => m.id)).toEqual(["m0", "m8", "m7", "m6", "m5", "m4", "m3"]);
 });
 
 // Whoever owes a person an answer owes it whatever other Agents say meanwhile. Each case is one line of an Agent's (seq 9) that picks B,

@@ -302,7 +302,8 @@ export function decideLine(
   // candidates' order. It is put to them, so it is an address, whether or not they take part by themselves. A second is free to add. It was
   // put to all of them, though, so it is not this one's alone (`named`).
   const room = score(ROOM);
-  if (person && stop === false && !ranked.length && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt) {
+  const asked = person && stop === false && !closing && rules.groupRoomAt !== null && room !== null && room >= rules.groupRoomAt;
+  if (asked && !ranked.length) {
     const suits = options.map((m, i) => ({ id: m.id, why: "addressed" as const, p: (score(`addressed_${i}`) ?? 0) + (score(`adds_${i}`) ?? 0) }));
     ranked.push(...suits.sort((a, b) => b.p - a.p).slice(0, 1));
   }
@@ -310,8 +311,15 @@ export function decideLine(
   // A remark nobody put to anyone is taken up by one, as among friends: 「闹钟响了三次我都没醒」 drew three answers at once. Whoever has
   // something to add to that answer is asked about it when it is there.
   const first = person ? ranked.find((r) => r.why === "adds") : undefined;
-  const reached = ranked.filter((r, i) => each || r.why === "called" || i < GROUP_OPTIONS);
-  const picks = reached.filter((r) => !first || r.why !== "adds" || r === first).map(({ id, why }): Picked => ({
+  // Was the room asked for something, though, and nobody in particular, then what that one has to add is the answer to it: a question of a
+  // person's, which no round under way keeps waiting and no next line of theirs drops (groups.ts `goesFirst`, `owesPerson`).
+  if (first && !addressed.length && asked) first.why = "addressed";
+  // Six of them, beside whoever is called.
+  let places = 0;
+  const reached = ranked.filter((r) => each || r.why === "called" || places++ < GROUP_OPTIONS);
+  // Some are asked to talk it over: nobody else opens it for them. What another has to add it can say when they have had their turn.
+  const theirs = discuss && addressed.length > 0;
+  const picks = reached.filter((r) => r.why !== "adds" || (!theirs && (!first || r === first))).map(({ id, why }): Picked => ({
     id, why, ...(why === "adds" ? {} : each ? { each } : { ...(discuss ? { discuss } : {}), ...(why === "addressed" && named.has(id) ? { named: true as const } : {}) }),
   }));
   return !person && rules.groupTalk === "observe" && end !== null
