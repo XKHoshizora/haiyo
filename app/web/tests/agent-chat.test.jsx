@@ -219,7 +219,11 @@ describe("the header and the list row", () => {
     expect(dot.textContent).toBe(" · ");
     const css = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
     const phone = css.slice(css.indexOf("@media (max-width: 640px) {"));
-    expect(phone).toMatch(/\.chat-title p:has\(> \.model-select, > \.head-model\) > :is\(\.chat-sub, \.head-dot\) \{ display: none; \}/);
+    const gives = /\.chat-title p:has\(> \.model-select, > \.head-model\) > :is\(\.chat-sub, \.head-dot\) \{ display: none; \}/;
+    expect(phone).toMatch(gives);
+    // As beside the list where the window is hardly wider than the two: 开始新话题 stands in the header there as well.
+    const narrow = css.slice(css.indexOf(`@media (min-width: ${ONE_COLUMN_MAX + 1}px) and (max-width: 980px) {`));
+    expect(narrow.slice(0, narrow.indexOf("\n}\n"))).toMatch(gives);
   });
 
   it("the header names the Agent's model now, with its brand mark; the model opens the model picker right there; no model reads 未选模型", async () => {

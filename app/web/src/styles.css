@@ -1868,6 +1868,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .app[data-side="open"] .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
 }
 
+/* So it does beside the list in a window hardly wider than the two, where 开始新话题 stands in the header as well. */
+@media (min-width: 861px) and (max-width: 980px) {
+  .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
+}
+
 /* ───────── narrower desktop: details panel overlays instead of squeezing (ui/breakpoints.js `SIDE_OVER_MAX`; the chat under it is inert) */
 @media (max-width: 1099px) {
   .side-col { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: 0; z-index: 30; background: var(--surface-solid); box-shadow: var(--shadow-side); }
