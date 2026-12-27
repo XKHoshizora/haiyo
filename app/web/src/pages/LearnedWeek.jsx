@@ -12,7 +12,7 @@ import { ChevronDown } from "../icons.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { useDecision } from "./AgentChatBits.jsx";
-import { copyAction } from "./messageActions.js";
+import { wordActions } from "./messageActions.js";
 
 /** The card as this page reads it, or null when what was sent is not one (nothing is drawn then). */
 function cardOf(system) {
@@ -39,7 +39,7 @@ export function LearnedWeek({ msg, conv }) {
   const toggle = useGrowOnOpen(open);
   const card = cardOf(msg.system);
   // (A message's own menu: on a touch screen a bubble's text cannot be selected.)
-  const menu = useBubbleMenu(() => [copyAction(dispatch, card.text)], () => msg.atTitle || null);
+  const menu = useBubbleMenu((link, touch) => wordActions(dispatch, touch, { conversationId: conv.id, seq: msg.seq, copied: card.text }), () => msg.atTitle || null);
   if (card === null) return null;
   // One that cannot be named is 「Agent」.
   const name = entity(state, msg.system.actorId)?.name || "Agent";

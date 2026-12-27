@@ -221,6 +221,13 @@ export const copiedTextOf = (state, msg) => {
   });
 };
 
+/** Whether message `seq` of a conversation is out of my sight: taken back, removed, or the conversation is not mine any more. */
+export function messageGone(state, conversationId, seq) {
+  const conv = state.convs[conversationId];
+  if (!conv || state.recalls?.[conversationId]?.has(seq)) return true;
+  return Boolean([...conv.messages, ...(conv.window?.messages ?? [])].find((m) => m.seq === seq)?.removed);
+}
+
 /** An album's label in a one-line preview: 「[3 张图片]」 (all pictures), 「[3 个文件]」 (none), 「[3 个附件]」 (both). */
 export function albumLabel(files) {
   const images = files.filter((f) => f.inline).length;

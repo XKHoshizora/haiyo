@@ -3,7 +3,7 @@
 // Who a tag means is the stored id; nothing here reads the text to decide it. A screen reader reads a tag as 提到 and
 // that name. A mention of someone no longer here keeps the name it was sent with, muted, and has no card.
 // In a person's own words the web and e-mail addresses are links too (`links`, app/shared/addresses.mjs).
-import React, { Fragment } from "react";
+import React, { Fragment, createContext, useContext } from "react";
 import { mailOf, writtenLinks } from "../../../shared/addresses.mjs";
 import { Cite, textPieces } from "./cites.jsx";
 import { mentionName, mentionsIn } from "../data/mentions.js";
@@ -11,6 +11,12 @@ import { shownName } from "../data/remarks.js";
 import { useStore } from "../data/store.jsx";
 import { entity, isAgent } from "../state/selectors.js";
 import { MentionChip } from "./MentionCard.jsx";
+
+/**
+ * True where a message's words are there to be selected (pages/PickWords.jsx): nothing in them opens, so that a press only ever selects — a
+ * mention is its tint and the name everyone else reads, what a copy of it carries, and an address is text.
+ */
+export const PlainWords = createContext(false);
 
 /**
  * One mention: `@` and the current name I am shown for the principal it means (`id`; my 备注名 for them when I gave one, data/remarks.js
@@ -21,6 +27,7 @@ import { MentionChip } from "./MentionCard.jsx";
  */
 export function MentionTag({ text, id }) {
   const state = useStore()?.state ?? null;
+  const plain = useContext(PlainWords);
   const known = state && id ? entity(state, id) : null;
   if (!known) {
     return (
@@ -31,7 +38,9 @@ export function MentionTag({ text, id }) {
     );
   }
   // (A selection of it — copied or dragged out — carries their own name, what everyone else reads: never my 备注名.)
-  return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${shownName(known)}`} copied={`@${known.displayName || known.name}`} agent={isAgent(state, id)} />;
+  const theirs = `@${known.displayName || known.name}`;
+  if (plain) return <span className="mention">{theirs}</span>;
+  return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${shownName(known)}`} copied={theirs} agent={isAgent(state, id)} />;
 }
 
 /**
@@ -64,7 +73,8 @@ function linked(text) {
 export function MentionText({ text, mentions, cites = null, onJump = null, links = false }) {
   const tags = Array.isArray(mentions) ? mentionsIn(text, mentions) : [];
   const cited = Array.isArray(cites) ? cites : [];
-  const words = (part) => (links ? linked(part) : part);
+  const plain = useContext(PlainWords);
+  const words = (part) => (links && !plain ? linked(part) : part);
   if (tags.length === 0 && cited.length === 0) return words(text ?? "");
   return textPieces(text, tags, cited).map((part, i) =>
     typeof part === "string" ? (

@@ -24,6 +24,8 @@ export function useMediaQuery(query) {
 
 /** A phone-width window: the tab bar at the bottom instead of the rail on the left. */
 export const usePhone = () => useMediaQuery(PHONE_QUERY);
+/** Whether the main pointer is a finger now, for what is asked at the moment of a press (a component that shows the difference uses the hook). */
+export const coarsePointer = () => matches(COARSE_QUERY);
 /** One column at a time, the list or the page: a phone, and a narrow window that keeps its rail. */
 export const useOneColumn = () => useMediaQuery(`(max-width: ${ONE_COLUMN_MAX}px)`);
 /** A finger, not a mouse: the hints that name a keyboard or a wheel give way. */

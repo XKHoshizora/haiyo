@@ -1,9 +1,10 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
-import { agentDeleted, copiedTextOf, drawnTextOf } from "../state/selectors.js";
+import { agentDeleted, copiedTextOf, drawnTextOf, isAgent } from "../state/selectors.js";
+import { isQuestionCard } from "../state/question.js";
 import { PROPOSAL_ONLY, albumWords, withPictureLabel } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
 import { serverNow } from "../api/serverClock.js";
-import { CircleAlert, Copy, Download, ImageDown, Link, Reply, Undo2, User } from "../icons.js";
+import { CircleAlert, Copy, Download, ImageDown, Link, Reply, TextSelect, Undo2, User } from "../icons.js";
 import { shellOffers } from "../shell/bridge.js";
 import { savePicture } from "../ui/photoSave.js";
 
@@ -45,6 +46,26 @@ export const copyAction = (dispatch, words) => ({
   icon: Copy,
   run: async () => dispatch({ type: "toast", text: (await copyText(words)) ? "已复制" : "没能复制，请再试一次" }),
 });
+
+/**
+ * What a menu offers for words: 复制 all of them (`copied`) and, where the bubble takes no selection (`touch`: ui/BubbleMenu.jsx), 选择文字 —
+ * the store's layer (pages/PickWords.jsx `PickWordsHost`) with these words as they are now: what is written or read after does not change them
+ * under the finger. `seq` of `conversationId`: the message they are of. `drawn`: `{by: "agent" | "person", text, mentions}`, as its bubble draws
+ * them; without it they are plain text there too.
+ */
+export const wordActions = (dispatch, touch, { conversationId, seq, copied, drawn = null }) => [
+  copyAction(dispatch, copied),
+  ...(touch ? [{ id: "pick", label: "选择文字", icon: TextSelect, run: () => dispatch({ type: "words/open", words: { conversationId, seq, copied, drawn } }) }] : []),
+];
+
+/**
+ * How the bubble of `msg` draws its words (pages/Messages.jsx `Body`): an Agent's as Markdown; a person's, and what is said beside a file or a
+ * picture, as typed; null, as plain text, for what an Agent only passes on (a report, a relayed line, an errand's question) and a tapped choice.
+ */
+const drawnBy = (state, conv, msg) => {
+  if (msg.report || msg.relayed || msg.tap !== undefined || isQuestionCard(conv, msg)) return null;
+  return msg.kind === "text" && msg.from !== ME && isAgent(state, msg.from) ? "agent" : "person";
+};
 
 /** Downloads `url` as `name` ("": as the answer calls it): a link that is pressed, so nothing navigates and the page stays as it is. */
 export function save(url, name) {
@@ -98,12 +119,12 @@ export function lookFromMessageAgent(state, conv, msg) {
 }
 
 /**
- * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
+ * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text, or what is said beside a picture or a file), 选择文字 (the same words, `touch`), 复制链接 (`link`: the menu was opened on one), 保存图片 (a picture), 设为形象 (my own Agent's
  * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
  * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it (null: nothing can be written here, so nothing is quoted); `dispatch`
  * shows the toast; `actions` is the store's (设为形象 is one).
  */
-export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null }) {
+export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null, touch = false }) {
   const out = [];
   // Asked at the tap, too: a menu may have been open while hello answered. Only the picture and its original can go to Photos;
   // a file's 下载 (and an album's list of files) stays the browser's own download.
@@ -113,7 +134,12 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
   });
   if (onReply && canReply(msg)) out.push({ id: "reply", label: "回复", icon: Reply, run: () => onReply(replyTarget(msg)) });
   // (A message an operator removed has nothing left to quote or copy.)
-  if (msg.kind === "text" && !msg.removed && plainText(state, msg).trim() !== "") out.push(copyAction(dispatch, copiedText(state, msg)));
+  // (Of a file or a picture the name is `text` and the mentions are its caption's: `replyTarget`.)
+  const said = msg.kind === "text" ? msg : { ...msg, text: msg.caption ?? "" };
+  if (MESSAGE_KINDS.has(msg.kind) && !msg.removed && plainText(state, said).trim() !== "") {
+    const by = drawnBy(state, conv, msg);
+    out.push(...wordActions(dispatch, touch, { conversationId: conv?.id, seq: msg.seq, copied: copiedText(state, said), drawn: by && { by, text: said.text, mentions: said.mentions } }));
+  }
   if (link) out.push({ ...copyAction(dispatch, link), id: "copy-link", label: "复制链接", icon: Link });
   if (msg.kind === "image" && msg.src) out.push(picture("save", "保存图片", Download, msg.src, msg.text, msg.attachment?.mime));
   // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.

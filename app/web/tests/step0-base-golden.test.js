@@ -118,7 +118,7 @@ function world() {
 }
 
 describe("a message's menu (pages/messageActions.js), every old kind", () => {
-  it("as de3c6525 had it, and now — the one intended change: 回复 for a stored file (design 2026-12-01 §7.1), the rest the same", () => {
+  it("as de3c6525 had it, and now — the intended changes: 回复 for a stored file (design 2026-12-01 §7.1), 复制 for the words beside a picture; the rest the same", () => {
     const { view } = world();
     const state = view;
     const msgs = view.convs[G1].messages;
@@ -145,8 +145,9 @@ describe("a message's menu (pages/messageActions.js), every old kind", () => {
     ];
     expect(ids(messageActionsAtBase)).toEqual(atBase);
     // Now: the same, but a stored file (with an upload under way or not) is also offered 回复 (T3's intended bubble-menu change, listed
-    // in the design's acceptance).
-    expect(ids(messageActions)).toEqual(atBase.map(([what, list]) => [what, what.startsWith("a file") ? ["reply:回复", ...list] : list]));
+    // in the design's acceptance), and the words said beside a file or a picture are copied as any message's are.
+    const now = (what, list) => (what.startsWith("a file") ? ["reply:回复", ...list] : what.startsWith("a picture") ? [list[0], "copy:复制", ...list.slice(1)] : list);
+    expect(ids(messageActions)).toEqual(atBase.map(([what, list]) => [what, now(what, list)]));
   });
 
   it("回复 keeps a picture's caption and its mentions separate from the file name", () => {

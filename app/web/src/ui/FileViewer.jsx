@@ -10,7 +10,7 @@ import { fileTextView } from "../data/fileText.js";
 import { optionalChunk } from "../staleChunk.js";
 import { ChevronLeft, Download } from "../icons.js";
 import { AgentText, loadMarkdown } from "./AgentText.jsx";
-import { CitesContext } from "./cites.jsx";
+import { CitesContext, PLAIN_LINKS } from "./cites.jsx";
 import { FileName } from "./FileCard.jsx";
 import { isReadable, textForm } from "./fileKind.js";
 import { useLayer } from "./layers.js";
@@ -104,7 +104,6 @@ const Loading = () => (
   </p>
 );
 
-const PLAIN_LINKS = Object.freeze({ cites: [], onJump: null, plainLinks: true });
 /**
  * A Markdown file, drawn as an Agent's text is. `scroller`: the view's own (the chat's list, under it, would never call this text near).
  * `readable`: its source is a text to read until it is drawn, as a Word file's is only where it cannot be.
