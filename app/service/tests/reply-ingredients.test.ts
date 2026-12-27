@@ -181,7 +181,7 @@ const rows: Row[] = [
   ["app_guide", tool("app_guide"), Y, Y, Y, P, Y],
   ["search_web", tool("search_web"), Y, Y, Y, P, Y],
   ["search_messages", tool("search_messages"), Y, Y, Y, P, T],
-  ["read_file", tool("read_file"), Y, Y, Y, P, T],
+  ["read_file", tool("read_file"), Y, Y, Y, P, Y],
   ["send_file", tool("send_file"), Y, Y, Y, P, T],
   ["generate_image", tool("generate_image"), Y, Y, O, P, T],
   ["my_activity", tool("my_activity"), Y, O, O, P, T],

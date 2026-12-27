@@ -335,6 +335,8 @@ export interface LoadedContext {
   attachments: Map<string, Downloadable>;
   /** The PDFs among them that the vendor asked now has refused here before (`refusedPdfs`), by id. Absent: none. */
   refusedPdfs?: ReadonlySet<string>;
+  /** What is set aside before any file's content may take its room, where there is no `history` to say it (a group of Agents: the lines the turn answers). */
+  floor?: ConversationFloor;
   /** The seq of the latest `topic_reset` notice the Agent can see; 0 when there is none. */
   topicStart: number;
   /**
@@ -793,7 +795,7 @@ export const fileKey = (seq: number, id: string): string => `${seq}:${id}`;
  * `claimAttachment`), as text — what a body's file must be among to get a number (`toAttachment`). One indexed read
  * (`attachments_message_idx`), in the statement that reads the message.
  */
-const ownFilesSql = (m: string): string => `(select coalesce(array_agg(fa.id::text), '{}') from attachments fa where fa.message_id = ${m}.id)`;
+export const ownFilesSql = (m: string): string => `(select coalesce(array_agg(fa.id::text), '{}') from attachments fa where fa.message_id = ${m}.id)`;
 
 /**
  * An attachment of message `seq` of `conversationId` as the context shows it; with `refs` (a reply offered tools), with its
@@ -993,7 +995,8 @@ const notThread = (run: Pick<ContextRun, "notThreads">, m: string): string => (r
 // and a floor set by the people whose messages this turn answers.
 export async function loadQuotes(
   q: Queryable,
-  run: Pick<ContextRun, "conversationId" | "choices" | "notThreads" | "refs" | "upTo" | "route"> & { agentId: string | null },
+  /** `ownFiles`: the reply may be offered tools, though its numbers (`refs`) are not there yet. */
+  run: Pick<ContextRun, "conversationId" | "choices" | "notThreads" | "refs" | "upTo" | "route"> & { agentId: string | null; ownFiles?: true },
   targets: readonly unknown[],
   after = 0,
 ) {
@@ -1012,7 +1015,7 @@ export async function loadQuotes(
               case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
          from messages m ${run.agentId === null ? "" : VISIBLE_JOIN}
         where ${run.agentId === null ? "$1::uuid is null and " : ""}m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.removed_at is null and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}${run.route === undefined ? "" : ` and not m.seq <@ ${refusedThere("$6")}`}`,
-      [run.agentId, run.conversationId, quotedSeqs, after, run.refs !== undefined, ...(run.route === undefined ? [] : [run.route])],
+      [run.agentId, run.conversationId, quotedSeqs, after, run.refs !== undefined || run.ownFiles === true, ...(run.route === undefined ? [] : [run.route])],
     );
     const taps = run.agentId === null ? null : await cardsFor(q, [run.agentId], quoted.rows.flatMap(r => r.tap_id ? [r.tap_id] : []), run.upTo);
     for (const r of quoted.rows) {
@@ -1032,7 +1035,21 @@ export async function loadQuotes(
       ? quotedAlbumLabel(files)
       : attachmentLabel(label ?? toAttachment(files[0]!, seq, run.conversationId, null)));
   }
-  return { quoteFor, quotedFiles, quotedOwn };
+  /**
+   * `own`, a message's words, with the message `seq` it quotes before them (`entryText`). A quoted file (one) is labelled, numbered with
+   * `refs`, before the message's own; a quoted album is named by its first file. With numbers (a reply offered tools), every file of the
+   * quoted message that gets one is labelled with it, a picture as the quoted message's (`of`) — also after the quoted message's words, and
+   * each file of an album: a picture someone quotes is one the model may list, so it reads its number in the quote (pictures-see-pictures,
+   * 2026-12-09). Without numbers, as before.
+   */
+  function withQuote(own: string, seq: number | null, refs: RunRefs | null): string {
+    const files = seq === null ? undefined : quotedFiles.get(seq);
+    const labels = refs === null || files === undefined || seq === null
+      ? [] : files.map((a) => toAttachment(a, seq, run.conversationId, refs, quotedOwn.get(seq) ?? null, "quoted"));
+    const numbered = labels.length > 0 && labels.every((a) => a.ref !== undefined);
+    return entryText(own, quoteFor(seq, numbered, labels[0]), numbered ? labels.map(attachmentLabel) : []);
+  }
+  return { quoteFor, quotedFiles, withQuote };
 }
 
 /**
@@ -1068,7 +1085,7 @@ export const refusedThere = (route: string): string => `coalesce((select range_a
  * later reply one more refused request. The runs that answered without them are what remembers it (`pdf_refused` in their record of the
  * files), from the message that brought the file on. The same file sent again is another one, and is tried.
  */
-async function refusedPdfs(q: Queryable, run: ContextRun, route: string, files: ReadonlyMap<string, Downloadable>): Promise<Set<string>> {
+async function refusedPdfs(q: Queryable, run: Pick<ContextRun, "agentId" | "conversationId">, route: string, files: ReadonlyMap<string, Downloadable>): Promise<Set<string>> {
   const pdfs = [...files].filter(([, f]) => f.mime === "application/pdf").map(([key]) => key.split(":") as [string, string]);
   if (pdfs.length === 0) return new Set();
   const { rows } = await q.query<{ id: string }>(
@@ -1081,6 +1098,27 @@ async function refusedPdfs(q: Queryable, run: ContextRun, route: string, files: 
     [run.agentId, run.conversationId, Math.min(...pdfs.map(([seq]) => Number(seq))), route, pdfs.map(([, id]) => id)],
   );
   return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * The files `buildContext` may open: every file of each message the plan `could` keep, an album's each (an image not when the model cannot
+ * see: `buildContext` records why) — looked up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any
+ * other file the Agent may read is never read into this call; an id that is no uuid is not looked up at all (`buildContext` shows it as
+ * not read). With them the PDFs the vendor asked now has refused here (`refusedPdfs`).
+ */
+export async function filesToOpen(
+  q: Queryable, run: Pick<ContextRun, "agentId" | "conversationId" | "route">, could: ContextPlan, vision: boolean,
+): Promise<Pick<LoadedContext, "attachments" | "refusedPdfs">> {
+  const attachments = new Map<string, Downloadable>();
+  for (const [slot, a] of [...could.attachments(false), ...could.attachments(true)]) {
+    if (a.image && !vision) continue;
+    const seq = could.sourceOf(slot);
+    if (seq === null || !isUuid(a.id)) continue;
+    const found = await findDownloadable(q, run.agentId, a.id, { conversationId: run.conversationId, after: seq - 1, upTo: seq });
+    if (found) attachments.set(fileKey(seq, a.id), found);
+  }
+  const refused = run.route !== undefined ? await refusedPdfs(q, run, run.route, attachments) : null;
+  return { attachments, ...(refused?.size ? { refusedPdfs: refused } : {}) };
 }
 
 async function loadPage(
@@ -1179,7 +1217,7 @@ async function loadPage(
     const drawn = drawnFor.get(id);
     return drawn !== undefined && drawn.triggerSeq > (run.group?.after ?? 0) ? drawn.subject : "";
   };
-  const { quoteFor, quotedFiles, quotedOwn } = await loadQuotes(q, run, rows.map(r => r.reply_to), run.group?.after ?? 0);
+  const { quoteFor, quotedFiles, withQuote } = await loadQuotes(q, run, rows.map(r => r.reply_to), run.group?.after ?? 0);
   // The messages the reply answers: in a group the calls of its assignment, in its own conversation the calls it accepted. A picture of
   // one of them is labelled as this request's (`ContextAttachment.of`), apart from every older picture in the conversation.
   const answered = new Set(run.answersNoCall === true ? [] : (run.group?.calls ?? run.addressed ?? [run.coversSeq]));
@@ -1256,20 +1294,11 @@ async function loadPage(
         : null;
     const own = r.own_files === null ? null : new Set(r.own_files);
     const build: Loaded["build"] = (refs, show) => {
-      // A quoted file (one) is labelled, numbered with `refs`, before the message's own; a quoted album is named by its first file.
-      // With numbers (a reply offered tools), every file of the quoted message that gets one is labelled with it, a picture as the
-      // quoted message's (`of`) — also after the quoted message's words, and each file of an album: a picture someone quotes is one the
-      // model may list, so it reads its number in the quote (pictures-see-pictures, 2026-12-09). Without numbers, as before.
-      const quotedLabels =
-        refs === null || quotedFile === undefined || replyTo === null
-          ? []
-          : quotedFile.map((a) => toAttachment(a, replyTo, run.conversationId, refs, quotedOwn.get(replyTo) ?? null, "quoted"));
-      const numbered = quotedLabels.length > 0 && quotedLabels.every((a) => a.ref !== undefined);
-      const quote = quoteFor(replyTo, numbered, quotedLabels[0]);
       // Old replies may already contain copies. Leave the person's transcript and the words of every other
       // speaker untouched, but do not put the very same examples back in the assistant's voice on the next turn.
       const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? sayWhich(r.text ?? "", r.mentions, namesakes);
-      const said = entryText(words, quote, numbered ? quotedLabels.map(attachmentLabel) : []);
+      // What it quotes is numbered before its own files are.
+      const said = withQuote(words, replyTo, refs);
       const plain: ContextEntry = {
         role,
         text: block === null ? said : said === "" ? block : `${said}\n\n${block}`,
@@ -1960,18 +1989,7 @@ export async function loadContext(
   // stand with the newest message, behind all that a provider's cache holds, and only beside every message whole, in the room that is left
   // once the files are placed too (`ContextPlan.build`).
   if (olderSaid !== "" && carried && fitsWhole(entries, budget, ratio)) entries = entries.map((e, at) => (at === newest ? { ...e, before: olderSaid } : e));
-  const attachments = new Map<string, Downloadable>();
-  // Every file of each such message, an album's each (an image not when the model cannot see: `buildContext` records why) — looked
-  // up as a file OF THAT MESSAGE (this conversation, its seq), so that a reference in a body to any other file the Agent may read is
-  // never read into this call; an id that is no uuid is not looked up at all (`buildContext` shows it as not read).
-  for (const [slot, a] of [...could.attachments(false), ...could.attachments(true)]) {
-    if (a.image && !resolved.vision) continue;
-    const seq = could.sourceOf(slot);
-    if (seq === null || !isUuid(a.id)) continue;
-    const found = await findDownloadable(q, run.agentId, a.id, { conversationId: run.conversationId, after: seq - 1, upTo: seq });
-    if (found) attachments.set(fileKey(seq, a.id), found);
-  }
-  const refused = run.route !== undefined ? await refusedPdfs(q, run, run.route, attachments) : null;
+  const opened = await filesToOpen(q, run, could, resolved.vision);
   const places = ordered.map((l) => l.answers);
   // What the stopping page found unread of the run's addressed calls: every one older than what is read (item B: an Agent message kept,
   // such as the acknowledgement a retry reads, removes none of them).
@@ -2006,8 +2024,7 @@ export async function loadContext(
     planRatio: ratio,
     entries,
     places,
-    attachments,
-    ...(refused?.size ? { refusedPdfs: refused } : {}),
+    ...opened,
     ...(audioSeqs ? { audioSeqs } : {}),
     topicStart: start,
     leftOut,
@@ -2258,7 +2275,7 @@ export async function buildContext(
   { signal, stop = () => false, audioOmissions }: { signal?: AbortSignal; stop?: () => boolean; audioOmissions?: ReadonlyMap<string, CoverageReason> } = {},
 ): Promise<BuiltContext> {
   const h = loaded.history;
-  let plan = new ContextPlan(loaded.entries, loaded.budget, loaded.planRatio, h?.floor);
+  let plan = new ContextPlan(loaded.entries, loaded.budget, loaded.planRatio, h?.floor ?? loaded.floor);
   /** Whether a read of this build has succeeded (the store answered), and how many have failed. */
   let served = false;
   let failed = 0;

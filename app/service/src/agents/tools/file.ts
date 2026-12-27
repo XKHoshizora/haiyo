@@ -7,6 +7,7 @@ import { findDownloadable, type Downloadable } from "../../attachments/store.ts"
 import { weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine } from "../context.ts";
+import { turnLine } from "../friends/groups.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { RunScope, ToolDeps } from "./index.ts";
@@ -141,11 +142,12 @@ interface Page {
 /**
  * The file `attachmentId` as `scope`'s reply may see it now, or null (attachments/store.ts `findDownloadable`, the Agent as reader): in a
  * group, this group after its asker's line (read afresh at each call) and no later than what it had heard; in a social conversation,
- * that conversation; in its own conversation, any file it may read in a conversation that is not a social one. What `read_file` reads,
- * and what `send_file` may name (its `from`, a table's source cells).
+ * that conversation, in a group of Agents after the line of the people it answers (friends/groups.ts `turnLine`, afresh too); in its own
+ * conversation, any file it may read in a conversation that is not a social one. What `read_file` reads, and what `send_file` may name (its
+ * `from`, a table's source cells).
  */
 export async function visibleFile(deps: Pick<ToolDeps, "db">, scope: Pick<RunScope, "place" | "conversationId" | "id" | "heardTo" | "agentId">, attachmentId: string): Promise<Downloadable | null> {
-  const within = scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(deps.db, scope.id) : 0, upTo: scope.heardTo };
+  const within = scope.place === "own" ? null : { conversationId: scope.conversationId, after: await (scope.place === "group" ? askerLine : turnLine)(deps.db, scope.id), upTo: scope.heardTo };
   return findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
 }
 
@@ -162,7 +164,7 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   if (from < 0) return { output: { error: BAD_FROM } };
   if (from >= FILE_READ_MAX_CHARS) return { output: { error: FROM_TOO_FAR } };
 
-  // A group: this group, after its asker's line; a social conversation: this conversation, all it can see; the own conversation: any
+  // A group: this group, after its asker's line; a social conversation: this conversation, all it can see (a group of Agents: after the line of the people it answers); the own conversation: any
   // file its Agent may read in a conversation that is not a social one. One statement decides it (attachments/store.ts
   // `findDownloadable`, `notSocial`): the own conversation's `read_file` cannot be made to read a stranger's file by any number it is handed.
   // Asked again, as it is then, when a call waited for the reading child (`readPage`): the asker's line is read afresh, so one who left

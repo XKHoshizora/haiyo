@@ -2128,7 +2128,8 @@ export function agentGroupSystemText(
     language?: ReplyLanguage;
     removed?: RemovedTools;
     opening: boolean;
-    tools?: { web?: WebPrompt };
+    /** The clock always; the web as it is offered; `file`: `read_file`, for the files the messages show. */
+    tools?: { web?: WebPrompt; file?: true };
     answering: { senderId: string; name: string; handle: string; agent: boolean } | null;
     /** The other Agents who have answered the line of a person's it answers (friends/groups.ts `answeredLine`); absent: not known. */
     answered?: readonly Named[] | null;
@@ -2152,11 +2153,14 @@ export function agentGroupSystemText(
   const abilities = [
     ...(room.tools ? [
       ACTIONS,
-      room.tools.web === "offered"
-        ? "你可以用 current_time 看现在的日期和时间，用 search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）。"
-        : "你可以用 current_time 看现在的日期和时间。",
+      `你可以${[
+        "用 current_time 看现在的日期和时间",
+        ...(room.tools.file ? ["用 read_file 读对话里的文件（用文件名前面的编号，原样照抄；图片和 PDF 读不了）"] : []),
+        ...(room.tools.web === "offered" ? ["用 search_web 上网搜索公开的、最新的信息（搜索词会发给外部的搜索服务）"] : []),
+      ].join("，")}。`,
       SOCIAL_WHEN_TO_USE,
-      ...(room.tools.web === "offered" ? [TOOL_MATERIAL, CITE_HOW, ...WEB_RULES] : [NO_WEB_HERE]),
+      ...(room.tools.file || room.tools.web === "offered" ? [TOOL_MATERIAL, CITE_HOW] : []),
+      ...(room.tools.web === "offered" ? WEB_RULES : [NO_WEB_HERE]),
       ...(answer !== null && !answer.agent ? [GUIDE_WHEN] : []),
     ] : [noTools(room.removed ?? false)]),
   ].join("\n");

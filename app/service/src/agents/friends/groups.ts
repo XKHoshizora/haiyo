@@ -80,6 +80,17 @@ export interface GroupCause {
 export const askedOf = (cause: GroupCause | null | undefined): number[] =>
   cause == null ? [] : cause.asked ?? (cause.writer === "person" ? [cause.seq] : []);
 
+/**
+ * Where what a reply in a chat of Agents may read begins (`causeLine`), read afresh: in a group, after the line of the people its turn
+ * answers, the very line the words it is shown go by (port-impl.ts `friendPlan`); 0 where nobody asked, and for every other reply.
+ */
+export async function turnLine(q: Queryable, runId: string): Promise<number> {
+  const { rows: [run] } = await q.query<{ conversation_id: string; group_cause: GroupCause | null }>(
+    "select conversation_id, group_cause from agent_runs where id = $1 and group_cause is not null", [runId],
+  );
+  return run ? causeLine(q, run.conversation_id, askedOf(run.group_cause)) : 0;
+}
+
 /** The lines a place answers itself, the newest first: the one that made it and those kept under it (`older`). */
 const chainOf = (cause: GroupCause | null | undefined): GroupCause[] => (cause ? [cause, ...chainOf(cause.older)] : []);
 

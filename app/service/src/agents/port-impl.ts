@@ -28,6 +28,8 @@ import {
   BlobStoreDown,
   buildContext,
   callsSeen,
+  filesToOpen,
+  quotedAlbumLabel,
   readPairSummary,
   SummaryReadFailed,
   GROUP_CONTEXT_MESSAGES,
@@ -38,6 +40,8 @@ import {
   loadGroupTitle,
   reserveCitations,
   loadSocialScene,
+  toAttachment,
+  withAlbumNote,
   withRoster,
   type BuiltContext,
   type LoadedContext,
@@ -48,7 +52,7 @@ import { isTestTurn, type WithExternal, type WithStanding } from "./external/aut
 import type { ExternalProfile } from "./external/profile.ts";
 import { standingSql } from "./external/kind.ts";
 import { settleWaitingRun } from "./external/waiting.ts";
-import { entryText, contextBudget, holdsNewest, minimalTokens, type ContextEntry } from "./runtime/context.ts";
+import { attachmentLabel, contextBudget, ContextPlan, filesOf, holdsNewest, isAlbumEntry, minimalTokens, type ContextEntry, type ConversationFloor } from "./runtime/context.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec } from "./tools/image.ts";
 import { offersChart } from "./tools/send-file.ts";
 import { firstLookFailed, firstLookSql, firstLookTurn, lookPrice, type Portrait } from "./first-look.ts";
@@ -1126,7 +1130,7 @@ export class DbAgentPort implements AgentPort {
     const asked = opening ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
     const namesakes = await namesakesHere(t, run.conversationId);
-    const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after))
+    const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after, friend ? undefined : { route: routeOf(resolved.call) }))
       .map((l) => ({ ...l, as: callName({ id: l.senderId, name: l.name, handle: l.handle }, namesakes), said: sayWhich(l.text, l.mentions, namesakes) }));
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
@@ -1158,25 +1162,36 @@ export class DbAgentPort implements AgentPort {
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
           title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
           people, namesakes, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, answered, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
-          ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
+          ...(offer ? { tools: { ...(offer.web ? { web: offer.web } : {}), ...(offer.tools.some((tool) => tool.name === READ_FILE) ? { file: true as const } : {}) } } : {}),
         }, forCache));
     const unmarked = systemFor(null, "").text;
-    const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.said.includes(m) || l.quote?.includes(m) || l.as.includes(m)), this.deps.drawMark);
+    const mark = newMark((m) => unmarked.includes(m) || lines.some(l => l.said.includes(m) || l.quote?.includes(m) || l.as.includes(m) || l.fileNames.some((name) => name.includes(m))), this.deps.drawMark);
     // A person may sit in a group without an Agent of theirs in it. The two ends of a friendship are always owned here.
     const owns = (id: string) => friend !== null || roster.some((m) => m.ownerId === id);
     // What several Agents have said already is not put before this one again and again, or it says it too (friends/said-before.ts). Whom a
     // line means stands at its places in the whole text, so that is written in first (`said`).
     const words = friend ? lines.map((l) => l.said) : saidOnce(lines.map((l) => ({ agent: l.agent, text: l.said })));
-    const entries: ContextEntry[] = lines.map((l, i) => {
-      const text = entryText(words[i]!, l.quote);
+    // The lines it answers: their pictures are told apart from the older ones, their files are what its record names.
+    const owed = new Set(answer ? seqsOf(cause) : []);
+    const files = (l: (typeof lines)[number], refs: RunRefs | null) =>
+      l.files.map((a) => toAttachment(a, l.seq, run.conversationId, refs, l.own, owed.has(l.seq) ? "answered" : undefined));
+    // Each entry, and how it is written with its files' numbers, once a reply that may read them is planned.
+    const written = new Map<ContextEntry, (refs: RunRefs | null) => ContextEntry>();
+    const write = (entry: (refs: RunRefs | null) => ContextEntry): ContextEntry => {
+      const plain = entry(null);
+      written.set(plain, entry);
+      return plain;
+    };
+    const entries: ContextEntry[] = lines.map((l, i) => write((refs) => {
+      const text = l.withQuote(words[i]!, refs);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
-      return labelledEntry({ role: "user", text, attachments: [] }, {
+      return labelledEntry({ role: "user", text, attachments: files(l, refs), ...(l.files.length ? { source: { seq: l.seq, senderId: l.senderId } } : {}) }, {
         name: l.name, handle: l.handle, as: l.as, quoted: l.quote !== null,
         role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
       }, mark);
-    });
-    const material = entries.map((entry, i) => ({ entry, speaker: lines[i]! }));
+    }));
+    const material = entries.map((entry, i) => ({ entry, speaker: lines[i]!, quotedNames: lines[i]!.fileNames }));
     const places = lines.map((l) => l.seq);
     const name = friend ? callName(friend, namesakes) : "";
     // The chat may begin with the Agent's own words (its hello): a request begins with a turn that is not its own, so what is so comes
@@ -1199,7 +1214,10 @@ export class DbAgentPort implements AgentPort {
     if (friend && row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // The last word is the Agent's own, and a person's older question still waits for it (somebody who came in later was answered first,
     // friends/groups.ts `queueGroup`): it is told which, last, as nothing else here asks it anything.
-    const reminder = answer && !cause?.spoke && entries.at(-1)?.role === "assistant" ? stillOwed(answer.as, answer.said) : null;
+    const reminder = answer && !cause?.spoke && entries.at(-1)?.role === "assistant" ? write((refs) => {
+      const sent = files(answer, refs);
+      return stillOwed(answer.as, answer.said || (sent.length > 1 ? quotedAlbumLabel(sent) : sent.map(attachmentLabel).join("")));
+    }) : null;
     if (reminder) entries.push(reminder);
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
@@ -1207,40 +1225,65 @@ export class DbAgentPort implements AgentPort {
     if (cause && answer && !row.redraft && !state.follow_up_of && seqsOf(cause).length === 1)
       entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq)));
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
-    // A group turn has text alone, so the cost of each labelled line is known here. Set aside the
-    // lines it answers BEFORE the newest replies spend the budget. A pin alone could be left with no
+    // By name, the cost of each labelled line is known here. Set aside the lines it answers BEFORE the newest
+    // replies spend the budget, and before any file's content does (`floor`). A pin alone could be left with no
     // words at all. Keep the newest suffix that fits after them, once and in order. If even those
     // alone are too long they get the usual treatment of the newest messages, including the minimum.
-    const owed = new Set(answer ? seqsOf(cause) : []);
     // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers. So is the one that brings an
     // older question back.
     const pins = entries.flatMap((e, i) => (e.closes || e === reminder || owed.has(places[i]!) ? [i] : []));
-    const history = (budget: number) => {
+    const history = (budget: number): { entries: ContextEntry[]; places: number[]; floor?: ConversationFloor } => {
+      const held = (kept: ContextEntry[], places: number[]) => {
+        const units = pins.flatMap((i) => (entries[i]!.closes ? [] : [[kept.indexOf(entries[i]!)]])).reverse();
+        return { entries: kept, places, ...(units.length ? { floor: { window: 2 * budget, units } } : {}) };
+      };
       let room = pins.reduce((left, i) => left - minimalTokens(entries[i]!, planned), budget);
       for (let i = entries.length - 1; i > (pins[0] ?? i); i--) {
         if (pins.includes(i)) continue;
         room -= minimalTokens(entries[i]!, planned);
         if (room >= 0) continue;
         const kept = (_: unknown, k: number) => k > i || pins.includes(k);
-        return { entries: entries.filter(kept), places: places.filter(kept) };
+        return held(entries.filter(kept), places.filter(kept));
       }
-      return { entries, places };
+      return held([...entries], [...places]);
     };
-    const load = (system: SystemText, reserved: number): LoadedContext => {
-      const budget = Math.min(contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, reserved), config.agentGroupContextTokens);
+    const albums = entries.some(isAlbumEntry);
+    const noted = (system: SystemText): SystemText => withAlbumNote(system, albums);
+    const budgetOf = (system: SystemText, reserved: number): number =>
+      Math.min(contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, noted(system), planned, reserved), config.agentGroupContextTokens);
+    // `reads`: the reply is offered `read_file`. Without numbers (`refs` null) a file has its name, and its content where that is shown.
+    const load = async (system: SystemText, reserved: number, refs: RunRefs | null, reads = false): Promise<LoadedContext> => {
+      const budget = budgetOf(system, reserved);
+      const kept = history(budget);
+      const plan = (): ContextPlan => {
+        const could = new ContextPlan(kept.entries, budget, planned, kept.floor);
+        could.keepOlder();
+        return could;
+      };
+      let could = plan();
+      // As in any group (context.ts `loadContext`): the numbers somebody typed first, then the files of the messages it can show, the
+      // oldest first, and the plan once more with the labels as they are now.
+      if (refs) {
+        reserveCitations(refs, noted(system), material);
+        for (const at of could.shownAt()) kept.entries[at] = written.get(kept.entries[at]!)?.(refs) ?? kept.entries[at]!;
+        could = plan();
+      }
       return {
-        system,
+        system: noted(system),
+        ...(albums ? { systemWithoutAlbumNote: system } : {}),
         speakers: [],
         mark,
         budget,
         planRatio: planned,
-        ...history(budget),
+        ...kept,
         personSaid: answer?.text ?? lines.findLast((l) => l.senderId !== agent.id)?.text ?? "",
-        attachments: new Map(),
+        ...(await filesToOpen(t, { agentId: agent.id, conversationId: run.conversationId, route: routeOf(resolved.call) }, could, resolved.vision)),
         topicStart: 0,
         leftOut: null,
         summary: null,
-        refs: null,
+        refs,
+        recorded: [...owed],
+        ...(reads ? { opens: mayBeDocument } : {}),
       };
     };
     const plain = {
@@ -1251,13 +1294,15 @@ export class DbAgentPort implements AgentPort {
     // Even an opening has the clock and can look up public facts. Ask the real toolbox so the
     // site's engine and the Agent's switch decide about the web just as in the owner's own chat.
     // Take only these definitions: a new tool in social conversations must never silently give
-    // the room a way to read files, earlier messages or anyone's private material. The app's guide is the
+    // the room a way to earlier messages or anyone's private material. `read_file` takes the files this turn can see
+    // and no other (tools/file.ts `visibleFile`). The app's guide is the
     // same public text for everybody, and only a person asks how the app works: not in a turn between Agents.
     let removed: RemovedTools | undefined;
     if (turn.kind === "group" && this.toolsOn() && this.siteModel.tools(resolved)) {
       const all = this.deps.toolbox!.offer(run, { place: "social", ...(agent.webSearch ? { web: true } : {}) });
-      const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || (tool.name === APP_GUIDE && person !== null) || (tool.name === SEARCH_WEB && agent.webSearch));
+      const tools = all.tools.filter((tool) => tool.name === CURRENT_TIME || tool.name === READ_FILE || (tool.name === APP_GUIDE && person !== null) || (tool.name === SEARCH_WEB && agent.webSearch));
       const web = tools.some((tool) => tool.name === SEARCH_WEB);
+      const reads = tools.some((tool) => tool.name === READ_FILE);
       if (tools.length) {
         const offer: Offer = {
           tools, web: web ? "offered" : "unavailable",
@@ -1268,12 +1313,10 @@ export class DbAgentPort implements AgentPort {
         // The same admission and settlement below will hold and release the money, including each search.
         const system = systemFor(offer, mark);
         const definitions = definitionTokens(offer, planned);
-        const first = load(system, definitions);
-        const reserved = toolReserve(definitions, planned, config.tools.resultMaxWeight, first.budget);
-        const loaded = load(system, reserved);
+        const reserved = toolReserve(definitions, planned, config.tools.resultMaxWeight, budgetOf(system, definitions));
+        const refs = new RunRefs({}, web);
+        const loaded = await load(system, reserved, refs, reads);
         if (holdsNewest(loaded.entries, loaded.budget, planned)) {
-          const refs = new RunRefs({}, web);
-          reserveCitations(refs, system, material);
           return {
             ...plain, loaded, offer, reserved, withoutTools: systemFor(null, mark),
             // An opener given its own notes may talk about them, never send them out: its searches are guarded against them.
@@ -1283,7 +1326,7 @@ export class DbAgentPort implements AgentPort {
         removed = removedForRoom(offer);
       }
     }
-    const loaded = load(systemFor(null, mark, removed), 0);
+    const loaded = await load(systemFor(null, mark, removed), 0, null);
     if (!holdsNewest(loaded.entries, loaded.budget, planned)) return { end: TOO_SMALL };
     return { ...plain, loaded, removed, offer: null, reserved: 0, withoutTools: null, tools: null };
   }

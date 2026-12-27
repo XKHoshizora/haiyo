@@ -2,14 +2,15 @@ import { lockAccount } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
-import { attachmentsOf, type Mention, type MessageBody } from "../../messages/model.ts";
+import { attachmentsOf, type AttachmentRef, type Mention, type MessageBody } from "../../messages/model.ts";
 import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
-import { loadQuotes } from "../context.ts";
+import { loadQuotes, ownFilesSql, refusedThere } from "../context.ts";
 import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
 import { lockAgent } from "../store.ts";
+import type { RunRefs } from "../tools/refs.ts";
 
 // Agent friends, step A (design §3.1, §4): the turns of a friend chat. Nothing makes an Agent speak there but a turn written on the
 // friendship's row — the hello of a new friendship (`hello`), the speaker CONTINUE chose after a message (`turn`), the opener START chose
@@ -139,44 +140,63 @@ export interface ChatLine {
   agent: boolean;
   name: string;
   handle: string;
-  /** Its text; a message with files adds what was sent, by name alone (a turn is given no file: it has no tool to read one). */
+  /** Its words. In a friend chat a message with files adds what was sent, by name alone (a turn there is given no file: it has no tool to read one). */
   text: string;
   quote: string | null;
+  /** `words` with what it quotes before them, the quoted files numbered with `refs` (agents/context.ts `loadQuotes`). */
+  withQuote(words: string, refs: RunRefs | null): string;
+  /** In a group, its files, and the ids of those that are its own (only they get a number); none in a friend chat. */
+  files: readonly AttachmentRef[];
+  own: ReadonlySet<string>;
+  /** The names of all the files it may show, a quoted message's too. */
+  fileNames: readonly string[];
   /** Whom its text means (`messages.mentions`), at their places in `text`: what it says of itself comes first there. */
   mentions: Mention[] | null;
 }
 
 /**
- * The newest `limit` messages of friend chat `conversationId` that Agent `agentId` can see (THE visibility rule) and that still have
+ * The newest `limit` messages of friend chat or group `conversationId` that Agent `agentId` can see (THE visibility rule) and that still have
  * their words (none recalled or removed: as in every other conversation, it is not shown a blank line for them), oldest first: what a
  * turn is given of the chat's history, and nothing else of anything (design §3.1: this pair's history alone — no note, no summary, no
  * other conversation). Notices are not messages; an owner's file is shown as its caption and its names. Nothing at or before seq `after`
  * either (0: nothing bounds it): a group turn a person's line caused reads what that person can see (port-impl.ts `friendPlan`). The lines it
  * answers (`answered`) are among them however old they are.
+ *
+ * `group`: a group's lines carry their files themselves, and leave out, as an ordinary group's do, what the vendor of `route` will not take
+ * from this Agent here (agents/context.ts `refusedThere`; never a line it answers: it is asked to).
  */
-export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number, answered: readonly number[] = [], after = 0): Promise<ChatLine[]> {
-  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null };
+export async function chatLines(
+  q: Queryable, conversationId: string, agentId: string, limit: number, answered: readonly number[] = [], after = 0, group?: { route: string },
+): Promise<ChatLine[]> {
+  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null; own_files?: string[] | null };
   const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
-                          p.display_name as name, ${handleOf("p")} as handle, m.body, m.mentions
+                          p.display_name as name, ${handleOf("p")} as handle, m.body, m.mentions${group ? `,
+                          case when m.kind = 'file' then ${ownFilesSql("m")} end as own_files` : ""}
                      from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
-                    where m.conversation_id = $2 and m.kind in ('text', 'file') and m.removed_at is null and m.seq > $4::bigint`;
-  const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit, after]);
+                    where m.conversation_id = $2 and m.kind in ('text', 'file') and m.removed_at is null and m.seq > $4::bigint${group ? `
+                      and (m.seq = any($5::bigint[]) or not m.seq <@ ${refusedThere("$6")})` : ""}`;
+  const more = group ? [[...answered], group.route] : [];
+  const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit, after, ...more]);
   // Another speaker may have started a long exchange before this Agent's place came up. Give each line it
   // answers one of the limit's places, still under this stay's visibility rule. Look them up
   // only when needed so the ordinary read can still walk the newest messages and stop at the cap.
   const missing = rows.length === limit ? answered.filter((seq) => seq < Number(rows.at(-1)?.seq)) : [];
   if (missing.length) {
-    const { rows: found } = await q.query<Row>(`${visible} and m.seq = any($3::bigint[]) order by m.seq desc`, [agentId, conversationId, missing, after]);
+    const { rows: found } = await q.query<Row>(`${visible} and m.seq = any($3::bigint[]) order by m.seq desc`, [agentId, conversationId, missing, after, ...more]);
     for (const _ of found) rows.splice(rows.findLastIndex((r) => !answered.includes(Number(r.seq))), 1);
     rows.push(...found);
   }
-  const { quoteFor } = await loadQuotes(q, { conversationId, agentId }, rows.map(r => r.body.replyToSeq), after);
+  const { quoteFor, quotedFiles, withQuote } = await loadQuotes(q, { conversationId, agentId, ...(group ? { route: group.route, ownFiles: true as const } : {}) }, rows.map(r => r.body.replyToSeq), after);
   return rows.reverse().map((r) => {
-    const files = attachmentsOf(r.body).map((a) => a.name);
+    const files = attachmentsOf(r.body);
+    const names = files.map((a) => a.name);
+    const replyTo = r.body.replyToSeq ?? null;
     const said = typeof r.body.text === "string" ? r.body.text : "";
-    const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
+    const sent = group || files.length === 0 ? "" : `（发了文件：${names.join("、")}）`;
     return { seq: Number(r.seq), senderId: r.sender_id, ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
-      mentions: r.mentions, quote: quoteFor(r.body.replyToSeq), text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+      withQuote: (words, refs) => withQuote(words, replyTo, refs), files: group ? files : [], own: new Set(r.own_files ?? []),
+      fileNames: [...names, ...(replyTo === null ? [] : quotedFiles.get(replyTo) ?? []).map((a) => a.name)],
+      mentions: r.mentions, quote: quoteFor(replyTo), text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }
 

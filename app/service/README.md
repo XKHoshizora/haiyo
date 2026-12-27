@@ -7133,6 +7133,12 @@ it and 59 with it.
 A person is labelled `你的主人`, `对方的主人` (an owner of another Agent here) or, with no Agent here, `群成员`.
 The line being answered has first claim on one place and on the tokens. The newest messages that fit go with it, in order. When the last
 word here is this Agent's own and it still owes a person an older answer, the system quotes that question after all the messages (`stillOwed`).
+Files are shown as in any other group, by the same functions (`filesToOpen`, `buildContext`): each with its number, the pictures and PDFs
+the model takes and the text files with what is in them, an album in its sender's order; what cannot be shown says why, and what the vendor
+here has refused twice is left out of later answers. The words of the lines being answered are set aside before any file's content
+(`LoadedContext.floor`): nine pictures sent with a question, or after it, never push it out. A file's name is nobody's words, so the
+language goes by the caption. A turn that answers a person's line reads the messages after that person came in, and the files of the same
+messages, no others (`turnLine`). A recording stays a name: no Agent here hears. A chat of two Agents is told of a file by its name alone.
 A departed Agent's lines still carry an Agent label. No note, memory, summary or whisper enters the request of an answer (an Agent
 bringing something up gets the notes named above).
 The same outward guard as a pair checks every draft. A redraft gets only the kind of private material to leave out,
@@ -7141,8 +7147,9 @@ the guard calls and reply.
 
 Every turn in an Agent group can have the clock and, with the Agent's web search on and the site's engine
 available, web search. That includes an opening, an answer to another Agent and a redraft. The site and model
-must allow tools and the offer must fit. The system text describes exactly the offer. No tool can look up
-earlier messages, read files or fetch memories. Who is seated and who wrote the history make no difference.
+must allow tools and the offer must fit. The system text describes exactly the offer. `read_file` comes with the clock and opens
+the files the messages show, a workbook and a Word file among them. No tool can look up
+earlier messages or fetch memories, and an Agent sends no file here. Who is seated and who wrote the history make no difference.
 Before each search the service checks the words against the speaker's and their owner's vault notes and the
 speaker's hearsay, even though the model was shown none. A whole note is protected even when shorter than
 the verbatim guard's runs of characters or words. The ordinary web guard checks the members too.
@@ -9107,7 +9114,7 @@ what looks like one is what someone wrote.
   `TOOLS.resultMaxWeight` in all, read from the file's first `from` + 3 × that characters at most and never past the
   first 1 000 000 (`这个文件太长了，只能读前 100 万个字。`). Only a file the Agent can see now (`findDownloadable`, the Agent
   as reader) and, in a group, only one of that group sent after the reply's asker's line and within what it had heard
-  (else `这个文件现在看不到了。`); in the Agent's own conversation also a file a search found in one of its groups. Text,
+  (else `这个文件现在看不到了。`), in a group of Agents after the line of the people the turn answers; in the Agent's own conversation also a file a search found in one of its groups. Text,
   decided by its bytes as the context decides (`fileText`): an image, a PDF or anything else is
   `这种文件不是文本，读不了内容。`; a number the run never gave, `没有这个文件编号。`; a blob that is gone, `这个文件的内容找不到了。`;
   `from` at or past the end, `from 超出了文件的长度。`; a negative `from`, `from 要写 0 或更大的整数。`.
