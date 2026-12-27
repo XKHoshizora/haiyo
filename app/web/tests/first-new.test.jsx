@@ -7,6 +7,12 @@ import { AG1, ANN, BO, D1, G1, ME_ID, at, deferred, direct, group, notice, range
 import { button, click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { BOX, ROW, isList, layOutList, messageList as list } from "./list-layout.js";
 
+/** The person scrolls to the end of the list. */
+const scrollToEnd = async () => {
+  list().scrollTop = list().scrollHeight;
+  fireEvent.scroll(list());
+  await flush();
+};
 /** The person scrolls so that message `seq` is `px` under the top of the list. */
 const scrollTo = async (seq, px) => {
   list().scrollTop = [...list().children].indexOf(line(seq)) * ROW - px;
@@ -359,8 +365,60 @@ describe("where the unread begins", () => {
       // Down to the third of them: nine are still below.
       await scrollTo(107, BOX - ROW);
       expect(downText()).toBe("9 条新消息");
-      await scrollTo(116, BOX - ROW);
+      await scrollToEnd();
       expect(downButton()).toBeNull();
+    });
+
+    it("nothing new: more than a screen above the end a round button goes back to it, and stands until the end is reached", async () => {
+      const { transport } = await openApp(longGroup(100));
+      await openChat("周末小组");
+      await elapse(600);
+      const round = () => (downText() === "" ? downButton().getAttribute("aria-label") : null);
+      await scrollTo(85, 0);
+      expect(downButton()).toBeNull();
+      await scrollTo(75, 0);
+      expect(round()).toBe("回到最新消息");
+      await scrollTo(85, 0);
+      expect(round()).toBe("回到最新消息");
+      // Something new below: the same button says so instead.
+      const it = downButton();
+      await say(transport, 101);
+      expect([downText(), downButton() === it]).toEqual(["1 条新消息", true]);
+      await click(downButton());
+      expect([downButton(), atEnd()]).toEqual([null, true]);
+      await elapse(600);
+      // The end reached by hand, a little way up shows none again.
+      await scrollTo(75, 0);
+      expect(round()).toBe("回到最新消息");
+      await scrollToEnd();
+      expect(downButton()).toBeNull();
+      await scrollTo(85, 0);
+      expect(downButton()).toBeNull();
+      await scrollTo(75, 0);
+      await click(downButton());
+      expect([downButton(), atEnd()]).toEqual([null, true]);
+    });
+
+    it("lines come in while I read a little way up, until the end is more than a screen away: the button comes without a scroll", async () => {
+      const { transport } = await openApp(longGroup(100));
+      await openChat("周末小组");
+      await elapse(600);
+      await scrollTo(85, 0);
+      for (let seq = 101; seq <= 110; seq += 1) await say(transport, seq, ME_ID);
+      expect([downText(), atEnd()]).toEqual(["", false]);
+    });
+
+    it("in a window opened far back the line over the chat has the way back, and no second one stands in the corner", async () => {
+      await openApp(longGroup(20));
+      await openChat("周末小组");
+      await scrollTo(75, 0);
+      expect(downButton()).not.toBeNull();
+      await click(upButton());
+      expect(downButton()).toBeNull();
+      await scrollTo(30, 0);
+      expect([downButton(), screen.getAllByRole("button", { name: "回到最新消息" }).length]).toEqual([null, 1]);
+      await click(button("回到最新消息"));
+      expect([downButton(), atEnd()]).toEqual([null, true]);
     });
 
     it("one of them calls me: it says so, goes to that line, and then has the number of what is below that", async () => {

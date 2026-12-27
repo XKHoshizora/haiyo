@@ -103,16 +103,24 @@ function placeIn(list) {
   return node ? { id: node.dataset.msg, top: topWithin(node, list) } : null;
 }
 /**
- * The button over the list's corner to what is new: up to where it begins or, `down`, to what came below, over the composer (styles.css
- * `.first-new`). `count` 0 has no number to say; `called`: one of them calls me, and it goes there.
+ * The button over the list's corner: up to where what is new begins or, `down`, to the newest message, over the composer (styles.css
+ * `.first-new`). It says what is new there (`count` 0 has no number to say; `called`: one of them calls me, and it goes there); with nothing
+ * new (`count` null) it is round, the arrow alone.
  */
 function NewPill({ count, called = false, down = false, onClick }) {
   const Arrow = down ? ChevronsDown : ChevronsUp;
+  const round = count === null;
   return (
-    <div className={`first-new${down ? " first-new-down" : ""}`}>
-      <button type="button" onClick={onClick}>
-        <Arrow size={16} aria-hidden="true" /> {called ? "有人 @ 你" : count > 0 ? `${count} 条新消息` : "新消息"}
-      </button>
+    <div className={`first-new${down ? " first-new-down" : ""}${round ? " first-new-round" : ""}`}>
+      {round ? (
+        <button type="button" aria-label="回到最新消息" title="回到最新消息" onClick={onClick}>
+          <Arrow size={20} aria-hidden="true" />
+        </button>
+      ) : (
+        <button type="button" onClick={onClick}>
+          <Arrow size={16} aria-hidden="true" /> {called ? "有人 @ 你" : count > 0 ? `${count} 条新消息` : "新消息"}
+        </button>
+      )}
     </div>
   );
 }
@@ -389,6 +397,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
 
   /** What others wrote below while I read further up; not at the newest message, which the list follows. */
   const below = detached || showHits || atBottom.current ? null : actions.unreadBelow(conv.id, seen.current);
+  /** Read more than a screen above the newest message (`lookFar`): the way back to it is shown with nothing new there too, until it is reached. */
+  const [far, setFar] = useState(false);
+  const down = below ?? (far && !detached && !showHits && !atBottom.current ? { count: null, call: null } : null);
 
   // An Agent's conversation: its reply being written (a bubble at the end) or its failed reply (a status line at the
   // end), as the view model says; neither under a detached window, which does not reach the end.
@@ -784,9 +795,19 @@ export function ChatView({ conv, covered = false, shown = true }) {
     seen.current = to;
     if (below) setAttention((n) => n + 1);
   }
-  useLayoutEffect(sight, [messages, detached, showHits, shown]);
+  /** (At the newest message nothing is measured.) */
+  function lookFar() {
+    const list = listRef.current;
+    if (detached || showHits || !onScreen(list)) return;
+    const away = !atBottom.current && list.scrollHeight - list.scrollTop - list.clientHeight > list.clientHeight;
+    setFar((was) => away || (was && !atBottom.current));
+  }
+  useLayoutEffect(() => {
+    sight();
+    lookFar();
+  }, [messages, detached, showHits, shown]);
   const toBelow = () => {
-    if (below.call !== null) return jumpTo(conv.id, below.call);
+    if (down.call !== null) return jumpTo(conv.id, down.call);
     const list = listRef.current;
     list.scrollTop = list.scrollHeight;
     return backToNewest();
@@ -960,6 +981,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     if (!own) noteGeometry(listGeometry(list));
     if (!own && !reached) lookForNews();
     if (!own) sight();
+    lookFar();
     if (top <= TOP_SLACK_PX) loadOlder({ byScroll: true });
     if (bottom) loadNewer({ byScroll: true });
   }
@@ -1204,7 +1226,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         </MarkdownView>
        </GrowContext.Provider>
       </ImageViewerProvider>
-      {below && <NewPill down count={below.count} called={below.call !== null} onClick={toBelow} />}
+      {down && <NewPill down count={down.count} called={down.call !== null} onClick={toBelow} />}
 
       {isObserved(conv) && <ErrandBanner key={conv.id} conv={conv} />}
       {watchingGroup && <WatcherBar key={`watcher:${conv.id}`} conv={conv} />}
