@@ -241,6 +241,21 @@ describe("the names, the disclosure, the supervision line and the 主人 label",
     expect(disclosureOf(state, conv)).toBe("");
   });
 
+  it("a group I watch: that I can speak in it is said only while I can", () => {
+    const group = { ...watched(1).social, kind: "group" };
+    const said = (fields) => {
+      const state = view([watched(1, { social: group, ...fields })], [], { enabled: true, groups: true });
+      return supervisionText(state, state.convs[sid(1)]);
+    };
+    expect(said({})).toMatch(/都能看到对话，你可以直接发言.*。$/);
+    expect(said({ removed: true })).toContain("你仍可旁观和发言。");
+    for (const removed of [undefined, true]) {
+      const shut = said({ removed, canSend: { ok: false, reason: "no_access" } });
+      expect(shut).toMatch(removed ? /你仍可旁观。/ : /都能看到对话。$/);
+      expect(shut).not.toContain("发言");
+    }
+  });
+
   it("two owners: the disclosure joins their names with 、, and each is labelled 「{A}的主人」", () => {
     const two = {
       ...visiting(1),

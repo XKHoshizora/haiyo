@@ -5,7 +5,7 @@ import { DeskLine } from "./Desk.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
-import { calledNow, entity, isAgent, isMyAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
+import { calledNow, entity, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { isPairChat, socialOn, supervisorLabel } from "../state/social.js";
 import { noticeWords } from "../state/notices.js";
 import { EXTERNAL_COPY, REMOVED_TEXT, namesAgent, replyPoints } from "../data/viewmodel.js";
@@ -536,9 +536,9 @@ function OthersReachedNotice({ msg }) {
  */
 /**
  * The price stays beside my Agent's one invitation to a first look only while it is open: I have written nothing since (my next
- * message answers it, whatever it says) and the Agent has no look of any kind yet (one set, or set and removed, closes it too).
+ * message answers it, whatever it says), can still write, and the Agent has no look of any kind yet (one set, or set and removed, closes it too).
  */
-const lookOfferOpen = (state, conv, msg) => !state.agents[msg.from]?.look && !(conv.messages ?? []).some((m) => m.from === ME && m.seq > msg.seq);
+const lookOfferOpen = (state, conv, msg) => publishBlock(state, conv) === null && !state.agents[msg.from]?.look && !(conv.messages ?? []).some((m) => m.from === ME && m.seq > msg.seq);
 
 /**
  * Whom an errand is for (`card.who`) is asked once and answered once: a line of mine after the question is its answer, or another matter, so

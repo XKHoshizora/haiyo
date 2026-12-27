@@ -1144,8 +1144,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
               </li>
             )}
             {/* An Agent conversation with nothing in it yet (its greeting could not be made, or none was): the system's hint,
-                never a line as the Agent. */}
-            {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
+                never a line as the Agent. Not once the Agent is deleted: nothing can be said to it. */}
+            {agentChat && !block && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
               <EmptyAgentHint conv={conv} title={convTitle(state, conv)} />
             )}
             {/* The same for a friend's Agent, until somebody writes (it begins with a notice of its own): whose it is, and that nothing

@@ -114,6 +114,13 @@ describe("设为形象 in the chat", () => {
     expect(row(1)?.textContent.includes("25 点")).toBe(true);
   });
 
+  it("a deleted Agent's invitation says no price: there is nobody left to answer", async () => {
+    await openChat([wire(A1, 1, AG1, "试试？", { lookOffer: "25" })], vi.fn(), { deleted: true });
+    await flush();
+    expect(row(1)?.textContent).toContain("试试？");
+    expect(row(1)?.textContent.includes("25 点")).toBe(false);
+  });
+
   it("sends the message, never bytes; once the picture is the look the toast says 「已设为小助手的形象」", async () => {
     const answer = deferred();
     const setAgentLookFromMessage = vi.fn(() => answer.promise);

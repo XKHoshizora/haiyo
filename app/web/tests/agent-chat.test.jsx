@@ -506,6 +506,12 @@ describe("an Agent conversation with nothing in it yet", () => {
     await openAgentChat();
     expect(within(timeline()).queryByText(HINT)).toBeNull();
   });
+
+  it("not once the Agent is deleted: nothing can be said to it any more, and its page says so", async () => {
+    await openAgentChat({ agent: { deleted: true }, messages: [] });
+    expect(screen.getByText("这个 Agent 已删除，聊天记录仍可查看。")).toBeTruthy();
+    expect(within(timeline()).queryByText(HINT)).toBeNull();
+  });
 });
 
 describe("the streaming bubble", () => {

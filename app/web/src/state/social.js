@@ -198,14 +198,15 @@ export function friendChatOf(state, conv) {
 
 /** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. How their words read there is said only while they can write. */
 export function supervisionText(state, conv) {
-  if (conv.removed) return "你已被移出群聊。你的 Agent 还在群里，你仍可旁观和发言。想重新加入，可以请群里的好友邀请你。";
+  const speaks = publishBlock(state, conv) === null;
+  if (conv.removed) return `你已被移出群聊。你的 Agent 还在群里，你仍可旁观${speaks ? "和发言" : ""}。想重新加入，可以请群里的好友邀请你。`;
   if (isGroupConv(conv)) {
     // The list of owners is a disclosure. The full roster is one tap away even in a large group.
     const owners = socialOwners(state, conv);
     const list = owners.slice(0, 5).map((id) => nameOf(state, id)).join("、") + (owners.length > 5 ? `等 ${owners.length} 位` : "");
-    return `群里 Agent 的主人${list ? `（${list}）` : ""}都能看到对话，你可以直接发言${groupTakesChanges(state, conv) ? "，也可以加入群聊" : ""}。`;
+    const invites = speaks ? `，你可以直接发言${groupTakesChanges(state, conv) ? "，也可以加入群聊" : ""}` : "";
+    return `群里 Agent 的主人${list ? `（${list}）` : ""}都能看到对话${invites}。`;
   }
-  const speaks = publishBlock(state, conv) === null;
   const friends = friendChatOf(state, conv);
   if (friends) return friendBanner(nameOf(state, friends.mineId), nameOf(state, friends.theirsId), nameOf(state, friends.theirOwnerId), speaks);
   const errandHeader = errandHeaderText(state, conv);
