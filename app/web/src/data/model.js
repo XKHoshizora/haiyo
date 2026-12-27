@@ -120,6 +120,11 @@ export function initial() {
      */
     refills: {},
     /**
+     * conversation id → {seq: {text, mentions, replyToSeq, errandReplyOf}}: what I took back on this page (撤回), for 重新编辑 on the line in its
+     * place. In memory alone: nothing kept across a reload has it (data/unsent.js), nor a sign-out (`resetKeepingDrafts`).
+     */
+    takenBack: {},
+    /**
      * conversation id → the files staged for its next message and the message it replies to (design 2026-12-01 §5): `{quote: seq | null,
      * items: [{key, name, size, mime, thumb, status: "queued" | "uploading" | "done" | "failed", progress, id, inline, error}], notice:
      * {n, text} | null}`. Not a draft: `setDraft` never touches it, and a sign-out drops it all (`resetKeepingDrafts`).
@@ -1052,6 +1057,7 @@ export function applySync(state, sync) {
     staged,
     replyTo,
     questions,
+    takenBack: sameOwner ? filterValues(state.takenBack ?? {}, (_t, id) => id in conversations) : {},
     windows: detached,
     recalls: sameOwner ? filterValues(state.recalls ?? {}, (_set, id) => id in conversations) : {},
     hiddenByOperator: sameOwner ? filterValues(state.hiddenByOperator ?? {}, (_set, id) => id in conversations) : {},
@@ -1205,6 +1211,7 @@ export function applyGone(state, conversationId) {
     staged: without(state.staged ?? {}, conversationId),
     replyTo: without(state.replyTo ?? {}, conversationId),
     questions: without(state.questions ?? {}, conversationId),
+    takenBack: without(state.takenBack ?? {}, conversationId),
     windows: without(state.windows, conversationId),
     recalls: without(state.recalls ?? {}, conversationId),
     hiddenByOperator: without(state.hiddenByOperator ?? {}, conversationId),
@@ -1621,6 +1628,24 @@ function putRefill(state, conversationId, text, mentions) {
  * and `errandReplyOf`): its composer takes them as words put back, under what already stands in it.
  */
 export const handWords = (state, conversationId, words) => (state.conversations[conversationId] && words.text !== "" ? putBack(state, conversationId, words, true) : state);
+
+/** The words of the message `seq` held here, as its composer would have them again (`putBack`): a text, or what was said beside files; null without any. */
+export function wordsOfHeld(state, conversationId, seq) {
+  const m = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])].find((x) => x.seq === seq);
+  const text = m?.attachments === undefined ? m?.text : m.caption;
+  if (typeof text !== "string" || text.trim() === "") return null;
+  return { text, mentions: m.mentions ?? [], replyToSeq: m.replyTo?.visible ? m.replyTo.seq : null, errandReplyOf: m.errandReplyOf };
+}
+
+/** Message `seq` was taken back by me here: the `words` it had (`wordsOfHeld`, read before they went) can be written again. */
+export const keepTakenBack = (state, conversationId, seq, words) =>
+  words ? { ...state, takenBack: { ...state.takenBack, [conversationId]: { ...state.takenBack?.[conversationId], [seq]: words } } } : state;
+
+/** 重新编辑: what I took back goes into its composer as words put back do (`handWords`), once — it is in the box then. */
+export function writeAgain(state, conversationId, seq) {
+  const { [seq]: words, ...rest } = state.takenBack?.[conversationId] ?? {};
+  return words ? handWords({ ...state, takenBack: { ...state.takenBack, [conversationId]: rest } }, conversationId, words) : state;
+}
 
 /** `after` on a line of its own under `before` (each `{text, mentions}`; `before` may be none), the mentions where their words are now. */
 function joined(before, after) {

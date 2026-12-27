@@ -2088,6 +2088,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     drafts: model.drafts,
     recalls: model.recalls,
     refills: model.refills ?? {},
+    /** conversation id → {seq: the words}: what I took back on this page and can write again (model.js). */
+    takenBack: model.takenBack ?? {},
     /** conversation id → the question card its composer answers (an errand to a person), and what is remembered of S's cards (model.js). */
     replyTo: model.replyTo ?? {},
     questions: model.questions ?? {},

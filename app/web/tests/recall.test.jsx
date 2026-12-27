@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import "./markdown-ready.js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { ANN, G1, ME_ID, PRINCIPALS, apiError, deferred, group, syncOf, wire } from "./fixtures.js";
+import { ANN, BO, G1, ME_ID, PRINCIPALS, apiError, deferred, group, syncOf, wire } from "./fixtures.js";
 import { click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { noteServerDate, resetServerClock, serverNow } from "../src/api/serverClock.js";
 import * as M from "../src/data/model.js";
 import { messageActions } from "../src/pages/messageActions.js";
+import { album, storedPdf, storedPng } from "./albums.js";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -140,4 +141,76 @@ it("the other reader sees their remark name and the quote loses its words", asyn
   expect(row().textContent).toContain("同桌撤回了一条消息");
   expect(document.body.textContent).not.toContain("recallneedle");
   expect(document.querySelector("li[data-msg='m2'] blockquote").textContent).toBe("引用的消息已撤回");
+});
+
+describe("重新编辑 on my line 「你撤回了一条消息」", () => {
+  const again = () => screen.queryByRole("button", { name: "重新编辑" });
+  const box = () => screen.getByRole("textbox", { name: "消息内容" });
+  const lineOf = (seq) => document.querySelector(`li[data-msg='m${seq}']`);
+  const takeBack = async (seq) => {
+    fireEvent.contextMenu(lineOf(seq).querySelector(".bubble, .album-cell"), { clientX: 50, clientY: 50 });
+    await click(recall());
+  };
+  const now = () => new Date(serverNow()).toISOString();
+  const said = "@小安 周六见";
+  const mine = (seq, extra = {}) => wire(G1, seq, ME_ID, said, { createdAt: now(), mentions: [{ id: ANN, start: 0, length: 3 }], ...extra });
+  const quoting = { replyTo: { seq: 1, senderId: BO, visible: true, kind: "text", text: "几点？" } };
+  const recallMessage = async () => ({ ok: true });
+
+  it("puts the words behind what the box holds, with whom they name and what they quoted, the cursor after them; once, and nothing of them is stored before", async () => {
+    const { api } = await chat([wire(G1, 1, BO, "几点？"), mine(2, quoting)], { recallMessage });
+    fireEvent.change(box(), { target: { value: "写了一半" } });
+    await takeBack(2);
+    expect(lineOf(2).textContent).toBe("你撤回了一条消息重新编辑");
+    await elapse(5000);
+    expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }])).not.toContain("周六见");
+    await click(again());
+    expect(box().value).toBe(`写了一半\n${said}`);
+    expect([document.activeElement === box(), box().selectionStart, box().selectionEnd]).toEqual([true, box().value.length, box().value.length]);
+    expect(document.querySelector(".composer .mention-chip").textContent).toBe("@小安");
+    expect(document.querySelector(".composer .reply-chip").textContent).toContain("几点？");
+    expect(again()).toBeNull();
+    await click(screen.getByRole("button", { name: "发送" }));
+    expect(api.sendMessage.mock.lastCall).toEqual([G1, expect.objectContaining({ text: `写了一半\n${said}`, replyToSeq: 1, mentions: [{ id: ANN, start: 5, length: 3 }] })]);
+  });
+
+  it("of a message with files its words alone; none where it had no words, and none on what was taken back elsewhere", async () => {
+    const { transport } = await chat([
+      album(G1, 1, ME_ID, [storedPng(1), storedPdf(2)], "两个都要", { createdAt: now() }),
+      album(G1, 2, ME_ID, [storedPng(3), storedPdf(4)], "", { createdAt: now() }),
+      mine(3),
+    ], { recallMessage });
+    await push(transport, { type: "removed", conversationId: G1, seq: 3, recalled: true });
+    await takeBack(2);
+    expect([lineOf(2).textContent, lineOf(3).textContent, again()]).toEqual(["你撤回了一条消息", "你撤回了一条消息", null]);
+    await takeBack(1);
+    await click(again());
+    expect(box().value).toBe("两个都要");
+    expect(document.querySelector(".composer .staging, .composer .staging-chip")).toBeNull();
+  });
+
+  it("not on a message that could not be taken back, nor while it is not said to be, nor where nothing can be written any more", async () => {
+    const pending = deferred();
+    const env = { conv: group(G1, { lastSeq: 1, readSeq: 1 }) };
+    const { transport } = await openApp({ sync: () => syncOf([env.conv], [mine(1)]), api: { recallMessage: vi.fn(async () => ({ ok: true })).mockImplementationOnce(() => pending.promise) } });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await takeBack(1);
+    expect([lineOf(1).textContent, again()]).toEqual(["你撤回了一条消息", null]);
+    await act(async () => pending.reject(apiError(500, "internal")));
+    await flush();
+    expect([lineOf(1).querySelector(".bubble").textContent.includes("周六见"), again()]).toEqual([true, null]);
+    await takeBack(1);
+    expect(again()).not.toBeNull();
+    env.conv = { ...env.conv, canSend: { ok: false, reason: "account_suspended" } };
+    await push(transport, { type: "conversation", id: G1 });
+    await flush();
+    expect(again()).toBeNull();
+  });
+
+  it("goes with the account that signs out, and with the chat", () => {
+    const held = M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 1 })], [mine(1)]));
+    const kept = M.keepTakenBack(M.applyRemoved(held, G1, 1, true), G1, 1, M.wordsOfHeld(held, G1, 1));
+    expect(M.applySync(kept, syncOf([group(G1, { lastSeq: 1 })], [])).takenBack[G1][1].text).toBe(said);
+    for (const after of [M.resetKeepingDrafts(kept), M.applyGone(kept, G1), M.applySync(kept, syncOf([], []))]) expect(JSON.stringify(after.takenBack)).toBe("{}");
+  });
 });

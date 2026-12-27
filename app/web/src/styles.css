@@ -923,6 +923,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-system > span {
   display: inline-block; padding: 4px 12px; border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); color: var(--ink-2); font-size: 13px;
 }
+/* 重新编辑 behind 「你撤回了一条消息」: a word of the line; a finger has its 44px all the same. */
+.msg-again { position: relative; margin-left: 8px; padding: 0; border: 0; background: none; font: inherit; font-weight: 500; color: var(--purple-dark); white-space: nowrap; }
+.msg-again:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .msg-again:hover { text-decoration: underline; text-underline-offset: 3px; } }
+@media (pointer: coarse), (max-width: 480px) { .msg-again::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); } }
 /* An Agent's conversation: a new topic's divider, the folded thinking, a proposal's persona */
 .msg-divider { align-self: stretch; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; }
 .msg-divider::before, .msg-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-strong); }

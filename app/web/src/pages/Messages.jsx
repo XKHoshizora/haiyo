@@ -621,9 +621,18 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
     if (msg.system?.event === "memory_changed") return conv.type === "agent" ? <MemoryNotice msg={msg} conv={conv} /> : null;
     // Others' use of my Agents reached my number today: the line, and the entry where the number is seen and changed.
     if (msg.system?.event === "others_limit_reached") return <OthersReachedNotice msg={msg} />;
+    // (What I took back here can be written again where anything can be: its words are in this page's memory alone.)
+    const again = msg.recalled && onReply && state.takenBack?.[conv.id]?.[msg.seq];
     return (
       <li className="msg-system" data-msg={msg.id}>
-        <span>{noticeWords(state, conv, msg)}</span>
+        <span>
+          {noticeWords(state, conv, msg)}
+          {again && (
+            <button type="button" className="msg-again" onClick={() => actions.writeAgain(conv.id, msg.seq)}>
+              重新编辑
+            </button>
+          )}
+        </span>
       </li>
     );
   }
