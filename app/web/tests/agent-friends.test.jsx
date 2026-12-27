@@ -145,7 +145,7 @@ describe("Agent groups", () => {
     expect(screen.queryByRole("button", { name: "加入群聊" })).toBeNull();
     expect(screen.queryByTestId("social-note")).toBeNull();
     expect(screen.getByPlaceholderText("发送消息，或 @ 会话成员")).toBeTruthy();
-    expect(screen.queryByLabelText("发送文件")).toBeNull();
+    expect(screen.getByRole("button", { name: "发送文件" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "1 人" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "2 个 Agent" })).toBeTruthy();
     expect(row().querySelector(".watch-dot, .badge")).toBeNull();
@@ -157,31 +157,6 @@ describe("Agent groups", () => {
     await push(transport, { type: "message", message: wire(CHAT, 2, BO_OWNER, "好") });
     expect(row().querySelector(".watch-dot")).toBeNull();
     expect(row().querySelector(".badge")?.textContent).toBe("1");
-  });
-
-  it("a file pasted or dropped there is not taken, and says why in plain words; pasted text is", async () => {
-    const chat = { ...group(ME_OWNER), myRole: "speaker" };
-    chat.members = chat.members.map((m) => (m.id === ME_OWNER ? { ...m, role: "speaker" } : m));
-    await open({ groups: true, chat });
-    await click(within(document.querySelector(".list-col")).getByText(chat.title));
-    const files = [new File(["x"], "截图.png", { type: "image/png" })];
-    const box = screen.getByLabelText("消息内容");
-    // (Words copied from a sheet or a page bring a picture of themselves: the words are what was meant, and they go in.)
-    for (const brought of [[], files]) expect(fireEvent.paste(box, { clipboardData: { files: brought, getData: () => "纯文字" } })).toBe(true);
-    await flush();
-    expect(toastText()).toBeNull();
-    fireEvent.paste(box, { clipboardData: { files, getData: () => "" } });
-    await flush();
-    expect(toastText()).toBe("这个群里只能发文字");
-    await elapse(10_000);
-    expect(toastText()).toBeNull();
-    const page = document.querySelector("section.chat");
-    fireEvent.dragOver(page, { dataTransfer: { types: ["Files"] } });
-    expect(page.classList.contains("dropping")).toBe(false);
-    fireEvent.drop(page, { dataTransfer: { types: ["Files"], files } });
-    await flush();
-    expect(toastText()).toBe("这个群里只能发文字");
-    expect(document.querySelector(".staging, .staging-name")).toBeNull();
   });
 
   it("a watcher in a group started with people can join too and then has the usual working exit", async () => {
@@ -688,7 +663,7 @@ describe("Agent groups", () => {
     await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
     expect(screen.getByTestId("social-note").textContent).toContain("阿哲");
     expect(screen.getByPlaceholderText("以主人的身份发言")).toBeTruthy();
-    expect(screen.queryByLabelText("发送文件")).toBeNull();
+    expect(screen.getByRole("button", { name: "发送文件" })).toBeTruthy();
     await click(screen.getByRole("button", { name: "群成员（2）" }));
     // (Its members are the group's page, not a dialog of their own.)
     expect(screen.queryByRole("dialog")).toBeNull();

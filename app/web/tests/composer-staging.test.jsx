@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
-import { ANN, ATT, D1, G1, ME, ME_ID, apiError, direct, emptySocial, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, syncOf, wire } from "./fixtures.js";
+import { AG1, AG2, ANN, ATT, D1, G1, ME, ME_ID, PRINCIPALS, agentPrincipal, apiError, direct, emptySocial, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, syncOf, wire } from "./fixtures.js";
 import { album } from "./albums.js";
 import { parseCss, read, rulesFor } from "./css-rules.js";
 
@@ -167,6 +167,56 @@ describe("picking, pasting and dropping stage chips; nothing is sent before 发�
     fireEvent.drop(chat, { dataTransfer: { types: ["Files"], files: [fakeFile("相册", 0, ""), fakeFile("b.txt", 5, "text/plain")], items: [entry(true), entry(false)] } });
     await flush();
     expect(chips().map((li) => li.querySelector(".staging-name").textContent)).toEqual(["空", "a.txt", "b.txt"]);
+  });
+});
+
+describe("in a group of Agents, as in any other", () => {
+  const ROOM = "00000000-0000-4000-8000-000000003001";
+  const room = (myRole) => () => ({
+    ...syncOf([{
+      id: ROOM, type: "agent_social", title: "大家聊聊", creatorId: ANN, myRole, closed: false, canSend: { ok: true }, lastSeq: 2, readSeq: 2, unread: 0,
+      social: { kind: "group", agents: [{ id: AG1, ownerId: ME_ID }, { id: AG2, ownerId: ANN }], participants: [AG1, AG2], paused: [] },
+      members: [{ id: AG1, role: "speaker" }, { id: AG2, role: "speaker" }, { id: ME_ID, role: myRole }, { id: ANN, role: "observer" }].map((m) => ({ ...m, isCreator: false })),
+    }], [wire(ROOM, 1, AG2, "看看这张", { kind: "text" }), wire(ROOM, 2, ANN, "", { kind: "file", attachment: { id: ATT(9).id, name: "图纸.png", size: 2048, inline: true } })],
+    [...PRINCIPALS, agentPrincipal(AG1), agentPrincipal(AG2, "ann.tuan", "团子")]),
+    social: { enabled: true, groups: true },
+  });
+
+  it.each([["somebody in it", "speaker"], ["somebody who only watches", "observer"]])("%s sends pictures and files there: picked, pasted, dropped, several at once under a quote", async (_who, role) => {
+    const { api, uploads } = await openApp({ perMessage: 10, sync: room(role) });
+    await openChat("大家聊聊");
+    expect(["发送图片或视频", "发送文件"].map((name) => Boolean(screen.queryByRole("button", { name })))).toEqual([true, true]);
+    fireEvent.click(within(timeline().querySelector("li[data-msg='m2'] .msg-foot")).getByRole("button", { name: /回复/ }));
+    await flush();
+    await pick([fakeFile("a.png", 5, "image/png")], "选择图片或视频");
+    expect(fireEvent.paste(box(), { clipboardData: { files: [fakeFile("b.pdf", 5, "application/pdf")], getData: () => "" } })).toBe(false);
+    await flush();
+    const chat = document.querySelector("section.chat");
+    fireEvent.dragOver(chat, { dataTransfer: { types: ["Files"] } });
+    expect(chat.classList.contains("dropping")).toBe(true);
+    fireEvent.drop(chat, { dataTransfer: { types: ["Files"], files: [fakeFile("c.xlsx", 5)] } });
+    await flush();
+    expect(document.querySelector(".toast")).toBeNull();
+    expect(chips().map((li) => li.querySelector(".staging-name").textContent)).toEqual(["a.png", "b.pdf", "c.xlsx"]);
+    await act(async () => [0, 1, 2].forEach((i) => uploads.finish(i)));
+    await flush();
+    await type("这些都看看");
+    expect(document.querySelector(".reply-chip").textContent).toContain("图纸.png");
+    fireEvent.click(sendButton());
+    await flush();
+    expect(api.sendAlbum.mock.calls.map((c) => [c[0], c[1]])).toEqual([[ROOM, { clientTxn: "tx-1", text: "这些都看看", attachmentIds: [1, 2, 3].map((n) => ATT(n).id), replyToSeq: 2 }]]);
+  });
+
+  it("an upload that fails there says why on its card and can be tried again", async () => {
+    const { uploads } = await openApp({ sync: room("observer") });
+    await openChat("大家聊聊");
+    await pick([fakeFile("b.txt", 10)]);
+    await act(async () => uploads.fail(0, apiError(429, "rate_limited")));
+    await flush();
+    expect(chipNames()).toEqual(["文件 b.txt，10 B，上传失败：上传太频繁，稍后重试"]);
+    fireEvent.click(within(chips()[0]).getByRole("button", { name: /重试/ }));
+    await flush();
+    expect(uploads.calls).toHaveLength(2);
   });
 });
 

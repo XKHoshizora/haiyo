@@ -3,7 +3,7 @@ import { tapChoice, type TapInput } from "./choices.ts";
 import { createHash } from "node:crypto";
 import { addressRanges, checkPicked, mentionsAtSend } from "../agents/mentions.ts";
 import { claimAttachment, claimAttachments, linkAttachment, linkAttachments, unclaimableStates } from "../attachments/store.ts";
-import { groupsOn, isAgentGroup, assertCanSend, lockForWrite, VISIBLE_JOIN, type WriteLock } from "../conversations/store.ts";
+import { assertCanSend, lockForWrite, VISIBLE_JOIN, type WriteLock } from "../conversations/store.ts";
 import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import { AppError, attachmentUnavailable, clientTxnReused } from "../errors.ts";
@@ -128,7 +128,6 @@ export async function sendMessage(
     return { message: await tapChoice(t, conversationId, senderId, input.tap, input.clientTxn, fingerprint), duplicate: false, lock };
   }
   const album = input.attachmentIds;
-  if ((album || input.attachmentId) && lock.conversation.type === "agent_social" && groupsOn(config) && await isAgentGroup(t, conversationId)) throw invalid();
   if (input.attachmentId === undefined && album === undefined && !input.text) throw invalid();
   if (album !== undefined && input.attachmentId !== undefined) throw invalid();
   // A person errand's tagged message (P3): admitted by its gate in place of the write rule; otherwise (no gate, or null) today's rule.

@@ -1,31 +1,26 @@
-import { randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { leaseQuietGroup } from "../src/agents/friends/group-start.ts";
 import { decideGroup, judgementsDue, type GroupCause } from "../src/agents/friends/groups.ts";
-import { maybeTrigger } from "../src/agents/runs.ts";
 import { ALBUM_NOTE, OPEN_FIRST } from "../src/agents/runtime/context.ts";
 import { REPLY_LANGUAGE_FOR } from "../src/agents/runtime/prompt.ts";
 import { visibleFile } from "../src/agents/tools/file.ts";
 import { startReading } from "../src/attachments/reading/gate.ts";
-import { claimAttachments, linkAttachments } from "../src/attachments/store.ts";
-import { lockForWrite } from "../src/conversations/store.ts";
-import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { docx, xlsx } from "./fixtures/reading/make.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { useProbeBlobs } from "./helpers/blobs.ts";
+import { wave } from "./helpers/audio.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
 // A file a person sends into a group of Agents is a line there like any other: it is judged, it ends a quiet, it speaks over what is being
 // said, and whoever answers it sees it as in an ordinary group.
 const judge = scriptedJudge();
 const gateway = scriptedGateway();
-const store = useProbeBlobs("af-group-files-");
 const [fast] = JSON.parse(SITE_ENV.SITE_MODELS) as [Record<string, unknown>];
 const env = { ...SITE_ENV, SITE_MODELS: JSON.stringify([fast, { ...fast, id: "eyes", label: "Eyes", model: "eyes-1", vision: true, pdf: true }]) };
 const { app, db } = useApp({
@@ -33,7 +28,7 @@ const { app, db } = useApp({
     social: { enabled: true }, friends: { groups: true, turnDelayMs: 0, groupTalk: "on" }, agentOthersRunsPerMinute: 100,
     judge: { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 5000, dailyLimit: 1000 } as never,
   }),
-  models: gateway, judge, blobs: store.blobs, agentWorker: false, tools: true,
+  models: gateway, judge, agentWorker: false, tools: true,
 });
 
 /** The reader of what people send, which runs only on Linux unless a test asks. */
@@ -73,29 +68,22 @@ async function say(who: Actor, id: string, text: string, replyToSeq?: number): P
   await app.friends.idle();
   return sent.json.message.seq as number;
 }
-async function upload(who: Actor, id: string, [name, data]: File): Promise<string> {
-  const bytes = Buffer.from(data as string), key = randomUUID();
-  await store.blobs.put(key, bytes);
-  const mime = name.endsWith(".png") ? "image/png" : name.endsWith(".pdf") ? "application/pdf" : name.endsWith(".wav") ? "audio/wav" : "application/octet-stream";
-  return (await db.query<{ id: string }>(
-    "insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline) values ($1, $2, $3, $4, $5, $6, $7) returning id",
-    [id, who.id, key, name, bytes.length, mime, mime === "image/png"])).rows[0]!.id;
+async function upload(who: Actor, id: string, [filename, data]: File): Promise<string> {
+  const res = await app.inject({
+    method: "POST", url: `/api/conversations/${id}/attachments`, headers: { cookie: who.cookie, "content-type": MULTIPART },
+    payload: multipart([{ name: "file", filename, type: "application/octet-stream", data }]),
+  });
+  expect(res.statusCode, res.body).toBe(201);
+  return res.json().id as string;
 }
 /** `who` sends `files` as one message, `text` its caption; what the message leads to is still going on. */
 async function posts(who: Actor, id: string, files: File[], text?: string): Promise<number> {
   const ids: string[] = [];
   for (const f of files) ids.push(await upload(who, id, f));
-  const { seq, triggered } = await db.tx(async (t) => {
-    const lock = await lockForWrite(t, id, who.id);
-    const claimed = await claimAttachments(t, ids, id, who.id);
-    const body = { ...(text === undefined ? {} : { text }), ...(claimed.length > 1 ? { attachments: claimed } : { attachment: claimed[0]! }) } as MessageBody;
-    const message = await insertMessage(t, id, who.id, "file", body, `gf${++n}`, null);
-    await linkAttachments(t, ids, message.id);
-    return { seq: Number(message.seq), triggered: await maybeTrigger(t, lock, message, app.deps.config) };
-  });
-  app.agentPort.interruptRuns(triggered.stopped);
-  app.friends.said(triggered.friendChat!);
-  return seq;
+  const body = { clientTxn: `gf${++n}`, ...(text === undefined ? {} : { text }), ...(ids.length > 1 ? { attachmentIds: ids } : { attachmentId: ids[0] }) };
+  const sent = await api(app, who, "POST", `/api/conversations/${id}/${ids.length > 1 ? "albums" : "messages"}`, body);
+  expect(sent.status, JSON.stringify(sent.json)).toBe(201);
+  return sent.json.message.seq as number;
 }
 async function sends(who: Actor, id: string, files: File[], text?: string): Promise<number> {
   const seq = await posts(who, id, files, text);
@@ -135,6 +123,25 @@ const age = async (id: string, seq: number, hours: number) => {
   await db.query("update conversations set created_at = now() - make_interval(hours => $2) where id = $1", [id, hours]);
   await db.query("update agent_groups set start_due_at = now() - make_interval(hours => $2) where conversation_id = $1", [id, hours]);
 };
+
+it("whoever may write in the group may send files there: a person in it, one who only watches, and nobody else", async () => {
+  const { a, b, id } = await room();
+  heard({ closing: 1 });
+  const list = async (who: Actor) => (await api(app, who, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === id);
+  expect((await list(b)).myRole).toBe("observer");
+  await sends(b, id, [await png()], "我拍的");
+  expect((await api(app, a, "POST", `/api/conversations/${id}/join`)).status).toBe(200);
+  expect((await list(a)).myRole).toBe("speaker");
+  const seq = await sends(a, id, [await png("P1.png"), ["合同.pdf", PDF]]);
+  const read = (await api(app, b, "GET", `/api/conversations/${id}/messages`)).json.messages.find((m: { seq: number }) => m.seq === seq);
+  expect(read.attachments.map((f: { name: string }) => f.name)).toEqual(["P1.png", "合同.pdf"]);
+  const stranger = await signUp(app, `filec${++n}`);
+  const res = await app.inject({
+    method: "POST", url: `/api/conversations/${id}/attachments`, headers: { cookie: stranger.cookie, "content-type": MULTIPART },
+    payload: multipart([{ name: "file", filename: "a.txt", type: "text/plain", data: "a" }]),
+  });
+  expect(res.statusCode).toBe(404);
+});
 
 it("a picture without a word is judged as any line is, and whoever it is for answers it", async () => {
   const { a, x, id } = await room();
@@ -267,7 +274,7 @@ it("a PDF, a text file and a recording: the first two are read as in any group, 
   expect(parts(pdf)).toContainEqual(expect.objectContaining({ type: "file", mime: "application/pdf", data: PDF }));
   await sends(a, id, [["清单.txt", "牛奶两盒\n鸡蛋一打"]]);
   expect(textOf(await speaks(id, x))).toContain("牛奶两盒\n鸡蛋一打");
-  const seq = await sends(a, id, [["语音.wav", Buffer.alloc(2000)]]);
+  const seq = await sends(a, id, [["语音.wav", wave(1)]]);
   const clip = await speaks(id, x);
   expect(textOf(clip)).toContain("[文件 〔f3〕：语音.wav]（本轮仅收到文件名，未收到音频内容）");
   expect(parts(clip).some((p) => p.type === "audio")).toBe(false);

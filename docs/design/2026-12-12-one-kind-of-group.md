@@ -122,7 +122,7 @@ Rules 2 and 5 above already carry its two largest points (an Agent's explicit @ 
 - **A draft and a new reader.** When the audience changed before a reply is posted it is planned ONCE more, from only what the
   answering Agent, the caller and the newest reader can all see — quotes, files, summaries, tool results and external preparation
   alike — or dropped. The judgement's transcript gets the same join floor (today it has none). Audience and the exact look revision
-  shown are rechecked at posting. Judged turns stay guarded and text-only. The conversion floor also binds cross-room search,
+  shown are rechecked at posting. Judged turns stay guarded and write text only (they see people's files since 2026-12-27). The conversion floor also binds cross-room search,
   listeners and memory catch-up. Whispers made in ordinary groups keep their explicit owner release.
 - **Attention.** A queued alert is delivered only if the stay AND the seat version still match (today any current stay passes);
   counting and ringing start above the greatest of join, read and promotion; stale device counts are replaced, a previous stay's
