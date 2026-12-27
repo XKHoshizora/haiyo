@@ -74,9 +74,17 @@ export const stillOwed = (as: string, said: string): ContextEntry => ({
  * read them. Without it an Agent gives the advice it has just read once more in words of its own, which no comparing of words finds
  * (measured: scripts/try-echo.mjs). The system's own voice and nobody's message (`created`). Said here and not in the system text, where
  * the same words did next to nothing. None when nobody else has spoken.
+ *
+ * `alone`: what the line answered is when it has no words (`sentAlone`). It is no 「这句话」: told to answer that, a model went back to the last
+ * thing that was said, and of a file sent after an answer about something else it said nothing (Haiku 5.5, 29 of 50; so worded, 0 of 20).
  */
-export const yourTurn = (names: readonly string[]): ContextEntry[] =>
+export const yourTurn = (names: readonly string[], alone: "" | "图片" | "文件" = ""): ContextEntry[] =>
   names.length === 0 ? [] : [{
     role: "user", attachments: [], created: true, closes: true,
-    text: `（系统：轮到你说了，只回答眼前这句话。大家都看到了${names.join("、")}刚说的：要是这句话没让你再说一遍，就只说不一样的，没有不一样的就一句话带过。）`,
+    text: alone ? `（系统：轮到你说了，只说刚发来的${alone}。大家都看到了${names.join("、")}刚说的，不用再说一遍。）`
+      : `（系统：轮到你说了，只回答眼前这句话。大家都看到了${names.join("、")}刚说的：要是这句话没让你再说一遍，就只说不一样的，没有不一样的就一句话带过。）`,
   }];
+
+/** What a message without a word of its own brought: pictures, or files of any other kind among them. "" when it has words. */
+export const sentAlone = (said: string, files: ReadonlyArray<{ image: boolean }>): "" | "图片" | "文件" =>
+  said.trim() !== "" || files.length === 0 ? "" : files.every((f) => f.image) ? "图片" : "文件";
