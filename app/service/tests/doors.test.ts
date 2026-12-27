@@ -284,6 +284,8 @@ const DOORS: Record<string, Row> = {
   "POST /api/errands/:id/decline": [200, { id: the.personErrand }, { by: "mate" }],
   "POST /api/whispers/:id/accept": [200],
   "POST /api/whispers/:id/decline": [200],
+  // (A timer names itself, once: the id of one that is somebody else's is refused, tests/timers-page.test.ts.)
+  "POST /api/timers": [201, { id: randomUUID(), agentId: the.agent, what: "hush", rule: { repeat: "daily", time: "09:00" } }],
   "PATCH /api/timers/:id": [200, { time: "09:00" }],
   "POST /api/timers/:id/stop": [200, { id: the.roomTimer }, { may: may("whoever is in the group may stop a timer that speaks there", "member") }],
   "POST /api/timers/:id/resume": [200],
