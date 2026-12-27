@@ -3122,7 +3122,7 @@ export const AUTO_RETRY_WINDOW_MS = 600_000;
 export const transientFailure = (end: { status: string; transient?: true }): boolean => end.status === "failed" && end.transient === true;
 
 /**
- * What `scheduleAutoRetry` did: queued the retry (to push to its owner alone); found it could not because the original call
+ * What `scheduleAutoRetry` did: queued the retry (to push: `Hub.pushRetry`); found it could not because the original call
  * has had its attempts, the retry would start more than `AUTO_RETRY_WINDOW_MS` after it, or the owner's replies a minute
  * in its lane are spent (`gaveUp`, counted); or (null) found the run is not one the system tries again.
  */

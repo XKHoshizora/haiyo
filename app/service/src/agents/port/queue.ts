@@ -201,7 +201,8 @@ export const queueMethods = {
       this.deps.realtime.pushRunToOwner(run.conversationId, toWireRun(row));
     } else if (row.auto_attempt > 0) {
       // An automatic retry (runs.ts `scheduleAutoRetry`) is told to its owner, and to whoever asked for it in their chat with
-      // somebody else's Agent: the other members of a group, told the Agent is replying, are told nothing more until its answer (the same frames as an answer at the first try).
+      // somebody else's Agent: the other members of a group, told the Agent is replying, are told nothing more until its answer
+      // (the same frames as an answer at the first try).
       this.deps.realtime.pushRetry(run.conversationId, toWireRun(row));
     } else {
       this.deps.log.info({ metric: "run_wait_ms", lane: row.lane, ms: row.wait_ms }, "agent run: claimed");
