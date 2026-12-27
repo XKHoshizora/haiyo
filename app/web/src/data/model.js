@@ -560,14 +560,15 @@ export function unreadBelow(state, conversationId, seen) {
 function metadata(entry) {
   const isGroup = entry.type === "group";
   const isAgent = entry.type === "agent";
+  const ofAgents = entry.social?.kind === "group";
   return {
     id: entry.id,
     type: entry.type,
     title: entry.title ?? null,
     // A direct chat has no creator role, whatever the entry says.
-    creatorId: isGroup || entry.social?.kind === "group" ? entry.creatorId ?? null : null,
+    creatorId: isGroup || ofAgents ? entry.creatorId ?? null : null,
     // A group's avatar, a group of Agents' too: its change counter, or null without one (the service sends it only when there is one).
-    avatarVersion: isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
+    avatarVersion: (isGroup || ofAgents) && isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
     myRole: entry.myRole,
     // Watching because the creator took me out and left my Agents in: the way back is an invitation.
     removed: entry.removed === true,
