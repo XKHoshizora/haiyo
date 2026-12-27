@@ -17,23 +17,18 @@ import { PRODUCT_NAME } from "../brand.js";
 import { anchorsOf, focusBox, focusOn, focusView, lost, neighboursOf, restoreFocus } from "./focusRules.js";
 
 /**
- * The tab's title: the page's, with the number of unread messages in front of it while there are any, 「(3) 小安 · 消息 · Haiyo」. The number is of
- * the tab alone: what is announced is the page's name (below), and the browser's history names its entries without it.
+ * The tab's title: the page's, with the number of unread messages in front of it while there are any, 「(3) 小安 · 消息 · Haiyo」, written when
+ * either changes. (The browser's history names its entries by it, number and all. What is announced is the page's name alone, below.)
  */
 function useTabTitle(title, unread) {
   const shown = unread > 0 ? `(${unread}) ${title}` : title;
   const now = useRef(shown);
-  const page = useRef(title);
-  // An entry keeps the title it is left with. (A layout effect: the history's own, state/appHistory.js, writes the next entry after it.)
-  useLayoutEffect(() => {
-    if (page.current !== title) document.title = page.current;
-    page.current = title;
-  }, [title]);
   useEffect(() => {
     now.current = shown;
     document.title = shown;
   }, [shown]);
-  // Back at an entry, a browser shows the title it kept for it, and hears of `document.title` only when that changes: it is said again.
+  // Back or Forward at an entry, a browser shows the title it kept for it, with the number of then, and hears of `document.title` only when
+  // that changes: it is said again.
   useEffect(() => {
     const again = () => {
       document.title = PRODUCT_NAME;

@@ -400,14 +400,14 @@ describe("the tab's title follows the page", () => {
     return { names: () => [...names].sort(([a], [b]) => a - b).map(([, name]) => name), shows: () => names.get(at()) };
   }
 
-  it("the browser's history names its pages without the number; back at one, the tab has the number of now", async () => {
+  it("is written when the page or the number changes, and again back at a page of the history, which kept the number of then", async () => {
     const tab = browserTab();
     try {
       const { transport } = await openApp({ sync: unread, social: social() });
       expect(tab.shows()).toBe("(2) 消息 · Haiyo");
       await press(row("小安"));
       await press(screen.getByRole("button", { name: "会话资料" }));
-      expect(tab.names()).toEqual(["消息 · Haiyo", "小安 · 消息 · Haiyo", "(2) 会话资料 · 小安 · Haiyo"]);
+      expect(tab.names()).toEqual(["(2) 消息 · Haiyo", "(2) 小安 · 消息 · Haiyo", "(2) 会话资料 · 小安 · Haiyo"]);
       // A dialog has an entry of its own over the page's: closed, the tab is back at the page's, whose title did not change meanwhile.
       await press(screen.getByRole("button", { name: "拉黑" }));
       await push(transport, { type: "read", conversationId: G1, principalId: ME_ID, seq: 3 });
@@ -422,6 +422,7 @@ describe("the tab's title follows the page", () => {
       delete document.title;
     }
   });
+
   it("an account screen: its own title (登录 Haiyo is already the product's)", { timeout: 15000 }, async () => {
     vi.useRealTimers();
     history.replaceState(null, "", "/register");
