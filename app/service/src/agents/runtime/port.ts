@@ -101,7 +101,7 @@ export interface ToolRun {
    * also the one repair of that reply. An ordinary retry with an acknowledgement still
    * has its own repair, so the presence of an acknowledgement alone cannot decide this.
    * `result`: a tool answered with something usable. `changed`, that it did something (`ToolOutcome.changed`): the announcement is kept
-   * from then on. Anything else (a lookup, a list read before one is stopped) keeps it only with the answer that goes out. */
+   * from then on. Anything else (a lookup, a list read before one is stopped) keeps it only with the words that go out. */
   readonly following?: { result(changed: boolean): Promise<void> };
   /**
    * Tools that answer a repeated call themselves (pictures in chat: `generate_image`, whose every later call is answered from its

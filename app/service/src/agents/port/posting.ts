@@ -457,8 +457,10 @@ export const postingMethods = {
         if (as === "reply" && done !== null && !("refused" in done) && flags?.effortLeftOut) {
           await t.query("update agent_runs set reasoning_left_out = true where id = $1", [run.id]);
         }
-        // What it announced was to look something up, and this is what came of it.
-        if (as === "reply" && done !== null && !("refused" in done) && flags?.following?.looked) await keptAction(t, flags.following.parent, run.conversationId, run.agentId);
+        // What it announced was to look something up, and these words are what came of it. Stopped while it still thought, it told nobody.
+        if (as === "reply" && done !== null && !("refused" in done) && flags?.following?.looked && hasVisibleText(done.message.body.text ?? "")) {
+          await keptAction(t, flags.following.parent, run.conversationId, run.agentId);
+        }
         // The one fact that a recording went to this Agent's model: whatever brings it back later, it goes as its label.
         if (as === "reply" && done !== null && !("refused" in done) && !done.duplicate && flags?.clips?.length) {
           await t.query("insert into agent_heard (agent_id, attachment_id) select $1, unnest($2::uuid[]) on conflict do nothing", [run.agentId, [...flags.clips]]);

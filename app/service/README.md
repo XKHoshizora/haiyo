@@ -8976,8 +8976,9 @@ taken as usual. Once under way the follow-up takes Stop like any reply. The anno
 its acknowledgement. A follow-up gets no copied-label regeneration and no retry, automatic or manual.
 
 The announcing message keeps a private `unkept` mark until a tool of the follow-up has done something
-(`ToolOutcome.changed`), which counts even if the final model call fails, or until the follow-up's answer is posted after a tool gave it
-something usable: a reminder only listed before the call that should stop it failed is still not stopped. A failed or refused call leaves the mark. Recovery
+(`ToolOutcome.changed`), which counts even if the final model call fails, or until an answer of the follow-up that has words is posted after a tool gave it
+something usable: a reminder only listed before the call that should stop it failed, or before its owner stopped the answer while it was
+still being thought about, is still not stopped. A failed or refused call leaves the mark. Recovery
 posting a stored picture also counts, even if the worker never got the result. An answer that copied a delivery
 label without the actual picture or file carries its own fact. In later history these facts follow the answer
 on the input side. Neither the published event nor a reader's copy carries the mark.
