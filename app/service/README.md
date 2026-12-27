@@ -6990,7 +6990,7 @@ for the line and reserves any increase before asking.
 
 **A discussion** (「你们讨论一下」, `discuss`). One answer settles a question put to all of them, so a line asking them to talk something over got one
 answer. A question of its own, beside `each` in the same request, tells such a line (`DISCUSSION` in `friends/group-decision.ts`: its wording and two
-numbers, set by one measurement and no setting; `at` is `null` until then, and the question is not asked). At or above `at` the line is said to
+numbers, set by one measurement and no setting: `at` 0.5, `newAt` 0.8; at `null` the question is not asked). At or above `at` the line is said to
 whoever `groupEachAt` finds, up to six and those called, and they speak in turn, each having read those before. Their places (`discuss` in the cause) are
 checked below against `newAt`, a clear no, instead of `groupAddsAt`; words that end the exchange end them once somebody has spoken; and an
 addition waits until all have had their turn. A line that asks for one from each as well goes by `each`.

@@ -195,7 +195,7 @@ export const DISCUSS_WORDINGS = {
 } as const satisfies Record<string, { instructions: string; criteria: { true: string; false: string } }>;
 export type DiscussWording = keyof typeof DISCUSS_WORDINGS;
 export const DISCUSS = "discuss";
-export const DISCUSSION: { wording: DiscussWording; at: number | null; newAt: number } = { wording: "zh", at: null, newAt: YES };
+export const DISCUSSION: { wording: DiscussWording; at: number | null; newAt: number } = { wording: "zh", at: 0.5, newAt: 0.8 };
 export const discussQuestion = (wording: DiscussWording = DISCUSSION.wording, key = DISCUSS): Question => ({ key, type: "noul", ...DISCUSS_WORDINGS[wording] });
 
 /** Once another Agent has answered, the address is already known. The only question left is the
