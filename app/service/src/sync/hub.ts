@@ -157,8 +157,9 @@ type Task =
   /**
    * Run `runId` of the conversation: `run` to the owner its row names (none: the owner is not told), its state to a
    * group's others. `activity` (`pushActivity`): what its tool is doing, with both — dropped if `wanted` says no by then.
+   * `ownerOnly` (`pushRunToOwner`): to none of the others; `retry` (`pushRetry`): of them to whoever asked for it alone.
    */
-  | { kind: "run"; conversationId: string; runId: string; run: WireRun | null; activity?: Activity | null; progress?: number; wanted?: () => boolean; ownerOnly?: true; gist?: GistActivity };
+  | { kind: "run"; conversationId: string; runId: string; run: WireRun | null; activity?: Activity | null; progress?: number; wanted?: () => boolean; ownerOnly?: true; retry?: true; gist?: GistActivity };
 
 interface Queue {
   tasks: Task[];
@@ -501,6 +502,15 @@ export class Hub {
    */
   pushRunToOwner(conversationId: string, run: WireRun, gist?: GistActivity): void {
     this.enqueue(conversationId, { kind: "run", conversationId, runId: run.id, run, ownerOnly: true, ...(gist ? { gist } : {}) });
+  }
+
+  /**
+   * `pushRun` of an automatic retry (agents/runs.ts `scheduleAutoRetry`), queued or claimed: to the run's owner, and to whoever asked for it
+   * in their chat with somebody else's Agent, whose `answer` it is from now on — the one that failed is over, and nobody was told so. The
+   * others, told the Agent is replying, are told nothing more until its answer.
+   */
+  pushRetry(conversationId: string, run: WireRun): void {
+    this.enqueue(conversationId, { kind: "run", conversationId, runId: run.id, run, retry: true });
   }
 
   /**
@@ -1038,7 +1048,7 @@ export class Hub {
     if (task.ownerOnly) return;
     if (task.activity !== undefined && state !== "replying") return;
     for (const id of this.connectedAmong(audience.memberIds)) {
-      if (id === ownerId) continue;
+      if (id === ownerId || (task.retry && id !== asker?.id)) continue;
       const asked = id === asker?.id ? { answer: asker.answer, ...(asker.after === undefined ? {} : { after: asker.after }) } : {};
       this.push(id, { type: "run", conversationId, agentId, state, ...asked, ...tool });
     }

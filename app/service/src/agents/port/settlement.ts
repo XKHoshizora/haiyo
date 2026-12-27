@@ -262,8 +262,9 @@ export const settlementMethods = {
     if (result.reply !== null) this.deps.realtime.pushChargedReply(run.conversationId, run.ownerId, result.reply);
     countRetry(this.deps.log, result.retried);
     // Tried again by the system: the failure is announced to nobody — its owner is told of the queued retry alone (its slot
-    // reads queued, never an error that then goes), and the other members of a group, told it is replying, nothing.
-    if (result.retried !== null && "retry" in result.retried) this.deps.realtime.pushRunToOwner(run.conversationId, result.retried.retry.run);
+    // reads queued, never an error that then goes), as is whoever asked for it in their chat with somebody else's Agent (it is what
+    // they can stop now), and the other members of a group, told it is replying, nothing.
+    if (result.retried !== null && "retry" in result.retried) this.deps.realtime.pushRetry(run.conversationId, result.retried.retry.run);
     else this.announce(result.ended);
     // A reply stands: the conversation may have something to remember (the reviewer never throws and reads for itself), and
     // what its context left out may be folded into the pair's rolling summary. An acknowledgement alone is nothing to

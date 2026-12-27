@@ -2558,7 +2558,8 @@ acknowledgement (one posted makes the failure not passing), and it makes no seco
 asking message (a run lost between its whisper and its round's record is tried again). While it
 waits the run slot reads `queued`, up to about 2.5 minutes, and its owner's Run says `again`: until something of the
 answer comes their page says 没等到模型的回应，正在重试… where 正在回复… stood, with 停止生成 as ever. They are pushed the
-queued retry and its claim alone, never the failure; the other members of a group,
+queued retry and its claim alone, never the failure, and so is whoever asked for it in their chat with somebody else's Agent, as their
+`answer`: the retry is what they can stop now. The other members of a group,
 told `replying`, are told nothing more until the answer — the same frames as an answer at the first try (for a reply
 that ran tools before it failed, the tool-activity frames come again with the retry's tools: kinds only, nothing of
 them). Only when the system has given up is the failure shown, with 重试 as ever; `POST …/runs/retry` while a retry

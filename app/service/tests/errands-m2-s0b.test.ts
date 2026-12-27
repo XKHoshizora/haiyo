@@ -294,7 +294,7 @@ const LIFT20: QueueClamp = { turnsPerSide: 20 };
 // (Y's answer for another owner meets its asker's numbers at admission, B6a: admitted here.)
 const errandsDeps: ErrandsDeps = { ...errandsNotBuilt, askerAdmissible: async () => "ok" };
 
-/** Every run pushed to anyone (`pushRun`, `pushRunToOwner`): its id and the status it was told with. */
+/** Every run pushed to anyone (`pushRun`, `pushRunToOwner`, `pushRetry`): its id and the status it was told with. */
 type Told = Array<{ id: string; status: string }>;
 
 /** The real port and worker on `c`, with `built` (the object itself: a test may change it while a run is under way). */
@@ -303,7 +303,7 @@ function rig(c: Config = twenty(), gateway: ScriptedGateway = scriptedGateway(),
   const realtime = new Proxy(app.realtime, {
     get(target, p) {
       const v = Reflect.get(target, p, target) as unknown;
-      if (p === "pushRun" || p === "pushRunToOwner") {
+      if (p === "pushRun" || p === "pushRunToOwner" || p === "pushRetry") {
         return (conversationId: string, run: { id: string; status: string }) => {
           told.push({ id: run.id, status: run.status });
           return (v as (...a: unknown[]) => unknown).call(target, conversationId, run);
