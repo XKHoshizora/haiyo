@@ -566,8 +566,8 @@ function metadata(entry) {
     title: entry.title ?? null,
     // A direct chat has no creator role, whatever the entry says.
     creatorId: isGroup || entry.social?.kind === "group" ? entry.creatorId ?? null : null,
-    // A group's avatar: its change counter, or null for a group without one (the service sends it only when there is one).
-    avatarVersion: isGroup && isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
+    // A group's avatar, a group of Agents' too: its change counter, or null without one (the service sends it only when there is one).
+    avatarVersion: isVersion(entry.avatarVersion) ? entry.avatarVersion : null,
     myRole: entry.myRole,
     // Watching because the creator took me out and left my Agents in: the way back is an invitation.
     removed: entry.removed === true,

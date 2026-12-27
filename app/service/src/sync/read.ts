@@ -310,7 +310,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
      }
      mine as materialized (
      select c.id, c.type, c.title, c.creator_id,
-            case when c.type = 'group' and c.avatar_key is not null then c.avatar_version end as avatar_version,
+            case when c.avatar_key is not null then c.avatar_version end as avatar_version,
             c.seq, c.closed_at is not null as closed, c.created_at, me.role, me.read_seq,
             pair.peer_id, peer.read_seq as peer_read_seq,
             case when c.type = 'agent' then (

@@ -2032,7 +2032,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       openWhispers: whispers.filter((w) => w.status === "open" && w.actions.length > 0).length,
       title: direct ? null : conv.title,
       /** A group's own picture (its URL, versioned), or null: the composite of its members then shows as it always did. */
-      avatar: conv.type === "group" && conv.avatarVersion !== null && conv.avatarVersion !== undefined ? groupAvatarUrl(conv.id, conv.avatarVersion) : null,
+      avatar: conv.avatarVersion !== null && conv.avatarVersion !== undefined ? groupAvatarUrl(conv.id, conv.avatarVersion) : null,
       members,
       memberRoles,
       admin: direct ? null : alias(conv.creatorId),

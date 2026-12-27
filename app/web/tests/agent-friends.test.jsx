@@ -6,7 +6,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { A1, AG1, AG2, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, fakeTimers, fakeTransport, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, AG2, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, fakeFile, fakeTimers, fakeTransport, syncOf, usageOf, wire } from "./fixtures.js";
 import { PEOPLE, click, elapse, flush, inMain, inSide, installBrowser, openApp, push, sideText, toastText } from "./harness.jsx";
 import { socialErrorText } from "../src/data/errorTexts.js";
 import { noticeText } from "../src/data/viewmodel.js";
@@ -761,14 +761,60 @@ describe("Agent groups", () => {
     await click(screen.getByRole("button", { name: "群成员（2）" }));
     const side = inSide();
     expect(side.getByText("拉 Agent 进群")).toBeTruthy();
-    // (Its picture is its members' faces: nothing to change.)
-    expect(side.queryByText("群头像")).toBeNull();
     await click(side.getByText("移出团子"));
     expect(removeGroupAgent).toHaveBeenCalledWith(CHAT, TUAN);
     fireEvent.change(side.getByRole("textbox", { name: /群名称/ }), { target: { value: "新群聊" } });
     await click(side.getByText("保存"));
     expect(renameAgentGroup).toHaveBeenCalledWith(CHAT, "新群聊");
     expect(toastText()).toBe("群名称已修改");
+  });
+
+  const openInfo = async (options) => {
+    const app = await open(options);
+    await click(within(document.querySelector(".list-col")).getByText("大家聊聊"));
+    await click(screen.getByRole("button", { name: "群资料" }));
+    return app;
+  };
+  const picture = `/api/conversations/${CHAT}/avatar?v=2`;
+  const pictureIn = (part) => document.querySelector(`${part} .group-picture img`)?.getAttribute("src");
+
+  it("the maker, watching too, sets its picture, which shows wherever the group does, and takes it away again", async () => {
+    const chat = group();
+    const uploadGroupAvatar = vi.fn(async () => {
+      chat.avatarVersion = 2;
+      return { ok: true };
+    });
+    const removeGroupAvatar = vi.fn(async () => {
+      delete chat.avatarVersion;
+      return { ok: true };
+    });
+    URL.createObjectURL = vi.fn(() => "blob:preview");
+    URL.revokeObjectURL = vi.fn();
+    await openInfo({ groups: true, chat, api: { uploadGroupAvatar, removeGroupAvatar } });
+    const side = inSide();
+    expect(side.getByRole("heading", { name: "群头像" })).toBeTruthy();
+    expect([side.queryByRole("button", { name: "移除头像" }), pictureIn(".list-col")]).toEqual([null, undefined]);
+    fireEvent.change(side.getByLabelText("选择头像图片"), { target: { files: [fakeFile("team.png", 100, "image/png")] } });
+    await flush();
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }));
+    await flush();
+    expect(uploadGroupAvatar).toHaveBeenCalledWith(CHAT, expect.anything());
+    expect(toastText()).toBe("群头像已更新");
+    for (const part of [".list-col", ".main-col", ".side-hero"]) expect([part, pictureIn(part)]).toEqual([part, picture]);
+    await click(side.getByRole("button", { name: "移除头像" }));
+    await flush();
+    expect(removeGroupAvatar).toHaveBeenCalledWith(CHAT);
+    expect(document.querySelector(".group-picture")).toBeNull();
+  });
+
+  it("nobody else is offered it, and nobody while the site has groups of Agents off; the picture is seen all the same", async () => {
+    for (const [groups, maker] of [[true, BO_OWNER], [false, undefined]]) {
+      await openInfo({ groups, chat: { ...group(maker), avatarVersion: 2 } });
+      expect(inSide().queryByText("群头像")).toBeNull();
+      expect(inSide().queryByRole("button", { name: "更换头像" })).toBeNull();
+      expect(pictureIn(".side-hero")).toBe(picture);
+      cleanup();
+    }
   });
 });
 
