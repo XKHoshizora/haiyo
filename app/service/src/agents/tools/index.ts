@@ -94,7 +94,7 @@ export interface RunScope extends RunTicket {
    */
   readonly shownFrom?: number | null;
   /**
-   * Errands (`ask_agent`, ask.ts): how many completed rounds of the reply had a tool call run through the port (port-impl.ts
+   * Errands (`ask_agent`, ask.ts): how many completed rounds of the reply handed the model more than the site's own words (port-impl.ts
    * `RunFlags.roundsWithResults`). Above 0, an ask is refused `not_now`. Absent: 0.
    */
   readonly roundsWithResults?: number;
@@ -266,10 +266,10 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case MY_ACTIVITY:
       return myActivity(deps.db, scope, input);
     case CURRENT_TIME:
-      return { output: currentTime(deps.now?.() ?? new Date(), zoneOf(scope)) };
+      return { output: currentTime(deps.now?.() ?? new Date(), zoneOf(scope)), ours: true };
     case APP_GUIDE:
       // (What the site has as the call is made, asked of the same places its offer is.)
-      return { output: { guide: guideText({ social: deps.config.social?.enabled === true, asks: deps.config.social?.enabled === true && deps.config.errands?.crossOwner === true, office: deps.config.siteModelOffice === "on", pictures: deps.pictures != null, web: deps.webEngine != null, timers: deps.judge != null }) } };
+      return { output: { guide: guideText({ social: deps.config.social?.enabled === true, asks: deps.config.social?.enabled === true && deps.config.errands?.crossOwner === true, office: deps.config.siteModelOffice === "on", pictures: deps.pictures != null, web: deps.webEngine != null, timers: deps.judge != null }) }, ours: true };
     case READ_FILE:
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:

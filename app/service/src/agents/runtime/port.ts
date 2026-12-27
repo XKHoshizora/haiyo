@@ -177,6 +177,12 @@ export interface ToolOutcome {
    */
   changed?: true;
   /**
+   * The output holds nobody's words: a text of the site's own, or the clock. A round of such answers alone does not keep `ask_agent` from
+   * being asked in the next one (agents/port/tools.ts). Said by the tool that gave it, never shown to the model; left out, the answer
+   * counts as somebody's.
+   */
+  ours?: true;
+  /**
    * `ask_agent` came back with several it may mean, and the service hangs them under the reply as buttons (agents/port/tools.ts): the
    * stored instruction, whom each stands for, and the words on it. Never part of `output`.
    */

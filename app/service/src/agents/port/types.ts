@@ -264,9 +264,12 @@ export interface RunFlags {
    * Errands (`ask_agent`): how many rounds of the reply have completed, each handing the model its results — of tools run through
    * `tool`, or made by the worker itself (a malformed call's error, a repeat's or a cap's note): a round completes when the worker asks
    * `extend` for the next call (fix round 1, ruling h). An ask is refused `not_now` once it is above 0 (tools/ask.ts); a call in the same
-   * round as the ask never counts against it.
+   * round as the ask never counts against it, nor does a round whose calls gave the site's own words alone (`ToolOutcome.ours`): the
+   * rule keeps words from outside from starting an errand.
    */
   roundsWithResults: number;
+  /** The round under way: the calls run through `tool`, and how many of them have answered with the site's own words. Absent: none yet. */
+  round?: { calls: number; ours: number };
   /**
    * Errands (B3; v2 §3.2): the reply's request carried material — a replayed web excerpt, a report as material, or a told passage
    * (`carriedMaterial`) — so its message is stored with `material: true` (messages/model.ts `CONTEXT_ONLY_KEYS`: never on any wire).

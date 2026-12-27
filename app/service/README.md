@@ -6557,7 +6557,8 @@ not yet dealt with); `person` (no Agent read, and the words name the owner's fri
 errand cannot reach yet: the Agent offers one of that friend's Agents it could ask, at most three handles listed, or a draft for the owner
 to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
 `limit`; `in_thread` (the asking Agent is itself the target of an open thread: the owner is to say it there); `unavailable`, `too_often`,
-`busy`, `not_now` (not stored: a 重试 asks again). `busy` when a live thread on the pair is the asker's own or already posted; the reciprocal
+`busy`, `not_now` (not stored: a 重试 asks again). `not_now` once an earlier round of the reply brought it a tool's answer, so that words
+from outside start no errand; the app's guide and the clock hold nobody's words and do not count (`ToolOutcome.ours`). `busy` when a live thread on the pair is the asker's own or already posted; the reciprocal
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
 so that nothing of an unsent errand shows on the other side.
 
