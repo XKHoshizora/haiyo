@@ -1590,12 +1590,18 @@ export function discardPending(state, clientTxn) {
 export function refillComposer(state, clientTxn, { ended = false } = {}) {
   const p = state.pending[clientTxn];
   if (!p || p.status !== "failed" || p.file || p.attachment) return state;
-  let next = putRefill(discardPending(state, clientTxn), p.conversationId, p.text ?? "", p.mentions);
-  // What it replied to comes back with it — its quote, and the question card it answered (`errandReplyOf`) — unless the composer holds another
-  // already (a draft begun since keeps its own).
-  const busy = Boolean(state.drafts[p.conversationId]);
-  if (Number.isSafeInteger(p.replyToSeq) && stagedOf(next, p.conversationId).quote === null) next = setStagedQuote(next, p.conversationId, p.replyToSeq);
-  if (typeof p.errandReplyOf === "string" && (!state.replyTo?.[p.conversationId] || (!busy && !ended))) next = setReplyTo(next, p.conversationId, p.errandReplyOf);
+  return putBack(discardPending(state, clientTxn), p.conversationId, p, ended);
+}
+
+/**
+ * Words back in a composer, and with them what they replied to — the message quoted (`replyToSeq`), and the question card they answered
+ * (`errandReplyOf`) — unless the composer holds another already (a draft begun since keeps its own).
+ */
+function putBack(state, conversationId, { text, mentions, replyToSeq, errandReplyOf }, ended) {
+  let next = putRefill(state, conversationId, text ?? "", mentions);
+  const busy = Boolean(state.drafts[conversationId]);
+  if (Number.isSafeInteger(replyToSeq) && stagedOf(next, conversationId).quote === null) next = setStagedQuote(next, conversationId, replyToSeq);
+  if (typeof errandReplyOf === "string" && (!state.replyTo?.[conversationId] || (!busy && !ended))) next = setReplyTo(next, conversationId, errandReplyOf);
   return next;
 }
 
@@ -1610,8 +1616,11 @@ function putRefill(state, conversationId, text, mentions) {
   return { ...state, refills: { ...(state.refills ?? {}), [conversationId]: entry } };
 }
 
-/** Words that go on to `conversationId` from another chat: its composer takes them as words put back, under what already stands in it. */
-export const handWords = (state, conversationId, text) => (state.conversations[conversationId] && text !== "" ? putRefill(state, conversationId, text, []) : state);
+/**
+ * Words for `conversationId` (`{text}`), gone on to from another chat, or deleted there and taken back (then with their `mentions`, `replyToSeq`
+ * and `errandReplyOf`): its composer takes them as words put back, under what already stands in it.
+ */
+export const handWords = (state, conversationId, words) => (state.conversations[conversationId] && words.text !== "" ? putBack(state, conversationId, words, true) : state);
 
 /** `after` on a line of its own under `before` (each `{text, mentions}`; `before` may be none), the mentions where their words are now. */
 function joined(before, after) {

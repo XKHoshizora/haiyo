@@ -579,14 +579,15 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     setReplyTo(null);
   };
   const handOn = () => {
-    actions.handWords(next.id, text);
+    actions.handWords(next.id, { text });
     dropWords();
     openNext();
   };
   // (The box is only to be read here: without this the row in the list would say 草稿 for good.)
   const deleteWords = () => {
+    const deleted = { text, mentions: tags, replyToSeq: quoteSeq, errandReplyOf: question?.replyTo };
     dropWords();
-    dispatch({ type: "toast", text: "已删除", undo: () => actions.handWords(conv.id, text) });
+    dispatch({ type: "toast", text: "已删除", undo: () => actions.handWords(conv.id, deleted) });
   };
   return <footer className="composer" ref={rootRef} onMouseDown={holdFocus} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
     {!disabled && replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{quoteWords(state,replyTo)}</span><IconBtn label="取消回复" onClick={removeQuote}><X size={14}/></IconBtn></div>}
