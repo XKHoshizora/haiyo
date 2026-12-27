@@ -96,13 +96,15 @@ export function PersonRow({ person, onOpen, children }) {
  * (the add dialog's), else its own, given on to the cards it opens (fix round 2, H2); its own fresh answer offers its Agents again.
  */
 export function PersonAgents({ person, agents: given = null, onLive }) {
-  const { actions } = useStore();
+  const { state, actions } = useStore();
   const [asked, setAsked] = useState(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const { offered, marks, forget } = useOfferedAgents();
   const agents = offered(given ?? asked ?? []);
   const [open, setOpen] = useState(null);
+  // (An account that is stopped has no Agents to find, and has them again once it is restored: asked again as that changes.)
+  const account = accountLine(state, person.id);
   useEffect(() => {
     if (given) return undefined;
     let alive = true;
@@ -110,6 +112,7 @@ export function PersonAgents({ person, agents: given = null, onLive }) {
       (res) => {
         if (!alive) return;
         forget(agentIdsOf(res));
+        setFailed(false);
         setAsked(res?.exact?.person?.id === person.id && Array.isArray(res.exact.agents) ? res.exact.agents : []);
       },
       () => alive && setFailed(true),
@@ -117,7 +120,7 @@ export function PersonAgents({ person, agents: given = null, onLive }) {
     return () => {
       alive = false;
     };
-  }, [actions, person.id, person.handle, given, forget, attempt]);
+  }, [actions, person.id, person.handle, given, forget, attempt, account]);
 
   const title = `${person.displayName}的 Agent`;
   return (

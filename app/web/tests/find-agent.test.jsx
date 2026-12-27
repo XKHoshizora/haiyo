@@ -552,6 +552,22 @@ describe("a person's profile (D10): name, account name, how we stand, and their 
     await click(within(list).getByRole("button", { name: /安安/ }));
     expect(top().getByTestId("social-disclosure").textContent).toBe("这是小安的 Agent。小安能看到你们的对话，也可能插话。");
   });
+
+  it("a friend's card left open while their account is stopped and restored: 发消息 and their Agents are there again together", async () => {
+    let stopped = true;
+    const ann = () => direct(D1, ANN, { lastSeq: 1, readSeq: 1, canSend: stopped ? { ok: false, reason: "account_unavailable" } : { ok: true } });
+    const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: stopped ? null : { person: person(ANN, "ann", "小安"), agents: [profile(AGF, "ann.helper", "安安", ANN, "小安")] } })) });
+    const { transport } = await open({ api, convs: [ann()], messages: [wire(D1, 1, ANN, "早")], social: { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [] }, handlers: { conversation: ann } });
+    await goContacts();
+    await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
+    const theirs = () => inMain().queryByRole("list", { name: "小安的 Agent" });
+    expect([inMain().getByRole("button", { name: "发消息" }).disabled, theirs()]).toEqual([true, null]);
+    stopped = false;
+    await push(transport, { type: "conversation", id: D1 });
+    await flush();
+    expect(inMain().getByRole("button", { name: "发消息" }).disabled).toBe(false);
+    expect(theirs()).not.toBeNull();
+  });
 });
 
 const groupWith = (extra = []) =>

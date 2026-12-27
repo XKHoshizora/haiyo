@@ -15,7 +15,7 @@ import { LINE_CODES } from "./errandCopy.js";
 import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, freePlaces, isTail, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { blockedLine } from "./blockCopy.js";
-import { ONE_FILE_ONLY_TEXT, albumRefusalText, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
+import { ONE_FILE_ONLY_TEXT, albumRefusalText, asOfNow, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
 
 const dateAt = (ms) => Number.isFinite(ms) ? new Date(ms) : null;
 
@@ -1324,7 +1324,7 @@ function pendingAlbumView(p, { held, alias, now, model }) {
   if (p.status === "failed") {
     view.offers = albumOffers(p.error);
     view.reviseReady = composerEmpty(model, p.conversationId);
-    view.failure = albumRefusalText(p.error);
+    view.failure = albumRefusalText(asOfNow(p.error, model.conversations[p.conversationId]?.canSend));
     waitingView(view, p, now);
   }
   return view;
@@ -1343,7 +1343,7 @@ function pendingView(p, { held, alias, now, model }) {
     const file = Boolean(p.file || p.attachment);
     view.offers = messageOffers(p.error);
     view.reviseReady = !file || composerEmpty(model, p.conversationId);
-    view.failure = file ? failureText(p.error) : textFailureText(p.error);
+    view.failure = (file ? failureText : textFailureText)(asOfNow(p.error, model.conversations[p.conversationId]?.canSend));
     waitingView(view, p, now);
   }
   return view;
@@ -2162,7 +2162,7 @@ function stagedView(s, conv, perMessage) {
     id: i.id ?? null,
     inline: Boolean(i.inline),
     error: i.error ?? null,
-    text: i.status === "failed" ? chipFailureText(i.error, formatSize(i.error?.maxBytes), i.cut) : null,
+    text: i.status === "failed" ? chipFailureText(asOfNow(i.error, conv.canSend), formatSize(i.error?.maxBytes), i.cut) : null,
   }));
   const done = items.filter((i) => i.status === "done").length;
   const failed = items.filter((i) => i.status === "failed").length;

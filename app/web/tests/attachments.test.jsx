@@ -302,6 +302,13 @@ describe("failures", () => {
     await act(async () => uploads.fail(0, apiError(403, "cannot_send", "not_friends")));
     await flush();
     expect(document.querySelector(".notice, [class*=notice]").textContent).toContain("对方已不是你的好友");
+    // Writing there again, the chip says that it goes now.
+    const said = () => chips()[0].textContent;
+    expect(said()).toContain("当前无法在这个会话发送新消息");
+    transport.handlers.conversation = (id) => direct(id, ANN, { lastSeq: 3, canSend: { ok: true } });
+    await act(async () => transport.socket.emit({ type: "conversation", id: D1 }));
+    await flush();
+    expect(said()).toContain("现在可以发了，点重试");
   });
 
   it("a network failure of the upload: retry uploads again; × removes it", async () => {
