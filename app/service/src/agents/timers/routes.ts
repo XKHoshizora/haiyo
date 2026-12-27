@@ -57,7 +57,7 @@ export const timerView = z.object({
   last: z.string().nullable(),
   /** Why its last moment came to nothing; null while a reply that failed is being tried again: nobody knows yet that it will not come. */
   missed: z.enum(["paused", "no_model", "points", "failed"]).nullable(),
-  /** Its owner's: whether a reply it made was posted (`posted`), one is still on its way (`pending`), or neither (null). */
+  /** Its owner's: whether a reply it made (a once: that of its moment) was posted (`posted`), one is still on its way (`pending`), or neither (null). */
   outcome: z.enum(["posted", "pending"]).nullable(),
   /** The reader owns its Agent: 改 and 继续 are theirs. */
   mine: z.boolean(),
@@ -78,12 +78,17 @@ const wholeRule = z.discriminatedUnion("repeat", [
 /** What is to be done, in its owner's own words: as long as any one line of theirs is kept (exchange.ts). */
 const words = userText(1, SAID_MAX);
 const written = z.strictObject({ id: uuidParam, agentId: uuidParam, what: words, rule: wholeRule });
-/** 改: under an answer the one field; on the page the whole form. */
-const change = z.union([z.strictObject({ time, date: date.optional() }), z.strictObject({ what: words, rule: wholeRule })]);
+/** 改: under an answer the one field; on the page what was changed there, the words, the rule or both. What is not sent stays as it is. */
+const change = z.union([
+  z.strictObject({ time, date: date.optional() }),
+  z.strictObject({ what: words, rule: wholeRule.optional() }),
+  z.strictObject({ rule: wholeRule }),
+]);
 
 /**
  * The shared row read of the views: the timer, whether it is its Agent's own conversation, its title as the owner may read it, whether
- * its Agent is still in that room, and what became of the replies it made.
+ * its Agent is still in that room, and what became of the replies it made — of a once, the reply of its one moment: one that repeated
+ * before it was changed to a once has older ones.
  */
 const VIEW_SQL = `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_id as own,
                          case when t.conversation_id = ac.conversation_id then null
@@ -92,7 +97,8 @@ const VIEW_SQL = `select ${TIMER_COLUMNS}, t.conversation_id = ac.conversation_i
                          (t.conversation_id = ac.conversation_id
                           or exists (select 1 from memberships s where s.conversation_id = t.conversation_id and s.principal_id = t.agent_id and s.left_seq is null)) as staying,
                          exists (select 1 from agent_runs x join messages pm on pm.conversation_id = x.conversation_id and pm.sender_id = x.agent_id and pm.client_txn = x.id::text
-                                  where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text) as posted,
+                                  where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text
+                                    and (t.rule ->> 'at' is null or (x.timed ->> 'at')::timestamptz = (t.rule ->> 'at')::timestamptz)) as posted,
                          exists (select 1 from agent_runs x where x.agent_id = t.agent_id and x.triggered_by = 'timed' and x.timed ->> 'id' = t.id::text
                                     and x.status in ('queued', 'running')) as pending
                     from agent_timers t join agent_conversations ac on ac.agent_id = t.agent_id join conversations c on c.id = t.conversation_id`;
@@ -273,11 +279,12 @@ export function registerTimerRoutes(app: FastifyInstance, { now = () => new Date
       if (row.state === "stopped" || row.state === "done") throw new AppError(409, "timer_ended");
       const { body } = req;
       const was = ruleOf(row.rule);
-      // (The one field names a day only for a once.)
-      if (!("rule" in body) && (was === null || (body.date !== undefined && was.repeat !== "once"))) throw new AppError(400, "invalid_request");
       const at = now();
-      const rule = "rule" in body ? ruleAsked(body.rule, null, clock.zone, at) : ruleAsked(body, was, clock.zone, at);
-      const changed = await rewriteTimer(t, row, { rule, what: "rule" in body ? body.what : row.what }, clock, at);
+      // (The one field names a day only for a once.)
+      if ("time" in body && body.date !== undefined && was?.repeat !== "once") throw new AppError(400, "invalid_request");
+      const rule = "time" in body ? was && ruleAsked(body, was, clock.zone, at) : body.rule ? ruleAsked(body.rule, null, clock.zone, at) : was;
+      if (rule === null) throw new AppError(400, "invalid_request");
+      const changed = await rewriteTimer(t, row, { rule, what: "what" in body ? body.what : row.what }, clock, at);
       if (changed === "past") throw new AppError(409, "timer_past");
       if ("same" in changed) throw new AppError(409, "timer_same");
       return changed;

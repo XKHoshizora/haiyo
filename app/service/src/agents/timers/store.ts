@@ -42,7 +42,7 @@ export interface TimerRow {
   last_at: Date | null;
   missed: Missed | null;
   created_at: Date;
-  /** Its answers left unread are counted from here (its making, or the owner's 继续). */
+  /** Its answers left unread are counted from here (its making, or its owner's latest 改 or 继续). */
   unread_from: Date;
   /** Stopped within the last ten minutes: 撤销 may still take that back (routes.ts). */
   just_stopped: boolean;
@@ -175,19 +175,14 @@ export type NotWritten = "past" | "full" | "deleted" | "not_offered";
 /**
  * A timer `ownerId` writes on the page 「定时任务」 (routes.ts), of their Agent `agentId` and in their own chat with it. It is made from no
  * message: `what` is their own words, whole, and what they are taken to have said (`said`); no line of the chat carries them
- * (`said_seq` null), so nothing taken back there ends it. `id` is the page's, chosen as the form opened: the same request again is the same timer,
- * brought to what it now says while it still runs (`rewriteTimer`), as it is once it ended. Null: no such Agent of theirs, or the id is
- * another timer's.
+ * (`said_seq` null), so nothing taken back there ends it. `id` is the page's, chosen as the form was sent: the same request again (its answer
+ * was lost) is the same timer, as it is by now — whatever was done with it since is not undone by it. Null: no such Agent of theirs, or the
+ * id is another timer's.
  */
 export async function writeTimer(t: Tx, input: { id: string; agentId: string; ownerId: string; rule: Rule; what: string; clock: OwnerClock; now: Date }): Promise<TimerRow | NotWritten | null> {
   await lockTimersOf(t, input.agentId);
   const was = await lockTimer(t, input.id);
-  if (was !== null) {
-    if (was.owner_id !== input.ownerId || was.agent_id !== input.agentId) return null;
-    if (was.state === "stopped" || was.state === "done") return was;
-    const now = await rewriteTimer(t, was, input, input.clock, input.now);
-    return typeof now === "object" && "same" in now ? now.same : now;
-  }
+  if (was !== null) return was.owner_id === input.ownerId && was.agent_id === input.agentId ? was : null;
   const { rows } = await t.query<{ deleted: boolean; producer: string; conversation_id: string }>(
     `select a.deleted_at is not null as deleted, a.producer, ac.conversation_id
        from agents a join principals p on p.id = a.principal_id join agent_conversations ac on ac.agent_id = a.principal_id
@@ -248,9 +243,8 @@ export async function lockTimer(t: Tx, id: string): Promise<TimerRow | null> {
   return rows[0] ?? null;
 }
 
-/** A timer's WHEN replaced (`$2`–`$5`): on again. One that had paused is counted anew from here, as by 继续: its owner has just seen to it. */
-const MOVED = `rule = $2::jsonb, state = 'on', why = null, next_at = $3, zone = $4, from_at = $5, missed = null, changed_at = now(),
-            unread_from = case when t.state = 'paused' then now() else t.unread_from end`;
+/** A timer's WHEN replaced (`$2`–`$5`): on again, its unread answers counted anew from here, as by 继续: its owner has just seen to it. */
+const MOVED = `rule = $2::jsonb, state = 'on', why = null, next_at = $3, zone = $4, from_at = $5, missed = null, changed_at = now(), unread_from = now()`;
 
 /**
  * The timer's WHEN replaced: on again at `count`. What it does — the owner's sentence and the note made of it — stays, but for `what`: the
@@ -278,8 +272,8 @@ export async function changeTimer(t: Tx, row: TimerRow, rule: Rule, count: Count
 }
 
 /**
- * A running timer as its owner's form has it, the words and the rule together (routes.ts). At the rule it is on at already its next moment
- * stays the one it has, though that be due by now and its reply yet to begin: new words are no other time.
+ * A running timer with what its owner changed of it, the words, the rule or both (routes.ts). At the rule it is on at already its next
+ * moment stays the one it has, though that be due by now and its reply yet to begin: new words are no other time.
  */
 export async function rewriteTimer(t: Tx, row: TimerRow, to: { rule: Rule; what: string }, clock: OwnerClock, now: Date): Promise<TimerRow | { same: TimerRow } | "past"> {
   const stays = row.state === "on" && JSON.stringify(ruleOf(row.rule)) === JSON.stringify(to.rule);

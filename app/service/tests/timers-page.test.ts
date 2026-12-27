@@ -107,15 +107,19 @@ describe("one made on the page", () => {
     expect(textsOf(gateway.calls.at(-1)!).join("\n")).toContain(`（系统：到了主人 12月16日 定的时间 12月16日 周三 21:00：「${words}」）`);
   });
 
-  it("the first thing said after a new topic is known to the next reply, as any answer is", async () => {
+  it("the first thing said after a new topic is known to the next reply, as any answer is — without what the owner had said before it", async () => {
     const w = await owned("tp_topic");
     await does(w, "每天晚上九点提醒我吃药", [{ do: "set", repeat: "daily", time: "21:00", what: "吃药" }]);
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/topic`, {})).status).toBeLessThan(300);
-    await comes("2026-12-16T13:00:01Z", "该吃药了，饭后吃。");
+    // (At its hour it is told whole what it was asked: that is the task.)
+    expect(await comes("2026-12-16T13:00:01Z", "该服药了，饭后。")).toContain("每天晚上九点提醒我吃药");
     await say(w.owner, w.conv, "再说一遍？");
-    gateway.reply("该吃药了。");
+    gateway.reply("该服药了。");
     await app.agentWorker.runOnce();
-    expect(textsOf(gateway.calls.at(-1)!)).toContain("该吃药了，饭后吃。");
+    const shown = textsOf(gateway.calls.at(-1)!).join("\n");
+    expect(shown).toContain("（系统：到了主人 12月16日 定的时间 12月16日 周三 21:00，下面是你按时发的。）");
+    expect(shown).toContain("该服药了，饭后。");
+    expect(shown).not.toContain("吃药");
   });
 
   it("is one the Agent knows: listed, moved and stopped by its owner's words in the chat", async () => {
@@ -141,13 +145,14 @@ describe("one made on the page", () => {
     expect(await all(w.owner)).toEqual([expect.objectContaining({ state: "on", what: "提醒我吃药" })]);
   });
 
-  it("the same request again — its answer lost, two taps at once — is the same timer; with other words or another time, that one brought to them", async () => {
+  it("the same request again — its answer lost, two taps at once — is the same timer, as it is by now: nothing done to it since is undone", async () => {
     const w = await owned("tp_twice");
     const body = { id: randomUUID(), agentId: w.agent.id, what: "提醒我吃药", rule: DAILY_9PM };
     const both = await Promise.all([make(w.owner, body), make(w.owner, body)]);
     expect(both.map((r) => [r.status, r.json.id])).toEqual([[201, body.id], [201, body.id]]);
-    expect((await make(w.owner, { ...body, what: "提醒我吃维生素", rule: { repeat: "daily", time: "22:00" } })).json).toMatchObject({ what: "提醒我吃维生素", rule: { time: "22:00" } });
-    expect(await all(w.owner)).toHaveLength(1);
+    expect(await change(w.owner, body.id, { what: "提醒我吃维生素", rule: { repeat: "daily", time: "22:00" } })).toMatchObject({ status: 200 });
+    expect(await make(w.owner, body)).toMatchObject({ status: 201, json: { id: body.id, what: "提醒我吃维生素", rule: { time: "22:00" } } });
+    expect(await all(w.owner)).toEqual([expect.objectContaining({ what: "提醒我吃维生素", rule: { repeat: "daily", time: "22:00" } })]);
     // A once whose moment has come in between: the timer it made, not 「已经过了」.
     const once = { id: randomUUID(), agentId: w.agent.id, what: "给妈妈打电话", rule: { repeat: "once", date: "2026-12-16", time: "15:00" } };
     expect((await make(w.owner, once)).status).toBe(201);
@@ -277,6 +282,38 @@ describe("改 on the page: the words and the rule", () => {
     expect((await change(w.owner, once.id, { what: "给爸爸打电话", rule: once.rule })).status).toBe(200);
   });
 
+  it("one of the two alone: what is not sent stays as it is by now, whoever changed it since; a paused one goes on by either", async () => {
+    const w = await owned("tp_alone");
+    const { json: timer } = await make(w.owner, { agentId: w.agent.id, what: "告诉我天气", rule: DAILY_9PM });
+    // Two devices that opened the same form: one changes the words, the other the time.
+    expect((await change(w.owner, timer.id, { what: "告诉我北京的天气" })).json).toMatchObject({ what: "告诉我北京的天气", rule: DAILY_9PM, next: timer.next });
+    expect((await change(w.owner, timer.id, { rule: { repeat: "weekly", weekdays: [3], time: "20:00" } })).json).toMatchObject({ what: "告诉我北京的天气", rule: { repeat: "weekly", weekdays: [3], time: "20:00" } });
+    expect((await change(w.owner, timer.id, {})).status).toBe(400);
+    await db.query("update agent_timers set state = 'paused', why = 'unread', next_at = null where id = $1", [timer.id]);
+    expect((await change(w.owner, timer.id, { what: "告诉我上海的天气" })).json).toMatchObject({ state: "on", what: "告诉我上海的天气", rule: { repeat: "weekly" }, next: "2026-12-16T12:00:00.000Z" });
+  });
+
+  it("what was done stays what it was: 「最近做了什么」 goes on saying the words of each moment, and a once says 已做完 for its own answer alone", async () => {
+    const w = await owned("tp_record");
+    const { json: timer } = await make(w.owner, { agentId: w.agent.id, what: "告诉我天气", rule: DAILY_9PM });
+    const done = async () =>
+      ((await api(app, w.owner, "GET", `/api/agents/${w.agent.id}/activity`)).json.items as any[]).filter((i) => i.kind === "timed").map((i) => [i.what, i.count]);
+    for (const day of [16, 17]) await comes(`2026-12-${day}T13:00:01Z`, "晴。");
+    // (Another hour is no other thing to do.)
+    NOW = new Date("2026-12-18T01:00:00Z");
+    await change(w.owner, timer.id, { rule: { repeat: "daily", time: "20:00" } });
+    await comes("2026-12-18T12:00:01Z", "晴。");
+    NOW = new Date("2026-12-19T01:00:00Z");
+    await change(w.owner, timer.id, { what: "交房租", rule: { repeat: "once", date: "2026-12-19", time: "15:00" } });
+    expect(await done()).toEqual([["告诉我天气", 3]]);
+    expect(await app.timers.tick(new Date("2026-12-19T07:00:01Z"))).toBe(1);
+    expect(await all(w.owner)).toEqual([expect.objectContaining({ state: "done", outcome: "pending" })]);
+    gateway.reply("今天交房租。");
+    await app.agentWorker.runOnce();
+    expect(await all(w.owner)).toEqual([expect.objectContaining({ state: "done", outcome: "posted" })]);
+    expect(await done()).toEqual([["交房租", 1], ["告诉我天气", 3]]);
+  });
+
   it("in a group: who could read it asked for reads the new words, its Agent says them there", async () => {
     const w = await owned("tp_group");
     const agent = await mustCreateAgent(app, w.owner, { model: FAST, handle: "tpgroup" });
@@ -299,6 +336,20 @@ describe("改 on the page: the words and the rule", () => {
     NOW = new Date("2026-12-20T01:00:00Z");
     expect((await change(w.owner, timer.id, { what: "提醒我吃药", rule: { repeat: "daily", time: "20:00" } })).json).toMatchObject({ state: "on", next: "2026-12-20T12:00:00.000Z" });
     expect(await comes("2026-12-20T12:00:01Z", "该吃药了。")).not.toContain("主人都还没看");
+  });
+
+  it("a change starts the count of unread answers anew; and a once does its one thing, however much went unread", async () => {
+    const w = await owned("tp_unread");
+    const { json: timer } = await make(w.owner, { agentId: w.agent.id, what: "提醒我吃药", rule: DAILY_9PM });
+    for (const day of [16, 17, 18]) await comes(`2026-12-${day}T13:00:01Z`, "该吃药了。");
+    NOW = new Date("2026-12-19T01:00:00Z");
+    await change(w.owner, timer.id, { rule: { repeat: "daily", time: "20:00" } });
+    for (const day of [19, 20, 21]) expect(await comes(`2026-12-${day}T12:00:01Z`, "该吃药了。")).not.toContain("主人都还没看");
+    NOW = new Date("2026-12-22T01:00:00Z");
+    await change(w.owner, timer.id, { what: "交房租", rule: { repeat: "once", date: "2026-12-22", time: "15:00" } });
+    await db.query("update agent_timers set unread_from = '2000-01-01' where id = $1", [timer.id]);
+    expect(await comes("2026-12-22T07:00:01Z", "今天交房租。")).toContain("就做「交房租」这一件事");
+    expect(await all(w.owner)).toEqual([expect.objectContaining({ state: "done", outcome: "posted", why: null })]);
   });
 
   it("refused as 改 in the chat is: a moment past, one that ended, the same one twice, no rule at all; and that one field still stands", async () => {

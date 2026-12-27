@@ -1083,9 +1083,11 @@ async function refusedPdfs(q: Queryable, run: ContextRun, route: string, files: 
   return new Set(rows.map((r) => r.id));
 }
 
+/** One page of messages after `from`. `lower`: where the conversation begins for this reply at all (a page may begin later, after a summary). */
 async function loadPage(
   q: Queryable,
   run: ContextRun,
+  lower: number,
   from: number,
   before: number | null,
   limit: number,
@@ -1340,10 +1342,11 @@ async function loadPage(
     // An answer a timer made (agents/timers): the fact it was made from goes before it, in the system's voice, as a greeting's turn does
     // below — the owner asked for this on that day and the time had come, never as if the owner had just written. Once a run: with its
     // final answer (an acknowledgement of the same run is a reply too, so the fact, which is not, still goes before both). The owner's
-    // sentence in it is history at its own place: a reply whose reader came after it (its line, `group.after`) is not shown it.
+    // sentence in it is history at its own place: a reply whose conversation begins after it (`lower`: a new topic since, or a reader who
+    // came later) is not shown it.
     const timed = role === "assistant" && r.placed ? timedOf(r.timed) : null;
     if (timed !== null) {
-      const shownSaid = saidShown(timed, run.group?.after ?? 0, run.group === null);
+      const shownSaid = saidShown(timed, lower, run.group === null);
       const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC", shownSaid), attachments: [], created: true };
       return [{ ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
     }
@@ -1747,7 +1750,7 @@ export async function loadContext(
     // same for every attempt), whatever of the Agent's is read with it — a reply, a notice, or a failed attempt's acknowledgement a
     // retry reads (T4 part 4, item B): the seqs bound it, never an Agent message.
     const asks = run.group === null && run.answersNoCall !== true;
-    const page = await loadPage(q, run, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks, earlierFiles);
+    const page = await loadPage(q, run, lower, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks, earlierFiles);
     loaded.push(...page.loaded);
     unreadTurn = page.unread;
     more = page.more;
@@ -1769,7 +1772,7 @@ export async function loadContext(
   const kept = more ? loaded.filter((l) => l.answers >= oldest) : [...loaded];
   // Every call of its assignment is shown, also one older than the group's page (`maxMessages`): read by its seq (T2 fix 1, F11).
   const unread = (run.group?.calls ?? []).filter((seq) => !kept.some((l) => l.seq === seq));
-  if (unread.length > 0) kept.push(...(await loadPage(q, run, from, null, unread.length, unread, false, earlierFiles)).loaded);
+  if (unread.length > 0) kept.push(...(await loadPage(q, run, lower, from, null, unread.length, unread, false, earlierFiles)).loaded);
   const ordinary = new Set(kept);
   const reserve = run.search !== undefined && run.answersNoCall !== true && run.group?.place !== "social";
   // A quote points to a message, a mention only to a person. A page boundary and a summary boundary are neither of
@@ -1778,7 +1781,7 @@ export async function loadContext(
   if (reserve && !run.group && summary && !more && exchanges(inAnsweredOrder(kept), run).length < 3) {
     // A previous reply may have had less room than this one. Restore just the missing whole exchanges, including a
     // reply posted above the summary's place in seq order. They have already been folded: never count them again.
-    const previous = await loadPage(q, { ...run, upTo: summary.uptoSeq }, lower, null, PAGE, null, false, earlierFiles);
+    const previous = await loadPage(q, { ...run, upTo: summary.uptoSeq }, lower, lower, null, PAGE, null, false, earlierFiles);
     const all = inAnsweredOrder([...kept, ...previous.loaded.filter((l) => !kept.some((k) => k.seq === l.seq))]);
     for (const unit of exchanges(all, run).slice(1)) for (const at of unit) if (!ordinary.has(all[at]!)) kept.push(all[at]!);
   }
@@ -1800,13 +1803,13 @@ export async function loadContext(
       for (const r of rows) for (const seq of [r.seq, ...r.calls]) if (Number(seq) > lower) needed.add(Number(seq));
     }
     const extra = [...needed].filter((seq) => !kept.some((l) => l.seq === seq));
-    if (extra.length) kept.push(...(await loadPage(q, run, lower, null, extra.length, extra, false, earlierFiles)).loaded);
+    if (extra.length) kept.push(...(await loadPage(q, run, lower, lower, null, extra.length, extra, false, earlierFiles)).loaded);
     const questions = new Set<number>();
     for (const l of kept) {
       if (!l.reply || !calls.some((c) => c.quote === l.seq)) continue;
       for (const seq of l.calls) if (seq > lower && !kept.some((e) => e.seq === seq)) questions.add(seq);
     }
-    if (questions.size) kept.push(...(await loadPage(q, run, lower, null, questions.size, [...questions], false, earlierFiles)).loaded);
+    if (questions.size) kept.push(...(await loadPage(q, run, lower, lower, null, questions.size, [...questions], false, earlierFiles)).loaded);
   }
   // Keep the same visibility boundary as the ordinary page. Restore only
   // the dated fact, never the maker's old words, files or tool calls.
@@ -1814,7 +1817,7 @@ export async function loadContext(
     ? await recentPolls(q, run.agentId, run.conversationId, line, run.upTo ?? run.coversSeq) : [];
   const missing = polls.filter(seq => !kept.some(l => l.pollFact && l.seq === seq));
   if (missing.length) {
-    const extra = await loadPage(q, run, 0, null, missing.length, missing);
+    const extra = await loadPage(q, run, lower, 0, null, missing.length, missing);
     kept.push(...extra.loaded.filter(l => l.pollFact));
   }
   albums = kept.some((l) => isAlbumEntry(l.entry));

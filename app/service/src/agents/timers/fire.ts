@@ -5,7 +5,7 @@ import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, 
 import { lockAgent } from "../store.ts";
 import { countFrom, lockTimer, ownerClock, stopTimer, TIMER_COLUMNS, type Missed, type OwnerClock, type TimerRow } from "./store.ts";
 import { localDate, momentAfter, ruleOf } from "./when.ts";
-import type { Timed } from "./words.ts";
+import { timedOf, type Timed } from "./words.ts";
 
 /**
  * At the hour (design 2026-12-16, step 2 as built): one due timer, in one transaction under its conversation's row, its Agent's, then
@@ -23,8 +23,9 @@ import type { Timed } from "./words.ts";
  * - `stopped`: the Agent is deleted, no longer in the group, or the room is gone or closed: the timer stops for good.
  * - `gone`: it is no longer on or no longer due (another pass took it, its owner changed it): nothing.
  *
- * In the owner's own chat, when this timer's last `UNREAD_STOP` answers all lie past the owner's read marker, the run made is told to
- * stop and say so (`Timed.stop`), and the timer pauses (`why` `unread`): one tap goes on.
+ * In the owner's own chat, when a repeating timer's last `UNREAD_STOP` answers all lie past the owner's read marker, the run made is told
+ * to stop and say so (`Timed.stop`), and the timer pauses (`why` `unread`): one tap goes on. (A once does its one thing: it has no later
+ * moment to go on at.)
  */
 export type Fired =
   | { queued: Announced; timer: TimerRow }
@@ -54,7 +55,7 @@ export async function dueTimers(q: Queryable, now: Date, limit: number): Promise
 
 /**
  * Whether this timer's last `UNREAD_STOP` answers in the owner's own chat all lie past the owner's read marker there — counted from its
- * making or the owner's latest 继续 (`unread_from`): going on starts the count again.
+ * making, or its owner's latest 改 or 继续 (`unread_from`): each starts the count again.
  */
 async function unreadInARow(t: Tx, timer: TimerRow): Promise<boolean> {
   const { rows } = await t.query<{ unread: number }>(
@@ -68,6 +69,17 @@ async function unreadInARow(t: Tx, timer: TimerRow): Promise<boolean> {
     [timer.conversation_id, timer.agent_id, timer.id, UNREAD_STOP, timer.owner_id, timer.unread_from],
   );
   return (rows[0]?.unread ?? 0) >= UNREAD_STOP;
+}
+
+/** `Timed.version` of `timer`'s words at the moment `at`: that of its last run when they are the same words still, else this moment. */
+async function versionAt(t: Tx, timer: TimerRow, at: Date): Promise<string | undefined> {
+  const { rows } = await t.query<{ timed: unknown }>(
+    `select r.timed from agent_runs r where r.agent_id = $1 and r.conversation_id = $2 and r.triggered_by = 'timed' and r.timed ->> 'id' = $3
+      order by r.created_at desc limit 1`,
+    [timer.agent_id, timer.conversation_id, timer.id],
+  );
+  const last = timedOf(rows[0]?.timed);
+  return last === null || last.what === timer.what ? last?.version : at.toISOString();
 }
 
 /**
@@ -119,7 +131,8 @@ export async function fireTimer(t: Tx, config: RunLimits, due: { id: string; con
   const busy = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, due.conversationId]);
   if (busy.rowCount !== 0) return { waits: true };
   if (await overLaneLimit(t, timer.owner_id, "own", config)) return { waits: true };
-  const stop = own && (await unreadInARow(t, timer));
+  const stop = own && rule.repeat !== "once" && (await unreadInARow(t, timer));
+  const version = await versionAt(t, timer, at);
   const timed: Timed = {
     id: timer.id,
     n: timer.n,
@@ -130,6 +143,7 @@ export async function fireTimer(t: Tx, config: RunLimits, due: { id: string; con
     at: at.toISOString(),
     firedAt: now.toISOString(),
     ...(stop ? { stop: true as const } : {}),
+    ...(version !== undefined ? { version } : {}),
   };
   const { rows } = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs, timed)
