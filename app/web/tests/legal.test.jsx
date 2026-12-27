@@ -203,6 +203,17 @@ describe("the texts", () => {
     for (const term of NEW_FACTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
+  // 通知里显示什么 (Settings.jsx: in the iOS app alone), and what 只显示是谁发的 leaves in a notification (the service's push/alert.ts, `sender`).
+  const NOTIFICATIONS = {
+    zh: ["可以在 iOS 应用设置的“通知里显示什么”里改成只显示是谁发的", "群里的消息还会显示群名", "Agent 替主人来问你事情时，会显示 Agent 和主人的名字", "都不显示说了什么"],
+    en: ["in the iOS app's Settings, under 通知里显示什么", "you can have it say only who wrote", "for a message in a group, the group's name as well", "for its owner, the names of the Agent and the owner", "never what was said"],
+    ja: ["iOS アプリの設定の「通知里显示什么」", "送信者だけ", "グループのメッセージではグループ名も", "オーナーに代わって尋ねに来たときは Agent とオーナーの名前を表示します", "いずれも内容は表示しません"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says where the setting of notifications is, and what one that says only who wrote still shows", (lang) => {
+    const line = privacyText(lang).split("\n").find((l) => l.includes("通知里显示什么"));
+    for (const term of NOTIFICATIONS[lang]) expect([lang, term, line.includes(term)]).toEqual([lang, term, true]);
+  });
+
   // The facts of 2026-12-23: a message can be recalled for two minutes, and what a recall cannot take back; previews made by our own server
   // and a PDF drawn in the reader's browser; what Agents keep of files, timers and how their owner likes to be spoken to; the vendors'
   // caching; that an Agent's owner reads its chats with others; and that usage and run records outlive the account.

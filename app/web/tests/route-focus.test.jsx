@@ -8,7 +8,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ANN, BO, D1, G1, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
+import { ANN, BO, D1, G1, ME_ID, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { installShell } from "./shell-fake.js";
 import { COARSE_QUERY } from "../src/ui/pointer.js";
@@ -352,6 +352,75 @@ describe("the tab's title follows the page", () => {
     expect(document.title).toBe("设置 · Haiyo");
     await press(screen.getByText("模型供应商", { selector: ".list-col .row-name" }).closest("button"));
     expect(document.title).toBe("模型供应商 · 设置 · Haiyo");
+  });
+
+  const unread = () =>
+    syncOf([direct(D1, ANN, { lastSeq: 1, readSeq: 1 }), group(G1, { lastSeq: 3, readSeq: 1, unread: 2 })], [wire(D1, 1, ANN, "早"), wire(G1, 1, BO, "大家好"), wire(G1, 2, BO, "在吗"), wire(G1, 3, BO, "好吧")]);
+
+  it("the number of unread messages is in front of it, as at 消息 in the rail; a new message changes it and says nothing", async () => {
+    const { transport } = await openApp({ sync: unread, social: social() });
+    const rail = within(screen.getByRole("navigation", { name: "主导航" }));
+    const inRail = () => rail.getByRole("button", { name: /^消息/ }).querySelector(".badge")?.textContent;
+    expect(document.title).toBe("(2) 消息 · Haiyo");
+    expect(inRail()).toBe("2");
+    await press(row("小安"));
+    expect(document.title).toBe("(2) 小安 · 消息 · Haiyo");
+    expect(announced()).toBe("小安 · 消息");
+    const said = vi.fn();
+    const watch = new MutationObserver(said);
+    watch.observe(document.querySelector("[data-route-announcer]"), { childList: true, characterData: true, subtree: true });
+    await push(transport, { type: "message", message: wire(G1, 4, BO, "都不在") });
+    expect(document.title).toBe("(3) 小安 · 消息 · Haiyo");
+    expect(inRail()).toBe("3");
+    expect(said).not.toHaveBeenCalled();
+    watch.disconnect();
+    await push(transport, { type: "read", conversationId: G1, principalId: ME_ID, seq: 4 });
+    expect(document.title).toBe("小安 · 消息 · Haiyo");
+  });
+
+  /** What a browser's tab shows: the name of the history's entry it is at. An entry takes a title when that changes, a new one its neighbour's. */
+  function browserTab() {
+    const names = new Map([[0, document.title]]);
+    const at = () => window.history.state?.index ?? 0;
+    const { get, set } = Object.getOwnPropertyDescriptor(Document.prototype, "title");
+    Object.defineProperty(document, "title", {
+      configurable: true,
+      get: () => get.call(document),
+      set: (title) => {
+        if (title !== get.call(document)) names.set(at(), title);
+        set.call(document, title);
+      },
+    });
+    const pushState = window.history.pushState.bind(window.history);
+    vi.spyOn(window.history, "pushState").mockImplementation((...args) => {
+      const left = names.get(at());
+      pushState(...args);
+      names.set(at(), left);
+    });
+    return { names: () => [...names].sort(([a], [b]) => a - b).map(([, name]) => name), shows: () => names.get(at()) };
+  }
+
+  it("is written when the page or the number changes, and again back at a page of the history, which kept the number of then", async () => {
+    const tab = browserTab();
+    try {
+      const { transport } = await openApp({ sync: unread, social: social() });
+      expect(tab.shows()).toBe("(2) 消息 · Haiyo");
+      await press(row("小安"));
+      await press(screen.getByRole("button", { name: "会话资料" }));
+      expect(tab.names()).toEqual(["(2) 消息 · Haiyo", "(2) 小安 · 消息 · Haiyo", "(2) 会话资料 · 小安 · Haiyo"]);
+      // A dialog has an entry of its own over the page's: closed, the tab is back at the page's, whose title did not change meanwhile.
+      await press(screen.getByRole("button", { name: "拉黑" }));
+      await push(transport, { type: "read", conversationId: G1, principalId: ME_ID, seq: 3 });
+      expect(tab.shows()).toBe("会话资料 · 小安 · Haiyo");
+      await back();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(tab.shows()).toBe("会话资料 · 小安 · Haiyo");
+      await push(transport, { type: "message", message: wire(G1, 4, BO, "都不在") });
+      await back();
+      expect(tab.shows()).toBe("(1) 小安 · 消息 · Haiyo");
+    } finally {
+      delete document.title;
+    }
   });
 
   it("an account screen: its own title (登录 Haiyo is already the product's)", { timeout: 15000 }, async () => {

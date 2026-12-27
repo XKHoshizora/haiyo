@@ -28,8 +28,9 @@ import { AgentActivity } from "./AgentActivity.jsx";
 import { AgentTimers, TIMERS, TimersPage, TimersRow } from "./TimersPage.jsx";
 import { AgentOthersChats, AgentOthersTab } from "./AgentOthers.jsx";
 import { CloudStep, CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine, connectCopyOf, connectsVia, useHandedOut } from "./ConnectAgent.jsx";
+import { FaceButton } from "./FaceButton.jsx";
 import { AgentLook } from "./LookPicture.jsx";
-import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
+import { Plus, ChevronLeft, MessageCircle, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
 const groupMentionsLabel = (agent) => (GROUP_MENTIONS.find(([id]) => id === agent.groupMentions) ?? GROUP_MENTIONS[0])[1];
 
@@ -862,7 +863,9 @@ function AgentDetail({ agent }) {
         <ChevronLeft size={20} aria-hidden="true" /> 返回我的 Agent
       </button>
       <header className="profile-head">
-        <Avatar id={agent.id} size={84} />
+        <FaceButton id={agent.id} name={agent.name}>
+          <Avatar id={agent.id} size={84} />
+        </FaceButton>
         <div className="grow">
           <p className="eyebrow">我的 Agent</p>
           <h2>
@@ -878,10 +881,14 @@ function AgentDetail({ agent }) {
         </div>
         {live && (
           <div className="head-actions">
+            {/* (What a person comes here for is mostly to talk to it, as on a friend's card; what is done to it stands beside, quiet.) */}
+            <Btn variant="primary" onClick={() => openAgentChat(state, dispatch, actions, agent.conversationId)}>
+              <MessageCircle size={16} aria-hidden="true" /> 发消息
+            </Btn>
             <Btn onClick={() => dispatch({ type: "nav", patch: { agentView: "edit" } })}>
               <Pencil size={16} aria-hidden="true" /> 编辑
             </Btn>
-            <Btn variant={agent.paused ? "primary" : "ghost"} disabled={busy !== null} onClick={toggle}>
+            <Btn disabled={busy !== null} onClick={toggle}>
               {busy === "pause" ? (
                 "处理中…"
               ) : agent.paused ? (

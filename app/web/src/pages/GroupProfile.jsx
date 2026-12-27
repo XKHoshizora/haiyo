@@ -13,6 +13,7 @@ import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInv
 import { AgentPicker, groupAgentError } from "./AgentFriends.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { AddMemberModal, LeaveModal, RemoveMemberModal } from "./GroupModals.jsx";
+import { FaceButton } from "./FaceButton.jsx";
 import { LookAvatarButton } from "./LookPicture.jsx";
 import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
 import { MemberSheet, memberOpens } from "./PersonProfile.jsx";
@@ -216,7 +217,9 @@ export function GroupProfile({ conv }) {
   return (
     <SidePanel title="群资料">
       <div className="side-hero">
-        <ConvAvatar conv={pictureConv(state, conv)} size={64} />
+        <FaceButton src={conv.avatar} name={convTitle(state, conv)}>
+          <ConvAvatar conv={pictureConv(state, conv)} size={64} />
+        </FaceButton>
         <strong>{convTitle(state, conv)}</strong>
         <span className="muted">共 {conv.members.length} 位成员</span>
       </div>

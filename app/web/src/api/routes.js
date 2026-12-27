@@ -1,6 +1,6 @@
 // One function per service endpoint (see app/service/README.md and the route files under app/service/src).
 // Paths are built here and nowhere else.
-import { ASK_LIMIT_MS, SEND_LIMIT_MS, headExists, request, requestBytes, requestBytesWithProgress, upload } from "./http.js";
+import { ASK_LIMIT_MS, SEND_LIMIT_MS, headExists, headType, request, requestBytes, requestBytesWithProgress, upload } from "./http.js";
 
 const seg = (value) => encodeURIComponent(String(value));
 /** The Content-Type a picture's bytes are sent with: its own when it says it is a picture, else plain bytes (the service decides by the bytes). */
@@ -513,6 +513,8 @@ export const pictureOriginalUrl = (attachmentId) => `/api/pictures/${seg(attachm
  */
 export const avatarUrl = (principalId, version = 0) =>
   `/api/principals/${seg(principalId)}/avatar${version ? `?v=${encodeURIComponent(String(version))}` : ""}`;
+/** Whether the avatar at `url` (`avatarUrl`) is a picture somebody chose, not the letter the service draws without one (an SVG, which no chosen picture is). */
+export const avatarChosen = async (url) => /^image\/(?!svg)/.test((await headType(url)) ?? "");
 export const myAvatarUploadUrl = () => "/api/me/avatar";
 /** Replaces my avatar with the image file (PNG, JPEG or WebP, at most 2 MiB; the service decides by the bytes). → {ok: true} */
 export const uploadAvatar = (file) => requestBytes("PUT", myAvatarUploadUrl(), file, pictureType(file));

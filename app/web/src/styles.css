@@ -1541,6 +1541,8 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 .profile-head > div:not(.head-actions) { flex: 1 1 12em; min-width: min(12em, 100%); }
 .eyebrow { font-size: 18px; font-weight: 700; color: var(--ink-2); }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* On a phone the three of my own Agent's page fill one row, 360px wide as well; where they do not fit, no row is left ragged. */
+@media (max-width: 480px) { .agent-detail .head-actions .btn { flex: 1 1 auto; padding-inline: 10px; } }
 .page .pills { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
 /* On a touch screen or a narrow page a pill (the list's filters, a page's tabs) keeps its drawn 34px and reaches 44px: a 5px ring above and
    below it, inside the row's own padding — the row scrolls sideways, so a ring outside it would be cut and would make it scroll. The row
@@ -1750,7 +1752,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 
 .avatar-editor { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .avatar-editor > p { flex-basis: 100%; margin: 0; }
-.settings-me { display: flex; align-items: center; gap: 14px; padding: 4px 20px 14px; }
+.settings-me strong { overflow-wrap: anywhere; }
 
 /* ───────── side panels */
 .side { display: flex; flex-direction: column; min-height: 0; height: 100%; }
@@ -2085,6 +2087,8 @@ button.viewer-original-btn { background: none; }
 .viewer-img[data-phase="loading"] { opacity: 0; }
 /* A picture made from source (ui/DiagramBlock.jsx) is drawn for the page's ground, not for the dark backdrop: on the page's surface. */
 .viewer-img[data-surface] { background: var(--surface-solid); }
+/* A face (pages/FaceButton.jsx): the circle its owner saw in 调整头像, as the small one is drawn (a picture not square: the middle of it). */
+.viewer-img[data-round] { aspect-ratio: 1; object-fit: cover; border-radius: 50%; }
 .viewer-img[data-scale]:not([data-scale="1"]) { cursor: grab; }
 .viewer-state { position: absolute; inset: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; pointer-events: none; color: var(--viewer-ink-2); }
 .viewer-state .btn { pointer-events: auto; color: var(--ink); }

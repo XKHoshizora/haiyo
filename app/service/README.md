@@ -5445,12 +5445,13 @@ the letter itself: restored within the three days, it goes out again, unless tha
 
 #### `GET /api/principals/:id/avatar`
 
-*Session: required.* Any person's avatar, your own Agents', and an Agent's that is a current member of a conversation
-you are a current member of (a group you share with it now): their image (`image/png`, `image/jpeg` or
-`image/webp`), or a generated `image/svg+xml` with their initial when they have none. Headers:
+*Session: required.* Any person's avatar, and that of an Agent you may see: your own, one that is a current member of a
+conversation you are a current member of (a group you share with it now), one you have blocked, and one that is
+discoverable to you (the lookup, below, says when): their image (`image/png`, `image/jpeg` or `image/webp`), or a
+generated `image/svg+xml` with their initial when they have none. Headers:
 `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=60`,
 `Content-Security-Policy: default-src 'none'; sandbox`. 404 `not_found` for an id that is no principal, and exactly
-the same for any other Agent — one you share no conversation with, or no longer (you left, or it did).
+the same for any other Agent, one you only used to share a conversation with among them (you left, or it did).
 
 #### `HEAD /api/principals/:id/avatar`
 
@@ -7992,7 +7993,7 @@ recipients are read), in this process: the hub and the pushes are one instance (
 `{"aps": {"alert": {"title": "<title>", "body": "<body>"}, "sound": "default", "thread-id": "<conversation id>", "badge"?: <n>}, "c": "<conversation id>"}`
 (`badge`: The number, above).
 `c` is what the app opens (`/chat/<c>`); `thread-id` groups a conversation's pushes on the phone. The alert's two strings are
-**the person's choice** (the owner's rule, 2026-12-07: 设置 → 通知里显示什么; `notificationDetail` of `GET`/`PATCH /api/me`,
+**the person's choice** (the owner's rule, 2026-12-07: 设置 → 通知里显示什么, in the iOS app only; `notificationDetail` of `GET`/`PATCH /api/me`,
 `accounts.notification_detail`, migration 088; per account, so it follows the person to every phone; read at each push, so a
 change takes effect at the next). The phone's own "hide previews" setting still applies on top:
 - `full` — 谁发的，和消息内容 (**the default**, for every account, as the mainstream messengers have it): title who wrote — the

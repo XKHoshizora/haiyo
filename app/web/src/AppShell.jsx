@@ -376,7 +376,7 @@ export default function Shell() {
   // (What is drawn decides, not the address: an address of a page that is not here draws the list, and that is no change.)
   const drawn = pane === "main" ? keyOf({ path, overlay }) : `${nav.section}:list`;
   const touch = useTouchScreen();
-  const announcer = useRouteFocus({ where: { key: drawn, path, pane, overlay, toWrite: nav.toWrite }, label, title, toBox: !oneColumn && !touch });
+  const announcer = useRouteFocus({ where: { key: drawn, path, pane, overlay, toWrite: nav.toWrite }, label, title, unread: unreadTotal(state), toBox: !oneColumn && !touch });
   const covered = Boolean(overlay) && sideOver;
   // With the on-screen keyboard up a chat's header stays on screen and its list is what gets shorter. By the keyboard mode (ui/kbdFlags.js): "old" the
   // shell is the visible part (ui/visualViewport.js `screenFrameFor`) for every field; "design3" (iOS Safari; ui/composerKeyboard.js `useShellFrame`) while

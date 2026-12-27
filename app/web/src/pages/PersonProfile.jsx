@@ -13,6 +13,7 @@ import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents } from "./AgentCard.jsx";
+import { FaceButton } from "./FaceButton.jsx";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 
 /** What stops me from writing to this person (a friend) or sending them a request (anyone else), or "" when I can. */
@@ -160,7 +161,9 @@ export function PersonProfile({ person, agents = null, onClose, onLive, returnTo
       <div className="person-sheet">
         <ul className="member-rows">
           <li>
-            <Avatar id={person.id} size={56} name={name} />
+            <FaceButton id={person.id} name={name}>
+              <Avatar id={person.id} size={56} name={name} />
+            </FaceButton>
             <div className="member-body">
               <RealNameLine id={person.id} profile={person} />
               <p className="muted">{accountOf(state, person)}</p>

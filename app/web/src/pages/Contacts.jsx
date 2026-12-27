@@ -32,6 +32,7 @@ import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
+import { FaceButton } from "./FaceButton.jsx";
 import { FriendshipRequests } from "./AgentFriends.jsx";
 import { AgentContactRows, agentContactRowsFor } from "./AgentContactRows.jsx";
 import { DealingsSection } from "./AgentDealings.jsx";
@@ -256,7 +257,9 @@ export function ContactCard() {
         <ChevronLeft size={20} aria-hidden="true" /> 返回通讯录
       </button>
       <header className="profile-head">
-        <Avatar id={id} size={84} />
+        <FaceButton id={id} name={who.name}>
+          <Avatar id={id} size={84} />
+        </FaceButton>
         <div>
           <h2>
             {who.name} {blocked && <Tag tone="warn">已拉黑</Tag>}

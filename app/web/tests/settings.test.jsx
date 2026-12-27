@@ -82,6 +82,24 @@ describe("settings list: which page is open", () => {
   });
 });
 
+describe("settings list: my picture and name", () => {
+  it.each([390, 1280])("are one button that opens 我的资料 (%i px)", async (width) => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: width <= Number(/^\(max-width: (\d+)px\)$/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }));
+    try {
+      await openApp({ sync: baseSync });
+      await goSettings();
+      if (width > 860) await click(settingsRow("用量与余额"));
+      const me = screen.getByRole("button", { name: "我的资料：Mei @me_one" });
+      expect(me.querySelector(".avatar")).toBeTruthy();
+      await click(me);
+      expect(window.location.pathname).toBe("/settings/profile");
+      expect(document.querySelector(".app").dataset.pane).toBe("main");
+      expect(document.querySelector(".main-col .profile-head h2").textContent).toBe("我的资料");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 describe("settings list: the terms, the privacy policy and the contact page", () => {
   it("are rows of the list under 关于, each opening its public page in a new tab", async () => {
     await openApp({ sync: baseSync });
@@ -106,6 +124,32 @@ describe("profile page", () => {
     expect(inMain().queryByDisplayValue("me@example.test")).toBeNull();
     expect(inMain().queryByDisplayValue("@me_one")).toBeNull();
     expect(nameBox().value).toBe("Mei");
+  });
+
+  it("复制 beside my account name puts it on the clipboard as a friend types it, and says so; the saved one, not what is being typed", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await openApp({ sync: baseSync });
+      await goSettings();
+      fireEvent.change(screen.getByLabelText("账号名"), { target: { value: "me_two" } });
+      await click(within(document.querySelector(".profile-head")).getByRole("button", { name: "复制账号名" }));
+      expect(writeText.mock.calls).toEqual([["me_one"]]);
+      expect(toastText()).toBe("已复制");
+    } finally {
+      delete navigator.clipboard;
+    }
+  });
+
+  it("there is no 复制 beside my account name until the first load has said what it is", async () => {
+    const first = deferred();
+    await openApp({ sync: () => first.promise });
+    await goSettings();
+    const copy = () => within(document.querySelector(".profile-head")).queryByRole("button", { name: "复制账号名" });
+    expect(copy()).toBeNull();
+    first.resolve(baseSync());
+    await flush();
+    expect(copy()).toBeTruthy();
   });
 
   it("修改密码 leads to the page that sends the link to set a new one", async () => {

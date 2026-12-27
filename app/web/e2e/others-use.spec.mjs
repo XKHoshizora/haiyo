@@ -39,7 +39,8 @@ for (const [size, contextOptions] of SIZES) {
     await page.getByRole("button", { name: new RegExp(NAME) }).click();
     const main = page.getByRole("region", { name: NAME });
     await expect(main.getByRole("heading", { name: NAME })).toBeVisible();
-    await expect(page).toHaveTitle(`${NAME} · 设置 · Haiyo`);
+    // (The new Agent's hello is the one unread message.)
+    await expect(page).toHaveTitle(`(1) ${NAME} · 设置 · Haiyo`);
     expect(new URL(page.url()).pathname).toBe("/settings/others");
     await expect(main.locator("h2")).toHaveCount(1);
 

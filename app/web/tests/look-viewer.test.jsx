@@ -75,6 +75,7 @@ describe("the chat header", () => {
     expect(opener.querySelector(".avatar")).toBeTruthy();
     await click(opener);
     expect(viewerImg().getAttribute("src")).toBe(`/api/agents/${AGB}/look/full?rev=3`);
+    expect(viewerImg().hasAttribute("data-round")).toBe(false); // the whole of it: a face alone is a circle (face-button.test.jsx)
     expect(within(dialog()).getByText("小帮手的形象")).toBeTruthy();
     expect(within(dialog()).getByRole("button", { name: "举报这张形象" })).toBeTruthy();
     expect(within(dialog()).queryByRole("link", { name: /下载/ })).toBeNull();

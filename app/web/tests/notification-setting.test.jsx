@@ -5,15 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { ANN, D1, ME, apiError, direct, syncOf, wire } from "./fixtures.js";
 import { flush, installBrowser, openApp } from "./harness.jsx";
+import { installShell } from "./shell-fake.js";
 
 /**
  * 设置 → 通知 → 通知里显示什么 (the owner's rule, 2026-12-07): one question, three answers saying what the notification shows, saved at
  * once (no save button: the account's settings beside it have none), the account's own (`GET`/`PATCH /api/me` `notificationDetail`),
- * read again when the list is drawn — so a reload keeps it.
+ * read again when the list is drawn — so a reload keeps it. In the iOS app only: in a browser the site shows no notifications.
  */
-beforeEach(() => installBrowser());
+let shell;
+beforeEach(() => {
+  installBrowser();
+  shell = installShell();
+});
 afterEach(() => {
   cleanup();
+  shell.remove();
   vi.restoreAllMocks();
 });
 
@@ -50,6 +56,16 @@ describe("通知里显示什么", () => {
     expect(radio("只显示是谁发的").checked).toBe(false);
     // Saved at once: no save button in it.
     expect(within(group().closest("li")).queryByRole("button")).toBeNull();
+  });
+
+  it("in a browser there is neither the question nor the heading 通知", async () => {
+    shell.remove();
+    await openApp({ sync: baseSync, api: service("full") });
+    await goSettings();
+    const labels = [...document.querySelectorAll(".list-col .rows-label")].map((x) => x.textContent);
+    expect(labels).toContain("关于");
+    expect(labels).not.toContain("通知");
+    expect(screen.queryByRole("radiogroup", { name: "通知里显示什么" })).toBeNull();
   });
 
   it("each answer is saved at once, sent as full | sender | none, and shown chosen", async () => {

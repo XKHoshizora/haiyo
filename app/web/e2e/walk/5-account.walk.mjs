@@ -1,5 +1,5 @@
-// The account itself: every page of 设置, a new name, what a notification shows, the theme, a new password by mail, signing out and in
-// again, and deleting the account: what it says before, the wrong password, the receipt, and coming back within the fourteen days.
+// The account itself: every page of 设置, a new name, the theme, a new password by mail, signing out and in again, and deleting the
+// account: what it says before, the wrong password, the receipt, and coming back within the fourteen days.
 import { home, test, expect, look, onAnOpenSite, screenOf, sendsMail } from "./walk.mjs";
 import { mailLink, newPassword } from "../support/accounts.mjs";
 import { goTo, signInUi, signOutUi } from "../support/app.mjs";
@@ -21,7 +21,7 @@ const toTheEnd = (page, column) => page.evaluate((selector) => {
   for (const el of document.querySelectorAll(selector)) if (el.scrollHeight > el.clientHeight + 4) el.scrollTop = el.scrollHeight;
 }, `${column} *`);
 
-test("设置: every page, a new name, notifications, the theme", async ({ people }) => {
+test("设置: every page, a new name, the theme", async ({ people }) => {
   test.setTimeout(240_000);
   const ann = await people.member("walkO", { displayName: "小林", contextOptions: screenOf() });
   const page = ann.page;
@@ -52,12 +52,9 @@ test("设置: every page, a new name, notifications, the theme", async ({ people
   await page.waitForTimeout(700);
   await look(page, "509-name-changed", { themes: ["light"] });
   await page.goto("/settings");
-  // (It is saved first and shown chosen when the service has it.)
-  await page.getByRole("radio", { name: "只显示是谁发的" }).click();
-  await expect(page.getByRole("radio", { name: "只显示是谁发的" })).toBeChecked();
   await page.getByRole("radio", { name: /深色/ }).check();
   await page.waitForTimeout(500);
-  await look(page, "510-notifications-and-theme", { themes: ["dark"] });
+  await look(page, "510-theme", { themes: ["dark"] });
 });
 
 test("a new password by mail, signed in; signing out and in again", async ({ people }) => {

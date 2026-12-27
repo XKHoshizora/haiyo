@@ -16,6 +16,7 @@ import { openAgentChat } from "./AgentForm.jsx";
 import { FriendOffer } from "./AgentFriends.jsx";
 import { useVisitRequest } from "./useVisitRequest.js";
 import { daysLeft } from "./untilText.js";
+import { FaceButton } from "./FaceButton.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 
@@ -117,7 +118,9 @@ function WithLook({ agentId, name, said = 0, mine, children }) {
 export function AgentFace({ id, name, mark = null, children }) {
   return (
     <div className="agent-found-head">
-      <Avatar id={id} size={48} name={name} />
+      <FaceButton id={id} name={name}>
+        <Avatar id={id} size={48} name={name} />
+      </FaceButton>
       <div className="member-body">
         <strong>{name}</strong> <Tag>Agent</Tag>
         {mark && (

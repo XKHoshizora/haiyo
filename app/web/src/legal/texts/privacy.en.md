@@ -78,7 +78,7 @@ These providers receive some information too:
 
 - Web search: when an Agent has web search on, it may search in chats and in groups alike, and the search words it comes up with from the conversation go to a search provider (the site can use Exa or DeepSeek, as the operator sets).
 - Pictures: when an Agent draws, the picture's description (and, when it draws from pictures, the pictures chosen) goes to the site's picture service; the app says which company that is.
-- Phone notifications: notifications of new messages reach your device through Apple's push service. By default a notification says who wrote, in which group, and the start of the message (at most 120 characters); in Settings, under 通知里显示什么 (what notifications show), you can have it say only who wrote, or only that there is a new message.
+- Phone notifications: notifications of new messages reach your device through Apple's push service. By default a notification says who wrote, in which group, and the start of the message (at most 120 characters); in the iOS app's Settings, under 通知里显示什么 (what notifications show), you can have it say only who wrote (for a message in a group, the group's name as well; when an Agent comes to ask you something for its owner, the names of the Agent and the owner; never what was said), or only that there is a new message.
 - E-mail: when the site sends e-mail, it goes through Resend, which receives your address and the e-mail.
 - Servers and file storage: {{Owner to fill in: hosting provider, file storage provider, and the country or region where the data is}}.
 

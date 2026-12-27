@@ -2,6 +2,7 @@ import { pushRegistration, retryPush, watchRegistration } from "../shell/push.js
 import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { ReadFailure } from "./ReadFailure.jsx";
+import { inShell } from "../shell/bridge.js";
 import { usePushPermission } from "../shell/useShell.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { useUp } from "../state/appHistory.js";
@@ -31,7 +32,7 @@ import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } f
 import { ModelSelect, rowDescription } from "./ModelSelect.jsx";
 import { Select } from "../ui/Select.jsx";
 import { refusalText, settled, useAction, useRowWrite } from "./useAction.js";
-import { save } from "./messageActions.js";
+import { copyAction, save } from "./messageActions.js";
 import { MY_DATA_URL } from "../api/routes.js";
 import { LEGAL_DOCS, LEGAL_LINK_NAMES, LEGAL_PATHS } from "../legal/docs.js";
 
@@ -83,7 +84,7 @@ export const NOTIFICATION_OPTIONS = [
 ];
 
 /**
- * 通知 in the settings list: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
+ * 通知 in the settings list of the iOS app: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
  * account's own, `PATCH /api/me` on a choice; nothing is toasted, a refusal is said under it and the choice stays as the service holds
  * it). The service reads it at the next push, on every phone of the account.
  *
@@ -154,24 +155,27 @@ export function SettingsList() {
   const oneColumn = useOneColumn();
   const signOut = useMySignOut();
   const self = entity(state, ME) || { name: "", handle: "" };
+  const myName = state.account?.displayName ?? "";
   const open = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
   // (In one column the list stands alone: no page is open beside it, so none is marked.)
   const page = (key, note) => (
     <SettingsRow name={SETTINGS_PAGE_NAMES[key]} note={note} current={!oneColumn && state.nav.settingsPage === key} onOpen={() => open({ settingsPage: key })} />
   );
-  // In the iOS app, when the system's notifications are off for it: one quiet line, no banner, no question.
+  // When the system's notifications are off for the app: one quiet line, no banner, no question.
   const notificationsOff = usePushPermission() === "denied";
   const registration = useSyncExternalStore(watchRegistration, pushRegistration);
   return (
     <>
       <ListHeader title="设置" />
-      <div className="settings-me">
+      {/* (My own face and name are what one presses to change them: the same page as the first row.) */}
+      <button type="button" className="row settings-me" aria-label={`${SETTINGS_PAGE_NAMES.profile}：${myName} ${self.handle}`} onClick={() => open({ settingsPage: "profile" })}>
         <Avatar id={ME} size={56} />
-        <div>
-          <strong>{state.account?.displayName ?? ""}</strong>
-          <p className="muted">{self.handle}</p>
-        </div>
-      </div>
+        <span className="row-body">
+          <strong>{myName}</strong>
+          <span className="muted">{self.handle}</span>
+        </span>
+        <ChevronRight className="row-chevron" size={18} aria-hidden="true" />
+      </button>
       <ul className="rows">
         {page("profile", "昵称、头像与账号")}
         {page("providers", "你自己的模型服务账号与密钥")}
@@ -180,12 +184,17 @@ export function SettingsList() {
         {page("memory", "记住的关于你的事，可以在这里整理")}
         {page("blocks", "你拉黑的人和 Agent，可在这里解除")}
         {LEGAL_DOCS.includes("help") && <SettingsRow name={LEGAL_LINK_NAMES.help} note="难受的时候，可以打电话找人说说话" href={LEGAL_PATHS.help} />}
-        <li className="rows-label">通知</li>
-        {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
-        {!notificationsOff && registration === "failed" && (
-          <li className="rows-note"><ReadFailure retry={retryPush}>新消息提醒没能开启。</ReadFailure></li>
+        {/* (Only the app notifies: a browser has nothing to show, so it is asked nothing.) */}
+        {inShell() && (
+          <>
+            <li className="rows-label">通知</li>
+            {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
+            {!notificationsOff && registration === "failed" && (
+              <li className="rows-note"><ReadFailure retry={retryPush}>新消息提醒没能开启。</ReadFailure></li>
+            )}
+            <NotificationSetting />
+          </>
         )}
-        <NotificationSetting />
         <AppearanceSetting />
         {/* (In one column no profile page is open beside this list: the way out of the account is here.) */}
         {oneColumn && signOut && (
@@ -393,7 +402,7 @@ function DownloadMyData() {
 }
 
 function ProfilePage() {
-  const { state, actions } = useStore();
+  const { state, dispatch, actions } = useStore();
   const signOut = useMySignOut();
   // (Before the first load there is no account yet: the page shows what the people table knows.)
   const self = entity(state, ME);
@@ -404,7 +413,11 @@ function ProfilePage() {
       <header className="profile-head">
         <div>
           <h2>我的资料</h2>
-          <p className="muted">{account.displayName} @{account.handle}</p>
+          <p className="muted">
+            {account.displayName} @{account.handle}{" "}
+            {/* (What a friend types to add me; not known before the first load.) */}
+            {state.account?.handle && <Btn small variant="text" aria-label="复制账号名" onClick={copyAction(dispatch, state.account.handle).run}>复制</Btn>}
+          </p>
         </div>
       </header>
       <div className="page-body">

@@ -2369,6 +2369,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         return null;
       }
     },
+    /** Whether the avatar at `url` is a picture to be shown large (pages/FaceButton.jsx); not known: no. Never throws. */
+    avatarChosen: async (url) => {
+      try {
+        return (await api.avatarChosen(url)) === true;
+      } catch {
+        return false;
+      }
+    },
     answerPersonaFact: (agentId, seq, move) => call(() => api.answerPersonaFact(agentId, seq, move)),
     // The people it names (who used my Agents today, whom I stopped) join the model: each is then a person the pages can draw by id,
     // a friend or not (the use page links to their profile, where 停止往来 lives).
