@@ -126,6 +126,20 @@ describe("profile page", () => {
     expect(nameBox().value).toBe("Mei");
   });
 
+  it("复制 beside my account name puts it on the clipboard as a friend types it, and says so; the saved one, not what is being typed", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await openApp({ sync: baseSync });
+      await goSettings();
+      fireEvent.change(screen.getByLabelText("账号名"), { target: { value: "me_two" } });
+      await click(within(document.querySelector(".profile-head")).getByRole("button", { name: "复制账号名" }));
+      expect(writeText.mock.calls).toEqual([["me_one"]]);
+      expect(toastText()).toBe("已复制");
+    } finally {
+      delete navigator.clipboard;
+    }
+  });
   it("修改密码 leads to the page that sends the link to set a new one", async () => {
     await openApp({ sync: baseSync });
     await goSettings();

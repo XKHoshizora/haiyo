@@ -31,7 +31,7 @@ import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, useModelSources } f
 import { ModelSelect, rowDescription } from "./ModelSelect.jsx";
 import { Select } from "../ui/Select.jsx";
 import { refusalText, settled, useAction, useRowWrite } from "./useAction.js";
-import { save } from "./messageActions.js";
+import { copyAction, save } from "./messageActions.js";
 import { MY_DATA_URL } from "../api/routes.js";
 import { LEGAL_DOCS, LEGAL_LINK_NAMES, LEGAL_PATHS } from "../legal/docs.js";
 
@@ -396,7 +396,7 @@ function DownloadMyData() {
 }
 
 function ProfilePage() {
-  const { state, actions } = useStore();
+  const { state, dispatch, actions } = useStore();
   const signOut = useMySignOut();
   // (Before the first load there is no account yet: the page shows what the people table knows.)
   const self = entity(state, ME);
@@ -407,7 +407,11 @@ function ProfilePage() {
       <header className="profile-head">
         <div>
           <h2>我的资料</h2>
-          <p className="muted">{account.displayName} @{account.handle}</p>
+          <p className="muted">
+            {account.displayName} @{account.handle}{" "}
+            {/* (What a friend types to add me.) */}
+            <Btn small variant="text" aria-label="复制账号名" onClick={copyAction(dispatch, account.handle).run}>复制</Btn>
+          </p>
         </div>
       </header>
       <div className="page-body">
