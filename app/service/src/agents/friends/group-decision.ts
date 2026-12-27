@@ -131,11 +131,15 @@ const measured = (s: { x: string }) => ({
  * (0.58 to 0.75 for an open question on the live site, 2026-12-23), below the bar that keeps a line to nobody from drawing everybody, and
  * nobody answered. Wordings to choose from by measuring (scripts/calibrate-group-follow.ts --room; docs/acceptance/agent-friends/groups.md):
  * the service asks `ROOM_WORDING`, and nothing at all while `groupRoomAt` is null. `noReply` asks for the consequence, not the kind of line.
+ * `zh` was asked until 2026-12-27: it hears questions and requests for words, and half hears a thing to DO (「一个小时后叫我去收衣服」 0.44 to
+ * 0.74), so that among Agents that do not speak by themselves nobody took it.
  */
 export const ROOM = "room";
 export const ROOM_WORDINGS = {
   zh: { instructions: "`latest` 这句话，是不是在向群里的 Agent 问一件事、要一样东西，而且没有指定谁，哪一位来回应都行？",
     criteria: { true: "问知识、问意见、求推荐、请人帮忙想点什么或者写点什么，谁接都可以", false: "不等回应的一句话（说近况、感叹、反问、道谢），或者只说给某一位真人、某一位 Agent" } },
+  task: { instructions: "`latest` 这句话，是不是在向群里的 Agent 问一件事、要一样东西，或者让人替他做一件事，而且没有指定谁，哪一位来接都行？",
+    criteria: { true: "问知识、问意见、求推荐、请人帮忙想点什么或者写点什么、要人到点提醒他，谁接都可以", false: "不等回应的一句话（说近况、说自己打算做什么、感叹、反问、道谢），或者只说给某一位真人、某一位 Agent" } },
   en: { instructions: "Does `latest` ask for something that any one of the Agents in `room` may take up: an answer, an opinion, an idea, a hand?",
     criteria: { true: "a question or a request left open to whoever wants to answer", false: "a remark, an exclamation, thanks or a rhetorical question that waits for no answer, or a line to one particular person or one particular Agent" } },
   noReply: { instructions: "如果群里的 Agent 谁都不回应 `latest`，说这句话的人会不会觉得自己问了却没人理？",
@@ -148,7 +152,7 @@ export type RoomWording = keyof typeof ROOM_WORDINGS;
  * own to add may still say it, as beside one that answers.) */
 export const rulesFor = <R extends Pick<FriendsConfig, "groupRoomAt">>(rules: R, line: { picked: readonly string[]; called: readonly string[] }, options: ReadonlyArray<{ id: string }>): R =>
   line.picked.length || line.called.some((id) => !options.some((m) => m.id === id)) ? { ...rules, groupRoomAt: null } : rules;
-export const ROOM_WORDING: RoomWording = "zh";
+export const ROOM_WORDING: RoomWording = "task";
 export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Question => ({ key, type: "noul", ...ROOM_WORDINGS[wording] });
 
 /**

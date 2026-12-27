@@ -10077,8 +10077,8 @@ and `JUDGE_MODEL` in the environment, `--tune` measures both wordings on 60 inve
 once on the other 60. The wording defaults to the service's `FOLLOW_WORDING`. Keep the measured wording and threshold
 together. The optional zero-based `quote` in a sample indexes its history (`tail`).
 With `--room` first, the same script measures who answers a person's line in a group of Agents (`FRIENDS.groupRoomAt`), on
-`calibration/group-room.jsonl` and, held out, `calibration/group-room-heldout.jsonl`. With `--each` first it measures whether such a line
-asks each of them for an answer of their own (`FRIENDS.groupEachAt`), on the two halves of `calibration/group-each.json`. With `--discuss` first
+the lines of `calibration/group-room*.jsonl` (`group-room-tasks*` are things to do put to the room; held out: `group-room-tasks-heldout.jsonl`).
+With `--each` first it measures whether such a line asks each of them for an answer of their own (`FRIENDS.groupEachAt`), on the two halves of `calibration/group-each.json`. With `--discuss` first
 it measures whether such a line asks them to talk something over (`DISCUSSION`), on `calibration/group-discuss.json`, and that no old line of the other two
 comes out worse. It asks eight at a time and prints counts and the ids of the misses only. With `--files` first it measures, in the same way, who answers a picture,
 a recording or another file a person sends there, told as today (`[文件] name`) or by its kind (`[图片]`), on `calibration/group-files.json`.

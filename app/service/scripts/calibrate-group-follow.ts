@@ -109,9 +109,12 @@ function fromEnvironment(): Judge {
 const roomClasses = {
   question: [12, "one"], request: [8, "one"], poll: [6, "everybody"], each: [5, "everybody"], remark: [8, "nobody"], rhetorical: [5, "nobody"],
   person: [5, "nobody"], named: [5, "names"], thanks: [3, "nobody"], exclamation: [3, "nobody"],
+  task: [0, "one"], plan: [0, "nobody"],
 } as const;
+/** Things to do, put to the room, have files of their own, each with this many of a class. */
+const taskCounts: Partial<Record<keyof typeof roomClasses, number>> = { task: 16, plan: 10, person: 5, named: 5, remark: 4 };
 const roomSchema = z.strictObject({
-  id: z.string().regex(/^g[rs]\d{3}$/), heldout: z.boolean(), lang: z.enum(["zh", "ja", "en"]), class: z.enum(Object.keys(roomClasses) as Array<keyof typeof roomClasses>),
+  id: z.string().regex(/^g[rst]\d{3}$/), heldout: z.boolean(), lang: z.enum(["zh", "ja", "en"]), class: z.enum(Object.keys(roomClasses) as Array<keyof typeof roomClasses>),
   agents: z.array(z.strictObject({ name: field, owner: field, intro: field, field })).min(2).max(7), people: z.array(field).min(1).max(2),
   tail: z.array(z.tuple([field, field])).max(6), sender: field, message: field, label: z.union([z.enum(["one", "everybody", "nobody"]), z.array(field).min(1)]),
 });
@@ -130,22 +133,24 @@ function inBothHalves() {
 
 /**
  * Both halves; the held-out one is written by somebody else and may not be there yet. A problem names the sample, never its words. The first
- * held-out set was used on 2026-12-23 at 0.5; what was learned after that moved the threshold, so it is read with the tuning half since.
+ * two held-out sets were used on 2026-12-23; what was learned after that moved the threshold and the wording, so they are read with the tuning
+ * half since.
  */
 function readRooms() {
-  const read = (name: string, heldout: boolean, spent = false): RoomItem[] => {
+  const read = (name: string, heldout: boolean, spent = false, tasks = false): RoomItem[] => {
     const file = new URL(`../calibration/${name}.jsonl`, import.meta.url);
     if (heldout && !spent && !existsSync(file)) return [];
     const items = readFileSync(file, "utf8").trim().split(/\r?\n/).map((line, i) => {
       try { return roomSchema.parse(JSON.parse(line)); } catch { return fail(`Invalid sample at line ${i + 1} of ${name}`); }
     });
     // (The second held-out set leans on the two kinds the first got too few of: lines to another person, and casual ones to the whole room.)
-    if (!heldout || spent) for (const [kind, [count]] of Object.entries(roomClasses)) if (items.filter((i) => i.class === kind).length !== count) fail(`${name}: ${count} of ${kind}`);
-    for (const [lang, least] of [["zh", 24], ["ja", 12], ["en", 12]] as const) if (items.filter((i) => i.lang === lang).length < least) fail(`${name}: at least ${least} in ${lang}`);
+    const counts = Object.entries(roomClasses).map(([kind, [count]]) => [kind, tasks ? taskCounts[kind as keyof typeof roomClasses] ?? 0 : count] as const);
+    if (name !== "group-room-heldout-2") for (const [kind, count] of counts) if (items.filter((i) => i.class === kind).length !== count) fail(`${name}: ${count} of ${kind}`);
+    for (const [lang, least] of tasks ? ([["zh", 16], ["ja", 8], ["en", 8]] as const) : ([["zh", 24], ["ja", 12], ["en", 12]] as const)) if (items.filter((i) => i.lang === lang).length < least) fail(`${name}: at least ${least} in ${lang}`);
     if (items.some((i) => i.heldout !== heldout)) fail(`${name}: heldout`);
     return spent ? items.map((i) => ({ ...i, heldout: false })) : items;
   };
-  const items = [...read("group-room", false), ...read("group-room-heldout", true, true), ...read("group-room-heldout-2", true)];
+  const items = [...read("group-room", false), ...read("group-room-heldout", true, true), ...read("group-room-heldout-2", true, true), ...read("group-room-tasks", false, false, true), ...read("group-room-tasks-heldout", true, false, true)];
   const twice = inBothHalves();
   const ids = new Set<string>();
   for (const item of items) {
@@ -155,7 +160,7 @@ function readRooms() {
     const other = item.people.find((p) => p !== item.sender);
     if (ids.has(item.id) || known.size !== agents.length + item.people.length || item.agents.some((a) => !item.people.includes(a.owner)) || !item.people.includes(item.sender)
       || item.tail.some(([who]) => !known.has(who)) || (label === "names" ? !Array.isArray(item.label) || item.label.some((n) => !agents.includes(n)) : item.label !== label)
-      || (item.class === "person" && !(other && (item.heldout || item.message.includes(other)))) || (item.class === "thanks" && !item.tail.length)) fail(`Invalid room, writer or label at ${item.id}`);
+      || (item.class === "person" && !(other && (item.heldout || item.id.startsWith("gs") || item.message.includes(other)))) || (item.class === "thanks" && !item.tail.length)) fail(`Invalid room, writer or label at ${item.id}`);
     ids.add(item.id);
     if (twice([...known, ...item.tail.map(([, text]) => text), item.message], item.heldout)) fail(`A name or a sentence of both halves at ${item.id}`);
   }
@@ -256,18 +261,18 @@ async function roomBench(o: { check?: boolean | undefined; heldout?: boolean | u
     return true;
   }
   const half = items.filter((i) => i.heldout === !!o.heldout);
-  if (!half.length) fail("group-room-heldout-2.jsonl is not written yet");
+  if (!half.length) fail("group-room-tasks-heldout.jsonl is not written yet");
   const judge = makeJudge();
   const reads: RoomRead[] = [];
-  for (const item of half) {
+  await eightAtOnce(half.map((item, i) => ({ item, i })), async ({ item, i }) => {
     const { requests } = roomRequests(item);
     const replies = await Promise.all(requests.map(({ state, questions }) => judge.ask(JSON.stringify(state), questions, undefined, "json").catch(() => null)));
     const answers = new Map(replies.flatMap((r) => (r ? [...r] : [])));
-    reads.push({ item, answers, whole: requests.every((r) => r.questions.every((q) => answers.has(q.key))) });
+    reads[i] = { item, answers, whole: requests.every((r) => r.questions.every((q) => answers.has(q.key))) };
     const p = (key: string) => { const a = answers.get(key); return a?.type === "noul" ? Number(a.p.toFixed(3)) : null; };
     const all = (prefix: string) => requests.map((_, i) => p(`${prefix}_${i}`));
     emit({ id: item.id, class: item.class, ...Object.fromEntries(roomWordings.map((w) => [w, p(`${ROOM}_${w}`)])), closing: p("closing"), hush: p("hush"), addressed: all("addressed"), adds: all("adds") });
-  }
+  }, 3); // (Each asks about all its Agents at once.)
   // Without the question: what it is measured against.
   emit({ event: "group_room_before", ...roomTable(reads, ROOM_WORDING, null, rules) });
   if (o.heldout) {
@@ -548,9 +553,9 @@ function roundTable(rounds: DiscussSet["rounds"], reads: DiscussReads, at: numbe
 }
 
 /** Eight calls at a time: some four hundred lines and Agents one after the other would take several minutes. */
-async function eightAtOnce<T>(all: readonly T[], one: (t: T) => Promise<void>): Promise<void> {
+async function eightAtOnce<T>(all: readonly T[], one: (t: T) => Promise<void>, workers = 8): Promise<void> {
   let next = 0;
-  await Promise.all(Array.from({ length: 8 }, async () => { for (let i = next++; i < all.length; i = next++) await one(all[i]!); }));
+  await Promise.all(Array.from({ length: workers }, async () => { for (let i = next++; i < all.length; i = next++) await one(all[i]!); }));
 }
 
 async function discussBench(o: { check?: boolean | undefined; heldout?: boolean | undefined; at: number; wording: string; newAt: number }, emit: (row: Record<string, unknown>) => void, makeJudge: () => Judge): Promise<boolean> {
