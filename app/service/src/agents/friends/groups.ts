@@ -39,7 +39,7 @@ import { causeLine } from "../context.ts";
 import { refusedInGroup } from "../refusal.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { namesakesHere } from "../names.ts";
-import { callName, labelName, labelSafe, oneLine, type Namesakes } from "../runtime/prompt.ts";
+import { callName, labelName, labelSafe, oneLine, type Named, type Namesakes } from "../runtime/prompt.ts";
 import { lockAgent } from "../store.ts";
 import { chatTranscript, continueLines, type TranscriptLine } from "./continue.ts";
 import { candidates, closes, GROUP_ASKED, groupQuestions, groupState, decideLine, nothingToAdd, rulesFor, toldToStop, waitingQuestion, whomItCalls, type Candidate, type Picked } from "./group-decision.ts";
@@ -383,18 +383,36 @@ export function placesAfter(
   return { waiting, causes: { ...changed, ...causes }, dropped: owed.filter((agent) => !waiting.includes(agent)).length };
 }
 
+/** The Agents' lines here after line `seq`, oldest first: who wrote it, the cause of the turn that did (`wrote`; null: no record of what it was
+ * for), and whether it only announces something. */
+async function writtenSince(q: Queryable, id: string, seq: number) {
+  const { rows } = await q.query<Named & { wrote: GroupCause | null; unkept: boolean }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, w.group_cause as wrote, m.body ? 'unkept' as unkept
+       from messages m join principals p on p.id = m.sender_id and p.kind = 'agent'
+       left join agent_runs w on w.id::text = m.client_txn and w.agent_id = m.sender_id and w.conversation_id = m.conversation_id
+      where m.conversation_id = $1 and m.kind = 'text' and m.removed_at is null and m.seq > $2 order by m.seq`, [id, seq],
+  );
+  return rows;
+}
+
 /** What has been answered here since the oldest question that still has somebody waiting to answer it (`answeredBy`). */
 async function answeredHere(t: Tx, id: string, causes: Record<string, GroupCause>): Promise<Set<number>> {
   const owed = Object.values(causes).flatMap(seqsOf);
   if (!owed.length) return new Set();
-  const { rows } = await t.query<{ wrote: GroupCause }>(
-    `select w.group_cause as wrote
-       from messages m join agent_runs w on w.id::text = m.client_txn and w.agent_id = m.sender_id and w.conversation_id = m.conversation_id
-      where m.conversation_id = $1 and m.kind = 'text' and m.removed_at is null and not m.body ? 'unkept' and w.group_cause is not null
-        and m.seq > $2`, [id, Math.min(...owed)],
-  );
-  return answeredBy(rows.map((r) => r.wrote));
+  return answeredBy((await writtenSince(t, id, Math.min(...owed))).filter((l) => !l.unkept).map((l) => l.wrote));
 }
+
+/** The other Agents who have said something to line `seq`, each once, in the order they did: by what each of the lines `since` was written
+ * for, never by who has spoken. Null when one of those lines has no record of that. */
+export function answeredLine(since: ReadonlyArray<Named & { wrote: GroupCause | null }>, seq: number, self: string): Named[] | null {
+  const others = since.filter((l) => l.id !== self);
+  if (others.some((l) => l.wrote === null)) return null;
+  return [...new Map(others.filter((l) => seqsOf(l.wrote).includes(seq)).map(({ id, name, handle }) => [id, { id, name, handle }])).values()];
+}
+
+/** `answeredLine`, from what is stored. */
+export const whoAnswered = async (q: Queryable, id: string, seq: number, self: string): Promise<Named[] | null> =>
+  answeredLine(await writtenSince(q, id, seq), seq, self);
 
 /** What a line comes to once it is judged, or once nobody could: whom it gives a place, and what else it does to the list. */
 interface Verdict {

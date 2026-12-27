@@ -118,7 +118,7 @@ import { basisHash } from "../errands/basis.ts";
 import { exactTs } from "../memory/write.ts";
 import { guardState } from "../errands/guard.ts";
 import { friendChatOf } from "../social/friend-chat.ts";
-import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, type FriendTurn, type GroupCause } from "./friends/groups.ts";
+import { askedOf, groupPeople, groupRoster, quietHours, seqsOf, turnSpeaks, whoAnswered, type FriendTurn, type GroupCause } from "./friends/groups.ts";
 import { saidOnce, spokenSince, yourTurn } from "./friends/said-before.ts";
 import { besideNote } from "./runtime/beside.ts";
 import { tapNote } from "./tools/ask.ts";
@@ -1140,6 +1140,8 @@ export class DbAgentPort implements AgentPort {
     const language = answer ? detectLanguage(answer.text, [agent.name, ownName, ...roster.map((m) => m.name), ...people.map((p) => p.name)]) ?? undefined : undefined;
     const { look, groupLook } = person ? replyLook(state, "group", false, null) : { look: "", groupLook: {} };
     const title = friend ? null : await loadGroupTitle(t, run.conversationId);
+    // Who has answered the person already. Where Agents go on among themselves there is no such question.
+    const answered = person && cause ? await whoAnswered(t, run.conversationId, cause.seq, agent.id) : null;
     // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
     // its owner, never hearsay), recorded for its owner like a visitor's reply; and what it did in this room, never elsewhere.
     const own = start ? await loadNotes(t, { ...agent, sharedNotes: false }, { place: "social", to: null }) : null;
@@ -1155,7 +1157,7 @@ export class DbAgentPort implements AgentPort {
       ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache, namesakes)
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
           title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
-          people, namesakes, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
+          people, namesakes, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, answered, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: offer.web ? { web: offer.web } : {} } : {}),
         }, forCache));
     const unmarked = systemFor(null, "").text;
@@ -1205,9 +1207,9 @@ export class DbAgentPort implements AgentPort {
     // lines it answers BEFORE the newest replies spend the budget. A pin alone could be left with no
     // words at all. Keep the newest suffix that fits after them, once and in order. If even those
     // alone are too long they get the usual treatment of the newest messages, including the minimum.
-    const answered = new Set(answer ? seqsOf(cause) : []);
+    const owed = new Set(answer ? seqsOf(cause) : []);
     // The line that closes the turn is set aside with them: it goes with whatever is left of what it answers.
-    const pins = entries.flatMap((e, i) => (e.closes || answered.has(places[i]!) ? [i] : []));
+    const pins = entries.flatMap((e, i) => (e.closes || owed.has(places[i]!) ? [i] : []));
     const history = (budget: number) => {
       let room = pins.reduce((left, i) => left - minimalTokens(entries[i]!, planned), budget);
       for (let i = entries.length - 1; i > (pins[0] ?? i); i--) {

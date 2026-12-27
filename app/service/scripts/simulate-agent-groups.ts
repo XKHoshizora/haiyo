@@ -25,7 +25,7 @@ import { GROUP_CONTEXT_MESSAGES, labelledEntry, reserveCitations } from "../src/
 import { turnText } from "../src/agents/conversation.ts";
 import { decisionLines, HUSH, YES, type TranscriptLine } from "../src/agents/friends/continue.ts";
 import { candidates, closes, decideLine, EACH, GROUP_ASKED, groupQuestions, groupState, nothingToAdd, ROOM, rulesFor, toldToStop, waitingQuestion, whomItCalls } from "../src/agents/friends/group-decision.ts";
-import { answeredBy, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
+import { answeredBy, answeredLine, owesPerson, placesAfter, placesToCheck, publicCard, seqsOf, type GroupCause } from "../src/agents/friends/groups.ts";
 import { saidOnce, spokenSince, yourTurn } from "../src/agents/friends/said-before.ts";
 import { contextBudget, ContextPlan, type ContextEntry } from "../src/agents/runtime/context.ts";
 import { detectLanguage } from "../src/agents/runtime/language.ts";
@@ -152,17 +152,19 @@ export interface Turn { system: string; withoutTools: string; messages: ModelCal
 /** The request of one Agent's turn: the service's own system text, labels and context plan, put together as port-impl.ts `friendPlan` does
  * with what it reads from the database. An Agent here has the clock and, answering a person,
  * the app's guide; no web search, no look and no notes. `told` false: without the line
- * that names the Agents who have just spoken (scripts/try-echo.mjs). */
-export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, told = true): Turn {
+ * that names the Agents who have just spoken (scripts/try-echo.mjs). `fact` false: without who has answered the line (scripts/try-first-answer.mjs). */
+export function groupTurn(room: Room, lines: readonly Line[], speaker: Member, cause: GroupCause, now: Date, once: (lines: readonly Line[]) => string[] = saidOnce, told = true, fact = true): Turn {
   const seen = lines.slice(-GROUP_CONTEXT_MESSAGES);
   const words = once(seen);
   const shown = seen.map((l, i) => ({ ...l, text: words[i]! }));
   const answering = shown.find((l) => l.seq === cause.seq) ?? null;
   const language = answering ? detectLanguage(answering.text) ?? undefined : undefined;
+  const answered = fact && answering && !answering.agent
+    ? answeredLine(lines.filter((l) => l.agent && l.seq > cause.seq).map((l) => ({ id: l.who, name: l.name, handle: l.handle, wrote: l.wrote ?? null })), cause.seq, speaker.id) : null;
   const systemFor = (tools: boolean, mark: string) => {
     const s = agentGroupSystemText(speaker, speaker.owner, room.members, now, ZONE, mark, {
       people: room.people.map((p) => ({ id: p.id, name: labelSafe(p.name), handle: p.handle, watching: true })), title: room.title, look: "", language, ownerAppellation: null,
-      opening: false, answering: answering && { ...answering, senderId: answering.who }, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
+      opening: false, answering: answering && { ...answering, senderId: answering.who }, answered, redraft: null, ...(tools ? { tools: { web: "unavailable" } } : {}),
     });
     return { ...s, text: `${s.text}\n\n${DIAGRAM_LINE_GROUP}`, rest: `${s.rest}\n\n${DIAGRAM_LINE_GROUP}` };
   };
