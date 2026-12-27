@@ -105,6 +105,7 @@
   "tests/care-prompt.test.ts": 100,
   "tests/catalog-refresh-app.test.ts": 300,
   "tests/catalog-refresh.test.ts": 2000,
+  "tests/chat-row.test.ts": 4300,
   "tests/check-samples.test.ts": 900,
   "tests/choices-hollow.test.ts": 9700,
   "tests/choices-off.test.ts": 900,

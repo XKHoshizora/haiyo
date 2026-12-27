@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { mutedSql, unreadAfterSql } from "../conversations/attention.ts";
+import { hiddenSeqSql, markedUnreadSql, mutedSql, unreadAfterSql } from "../conversations/attention.ts";
 import { groupsOn, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { notAcknowledgement, notDesk } from "../messages/model.ts";
@@ -41,6 +41,16 @@ const counted = `(c.type <> 'agent' or not exists (
              and me.role = 'speaker'`;
 
 /**
+ * What one chat adds to the number. One marked by hand (标为未读) is as a chat with one unread message, whatever my seat in it; so a muted one
+ * adds nothing for the mark. One taken off the list (不显示该聊天) adds nothing while it is off it: until something is said after the seq it was
+ * taken off at, or a notice comes that counts as unread. The web draws its list by the same rule (data/viewmodel.js `offList`).
+ */
+const adds = `greatest(case when not (${counted}) then 0 when ${mutedSql("me")} then u.mentions else u.n end,
+                          case when ${markedUnreadSql("me")} and not ${mutedSql("me")} then 1 else 0 end)`;
+const onList = `(${hiddenSeqSql("me")} is null or u.latest > ${hiddenSeqSql("me")}
+                    or exists (select 1 from messages m where m.conversation_id = c.id and m.seq > ${hiddenSeqSql("me")} and m.kind <> 'system'))`;
+
+/**
  * The two tab numbers together (web state/selectors.js unreadTotal and waitingForMe). One statement even without sync's snapshot:
  * an acceptance, a read or a new message cannot fall between its parts. Only current memberships with a tail to read need a range
  * of messages (conversation_id, seq). A push skips even that for histories outside the number and brings back one scalar. Sync
@@ -51,7 +61,7 @@ const counted = `(c.type <> 'agent' or not exists (
  * between Agent friends have their own list, outside 通讯录's number, even though a new one can ring the phone too.
  */
 export const unreadTotalSql = (config: Switches, entries: boolean): string =>
-  `select coalesce(sum(case when ${mutedSql("me")} then u.mentions else u.n end) ${entries ? `filter (where ${counted})` : ""}, 0)
+  `select coalesce(sum(${adds}) filter (where ${onList}), 0)
             + (select count(*) from friend_requests r where r.to_id = $1 and r.status = 'pending' and r.expires_at > now())
             ${config.social?.enabled ? `+ (select count(*) from principals p
                  join agents a on a.principal_id = p.id and a.deleted_at is null
@@ -59,8 +69,8 @@ export const unreadTotalSql = (config: Switches, entries: boolean): string =>
                 where p.owner_id = $1 and not exists (select 1 from agents s where s.principal_id = r.subject_id and s.deleted_at is not null))` : ""} as total
             ${entries ? ", jsonb_object_agg(c.id, jsonb_build_object('unread', u.n, 'latest', u.latest, 'mentions', u.mentions)) as counts" : ""}
        from memberships me join conversations c on c.id = me.conversation_id
-       cross join lateral (select count(*) as n, ${mentions} as mentions ${entries ? ", max(m.seq) as latest" : ""} ${unreadMessagesSql(config)}) u
-      where me.principal_id = $1 and me.left_seq is null and c.seq > ${unreadAfterSql("me")} ${entries ? "" : `and ${counted}`}`;
+       cross join lateral (select count(*) as n, ${mentions} as mentions, max(m.seq) as latest ${unreadMessagesSql(config)}) u
+      where me.principal_id = $1 and me.left_seq is null and (${markedUnreadSql("me")} or c.seq > ${unreadAfterSql("me")} ${entries ? "" : `and ${counted}`})`;
 
 export async function unreadTotal(q: Queryable, me: string, config: Switches, entries = false): Promise<{ total: number; byConversation?: Record<string, Reading> }> {
   const { rows } = await q.query<{ total: string; counts?: Record<string, Reading> | null }>(unreadTotalSql(config, entries), [me]);

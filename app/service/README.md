@@ -6058,6 +6058,26 @@ Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your
 When on, only your own sync and single-conversation entry add `pinned: true`, and the web client lists the chat above those that are not pinned.
 A new stay starts unpinned (migration `183_membership_pinned`). Its Down forgets only which chats were pinned.
 
+#### `PUT /api/conversations/:id/unread`
+
+*Session: required.* 标为未读, or take that mark off again, for your own current membership in any conversation, by the same rule as the mute
+above. Body `{"unread": boolean}`. Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the
+conversation refresh. When on, only your own sync and single-conversation entry add `markedUnread: true`: the web lists the chat as one with
+an unread message, and it adds one to the number (Push notifications, The number) unless it is muted. Your read marker does not move either
+way, so nobody else's 已读 changes. The web takes the mark off when the chat is opened, on whichever device.
+
+#### `PUT /api/conversations/:id/hidden`
+
+*Session: required.* 不显示该聊天: take the chat off your own list, for your own current membership in any conversation (one that is over, or
+that you only watch, too), by the same rule as the mute above. Body `{"seq": integer | null}`: the newest seq the page knew of, or `null` to
+put the chat back. Returns 200 `{"ok": true}`, or 404 `not_found` without a current seat. Only your sessions get the conversation refresh.
+Only your own entry then has `hiddenSeq`. The chat is off the list, and out of the number, while nothing was said in it after that seq by
+anybody, you included; a notice (somebody joined, the Agent noted something) does not bring it back, except one that counts as unread. So
+there is nothing to clear: the next message is compared with the seq. It is still found by the list's search, opened by its address, and
+muted, pinned and read as it was.
+
+Both start anew with a new stay (migration NNN, `189_chat_row`). Its Down forgets the marks, and puts every chat back on its list.
+
 #### `POST /api/conversations/:id/taken-out/seen`
 
 *Session: required.* 知道了 to 「你被移出了…」. No body. → 200 `{"ok": true}`, also when nothing waited or there is no such conversation. Nothing
@@ -7351,6 +7371,8 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "muted": true,       // only when my own current membership is muted
   "unreadMentions": 1, // only with muted, unread messages that call me (the whole message counts once)
   "pinned": true,      // only when I keep this chat at the top of my list
+  "markedUnread": true, // only when I marked it unread by hand
+  "hiddenSeq": 42,     // only when I took it off my list: off it while nothing was said after this seq
   "peerReadSeq": 41,   // direct chats: how far the other side has read; Agent conversations: how far the Agent has
                        // (it reads up to what a reply covers when the reply starts); absent in groups
   "whispers": 1        // how many of your own whispers there wait for your answer (Whispers: open, offering a button; a found_elsewhere one neither telling nor told, with a hit left); absent at 0, and nobody else's are counted
@@ -7870,7 +7892,8 @@ The other tab adds unexpired incoming friend requests
 and, with Agent social on, requests waiting on my Agents in 通讯录. No outgoing asks or separate Agent friendships.
 A whisper is separate. A notice counts only where the conversation counts it. Muting leaves the chat's unread count
 alone. Of a muted chat's unread messages only those naming me in their stored mentions count on the icon or ring
-my phone. There is no whole-group mention. A new stay starts unmuted. The number is exact, including zero.
+my phone. There is no whole-group mention. A new stay starts unmuted. A chat I marked unread by hand adds one, whatever my seat in it, if
+nothing in it does and it is not muted. A chat I took off my list adds nothing while it is off it. The number is exact, including zero.
 One statement per reading, with indexed lookups by current membership and conversation/seq, recipient/status and
 owner/Agent. Work grows with my current memberships, messages beyond their read markers, my Agents and pending
 requests. Sync takes its individual counts from that reading too. A push needs only the number.
