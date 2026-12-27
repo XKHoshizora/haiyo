@@ -11,6 +11,7 @@ import { A1, AG1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf,
 import { click, elapse, flush, installBrowser, push, toastText } from "./harness.jsx";
 import { createHash } from "node:crypto";
 import { PICK_HELLO, installShell } from "./shell-fake.js";
+import { album, storedPdf, storedPng } from "./albums.js";
 import { refreshHello, startShell, stopShell } from "../src/shell/bridge.js";
 import { messageActions } from "../src/pages/messageActions.js";
 import { viewerImages } from "../src/ui/ImageViewer.jsx";
@@ -484,6 +485,31 @@ describe("the picture's original, as the vendor made it", () => {
       }
       expect(fetchPicture).not.toHaveBeenCalled();
       expect(toastText()).toBe("已保存到相册");
+    });
+
+    it("a picture of an album goes to Photos from its menu, once while it is on its way; the album's other files are downloads still", async () => {
+      const [png, pdf] = [storedPng(1), storedPdf(2)];
+      shell = installShell({ hello: offering });
+      let answer;
+      shell.replies["photo.save"] = () => new Promise((done) => { answer = done; });
+      await startShell();
+      await openChat([album(A1, 1, ME_ID, [png, pdf])]);
+      const albumMenu = () => fireEvent.contextMenu(row(1).querySelector(".album-cell"));
+      albumMenu();
+      const button = item(`下载 ${png.name}`);
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect(button.disabled).toBe(true);
+      const url = `${window.location.origin}/api/attachments/${png.id}`;
+      expect(shell.named("photo.save").map((call) => call.args)).toEqual([{ url, name: png.name, type: png.mime }]);
+      answer({ saved: true });
+      await flush();
+      expect(toastText()).toBe("已保存到相册");
+      expect(links).toEqual([]);
+      albumMenu();
+      await click(item(`下载 ${pdf.name}`));
+      expect(links).toEqual([[`/api/attachments/${pdf.id}`, pdf.name, "noopener", true]]);
+      expect(shell.named("photo.save")).toHaveLength(1);
     });
 
     it("for a picture sent before messages kept the type, asks only for the headers and leaves the file to the shell", async () => {

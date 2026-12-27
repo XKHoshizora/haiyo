@@ -130,8 +130,8 @@ export function lookFromMessageAgent(state, conv, msg) {
  */
 export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null, lines = { above: [], below: [] } }) {
   const out = [];
-  // Asked at the tap, too: a menu may have been open while hello answered. Only the picture and its original can go to Photos;
-  // a file's 下载 (and an album's list of files) stays the browser's own download.
+  // Asked at the tap, too: a menu may have been open while hello answered. Only a picture (one of an album as well) and its original can go
+  // to Photos; any other file's 下载 stays the browser's own download.
   const picture = (id, label, icon, url, name, type) => ({
     id, label, icon, photo: url,
     run: () => (shellOffers("photo.save") ? savePicture(url, name, type, dispatch) : save(url, name)),
@@ -168,7 +168,10 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
   if (msg.kind === "text" && msg.picture?.original) out.push(picture("original", "下载原图", ImageDown, msg.picture.original.url, msg.picture.original.name, msg.picture.original.type));
   if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });
   if (msg.kind === "album") {
-    for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });
+    for (const item of msg.attachments) {
+      const [id, label] = [`download:${item.index}`, `下载 ${item.name}`];
+      out.push(item.inline ? picture(id, label, Download, item.url, item.name, item.mime) : { id, label, icon: Download, run: () => save(item.url, item.name) });
+    }
   }
   const expiresAt = Date.parse(msg.createdAt) + 120_000;
   if (conv?.id && msg.from === ME && canReply(msg) &&
