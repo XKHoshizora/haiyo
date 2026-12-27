@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import { calibrate } from "../scripts/calibrate-group-follow.ts";
+import { calibrate, FILE_WORDINGS } from "../scripts/calibrate-group-follow.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 
 it("validates both wordings and both halves offline and refuses an incomplete measurement", async () => {
@@ -203,6 +203,62 @@ it("--discuss is no pass with a call lost, and its held-out half is judged at on
   let calls = 0;
   const lost = await run(["--at", "0.5", "--new", "0.6"], { ask: async (...args) => (++calls === 2 ? Promise.reject(new Error("down")) : judge.ask(...args)) });
   expect([lost.ok, lost.rows[1]!.lost, JSON.stringify(lost.rows).includes("down")]).toEqual([false, 1, false]);
+});
+
+type FileSaid = string | { files: string[]; text?: string };
+const filesFile = JSON.parse(readFileSync(new URL("../calibration/group-files.json", import.meta.url), "utf8")) as { lines: Array<{ id: string; cast: string; class: string; tail?: Array<[string, FileSaid]>; message: FileSaid; to?: string[] }> };
+/** Hears a file only where it is told what kind it is; words, and whoever a line is said to, it always hears. */
+const filesJudge = () => scriptedJudge().answer((state, questions) => {
+  const { earlier, latest, x } = JSON.parse(state) as { earlier: Array<{ text: string }>; latest: { text: string }; x: string };
+  const seen = JSON.stringify([...earlier, latest].map((l) => l.text));
+  const line = filesFile.lines.find((l) => Object.values(FILE_WORDINGS).some((tell) => JSON.stringify([...(l.tail ?? []).map(([, said]) => said), l.message].map((m) => (typeof m === "string" ? m : tell(m)))) === seen))!;
+  const heard = line.class !== "remark" && !line.to && !(typeof line.message !== "string" && !line.message.text && latest.text.startsWith("[文件] "));
+  return Object.fromEntries(questions.map((q) => [q.key, q.key === "room" ? (heard ? 0.9 : 0.1) : q.key.startsWith("addressed_") && line.to?.includes(x) ? 0.95 : 0.1]));
+});
+
+it("--files tells the decision of a file in both ways, eight calls at a time, and takes the one that reaches somebody", async () => {
+  expect(FILE_WORDINGS.now({ files: ["a.jpg", "b.pdf"] })).toBe("[文件] a.jpg、b.pdf");
+  expect(FILE_WORDINGS.now({ files: ["a.jpg"], text: "谁的？" })).toBe("[文件] 谁的？");
+  expect([{ files: ["a.JPG"] }, { files: ["a.jpg", "b.png"], text: "哪张好？" }, { files: ["录音.m4a"] }, { files: ["合同.pdf"], text: "看看" }].map(FILE_WORDINGS.kind)).toEqual(["[图片]", "[2 张图片] 哪张好？", "[录音]", "[文件：合同.pdf] 看看"]);
+  const judge = filesJudge();
+  let under = 0, most = 0;
+  const counting = { ask: async (...args: Parameters<typeof judge.ask>) => { most = Math.max(most, ++under); await new Promise((r) => setTimeout(r, 1)); under--; return judge.ask(...args); } };
+  const rows: Record<string, any>[] = [];
+  expect(await calibrate(["--files", "--tune"], (r) => rows.push(r), () => counting)).toBe(true);
+  expect(most).toBe(8);
+  const of = (wording: string) => rows.filter((r) => r.event === "group_files_tune" && r.wording === wording);
+  // Alone, an album, a document, a recording: nine without a word of their own in this half reach nobody here as they are told now.
+  expect(of("now").map((r) => [r.take_part, r.unanswered, r.missed, r.crowded, r.lost, r.met])).toEqual([[true, 9, 0, 0, 0, false], [false, 9, 0, 0, 0, false]]);
+  expect(of("now")[0]!.classes).toEqual({ alone: 4, album: 1, document: 2, recording: 2 });
+  expect(of("kind").map((r) => [r.unanswered, r.missed, r.astray, r.crowded, r.lost, r.met, r.wrong])).toEqual([[0, 0, 0, 0, 0, true, []], [0, 0, 0, 0, 0, true, []]]);
+  expect(rows.at(-1)).toEqual({ event: "group_files_chosen", chosen: "kind", faults: { now: 18, kind: 0 } });
+  // Counts, and ids of the tuning half alone.
+  const said = JSON.stringify(rows);
+  for (const { message: m } of filesFile.lines) for (const text of typeof m === "string" ? [m] : [...m.files, ...(m.text ? [m.text] : [])]) expect(said.includes(text)).toBe(false);
+  const heldout = new Set(eachFile.casts.filter((c) => c.heldout).map((c) => c.id));
+  for (const l of filesFile.lines) if (heldout.has(l.cast)) expect(said.includes(l.id)).toBe(false);
+});
+
+it("--files checks itself offline, is no pass with a call lost, and judges its held-out half in one wording beside today's", async () => {
+  const offline = vi.fn(() => { throw new Error("unexpected judge"); });
+  const emit = vi.fn();
+  expect(await calibrate(["--files", "--check"], emit, offline)).toBe(true);
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({ event: "group_files_check", lines: 48, heldout: 24 }));
+  for (const args of [["--heldout"], ["--heldout", "--wording", "zh"], ["--heldout", "--at", "0.5", "--wording", "kind"], ["--tune", "--wording", "kind"], ["--each", "--check"]]) {
+    await expect(calibrate(["--files", ...args], () => {}, offline)).rejects.toThrow(/Use --check/);
+  }
+  expect(offline).not.toHaveBeenCalled();
+  const judge = filesJudge();
+  const run = async (wording: string, asked: { ask: typeof judge.ask } = judge) => {
+    const rows: Record<string, any>[] = [];
+    return { ok: await calibrate(["--files", "--heldout", "--wording", wording], (r) => rows.push(r), () => asked), rows };
+  };
+  const right = await run("kind");
+  expect([right.ok, right.rows.map((r) => [r.event, r.wording, r.met])]).toEqual([true, [["group_files_heldout", "now", false], ["group_files_heldout", "now", false], ["group_files_heldout", "kind", true], ["group_files_heldout", "kind", true]]]);
+  expect((await run("now")).ok).toBe(false);
+  let calls = 0;
+  const lost = await run("kind", { ask: async (...args) => (++calls === 1 ? Promise.reject(new Error("down")) : judge.ask(...args)) });
+  expect([lost.rows.reduce((n, r) => n + r.lost, 0), JSON.stringify(lost.rows).includes("down")]).toEqual([2, false]);
 });
 
 it("sweeps tuning twice and evaluates the disjoint held-out half only at the chosen threshold", async () => {

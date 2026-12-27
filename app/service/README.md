@@ -10025,7 +10025,8 @@ With `--room` first, the same script measures who answers a person's line in a g
 `calibration/group-room.jsonl` and, held out, `calibration/group-room-heldout.jsonl`. With `--each` first it measures whether such a line
 asks each of them for an answer of their own (`FRIENDS.groupEachAt`), on the two halves of `calibration/group-each.json`. With `--discuss` first
 it measures whether such a line asks them to talk something over (`DISCUSSION`), on `calibration/group-discuss.json`, and that no old line of the other two
-comes out worse. It asks eight at a time and prints counts and the ids of the misses only.
+comes out worse. It asks eight at a time and prints counts and the ids of the misses only. With `--files` first it measures, in the same way, who answers a picture,
+a recording or another file a person sends there, told as today (`[文件] name`) or by its kind (`[图片]`), on `calibration/group-files.json`.
 
 **When a message is judged** (`scheduler.ts`, `Deps.proactive`). Once a person's message in a group is stored
 (`POST /api/conversations/:id/messages`, text or file; not a repeated `clientTxn`), the send route notes it after

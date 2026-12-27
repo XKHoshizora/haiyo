@@ -1,4 +1,5 @@
 import { expect, it, onTestFinished } from "vitest";
+import { FILE_WORDINGS } from "../scripts/calibrate-group-follow.ts";
 import { leaseQuietGroup } from "../src/agents/friends/group-start.ts";
 import { decideGroup, judgementsDue, type GroupCause } from "../src/agents/friends/groups.ts";
 import { ALBUM_NOTE, OPEN_FIRST } from "../src/agents/runtime/context.ts";
@@ -153,6 +154,13 @@ it("a picture without a word is judged as any line is, and whoever it is for ans
   expect(await list(id)).toMatchObject({ waiting: [x.id], causes: { [x.id]: { seq, writer: "person", why: "addressed", asked: [seq] } }, judge_at: null, judged_seq: String(seq) });
   await speaks(id, x);
   expect((await list(id)).waiting).toEqual([]);
+  // The bench measures what the decision is really told of a file (scripts/calibrate-group-follow.ts --files).
+  heard({ closing: 1 });
+  for (const [files, text] of [[["P1.png"]], [["P1.png", "P2.png"]], [["P1.png"], "谁的？"], [["P1.png", "P2.png"], "选哪张？"]] as Array<[string[], string?]>) {
+    const sent = judge.calls.length;
+    await sends(a, id, await Promise.all(files.map((f) => png(f))), text);
+    expect(latestOf(judge.calls[sent]!.state).text).toBe(FILE_WORDINGS.now({ files, text }));
+  }
 });
 
 it("a picture sent while a line before it is being decided is a newer line: each is decided once, in the order they were said", async () => {
