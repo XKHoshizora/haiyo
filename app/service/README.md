@@ -10189,8 +10189,9 @@ milliseconds.
 
 **Continuing a call** (`follow.ts`). With `PROACTIVE.followAt` set to a number, a person who called an Agent in an ordinary
 group can continue without another @. The latest message must name no Agent. Look past notices and that person's own
-messages to the last other speaker. It must be an Agent whose final reply answered a call from that person, within ten
-minutes at send. A quote instead selects the quoted Agent regardless of age or original caller. Quoting a person selects
+messages to the last other speaker. It must be an Agent whose final reply answered that person, within ten minutes at
+send: a call of theirs, or a message of theirs it answered unasked (or on its owner's 重试 of that; a word to a new group
+answers nobody). After an unasked reply, being asked to be quiet comes first: from `quietSmall.at` that is no call. A quote instead selects the quoted Agent regardless of age or original caller. Quoting a person selects
 no Agent. Quotes alone never start a run. The Agent must still be reachable by @.
 
 The judge is asked once whether the new message continues that exchange and calls for a response. A thank-you, OK or
@@ -10320,8 +10321,10 @@ are checked in the order of the table.
 | Its owner has started `AGENT_OTHERS_RUNS_PER_MINUTE` replies in the last minute outside their own lane (proactive replies count with others' calls, Rate limits; checked under the owner's `accounts` row, the lock order's last) | `owner_minute` |
 | Queued, but before it began its owner turned `proactive` off, or replies settled meanwhile brought others' use to the owner's number (decided again as it is admitted, Agents and runs) | nothing: the run ends `cancelled`, with no call, no charge and no notice |
 
-**The threshold** (`threshold.ts`, pure arithmetic). The winner replies when its probability is at least `min(cap,
-base[proactiveLevel] + surcharge now + quiet now)`, read for its Agent and this group:
+**The threshold** (`threshold.ts`, pure arithmetic). The winner replies when the probability that any of the Agents
+should (all but `nobody`'s share: the pick is one choice, and those who could each answer share it out) is at least
+`min(cap, base[proactiveLevel] + surcharge now + quiet now)`, read for the winner and this group; while a quiet raise is
+in force, the winner's own probability is what must reach it:
 
 - *The surcharge* (the more it has spoken unasked, the harder it speaks again). Each proactive reply sets it to
   `min(surchargeMax, surcharge now + surchargeStep)`, stamped with the time and the message's seq, when the run is queued

@@ -21,7 +21,7 @@ import { listenersFor, writeFlags, type MemoryFlag } from "./listeners.ts";
 import { alreadyCalled, FOLLOW, followCandidate, followScore } from "./follow.ts";
 import { chooseOpener, claimInvitation, invitationAt, noticeRequest, topOption } from "./occasion.ts";
 import { decidedAlready, lockStates, othersSinceSurcharge, saveState, stampJudged } from "./state.ts";
-import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./threshold.ts";
+import { afterProactive, afterQuiet, quietNow, thresholdNow, type GroupState } from "./threshold.ts";
 
 /**
  * Whether one Agent replies unasked to a person's message in a group (batch 2D, design rules 3–15), in three phases:
@@ -37,7 +37,7 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
  *    are applied (`afterQuiet`; a sure one tells the group once an hour, `agent_quieted`), and the winner — the Agent
  *    option with the highest pick probability, ties to the lowest id — replies when the message has led to no proactive
  *    reply yet, the probability that ANY of them should reaches its threshold (`thresholdNow`; the pick is one choice, so Agents who
- *    could each answer share it out, and none alone would reach it), the new messages did not ask it to be quiet (the hush
+ *    could each answer share it out, and none alone would reach it; its own must, while it is still asked to be quiet), the new messages did not ask it to be quiet (the hush
  *    rule) and it can speak now (no reply of it there under way and no call waiting for one: nothing passes the head); when it
  *    cannot, nobody does (there is no second choice). Its reply is queued in lane `proactive`, called for by nobody, and stays so
  *    (a call meanwhile waits behind it, and it ends quietly as it begins when one does; a halt ends it, runs.ts), and its
@@ -131,8 +131,8 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   };
   const ask = async (r: JudgeRequest) => {
     // The person may be waiting for this answer. Charge the one shared call once,
-    // even when the unasked share has no room for a pick or listeners today.
-    if (follow) return askJudgement({ ...deps, onAsk }, r, conversationId, day, "optional");
+    // even when the unasked share has no room for a pick or listeners today. (After an unasked reply the pick was due anyway: its share.)
+    if (follow && !(follow.unasked && options.length)) return askJudgement({ ...deps, onAsk }, r, conversationId, day, "optional");
     if (!invitation?.social) return askJudgement({ ...deps, onAsk }, r, conversationId, day, invitation !== null || options.length > 0 ? "groups" : "listen");
     if (!config.friends) return null;
     const friends = { db, judge, config: { ...config, friends: config.friends }, log };
@@ -171,10 +171,12 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   const done = <T extends Triggered>(t: T): T & Pick<Decided, "flags"> => (flags.length === 0 ? t : { ...t, flags });
   if (follow) {
     // A missing answer is not permission to volunteer. A yes takes precedence over
-    // both the pick and the quiet answers, even if access has since ended.
+    // both the pick and the quiet answers, even if access has since ended. But nobody had called an Agent that
+    // spoke up by itself: asked to be quiet, if only a little, it is (below), and does not answer that.
     const p = followScore(answers.get(FOLLOW));
     if (p === null || P.followAt === null) return done(noneTriggered());
-    if (p >= P.followAt) {
+    const own = options.find((o) => o.agentId === follow.agentId), hush = own && asked.has(quietKey(own)) ? answers.get(quietKey(own)) : undefined;
+    if (p >= P.followAt && !(follow.unasked && hush?.type === "noul" && hush.p >= P.quietSmall.at)) {
       return done(await db.tx(async (t) => {
         if (!await lockConversation(t, conversationId)) return noneTriggered();
         const still = await judgeable(t, conversationId, seq);
@@ -191,7 +193,7 @@ export async function decideProactive(deps: DecideDeps, conversationId: string, 
   if (partial) log.info({ metric: "judge_partial", conversationId }, "the judgement model's pick was missing, partial or did not add up: no Agent replies unasked");
   // No threshold is below the lowest base (or the cap): a winner under that cannot reply, whatever its state, and when
   // no quiet answer raises anyone either, the group's row and the Agents' are not locked at all (the usual case).
-  const contender = winner !== null && winner.p >= Math.min(P.cap, P.base.less, P.base.normal, P.base.more) ? winner : null;
+  const contender = winner !== null && winner.any >= Math.min(P.cap, P.base.less, P.base.normal, P.base.more) ? winner : null;
   if (winner !== null && contender === null) logSkipped(log, "under_threshold", winner.option.agentId, conversationId);
   if (contender === null && !options.some((o) => (quiet.get(o.agentId) ?? 0) >= P.quietSmall.at)) return done(noneTriggered());
   return done(await db.tx((t) => settle(t, { conversationId, seq, options, config, log, winner: contender, quiet, invitation })));
@@ -295,8 +297,8 @@ async function unaskedShareSpent(q: Queryable, day: string, config: Pick<DecideD
 
 /** What the judgement said that counts: the winner of the pick, if any, and each quiet answer by Agent. */
 interface Answered {
-  /** `p`: that somebody should answer, whichever of them (`topOption` `any`): what a threshold is held to. */
-  winner: { option: Option; p: number } | null;
+  /** Its own probability `p`, and `any`: that one of the Agents should answer, whichever (`topOption`). */
+  winner: { option: Option; p: number; any: number } | null;
   quiet: Map<string, number>;
 }
 
@@ -313,13 +315,13 @@ function answered(options: readonly Option[], answers: ReadonlyMap<string, Answe
     if (a?.type === "noul") quiet.set(o.agentId, a.p);
   }
   const top = topOption(options, answers.get(PICK), true);
-  return { winner: top && { option: top.option, p: top.any }, quiet, partial: top === null };
+  return { winner: top, quiet, partial: top === null };
 }
 
 interface Judged {
   /** A probability is the ordinary pick's alone. The maker's Choice ranks the options and
    * has no threshold: carry no probability into admission, even for a single able Agent. */
-  winner: { option: Option; p: number | null } | null;
+  winner: { option: Option; p: number | null; any?: number } | null;
   quiet: Answered["quiet"];
   invitation: Awaited<ReturnType<typeof invitationAt>>;
   conversationId: string;
@@ -370,7 +372,7 @@ async function settle(t: Tx, j: Judged): Promise<Triggered> {
   const stored = states.get(agent.id)!;
   // Others' messages since its surcharge was stamped: what its threshold now, and its surcharge stamped again, decay by.
   stored.state = { ...stored.state, othersSince: await othersSinceSurcharge(t, conversationId, agent.id, stored, seq, P.surchargeHalfMessages) };
-  const skipped = await whyNot(t, agent, conversationId, seq, j.winner.p, j.quiet.get(agent.id), stored.state, now, config);
+  const skipped = await whyNot(t, agent, conversationId, seq, j.winner.p === null ? null : { own: j.winner.p, any: j.winner.any ?? j.winner.p }, j.quiet.get(agent.id), stored.state, now, config);
   if (skipped !== null) {
     logSkipped(log, skipped, agent.id, conversationId);
     return told;
@@ -460,12 +462,12 @@ async function affordable(db: Db, options: Option[], config: DecideDeps["config"
 }
 
 /**
- * Why the winner `agent` (`p`: that any of them should answer, quiet probability `quiet` for the new messages, its threshold's `state` with
+ * Why the winner `agent` (its probability `p`, and `any` that one of the Agents should answer, quiet probability `quiet` for the new messages, its threshold's `state` with
  * the others' messages since its surcharge) does not reply, or null when it does: the message at `seq` already led to a
  * proactive reply here — of any Agent: a surcharge was stamped after it (`already_decided`; at most one reply per
  * message, however often it is decided; the stamp stays when a call takes the reply over); this message asked it to be
- * quiet, if only a little (`hushed`: the judgement tends to pick the very Agent a mild complaint is about); `p` is under
- * its threshold now (`under_threshold`); a reply of it is queued or running in the group (`active_run`: a proactive reply
+ * quiet, if only a little (`hushed`: the judgement tends to pick the very Agent a mild complaint is about); `any` is under
+ * its threshold now, or `p` while it is still asked to be quiet: the others' share is no word to it (`under_threshold`); a reply of it is queued or running in the group (`active_run`: a proactive reply
  * is never folded into one); the fuse — a proactive reply of it in the group within `fuse.perSeconds`, or `fuse.perHour`
  * of them within the hour (`fuse`); its owner has started the others' replies a minute (`owner_minute`, the others' lane's own
  * check, which locks the owner's `accounts` row: the lock order's last step); its owner's one number for others' use is reached
@@ -477,7 +479,7 @@ async function whyNot(
   agent: AgentRow,
   conversationId: string,
   seq: number,
-  p: number | null,
+  p: { own: number; any: number } | null,
   quiet: number | undefined,
   state: GroupState,
   now: Date,
@@ -487,7 +489,7 @@ async function whyNot(
   // Read again here, where it is certain: every writer of `surcharge_seq` holds the group's row, as this does.
   if (await decidedAlready(t, conversationId, seq)) return "already_decided";
   if (quiet !== undefined && quiet >= P.quietSmall.at) return "hushed";
-  if (p !== null && p < thresholdNow(agent.proactiveLevel, state, now, P)) return "under_threshold";
+  if (p !== null && (quietNow(state, now) > 0 ? p.own : p.any) < thresholdNow(agent.proactiveLevel, state, now, P)) return "under_threshold";
   // A reply under way, or calls waiting for one (`deferred_calls`): nothing passes the head (limits redesign, Part 2).
   const active = await t.query(
     `select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')
