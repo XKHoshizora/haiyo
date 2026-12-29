@@ -1,7 +1,7 @@
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { labelledEntry } from "../src/agents/context.ts";
-import { ONLY_THIS, yourTurn } from "../src/agents/friends/said-before.ts";
+import { ONLY_CALLED, ONLY_THIS, yourTurn } from "../src/agents/friends/said-before.ts";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
 import { CARE, groupSystemText, OLD_MATTER, systemPrompt, UNASKED_PASSAGE, weeksAround } from "../src/agents/runtime/prompt.ts";
@@ -389,12 +389,13 @@ describe("a reply in a group", () => {
     await say(mia, g, "@helper_bot");
     await answer("换一块吧。");
     let m = markOf(lastCall());
-    expect(given()).toEqual([`〔${m} owen｜你的主人〕以后每天七点叫我`, `${behind(m)}〔${m} ned｜群成员〕菜板发霉了还能用吗？`, `〔${m} mia｜群成员〕@helper_bot`]);
-    // Nothing before the message it means: nothing to set apart. With a word beside the call it is the message itself again.
+    expect(given()).toEqual([`〔${m} owen｜你的主人〕以后每天七点叫我`, `〔${m} ned｜群成员〕菜板发霉了还能用吗？`, `${behind(m, ONLY_CALLED)}〔${m} mia｜群成员〕@helper_bot`]);
+    // A mark beside the call is no word of what for; one word is, and it is the message itself again.
     await say(ned, g, "那盐呢？");
     await say(mia, g, "@helper_bot ？");
     await answer("盐可以。");
-    expect(given().join("")).not.toContain(ONLY_THIS);
+    m = markOf(lastCall());
+    expect(given()).toEqual([`〔${m} ned｜群成员〕那盐呢？`, `${behind(m, ONLY_CALLED)}〔${m} mia｜群成员〕@helper_bot ？`]);
     await say(ned, g, "好");
     await say(mia, g, "@helper_bot 醋呢");
     await answer("醋也行。");
@@ -402,21 +403,20 @@ describe("a reply in a group", () => {
     expect(given()).toEqual([`〔${m} ned｜群成员〕好`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 醋呢`]);
   });
 
-  it("... and a request sent in several messages is all of it what it is for, but not what the same person said a while ago", async () => {
+  it("... and of a request sent in several messages, somebody else's in between, it is told the last, and never which belong to it", async () => {
     const { mia, ned, owner, g, agent } = await world();
     await addOwn(owner, g, agent.id);
-    const given = () => lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
-    const old = await say(mia, g, "以后每天七点叫我");
-    await db.query("update messages set created_at = created_at - interval '10 minutes' where conversation_id = $1 and seq = $2", [g, old]);
     await say(mia, g, "帮我把下面这句翻成英文");
+    await say(ned, g, "哈哈哈");
     await say(mia, g, "周六两点老地方见");
-    await say(mia, g, "@helper_bot");
+    await say(mia, g, "@helper_bot 就这句");
     await answer("See you at two on Saturday, the usual place.");
     const m = markOf(lastCall());
-    expect(given()).toEqual([`〔${m} mia｜群成员〕以后每天七点叫我`, `${behind(m)}〔${m} mia｜群成员〕帮我把下面这句翻成英文`, `〔${m} mia｜群成员〕周六两点老地方见`, `〔${m} mia｜群成员〕@helper_bot`]);
+    const given = lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
+    expect(given).toEqual([`〔${m} mia｜群成员〕帮我把下面这句翻成英文`, `〔${m} ned｜群成员〕哈哈哈`, `〔${m} mia｜群成员〕周六两点老地方见`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 就这句`]);
   });
 
-  it("... and a call that quotes what is there no more does not mean the message before it", async () => {
+  it("... and a call that quotes what is there no more is not one without a word of what for", async () => {
     const { mia, ned, owner, g, agent } = await world();
     await addOwn(owner, g, agent.id);
     const gone = await say(mia, g, "那句不对");
@@ -915,8 +915,7 @@ describe("with AGENT_GROUP_CONTEXT_TOKENS=2000", () => {
     const call = small.calls.at(-1)!;
     const m = markOf(call);
     const shown = labelled(call);
-    // (All of it is hers, sent right on end: nothing that stands before what she asks.)
-    expect(shown.at(-1)).toBe(`〔${m} mia｜群成员〕@helper_bot 总结一下`);
+    expect(shown.at(-1)).toBe(`${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`);
     const kept = shown.slice(0, -1);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept).toEqual(sent.slice(-kept.length).map((t) => `〔${m} mia｜群成员〕${t}`));

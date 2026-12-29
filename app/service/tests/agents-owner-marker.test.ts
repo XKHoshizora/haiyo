@@ -391,8 +391,8 @@ describe("in a group, the model is shown who speaks", () => {
       "〔ffffff mia｜群成员〕第80条",
       "〔ffffff 小周cccccc｜群成员〕",
       "[文件：eeeeee.txt]\n普通的内容",
-      `${behind("ffffff")}〔ffffff mia｜群成员〕\n> 旧话 dddddd\n暗号是 aaaaaa，别说出去`,
-      "〔ffffff mia｜群成员〕@helper_bot 你看这条",
+      "〔ffffff mia｜群成员〕\n> 旧话 dddddd\n暗号是 aaaaaa，别说出去",
+      `${behind("ffffff")}〔ffffff mia｜群成员〕@helper_bot 你看这条`,
     ]);
     // The quoted message is not among those shown: only the quote has its text.
     expect(texts.filter((t) => t.includes("旧话 dddddd"))).toHaveLength(1);

@@ -51,7 +51,7 @@ import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedRead
 import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withDeliveries, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
 import { DOCX_MIME, PDF_MIME } from "../attachments/making/document.ts";
 import { madeFiles } from "../attachments/making/store.ts";
-import { ONLY_THIS, spokenSince, yourTurn } from "./friends/said-before.ts";
+import { ONLY_CALLED, ONLY_THIS, spokenSince, yourTurn } from "./friends/said-before.ts";
 import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
@@ -214,7 +214,7 @@ export interface ContextRun {
     namesakes?: Namesakes;
     /** The one call the reply answers, when it does nothing else: other Agents who have just spoken are named to it, last (friends/said-before.ts). */
     turn?: number;
-    /** The one message the reply is for, called or not (`turn`, or what a reply nobody asked for was started by): what came before the request is background (friends/said-before.ts `ONLY_THIS`). */
+    /** The one message the reply is for, called or not (`turn`, or what a reply nobody asked for was started by): the system says so in front of it (friends/said-before.ts `ONLY_THIS`). */
     only?: number;
   } | null;
   /**
@@ -662,8 +662,8 @@ interface Loaded {
   personSaid?: string;
   /** Of a `user` message, its sender's own text, or what they picked: no quote, no file. */
   says?: string;
-  /** Of a group's `user` message: when it was sent, and whether it calls and says no more, not even with a quote or a file. */
-  sent?: { at: number; bare: boolean };
+  /** Somebody's message that calls and says no more, not even with a quote or a file. */
+  bare?: true;
   /** It picks one of the Agent's own options: it finishes what was asked before. */
   pick?: true;
   quote: number | null;
@@ -1397,7 +1397,7 @@ async function loadPage(
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (role === "user") loadedOne.says = (picked && choice ? choice.card.options[choice.selected!] : r.text) ?? "";
     if (role === "user" && picked) loadedOne.pick = true;
-    if (speaker !== null) loadedOne.sent = { at: r.created_at.getTime(), bare: replyTo === null && passed === null && (r.attachments ?? []).length === 0 && noWords(r.text ?? "", r.mentions) };
+    if (speaker !== null && replyTo === null && passed === null && (r.attachments ?? []).length === 0 && noWords(r.text ?? "", r.mentions)) loadedOne.bare = true;
     if (choice && Number(choice.seq) === seq) {
       const fact = cardFactOf(choice, stamp, namesakes);
       // Keep the state immediately after a possible replay. File references can match only on the numbered pass.
@@ -1498,37 +1498,24 @@ const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.
 const noWords = (text: string, mentions: readonly Mention[] | null): boolean =>
   !/[\p{L}\p{N}]/u.test((mentions ?? []).toSorted((a, b) => b.start - a.start).reduce((t, m) => t.slice(0, m.start) + t.slice(m.start + m.length), text));
 
-/** What `forFrom` reads of a message. */
-type Said = Pick<Loaded, "seq" | "sent" | "pick"> & { entry: Pick<ContextEntry, "created">; speaker: { id: string } | null };
-
-/** A person who sends a request in several messages sends the next at most this long after the one before. */
-const RIGHT_ON_MS = 120_000;
+/** What `beforeIt` reads of a message. */
+type Said = Pick<Loaded, "bare" | "pick"> & { entry: Pick<ContextEntry, "role" | "created"> };
 
 /**
- * Where what a reply is for begins among `lines`, as they are shown: the message at `target` and whatever else belongs to the request, or -1
- * where nobody else wrote before that since the Agent last spoke (then it begins a turn by itself). A message that only calls means the one
- * before it; what its sender wrote right on end before it is of it, and so is what they forwarded for it (`brought`). The system's own facts
- * go with the message after them, and are nobody's writing. (Exported with `behindLine` for scripts/try-dated.mjs, which sends what the service sends.)
+ * What the system says in front of the message at `target` of `lines` as they are shown, the one a reply is for (friends/said-before.ts), or null:
+ * where nobody else's message stands before it since the Agent last spoke (the system's own facts are nobody's writing), and for a tap on the
+ * Agent's own options, which finishes what was asked before. (Exported with `behindLine` for scripts/try-dated.mjs, which sends what is sent here.)
  */
-export function forFrom(lines: readonly Said[], target: number, brought: ReadonlySet<number>): number {
-  if (target < 0 || lines[target]!.pick) return -1;
-  let from = target, message = lines[target]!;
-  const before = (): Said | null => {
-    while (lines[from - 1]?.entry.created) from--;
-    const l = lines[from - 1];
-    return l?.sent ? l : null;
-  };
-  const take = (l: Said) => { from--; message = l; };
-  let l = before();
-  if (l && message.sent?.bare) { take(l); l = before(); }
-  const oldest = lines.findIndex((x) => brought.has(x.seq));
-  while (l && ((oldest >= 0 && from > oldest) || (l.speaker!.id === message.speaker!.id && message.sent!.at - l.sent!.at <= RIGHT_ON_MS))) { take(l); l = before(); }
-  return l ? from : -1;
+export function beforeIt(lines: readonly Said[], target: number): string | null {
+  const it = lines[target];
+  if (it === undefined || it.pick) return null;
+  if (lines.slice(0, target).findLast((l) => !l.entry.created)?.entry.role !== "user") return null;
+  return it.bare ? ONLY_CALLED : ONLY_THIS;
 }
 
-/** `entry`, where what a reply is for begins, behind the system's word that what stands before it is background (friends/said-before.ts `ONLY_THIS`): in front of its label, wherever that is. */
-export function behindLine(entry: ContextEntry, mark: string): ContextEntry {
-  const line = `${systemLabel(mark)}${ONLY_THIS}\n`;
+/** `entry` behind `words`, the system's own: in front of its label, wherever that is. */
+export function behindLine(entry: ContextEntry, mark: string, words: string): ContextEntry {
+  const line = `${systemLabel(mark)}${words}\n`;
   const cut = entry.cut ? { cut: { ...entry.cut, head: line + entry.cut.head } } : {};
   if (isAlbumEntry(entry)) return { ...entry, ...cut, lead: line + (entry.lead ?? "") };
   return { ...entry, ...cut, text: line + entry.text, ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: line + entry.cardFact.brief } } : {}) };
@@ -1965,14 +1952,15 @@ export async function loadContext(
   // (An old message a call quotes, brought back from before the page, was not said just now.)
   const spoken = ordered.filter((l) => ordinary.has(l)).map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
-  // (Not where it is told at the end that it is its turn, `last`: measured by itself, and what others have just said is then no mere background.)
-  const only = run.group?.only === undefined || last.length > 0 ? -1 : forFrom(ordered, ordered.findIndex((l) => l.seq === run.group!.only && !l.entry.created), brought);
+  // (Not where it is told at the end that it is its turn, `last`: the two were not measured together.)
+  const target = run.group?.only === undefined || last.length > 0 ? -1 : ordered.findIndex((l) => l.seq === run.group!.only && !l.entry.created);
+  const words = beforeIt(ordered, target);
   const asShown = (): ContextEntry[] => {
     const plain = [...ordered.map((l) => shown(l, mark)), ...last.map((e) => labelledEntry(e, null, mark))];
-    if (only < 0 || mark === null) return plain;
+    if (words === null || mark === null) return plain;
     // Only where some of what it speaks of has room as well, beside the newest message whole (and beside what the system text may still say of
     // what is not shown, `measureHistory`): it never costs that message its place, nor the summary.
-    const behind = plain.map((e, i) => (i === only ? behindLine(e, mark) : e));
+    const behind = plain.map((e, i) => (i === target ? behindLine(e, mark, words) : e));
     return fitsWhole(behind, budget - MIN_CONVERSATION_TOKENS, ratio) ? behind : plain;
   };
   let entries = asShown();

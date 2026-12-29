@@ -77,8 +77,8 @@ export function markOf(call: { system: string }): string {
   return found[1]!;
 }
 
-/** What stands before what a reply is for, where others wrote before that since the Agent last spoke (friends/said-before.ts). `m`: `markOf`. */
-export const behind = (m: string): string => `〔${m} 系统〕${ONLY_THIS}\n`;
+/** What stands before the message a reply is for, where others wrote before it since the Agent last spoke (friends/said-before.ts). `m`: `markOf`. */
+export const behind = (m: string, words = ONLY_THIS): string => `〔${m} 系统〕${words}\n`;
 
 /** No run has this id (what `latestRunId` names when there is no run to name). */
 export const NO_RUN = "00000000-0000-4000-8000-000000000000";

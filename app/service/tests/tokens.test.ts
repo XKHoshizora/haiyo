@@ -718,6 +718,7 @@ describe("replies learn their model's ratio; what they are held at does not depe
       gateway.reply("OK.");
       expect(await app.agentWorker.runOnce()).toBe(true);
       expect(gateway.calls.length).toBe(calls + 1);
+      expect(textsOf(lastCall()).at(-1)!.endsWith(`｜群成员〕@${name}_bot go on`)).toBe(true);
       return textsOf(lastCall()).length;
     };
     const none = await shownWith("gpa", null);
