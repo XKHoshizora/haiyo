@@ -86,10 +86,10 @@ export const canReply = (msg) => MESSAGE_KINDS.has(msg.kind) && msg.seq !== null
 
 /**
  * Whether `msg` of `conv` can be forwarded to other chats: what somebody said, once it is stored, wherever I can read it. Not a card, nor what an
- * Agent only passes on, nor a line of my computer's desk, nor a tapped choice; a reply that only proposes something has nothing in it to send.
+ * Agent only passes on, nor a line of my computer's desk, nor a tapped choice, nor a reply that proposes something to me (the service's rule).
  */
 export const canForward = (state, conv, msg) =>
-  Boolean(conv?.id) && canReply(msg) && Number.isSafeInteger(msg.seq) && !msg.recalled && !msg.report && !msg.relayed && !msg.desk && msg.tap === undefined && !isQuestionCard(conv, msg) &&
+  Boolean(conv?.id) && canReply(msg) && Number.isSafeInteger(msg.seq) && !msg.recalled && !msg.report && !msg.relayed && !msg.desk && !msg.proposal && msg.tap === undefined && !isQuestionCard(conv, msg) &&
   (msg.kind !== "text" || Boolean(msg.text?.trim() || msg.picture || msg.files));
 
 /** In a file's bubble the name is text. In a quote the caption owns the mention ranges. */

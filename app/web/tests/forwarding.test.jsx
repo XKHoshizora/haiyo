@@ -93,6 +93,14 @@ describe("what can be forwarded", () => {
     expect(labels).toEqual(expect.arrayContaining(["转发", "多选"]));
   });
 
+  it("does not offer it on a reply that proposes how the Agent should be, with words or without: the service takes neither", async () => {
+    const proposal = { id: "00000000-0000-4000-8000-0000000000f1", status: "open", persona: "你是一位耐心的旅行规划师。" };
+    await open([wire(A1, 1, AG1, "我想改成这样。", { proposal }), wire(A1, 2, AG1, "好的。")], { chat: "小助手" });
+    expect(await menuOf(1)).toEqual(["回复", "复制", "选择文字", "举报"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(await menuOf(2)).toContain("转发");
+  });
+
   it("does not offer it on a removed message, one I have not sent yet, or one of a kind nobody forwards", async () => {
     const app = await open([wire(G1, 1, ANN, "", { removed: true }), notice(G1, 2, "小安把群名改成了「周末小组」", { type: "group_renamed", title: "周末小组" }), wire(G1, 3, ANN, "在")]);
     expect(await menuOf(1)).not.toContain("转发");
