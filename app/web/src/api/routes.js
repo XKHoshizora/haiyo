@@ -128,6 +128,14 @@ export const recallMessage = (conversationId, seq) => request("POST", `/api/conv
  */
 export const sendAlbum = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/albums`, body, { within: SEND_LIMIT_MS });
 export const tapChoice = (conversationId, seq, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}/card`, body);
+/**
+ * Messages of another chat into this one (design 2026-12-29-forwarding.md). body: {from (the chat they are in), seqs (1-100, ascending), merged?: true
+ * (one record of them all), note?, clientTxn}; the same clientTxn when retrying. → {messages, duplicate}. 400 not_forwardable, 413
+ * too_much_to_forward, 404 for a chat or a message I cannot see, and whatever a send into this chat is refused with.
+ */
+export const forwardMessages = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/forwards`, body, { within: SEND_LIMIT_MS });
+/** The lines of the record that message `seq` is → {lines: [{name, at, text?, files?, removedFiles?, agent?, plainLinks?, forwarded?}]}. */
+export const getRecord = (conversationId, seq) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}/record`);
 /** The sender's lookup (§4.3): what my send with this clientTxn stored, if I can read it now → {message}; 404 not_found otherwise. */
 export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/conversations/${seg(conversationId)}/sent/${seg(clientTxn)}`, undefined, { within: ASK_LIMIT_MS });
 export const listMessages = (conversationId, { before, limit } = {}) =>

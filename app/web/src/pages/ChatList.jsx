@@ -54,10 +54,18 @@ export function SearchBox({ value, onChange, placeholder }) {
  * Local filter: the conversation's name, a direct chat's other name (their own when the title is my 备注名 for them) and account name
  * (@handle), what I typed there (`draft`), or 私聊/群聊. What was said is 聊天记录's to find, below: its last line here would list the chat twice.
  */
-function matches(state, conv, q, draft = "") {
+export function matchesConv(state, conv, q, draft = "") {
   if (!q) return true;
   const peer = conv.type === "human" ? entity(state, otherMember(conv)) : null;
   return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", draft, TYPE_LABEL[conv.type] ?? ""].some((text) => namedIn(text.toLowerCase(), q));
+}
+
+/** What a chat is, beside its name: a group of Agents and how many are in it, an Agent, one that is paused; nothing for people. */
+export function ConvTag({ c }) {
+  const { state } = useStore();
+  if (c.social?.kind === "group") return <Tag>群 · {c.members.length}</Tag>;
+  if ((c.type !== "agent" && !isSocialConv(c)) || quiet(state, c)) return null;
+  return agentPaused(state, c) ? <Tag tone="muted">已暂停</Tag> : <Tag>Agent</Tag>;
 }
 
 /** The hits of one chat stand in one row (`hitsByChat`). */
@@ -131,7 +139,7 @@ function ChatRow({ c, draft, account }) {
           <span className="row-body">
             <span className="row-top">
               <span className="row-name">{convTitle(state, c)}</span>
-              {c.social?.kind === "group" ? <Tag>群 · {c.members.length}</Tag> : (c.type === "agent" || isSocialConv(c)) && !quiet(state, c) && (agentPaused(state, c) ? <Tag tone="muted">已暂停</Tag> : <Tag>Agent</Tag>)}
+              <ConvTag c={c} />
               {c.type === "agent" && quiet(state, c) && <Tag tone="muted">已删除</Tag>}
               {c.pinned && <span className="sr-only">已置顶</span>}
               {c.muted && <BellOff size={14} role="img" aria-label="消息免打扰" />}
@@ -189,7 +197,7 @@ export function ChatList({ shown = true }) {
   const rows = listedConvs(state)
     .filter((c) => q || !c.offList)
     .filter((c) => (filter === "unread" ? listUnread(state, c) > 0 : filter === "group" ? isGroupConv(c) : true))
-    .filter((c) => matches(state, c, q, drafts[c.id]));
+    .filter((c) => matchesConv(state, c, q, drafts[c.id]));
   // (Only among what a search found: that is where one of several is looked for by a name.)
   const accounts = q ? accountNames(state) : {};
 

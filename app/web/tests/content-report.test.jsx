@@ -88,7 +88,7 @@ describe("a message's report", () => {
     const api = routes();
     await openChat("小助手", () => syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], [wire(A1, 1, ME_ID, "问"), wire(A1, 2, AG1, "很糟的回答")], [agentPrincipal()]), api);
     await rightClick([...document.querySelectorAll("li[data-msg] .bubble")].at(-1));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "转发", "多选", "举报"]);
     await click(screen.getByRole("menuitem", { name: "举报" }));
     expect(dialog().textContent).toContain("管理员看不到这个聊天里的其他内容。");
     expect(dialog().textContent).not.toContain("被举报的人");

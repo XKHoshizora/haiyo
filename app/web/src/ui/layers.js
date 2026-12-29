@@ -118,6 +118,32 @@ function onEscape(event) {
 let listening = false;
 
 /**
+ * The one history entry of what is open as `own`, from now until the returned function is called (it closed). The person's own Back off that
+ * entry — not a step the layers take themselves, over their own entries — closes it (`close()`), unless it is `held()`, and is caught again.
+ */
+function keepEntry(own, { held, close }) {
+  const onPop = (event) => {
+    if (isLayerTraversal(event) || layerOnEntry(own)) return;
+    const keep = held();
+    layerLeftByBack(own, keep);
+    if (!keep) close();
+  };
+  openLayerEntry(own);
+  window.addEventListener("popstate", onPop);
+  return () => {
+    window.removeEventListener("popstate", onPop);
+    closeLayerEntry(own);
+  };
+}
+
+/** Something a page does for a while that Back ends before it leaves the page (多选, pages/Selecting.jsx): `onBack()` while `active`. It lies over nothing. */
+export function useBackEntry(active, onBack) {
+  const latest = useRef(onBack);
+  latest.current = onBack;
+  useLayoutEffect(() => (active ? keepEntry(`layer-${LOAD}-${nextId++}`, { held: () => false, close: () => latest.current() }) : undefined), [active]);
+}
+
+/**
  * Makes the box `ref` a modal layer while `active`. `onClose()`: what closes it (Esc, Back; the owner decides); `returnTo()`: where
  * the focus goes when it closes (else where the focus was before); `held()`: true while it may not be left (Esc does nothing and
  * Back is caught again); `history`: false for a layer whose entry is kept elsewhere (the viewer's); `autofocus`: false when the
@@ -170,27 +196,14 @@ export function useLayer(ref, { onClose, returnTo = null, held = null, active = 
       }
     };
     node.addEventListener("keydown", onTab);
-    // Back: the person's own traversal left this layer's entry (one the layers make themselves, over their own entries, is not that).
-    const onPop = (event) => {
-      if (isLayerTraversal(event) || layerOnEntry(own)) return;
-      const keep = layer.held();
-      layerLeftByBack(own, keep);
-      if (!keep) layer.close();
-    };
-    if (history) {
-      openLayerEntry(own);
-      window.addEventListener("popstate", onPop);
-    }
+    const leaveEntry = history ? keepEntry(own, layer) : null;
     return () => {
       node.removeEventListener("keydown", onTab);
       const at = stack.indexOf(layer);
       if (at >= 0) stack.splice(at, 1);
       if (stack.length === 0) unlockDocument();
       settleInert();
-      if (history) {
-        window.removeEventListener("popstate", onPop);
-        closeLayerEntry(own);
-      }
+      leaveEntry?.();
       // One decision, after the inert is gone (ui/focusRules.js `restoreFocus`): the element that opened it, else where the focus was,
       // if shown; else the nearest place left of where it sat; else the page's heading — never <body>. A change of page in the same
       // commit has its own say right after (ui/routeFocus.js moves a focus this put on something that page removed), and anything

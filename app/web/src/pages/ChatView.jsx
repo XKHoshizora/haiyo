@@ -58,6 +58,7 @@ import { afterListResize, listGeometry } from "../ui/listFollow.js";
 import { PICTURE_FAILED_LINE } from "../ui/pictureTiming.js";
 
 import { Composer } from "./Composer.jsx";
+import { SelectBar, useSelecting } from "./Selecting.jsx";
 import { droppedFiles, useStageFiles } from "./useSendFiles.js";
 import { openViewerEntry } from "../state/appHistory.js";
 
@@ -605,11 +606,13 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // The newest Agent texts: rendered first where the browser cannot tell which texts are near the visible part.
   const agentsHere = state.agents;
   const newestAgentTexts = useMemo(
-    () => new Set(messages.filter((m) => m.kind === "text" && Boolean(agentsHere[m.from])).slice(-NEWEST_NEAR).map((m) => m.id)),
+    () => new Set(messages.filter((m) => m.kind === "text" && (Boolean(agentsHere[m.from]) || m.agentText)).slice(-NEWEST_NEAR).map((m) => m.id)),
     [messages, agentsHere],
   );
   const [announcement, setAnnouncement] = useState("");
   const announced = useRef({ convId: null, seq: 0 });
+
+  const selecting = useSelecting(conv, shown, listRef);
 
   // Left on a phone (its list is shown again): a search put aside is over.
   useEffect(() => {
@@ -1063,7 +1066,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     onDragOver: (e) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
-      if (!filesHeld) setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
+      if (!filesHeld && !selecting.on) setDropping(true); // a chat that cannot send does not invite the drop (it still answers it with the hold notice)
     },
     onDragLeave: (e) => {
       if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false);
@@ -1072,14 +1075,14 @@ export function ChatView({ conv, covered = false, shown = true }) {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);
-      stageAndSay(droppedFiles(e.dataTransfer));
+      if (!selecting.on) stageAndSay(droppedFiles(e.dataTransfer));
     },
   };
 
   return (
     <section className={`chat${dropping ? " dropping" : ""}`} aria-label={convTitle(state, conv)} {...dropHandlers}>
       <header className="chat-head" ref={setHead}>
-        <IconBtn label="返回列表" className="only-mobile" onClick={up}><ChevronLeft size={22} /></IconBtn>
+        <IconBtn label={selecting.on ? "退出多选" : "返回列表"} className="only-mobile" onClick={selecting.on ? selecting.end : up}><ChevronLeft size={22} /></IconBtn>
         {/* An Agent's avatar with a look (形象) is the button that opens it large; anything else is drawn as it is.
             (On a phone a group's picture steps aside when its name would not fit beside it: `useRoomForGroupName`.) */}
         <LookAvatarButton agentId={lookAgentOf(state, conv)}>
@@ -1182,7 +1185,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
       <ImageViewerProvider messages={messages}>
        <GrowContext.Provider value={keepNewestInView}>
         <MarkdownView listRef={listRef} newest={newestAgentTexts} heir={heir} onChange={keepNewestInView}>
-          <ol className={`messages${firstRead ? " first-read" : ""}`} data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
+          <ol className={`messages${firstRead ? " first-read" : ""}${selecting.on ? " picking" : ""}`} data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
             {/* A new Agent greeting its owner (owner, 2026-12-04): one quiet line of the page above the reply being written — never a
                 message, never the Agent speaking; gone with the first message, and once the greeting is no longer being written
                 (a failed set-up greeting then shows the failed-reply line instead). */}
@@ -1212,7 +1215,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
               ) : [
                 news && msg.seq !== null && msg.seq === newLine && newLine >= firstNew.current.seq ? <li key="first-new" className="msg-divider">以下是新消息</li> : null,
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
-                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? null : quote} onJump={jumpTo} onOpenMember={setMemberOpen} />,
+                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? null : quote} onSelect={selecting.start} pick={selecting.pickOf(msg)} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}
@@ -1273,9 +1276,13 @@ export function ChatView({ conv, covered = false, shown = true }) {
       {paused && <PausedNotice key={`paused:${conv.id}`} agentId={conv.agentId} />}
       {agentChat && !block && !paused && agent && <NoModelNotice agent={agent} />}
       {conv.agentsTalking && <HaltBar key={`halt:${conv.id}`} conv={conv} />}
-      {block?.reason === "no_access" && state.social?.groups && headAgentId && state.nav.visit?.id === headAgentId
-        ? <VisitApproval key={conv.id} id={headAgentId} name={nameOf(state, headAgentId)} inChat />
-        : <Composer conv={conv} block={block} stageFiles={stageAndSay} said={stagedSaid} note={imageHint} question={question} answerOnly={answerOnly} />}
+      {selecting.on && <SelectBar conv={conv} selecting={selecting} />}
+      {/* (Unseen, not gone, while messages are ticked: what I typed, the quote and the files wait in it.) */}
+      <div className="composer-place" hidden={selecting.on}>
+        {block?.reason === "no_access" && state.social?.groups && headAgentId && state.nav.visit?.id === headAgentId
+          ? <VisitApproval key={conv.id} id={headAgentId} name={nameOf(state, headAgentId)} inChat />
+          : <Composer conv={conv} block={block} stageFiles={stageAndSay} said={stagedSaid} note={imageHint} question={question} answerOnly={answerOnly} />}
+      </div>
       {agentChat && (
         <p className="sr-only" aria-live="polite">
           {announcement}

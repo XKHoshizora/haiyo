@@ -129,6 +129,35 @@ export const PICTURE_LABEL = "[图片]";
 /** `words` as a line names a reply that carries a picture: 「[图片] {words}」, the picture alone 「[图片]」. */
 export const withPictureLabel = (words) => (words ? `${PICTURE_LABEL} ${words}` : PICTURE_LABEL);
 
+// ───────── what was forwarded from another chat (design 2026-12-29-forwarding.md)
+/** Before the words of a forwarded message wherever they are one line: the chat list, a quote, a search hit (the service's push says the same). */
+export const FORWARD_LABEL = "[转发]";
+/** `words` as a line names a forward: 「[转发] {words}」. */
+export const withForwardLabel = (words) => (words ? `${FORWARD_LABEL} ${words}` : FORWARD_LABEL);
+/** What the record of several messages is called, by whose they are (`names`, each once): 「甲的聊天记录」, 「甲和乙的聊天记录」, of more than two 「群聊的聊天记录」. */
+export const recordTitle = (names) => `${names.length > 2 ? "群聊" : names.join("和")}的聊天记录`;
+/** A record as one line: 「[聊天记录] 甲和乙的聊天记录」. */
+export const recordLine = (record) => `[聊天记录] ${record.title}`;
+
+/**
+ * Several messages forwarded as one (the wire's kind `forward`), as its card: `{title, count, preview}` — its lines are read when it is opened
+ * (`recordLineViews`). Null for any other message, and for one whose card cannot be read, which is then its `text`, as an unknown kind is.
+ */
+function recordOf(m) {
+  const f = m.kind === "forward" && !m.removed ? m.forwarded : null;
+  if (!f || !strings(f.names) || f.names.length === 0 || !Number.isSafeInteger(f.count) || !strings(f.preview)) return null;
+  return { title: recordTitle(f.names), count: f.count, preview: f.preview.slice(0, 3) };
+}
+
+/**
+ * What a message forwarded alone adds to the view of what it copies: `forwarded` for its mark, and, where an Agent wrote it, `agentText`: its words
+ * are drawn as an Agent's, whoever sent them on. No key on any other message.
+ */
+const forwardedOf = (m) => {
+  if (m.kind === "forward" || m.removed || !m.forwarded || typeof m.forwarded !== "object") return {};
+  return m.forwarded.agent === true ? { forwarded: { agent: true }, agentText: true } : { forwarded: { agent: false } };
+};
+
 function quoteView(replyTo, alias, proposalAt = () => false) {
   if (!replyTo) return null;
   if (!replyTo.visible) return { seq: replyTo.seq, visible: false, ...(replyTo.recalled ? { recalled: true } : {}) };
@@ -986,12 +1015,14 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   const { m, files } = readFiles(wireMessage);
   if (files) return albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, inGroup, proposalAt, errandThread });
   const attachment = m.kind === "file" ? attachmentView(m.attachment) : null;
-  const kind = kindOf(m.kind, attachment);
+  const record = recordOf(m);
+  const kind = record ? "record" : kindOf(m.kind, attachment);
   const system = systemView(m.system, alias);
   let text = m.kind === "tap" ? m.tap?.preview ?? "选项不可见" : m.text ?? "";
   let hidden = false;
   // As in the prototype, a file or image message's `text` is its file name; the caption is separate.
   if (attachment) text = attachment.name;
+  else if (record) text = recordLine(record);
   // Use the current viewer's name for the sender, including their private remark.
   else if (m.recalled) text = `${m.senderId === meId ? "你" : nameOf(m.senderId) ?? "已退出的成员"}撤回了一条消息`;
   else if (m.removed === true) text = REMOVED_TEXT;
@@ -1003,6 +1034,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   const view = {
     ...messageFields(m, { alias, meId, pair, peerReadSeq, now, proposalAt }, { kind, text, caption: attachment ? m.text ?? "" : null }),
+    ...forwardedOf(m),
+    ...(record ? { record } : {}),
     attachment,
     system,
     // An Agent's reply: its reasoning (shown folded) and which model and level it used (`via`), only when it is mine
@@ -1032,7 +1065,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     webSources: m.kind === "text" ? webSourcesView(m.webSources) : [],
     // Its run had read something its owner did not write (the service's `plainLinks`, or any stored source at all, shown or not):
     // its links show as text, whatever of its sources can be shown — but the addresses its run was given (`givenLinks`).
-    plainLinks: m.kind === "text" && (m.plainLinks === true || (Array.isArray(m.webSources) && m.webSources.length > 0)),
+    // (A forward says it of the message it copies, whose sources do not go along.)
+    plainLinks: m.kind === "text" && (m.plainLinks === true || m.forwarded?.plainLinks === true || (Array.isArray(m.webSources) && m.webSources.length > 0)),
     ...(m.kind === "text" && Array.isArray(m.givenLinks) ? { givenLinks: m.givenLinks.filter((href) => typeof href === "string") } : {}),
     queries:
       m.kind === "text" && typeof agentId === "string" && m.senderId === agentId && Array.isArray(m.queries)
@@ -1154,6 +1188,7 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, inGr
   const places = freePlaces(files.length, removed);
   const view = {
     ...messageFields(m, { alias, meId, pair, peerReadSeq, now, proposalAt }, { kind: "album", text: albumWords(caption, files.length), caption }),
+    ...forwardedOf(m),
     attachment: null,
     attachments: files.map((a, i) => ({ ...attachmentView(a), index: places[i] })),
     ...(removed.length > 0 ? { removedFiles: removed } : {}),
@@ -1177,6 +1212,27 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, inGr
   };
   if (m.ack === true) view.ack = true;
   return view;
+}
+
+/**
+ * The lines of a record (`…/record`: `[{name, at, text?, files?, removedFiles?, agent?, plainLinks?, forwarded?}]`), each `{name, msg}`: `msg` is the view its message
+ * would have in a chat, by the same rules, so that it is drawn by what draws one there. An Agent's line is its reply: a picture over its words,
+ * its files under them. A name is all that is known of who said it.
+ */
+export function recordLineViews(lines, now) {
+  return lines.map((line, i) => {
+    const files = Array.isArray(line.files) ? line.files : [];
+    const pictures = files.filter((f) => f.inline);
+    const removed = line.removedFiles ? { removedFiles: line.removedFiles } : {};
+    const words = line.text ?? "";
+    let said = { kind: "text", text: words, ...removed };
+    if (line.agent === true && pictures.length < 2) said = { ...said, attachment: pictures[0], files: files.filter((f) => !f.inline) };
+    else if (files.length > 1 || (files.length > 0 && line.removedFiles)) said = { kind: "file", attachments: files, caption: words, ...removed };
+    else if (files.length === 1) said = { kind: "file", attachment: files[0], text: words };
+    const wire = { ...said, seq: i + 1, senderId: null, createdAt: line.at, ...(line.agent || line.plainLinks ? { forwarded: { agent: line.agent === true, plainLinks: line.plainLinks === true } } : {}) };
+    const msg = messageView(wire, { alias: (id) => id, meId: null, pair: false, peerReadSeq: null, now, nameOf: () => null, keepsOwners: () => false });
+    return { name: line.name, forwarded: line.forwarded === true, agent: line.agent === true, msg };
+  });
 }
 
 /**
@@ -1356,6 +1412,7 @@ function pendingBaseView(p, { held, alias, now }) {
   const heldQuoted = p.replyToSeq !== null && p.replyToSeq !== undefined ? held.find((m) => m.seq === p.replyToSeq) : null;
   // (A quoted album: its caption and how many files, as the service's quote of it says — never its wire `text`; `readFiles`.)
   const { m: quoted, files: quotedAlbum } = heldQuoted ? readFiles(heldQuoted) : { m: null, files: null };
+  const quotedRecord = quoted && recordOf(quoted);
   return {
     id: `tx:${p.clientTxn}`,
     seq: null,
@@ -1383,7 +1440,8 @@ function pendingBaseView(p, { held, alias, now }) {
           seq: quoted.seq,
           visible: true,
           from: alias(quoted.senderId),
-          text: quoted.card?.preview ?? quoted.text ?? "",
+          text: quoted.card?.preview ?? (quotedRecord ? recordLine(quotedRecord) : quoted.text ?? ""),
+          ...forwardedOf(quoted),
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
           // A quoted Agent reply that carries a picture (`pictureOf`): 「[图片]」 before its words, as the service's quote of it says once sent.
@@ -2233,7 +2291,11 @@ export function searchHitView(wireMessage, { meId, now }) {
     conversationId: m.conversationId,
     seq: m.seq,
     from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
+    ...forwardedOf(m),
   };
+  // (A record is found by what is in it: its first lines, which may be the ones found, stand after its name.)
+  const record = recordOf(m);
+  if (record) return { ...identity, file: false, text: [recordLine(record), ...record.preview].join(" · "), mentions: [], at: formatAt(timeOf(m.createdAt), now) };
   if (files) {
     const { text: caption, mentions } = displayPreview(m.caption, mentionsIn(m.caption, m.mentions));
     const names = files.map((f) => f.name);

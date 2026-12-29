@@ -427,7 +427,7 @@ describe("回复 and 下载 on files (W3)", () => {
       saved.push([this.getAttribute("href"), this.getAttribute("download")]);
     });
     await hold(item(2).querySelector(".album-grid button"));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "下载 图2.png", "下载 价目.pdf", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "转发", "多选", "下载 图2.png", "下载 价目.pdf", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载 价目.pdf" }));
     expect(saved).toEqual([[`/api/attachments/${aid(3)}`, "价目.pdf"]]);
   });
@@ -440,7 +440,7 @@ describe("回复 and 下载 on files (W3)", () => {
     });
     await hold(item(1).querySelector(".file-card"));
     // (Someone else's message ends with 举报: migration 150, tests/content-report.test.jsx.)
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "下载", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "转发", "多选", "下载", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载" }));
     expect(saved).toEqual(["单个.pdf"]);
   });

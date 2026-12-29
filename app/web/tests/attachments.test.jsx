@@ -510,7 +510,7 @@ describe("showing attachments", () => {
     expect(card.querySelector("strong").textContent).toBe(EVIL);
     expect(card.querySelector("img")).toBeNull();
     expect(timeline().querySelector("img[src=x]")).toBeNull();
-    expect(card.textContent).toContain("1.5 KB · 仅本会话可见");
+    expect(card.querySelector(".file-card-meta").textContent).toBe("1.5 KB");
     // The whole card is the one link that downloads; the button in it is its look, not a second tab stop.
     expect(card.tagName).toBe("A");
     expect(card.getAttribute("href")).toBe(`/api/attachments/${FILE_ID}`);

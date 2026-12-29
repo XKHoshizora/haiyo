@@ -899,7 +899,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   .msg-foot { position: relative; }
   .msg-action { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; opacity: 0; }
   .msg-action:focus-visible { position: static; width: auto; height: 20px; padding: 0 8px; margin: 0; clip: auto; border: 1px solid var(--line); opacity: 1; }
-  .bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .diagram-file, .proposal-card, .choice-card, .errand-question, .msg-picture-note { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .diagram-file, .proposal-card, .choice-card, .errand-question, .msg-picture-note, .record-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
 /* The menu of a bubble, and of a chat's row. Its max-width and max-height are the message list's (ui/BubbleMenu.jsx `menuLimits`): a longer one (an album's
    回复 and ten 下载 {name}) scrolls inside, without moving the page, and a long name wraps; every item stays at least 44 px tall. */
@@ -1079,7 +1079,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .memory-vault .memory-rows:empty { display: none; }
 .memory-permits { margin: 18px 0; }
 /* Its search is as wide as the notes under it (in the lists it keeps their margins). */
-.memory-room .search { margin: 0 0 12px; }
+.memory-room .search, .modal-body .search { margin: 0 0 12px; }
 .memory-permits h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
 /* What I said over two messages stands on two lines. */
 .memory-permits .memory-said { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -1407,8 +1407,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .file-name-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-name-tail { flex: none; white-space: pre; }
 .file-card .btn { flex: none; }
-/* The size and 「仅本会话可见」 are two units: when the line is too narrow the second goes whole to the next line, never one character of it. */
-.file-card-meta span { white-space: nowrap; }
+.file-card-meta { white-space: nowrap; }
 /* A video or an audio file in a bubble (ui/MediaBody.jsx): the player's box follows the thumbnail rule (its own ratio inside 280×320) and never widens the column. */
 .attachment-media { width: 280px; max-width: 100%; border-radius: 12px; overflow: hidden; background: var(--surface-solid); }
 .attachment-media .media-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: var(--media-bg); }

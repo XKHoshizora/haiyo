@@ -15,7 +15,7 @@ export const SLOP = 10;
  * drawing it is, a picture of an album — and what stands in for a bubble or under it: a reply's persona proposal card, its poll or choice, an errand's question card, the line left of a picture drawn again
  * (each message's menu says its time in full). On a player a tap is its controls' and a finger that moves is scrubbing: only one that rests is ours.
  */
-const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .diagram-file, .album-cell, .proposal-card, .choice-card, .errand-question, .msg-picture-note";
+const TARGETS = ".bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .diagram-file, .album-cell, .proposal-card, .choice-card, .errand-question, .msg-picture-note, .record-card";
 /** What the menu of a message is opened on, the list it stays inside, and its name. */
 const MESSAGE = { targets: TARGETS, within: "[data-testid=message-list]", label: "消息操作" };
 const GAP = 6;
@@ -88,6 +88,8 @@ export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息�
   const box = useRef(null);
   const saving = usePhotoSaves();
   const [place, setPlace] = useState(null);
+  /** Whether a press has begun in here. The long press that opened it began before: where the menu lies under the finger, letting go is a click on an item, and takes none. */
+  const pressedHere = useRef(false);
   useLayoutEffect(() => {
     const rect = box.current.getBoundingClientRect();
     setPlace(placeMenu({ anchor, size: { w: rect.width, h: rect.height }, bounds }));
@@ -140,6 +142,15 @@ export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息�
       aria-label={label}
       style={{ ...menuLimits(bounds), ...(place ? { left: place.left, top: place.top } : { left: 0, top: 0, visibility: "hidden" }) }}
       data-flipped={place?.flipped ? "" : undefined}
+      onPointerDownCapture={() => {
+        pressedHere.current = true;
+      }}
+      onClickCapture={(e) => {
+        // (A click no pointer made — Enter, a screen reader — has no `pointerType`.)
+        if (pressedHere.current || !e.nativeEvent.pointerType) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       onKeyDown={onKeyDown}
     >
       {/* (Read by a screen reader with the message itself — its hidden line says who and when — so not a second time here.) */}

@@ -4,7 +4,7 @@ import { ME } from "../data/identities.js";
 import { keptDrafts } from "../data/model.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
-import { accountHold, PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
+import { accountHold, PROPOSAL_ONLY, withForwardLabel, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, blockedHere, directConvWith, errandBanner, errandOver, friendChatOf, incomingRequests, isObserved, pictureConv, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { ownName, remarkOf, shownName } from "../data/remarks.js";
@@ -109,10 +109,10 @@ export function convTitle(state, conv) {
 
 /**
  * The account names that tell my chats apart where their names do not (several friends may bear one): `{conversationId: "@account"}`, for
- * each chat with one person or Agent whose name another chat of mine is shown by too. A search's rows say it under the name.
+ * each chat with one person or Agent whose name another chat of mine (of `among`) is shown by too. A search's rows say it under the name.
  */
-export function accountNames(state) {
-  const convs = listedConvs(state).map((conv) => pictureConv(state, conv));
+export function accountNames(state, among = listedConvs(state)) {
+  const convs = among.map((conv) => pictureConv(state, conv));
   const times = {};
   for (const conv of convs) times[convTitle(state, conv)] = (times[convTitle(state, conv)] ?? 0) + 1;
   const alike = convs.filter((conv) => conv.type !== "group" && times[convTitle(state, conv)] > 1);
@@ -188,6 +188,9 @@ export function openChatWith(state, id) {
 /** Who an id means in text the wire gives (a message, a quote, a whisper hit: ids as the service sends them, mine included): the entity, as the page knows it. */
 const knownByWire = (state) => (id) => entity(state, id === state.account?.id ? ME : id);
 
+/** Whether an Agent wrote the words of `msg`, which are then drawn as an Agent's: it sent them, or they say so themselves (`agentText`: what somebody forwarded of an Agent's). */
+export const saidByAgent = (state, msg) => msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from));
+
 /**
  * A message's words in the form they are drawn (ui/drawnText.js): the one function of the quote under a reply, the reply chip, the chat
  * list's line and a whisper's hit — what is drawn on MY screen, a mention by my 备注名 for them. `msg`: `{text, mentions, from}` (a quote's
@@ -195,7 +198,7 @@ const knownByWire = (state) => (id) => entity(state, id === state.account?.id ? 
  * drawn as an Agent's is.
  */
 export const drawnTextOf = (state, msg) =>
-  displayPreview(drawnText({ text: msg.text, mentions: msg.mentions, fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)), known: knownByWire(state) })).text;
+  displayPreview(drawnText({ text: msg.text, mentions: msg.mentions, fromAgent: saidByAgent(state, msg), known: knownByWire(state) })).text;
 
 /**
  * A message's words as they leave my screen (复制: they may be pasted where others read them): `drawnTextOf`, but display fences in full and a mention by the name
@@ -213,7 +216,7 @@ export const copiedTextOf = (state, msg) => {
   return drawnText({
     text: msg.text,
     mentions,
-    fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)),
+    fromAgent: saidByAgent(state, msg),
     known: (id) => {
       const who = known(id);
       return who ? { displayName: ownName(who), name: ownName(who) } : null;
@@ -245,7 +248,7 @@ export function lastPreview(state, conv) {
   if (last.recalled) return last.text;
   // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too. A notice: what the chat says of it.)
   const drawn = last.kind === "system" ? noticeWords(state, conv, last) : typeof last.text === "string" ? drawnTextOf(state, last) : last.text;
-  let body = last.kind !== "system" && isAgent(state, last.from) && typeof drawn === "string" ? previewOfMarkdown(drawn) : drawn;
+  let body = last.kind !== "system" && saidByAgent(state, last) && typeof drawn === "string" ? previewOfMarkdown(drawn) : drawn;
   if (last.kind === "image") body = "[图片]";
   if (last.kind === "file") body = "[文件]";
   // Several files in one message: how many and of what kind, then its caption (as drawn: a mention is @name).
@@ -257,6 +260,8 @@ export function lastPreview(state, conv) {
   // A reply that is only a persona proposal has no text of its own.
   if (last.kind === "text" && last.proposal && !body) body = PROPOSAL_ONLY;
   if (last.card?.preview) body = last.card.preview;
+  // Forwarded from another chat, whatever it is: 「[转发] …」 (a record's line is its own text).
+  if (last.forwarded) body = withForwardLabel(body);
   const group = conv.type === "group" || conv.type === "social";
   if (group && last.from === ME) return `你：${body}`;
   if (group && last.from) return `${senderName(state, last.from)}：${body}`;

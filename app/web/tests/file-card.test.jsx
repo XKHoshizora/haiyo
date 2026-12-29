@@ -19,7 +19,8 @@ describe("the card", () => {
     expect(card.getAttribute("download")).toBe("季度报告.pdf");
     expect(card.getAttribute("aria-label")).toBe("下载 季度报告.pdf，2 KB");
     expect(card.querySelector("strong").textContent).toBe("季度报告.pdf");
-    expect(card.textContent).toContain("2 KB · 仅本会话可见");
+    // (Who can see it is not said: whoever is in the chat can send it on.)
+    expect(card.querySelector(".file-card-meta").textContent).toBe("2 KB");
     const look = card.querySelector(".btn.btn-ghost.btn-sm");
     expect(look.tagName).toBe("SPAN");
     expect(look.getAttribute("aria-hidden")).toBe("true");
@@ -36,7 +37,7 @@ describe("the card", () => {
     const [body, save, ...more] = container.querySelectorAll("a, button, input, [tabindex]");
     expect(more).toEqual([]);
     expect([body.tagName, body.getAttribute("aria-label"), body.getAttribute("aria-haspopup")]).toEqual(["BUTTON", "打开 季度报告.pdf，2 KB", "dialog"]);
-    expect(body.textContent).toContain("2 KB · 仅本会话可见");
+    expect(body.querySelector(".file-card-meta").textContent).toBe("2 KB");
     expect([save.tagName, save.getAttribute("href"), save.getAttribute("download"), save.getAttribute("aria-label")]).toEqual(["A", URL_OF, "季度报告.pdf", "下载 季度报告.pdf，2 KB"]);
     save.addEventListener("click", (e) => e.preventDefault()); // (jsdom would try to go there)
     fireEvent.click(save);

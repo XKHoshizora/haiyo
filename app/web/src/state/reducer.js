@@ -82,6 +82,11 @@ export function reducer(state, action) {
       return { ...state, pickedWords: action.words };
     case "words/close":
       return { ...state, pickedWords: null };
+    // Messages on their way to other chats (pages/ForwardSheet.jsx `ForwardHost`): opened from a message's menu, or for those ticked in 多选.
+    case "forward/open":
+      return { ...state, forwarding: action.forward };
+    case "forward/close":
+      return { ...state, forwarding: null };
     // The question of 开始新话题 (pages/AgentChatBits.jsx `NewTopicHost`): asked in the chat `convId`.
     case "topic/open":
       return { ...state, topicAsked: action.convId };

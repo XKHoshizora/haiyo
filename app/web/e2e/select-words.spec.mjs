@@ -162,7 +162,7 @@ test("with a mouse: what is swept over a block of code is the words and the code
 test("with a mouse: 选择文字 is in the menu a right-click opens, and a drag over the words in its layer selects them", async ({ people }) => {
   const { page, bubble } = await withReply(people, COPIES);
   await bubble.getByText("周六上午九点").click({ button: "right" });
-  await expect(page.getByRole("menu", { name: "消息操作" }).getByRole("menuitem")).toHaveText(["回复", "复制", "选择文字", "举报"]);
+  await expect(page.getByRole("menu", { name: "消息操作" }).getByRole("menuitem")).toHaveText(["回复", "复制", "选择文字", "转发", "多选", "举报"]);
   await page.getByRole("menuitem", { name: "选择文字" }).click();
   const layer = page.getByRole("dialog", { name: "选择文字" });
   await expect(layer.getByRole("cell", { name: "杭州" })).toBeVisible();
@@ -180,7 +180,7 @@ test("with a finger: 选择文字 shows the reply as its bubble does, large, and
   };
   await press(bubble.getByRole("heading", { name: "三日行程" }));
   const menu = page.getByRole("menu", { name: "消息操作" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["回复", "复制", "选择文字", "举报"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["回复", "复制", "选择文字", "转发", "多选", "举报"]);
   await menu.getByRole("menuitem", { name: "选择文字" }).tap();
 
   const layer = page.getByRole("dialog", { name: "选择文字" });

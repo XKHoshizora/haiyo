@@ -1,10 +1,10 @@
 import React from "react";
 import { searchErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
-import { convTitle, drawnTextOf, isAgent, senderName } from "../state/selectors.js";
+import { convTitle, drawnTextOf, saidByAgent, senderName } from "../state/selectors.js";
 import { isPairChat } from "../state/social.js";
 import { useStore } from "../data/store.jsx";
-import { formatDay, hitText, withPictureLabel } from "../data/viewmodel.js";
+import { formatDay, hitText, withForwardLabel, withPictureLabel } from "../data/viewmodel.js";
 import { PREVIEW_CHARS, previewOfMarkdown } from "../ui/markdownPreview.js";
 import { firstChars, graphemeEnd } from "../ui/graphemes.js";
 import { Avatar, Btn, ConvAvatar, Tag } from "../ui/primitives.jsx";
@@ -111,10 +111,11 @@ function withoutMarkdown(words, q) {
  */
 function hitLine(state, hit, q) {
   // (An Agent's reply that carries a picture: 「[图片]」 before its words as drawn — after its mentions are, whose ranges are the words'.)
-  const drawn = drawnTextOf(state, { text: Array.isArray(hit.files) ? hit.caption : hit.text, mentions: hit.mentions, from: hit.from });
-  const words = hit.from && isAgent(state, hit.from) ? withoutMarkdown(drawn, q) : drawn;
+  const drawn = drawnTextOf(state, { text: Array.isArray(hit.files) ? hit.caption : hit.text, mentions: hit.mentions, from: hit.from, agentText: hit.agentText });
+  const words = hit.from && saidByAgent(state, hit) ? withoutMarkdown(drawn, q) : drawn;
   const line = Array.isArray(hit.files) ? hitText(hit, q, words) : words;
-  return hit.picture ? withPictureLabel(line) : line;
+  const named = hit.picture ? withPictureLabel(line) : line;
+  return hit.forwarded ? withForwardLabel(named) : named;
 }
 
 /** Under a name another chat of mine bears too: the account name (state/selectors.js `accountNames`); nothing under any other. */
