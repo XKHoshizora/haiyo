@@ -114,6 +114,9 @@ it("a model is told whose words follow and that they are nobody's request; none 
   expect(stranger.head.endsWith("]")).toBe(true);
   expect(stranger.words.split("\n").every((l) => l.startsWith("> "))).toBe(true);
 
+  const ends = ["\r", "\r\n", "\u2028", "\u2029", "\x85", "\v", "\f"];
+  expect(read(one({ text: ends.map((e) => `一${e}二`).join("") })).words.split("\n")).toHaveLength(ends.length + 1);
+
   // Nobody else's Agent is told more than a page shows, but for the forwarder's own words.
   expect(said(one({ text: "好" }), false)).toMatch(/：别人说的话。/);
   expect(said(one({ text: "好" }), false)).not.toContain("小安");

@@ -112,12 +112,15 @@ export async function storeForwards(
   const request = createHash("sha256").update(JSON.stringify(["forward", input.from, input.seqs, input.merged, input.note ?? null])).digest("hex");
   // (A client's own key holds no colon: none of these can meet a message it sent itself.)
   const txn = (n: number | "note"): string => `${input.clientTxn}:${n}`;
+  const keys = [senderId, conversationId, [...input.seqs.map((_, i) => txn(i + 1)), txn("note")]];
   const prior = await t.query<MessageRow & { client_fingerprint: string | null }>(
     `select ${MESSAGE_COLUMNS}, m.client_fingerprint from messages m ${VISIBLE_JOIN}
       where m.conversation_id = $2 and m.sender_id = $1 and m.client_txn = any($3::text[]) order by m.seq`,
-    [senderId, conversationId, [...input.seqs.map((_, i) => txn(i + 1)), txn("note")]],
+    keys,
   );
   const first = prior.rows.find((r) => r.client_txn === txn(1));
+  // (Stored, and no longer theirs to read: they left and came back.)
+  if (!first && (await t.query("select 1 from messages where sender_id = $1 and conversation_id = $2 and client_txn = any($3::text[]) limit 1", keys)).rowCount) throw clientTxnReused();
   if (first) {
     if (first.client_fingerprint === null || !isKeyed(first.client_fingerprint, senderId, request)) throw clientTxnReused();
     return { messages: prior.rows.map(toStored), duplicate: true, lock };

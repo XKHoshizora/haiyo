@@ -136,6 +136,16 @@ it("a repeat finds what it stored, though the original was taken back since; ano
   }
   expect((await db.query("select count(*)::int as n from messages where conversation_id = $1", [to])).rows[0].n).toBe(3 + (await firstSeqs(to)));
 });
+it("a repeat after they left the chat and came back is refused as used, not stored again", async () => {
+  const { a, b, from, to } = await chats();
+  const one = await say(a, from, "一");
+  const key = { clientTxn: randomUUID() };
+  await forwarded(b, to, from, [one], key);
+  // What was there before they came is not theirs to read.
+  await db.query("update memberships set joined_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2", [to, b.id]);
+  const again = await forward(b, to, from, [one], key);
+  expect([again.status, again.json.error]).toEqual([409, "client_txn_reused"]);
+});
 /** How many messages a chat of two new friends begins with. */
 const firstSeqs = async (conv: string) => (await db.query<{ n: number }>("select count(*)::int as n from messages where conversation_id = $1 and kind = 'system'", [conv])).rows[0]!.n;
 
