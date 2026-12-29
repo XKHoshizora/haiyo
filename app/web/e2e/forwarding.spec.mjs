@@ -146,8 +146,8 @@ for (const [size, { phone, contextOptions }] of Object.entries(SIZES)) {
       await tick(sheet, other.title);
       await tick(sheet, bo.displayName);
       await sendIn(sheet);
-      await expect(sheet.getByRole("alert")).toHaveText("有 1 个会话没转发到，原因写在名字下面");
-      await expect(sheet.locator("label").filter({ hasText: other.title })).toContainText("暂时发不出去，请稍后重试");
+      await expect(sheet.getByRole("alert")).toHaveText("有 1 个会话可能没转发到，原因写在名字下面");
+      await expect(sheet.locator("label").filter({ hasText: other.title })).toContainText("没收到回音，不确定有没有发到。点重试，不会重复发");
       await expect(sheet.getByRole("checkbox", { name: other.title })).toBeChecked();
       await expect(sheet.getByRole("checkbox", { name: bo.displayName })).not.toBeChecked();
       await expect(page.locator(".toast")).toHaveCount(0);
