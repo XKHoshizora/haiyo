@@ -5404,7 +5404,8 @@ their account keeps the operator account, the link and its confirmation gone; th
 errands and pair chats with another owner, reports against them, usage and ledger rows, the audit) stay, naming a TOMBSTONE: the principal
 rows stay with the name 已注销用户, no avatar, a random handle and `erased_at`; the handles they held (now and given up) are nobody's
 ever again, their former person's included — only their SHA-256 stays (`erased_handles`, refused by `handleFree` as `handle_taken`); the login row goes (the address can make
-a new account); the id is added to `erasures`; every file of theirs is held for the blob sweep (`pending_blobs`), which deletes it. A
+a new account); the id is added to `erasures`; every file of theirs is held for the blob sweep (`pending_blobs`), which deletes it
+unless a message that stays, in another chat, has the same file (Attachments, *Blobs nothing references*). A
 principal of an erased account carries `erased: true` in every principal list (`syncPrincipalSchema`): the web shows the name, no face and
 nothing to open.
 
@@ -11054,11 +11055,13 @@ uploads per hour counted once an upload holds one of the three (429 `rate_limite
 `ATTACHMENT_MAX_BYTES` (default 100 MiB, allowed 1 MiB to 5 GiB). The stream stops with 413 `too_large` above it.
 Each person or Agent may store `ATTACHMENT_QUOTA_BYTES` (default 2 GiB) of sent and unsent attachments.
 `ATTACHMENT_SITE_QUOTA_BYTES` (default 50 GiB) covers those same files across the site plus downloadable picture originals.
+A stored file that several attachments name (one passed on to another chat) counts once for each person who has it and once for the site.
 Both quotas take positive whole numbers of bytes. Startup fails if either is smaller than the maximum file size.
 Both limits give 413 `{"error": "too_large", "reason": "quota"}`. Uploads, including recordings, check for room before
 streaming, then check the bytes kept after processing under the same transaction lock as Agent pictures and files.
 A file that exactly fills the available space fits. Concurrent uploads can stream at the same time, but the final checks
-run one at a time. Each check aggregates the attachment rows in one scan. Temporary files, avatars and Agent looks are
+run one at a time. Passing a file on asks only for the files that person does not have yet, and nothing of the site. Each check
+aggregates the attachment rows in one scan. Temporary files, avatars and Agent looks are
 outside this total. An upload is cut off after
 `UPLOAD_IDLE_TIMEOUT_MS` without body bytes (default 45 s) or `UPLOAD_TOTAL_TIMEOUT_MS` in all (default 60 minutes),
 and its partial upload deleted; the server-wide request timeout defaults to the upload total plus one minute. Uploads
@@ -11134,9 +11137,15 @@ committed, before its bytes are written; the record is deleted in the transactio
 reference the blob, or once the blob itself is deleted. A replaced avatar's key is recorded in the swap
 transaction. The same sweep deletes blobs still recorded after the upload deadline plus a minute (refused
 uploads whose delete failed, uploads cut off or interrupted by a crash, including half a file in the disk store's `.writing/`,
-replaced avatars), blob first; a failed delete keeps the record for the next run, and a key some row
-references is never deleted. Whoever deletes a blob takes its record's row lock first: the job that writes a referenced blob again under its lock
-(Words are locked where they lie) keeps that lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
+replaced avatars, an erased account's files), blob first; a failed delete keeps the record for the next run.
+
+Several attachments may name one blob: a file passed on to another chat is not copied (`shareAttachments`, `src/attachments/store.ts`;
+migration 190, `190_shared_blobs.sql`, makes the index over `blob_key` a plain one, and its Down refuses while a file is shared). So a blob
+goes with the last row that names it, whoever takes the rows away and however: a recall, an operator's removal, an erasure, a sweep.
+Each holds the blob in the transaction that takes its row, and one place deletes (`discardBlob` and the sweep, `src/attachments/pending.ts`):
+under the record's row lock it asks who names the blob, in a statement after the lock so that it sees whoever it waited for; a blob that is
+still named stays and only its record goes, which is not logged. The store has 10 seconds for the delete. The job that writes a referenced
+blob again under its lock (Words are locked where they lie) keeps the record's lock until it is done. With S3, also give the bucket an `AbortIncompleteMultipartUpload` lifecycle
 rule: an upload interrupted by a crash can leave an incomplete multipart upload behind.
 
 ## Search (`src/messages/search.ts`, `walk.ts`)

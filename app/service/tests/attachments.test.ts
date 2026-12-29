@@ -588,12 +588,15 @@ describe("who can download", () => {
     const key = (await db.query("select blob_key from attachments where id = $1", [x])).rows[0].blob_key as string;
     await backdate(x, 90);
 
-    // The process dies at the blob delete: it never returns.
+    // The process dies at the blob delete: it never returns, and the database ends its transaction.
     let reached!: () => void;
     const atDelete = new Promise<void>((r) => (reached = r));
-    const dying = { ...blobs, delete: () => (reached(), new Promise<void>(() => {})) };
-    void sweepOrphans({ db, blobs: dying }, 60);
+    let die!: (err: Error) => void;
+    const dying = { ...blobs, delete: () => (reached(), new Promise<void>((_, no) => (die = no))) };
+    const sweeping = sweepOrphans({ db, blobs: dying }, 60, { error: () => {} });
     await atDelete;
+    die(new Error("the process is gone"));
+    await sweeping;
 
     expect(await count("select count(*) n from attachments")).toBe(0);
     expect((await tombstones()).map((t) => t.attachment_id)).toEqual([x]);
@@ -751,13 +754,13 @@ describe("blobs nothing references (pending_blobs)", () => {
     const id = JSON.parse(res.body).id as string;
     expect(await held()).toEqual([]); // released in the insert's transaction
 
-    // Even a stray record for a referenced blob (a bug) never costs the blob.
+    // Even a stray record for a referenced blob never costs the blob.
     const key = (await db.query("select blob_key from attachments where id = $1", [id])).rows[0].blob_key as string;
     await holdBlob(db, key);
     await backdateHeld(key, abandonedAfterMs(app.deps.config) + 1000);
     const errors: unknown[] = [];
     expect(await sweepHeld({ error: (d) => void errors.push(d) })).toBe(0);
-    expect(errors).toEqual([expect.objectContaining({ key })]);
+    expect(errors).toEqual([]);
     expect(await held()).toEqual([]);
     expect(blobFiles()).toEqual([key]);
     await sendFile(a, dm, id);

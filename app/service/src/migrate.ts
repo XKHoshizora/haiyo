@@ -199,6 +199,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "177's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 177 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 176.",
   "191_forwards":
     "191's Down turns every forward (转发) into a removed notice at its place, words and files gone: the code before it would read them as the words of whoever forwarded them. Nothing else changes. Undo before 190.",
+  "190_shared_blobs":
+    "190's Down REFUSES, saying how many and changing nothing, while any stored file stands in more than one message (it was forwarded): the code before 190 would delete it with the first of them that is recalled. Otherwise only the index changes and nothing is lost. Undo before 189.",
   "189_chat_row":
     "189's Down drops memberships.marked_unread and hidden_seq. Which chats each person marked unread by hand is forgotten, and those they took off their list are on it again. Nothing else changes. Undo before 188.",
   "188_report_handled": "188's Down turns every report closed as handled into one closed as dismissed: which of them had been justified is forgotten. Undo before 187.",
