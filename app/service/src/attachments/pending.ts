@@ -1,5 +1,5 @@
 import type { Db, Queryable, Tx } from "../db.ts";
-import type { BlobStore } from "./blob.ts";
+import { blobsUntil, type BlobStore } from "./blob.ts";
 import { detailsLine } from "../log-errors.ts";
 
 /**
@@ -8,10 +8,14 @@ import { detailsLine } from "../log-errors.ts";
  *   holdBlob(db, key)        committed before the first byte is written
  *   blobs.put(key, …)
  *   releaseBlob(t, key)      in the transaction that makes a row reference the blob, or
- *   discardBlob(…, key)      when it is not wanted: deletes the blob, then the record
+ *   discardBlob(…, key)      when it is not wanted: deletes the blob, unless a row names it, then the record
  *
  * Whatever is still held past the upload deadline — the delete failed, the upload was cut off, the
  * process died between `put` and the row — is deleted by `sweepPendingBlobs`.
+ *
+ * Several rows may name one blob: a file passed on to another chat is not copied (store.ts `shareAttachments`). Whoever deletes a row, or
+ * takes a key out of one, holds the blob in the same transaction and discards it after the commit, and need not ask who else names it:
+ * `dropHeld` does, for all of them.
  *
  * A blob a row references is written again in its place when it is locked (words/job.ts). That job holds the blob's record and keeps the
  * record's row lock until it is done, and whoever deletes a blob takes that lock before the file: so the two never cross.
@@ -25,11 +29,14 @@ export function abandonedAfterMs(config: { uploadTotalTimeoutMs: number }): numb
   return config.uploadTotalTimeoutMs + PENDING_BLOB_GRACE_MS;
 }
 
+/** How long the store has to delete one blob: a transaction waits for it, and a store that never answers must not keep its connection. */
+const DELETE_MS = 10_000;
+
 /**
  * What happened to a held blob that did not go as planned, as a fixed code: the only thing logged besides the key. Never the error
  * itself — a storage error's message and stack can carry the store's path (L1 fix round, finding 6).
  */
-export type BlobOutcome = "blob_delete_failed" | "record_release_failed" | "blob_sweep_failed" | "referenced_kept";
+export type BlobOutcome = "blob_delete_failed" | "blob_sweep_failed";
 
 export interface BlobLog {
   error(details: { key: string; outcome: BlobOutcome }, msg: string): void;
@@ -61,32 +68,42 @@ export async function releaseBlob(t: Tx, key: string): Promise<void> {
 }
 
 /**
- * Deletes a held blob nothing references, then its record. If the blob cannot be deleted the record
- * stays, so the sweep retries it. Never throws; failures are logged.
+ * The one way a blob is deleted: in a transaction that has its record's row lock, when no row names it any more. The record goes either
+ * way. Who names it is asked here, in a statement of its own after the lock: one that both waited and asked would answer from before the
+ * wait, and of two removals at the same moment the last to look would still see the other's row, and the blob would stay for good. No row
+ * can come to name it after that: whoever shares a file holds a row that names it until the new one is committed. Whether it was deleted.
  */
-export async function discardBlob(deps: { db: Queryable; blobs: BlobStore }, key: string, log: BlobLog): Promise<void> {
+async function dropHeld(t: Tx, blobs: BlobStore, key: string): Promise<boolean> {
+  const { rows } = await t.query<{ named: boolean }>(`select ${referenced("$1::text")} as named`, [key]);
+  const unused = !rows[0]!.named;
+  if (unused) await blobsUntil(blobs, AbortSignal.timeout(DELETE_MS)).delete(key);
+  await t.query("delete from pending_blobs where key = $1", [key]);
+  return unused;
+}
+
+/**
+ * Once the transaction that held `key` and took it out of a row has committed, or when the row it was written for never came: deletes the
+ * blob, unless another row names it, and its record. When it cannot, the record stays and the sweep tries again. Never throws; a failure
+ * is logged. `db`: the service's `Db`, for a transaction of its own. (The type lets in what says no more than that it can ask; without
+ * `tx` the blob is left to the sweep.)
+ */
+export async function discardBlob(deps: { db: Queryable & Partial<Pick<Db, "tx">>; blobs: BlobStore }, key: string, log: BlobLog): Promise<void> {
   try {
-    // (Waits for the job that may be writing this very file again: it looks whether a row references the file before it writes, and none does.)
-    await deps.db.query("select 1 from pending_blobs where key = $1 for update", [key]);
-    await deps.blobs.delete(key);
+    if (!deps.db.tx) throw new Error("a blob is deleted in a transaction of its own");
+    await deps.db.tx(async (t) => {
+      await holdBlob(t, key); // (its lock; the record itself may be gone, swept before a late write came in)
+      await dropHeld(t, deps.blobs, key);
+    });
   } catch {
-    log.error({ key, outcome: "blob_delete_failed" }, "could not delete an unused blob; the sweep will retry it");
-    return;
-  }
-  try {
-    await deps.db.query("delete from pending_blobs where key = $1", [key]);
-  } catch {
-    log.error({ key, outcome: "record_release_failed" }, "could not release the record of a deleted blob; the sweep will drop it");
+    log.error({ key, outcome: "blob_delete_failed" }, "could not delete an unused blob and its record; the sweep will retry it");
   }
 }
 
 /**
- * Deletes every blob held for longer than `olderThanMs`, blob first (with any partial file), then the
- * record, each in its own transaction that holds the record's row lock across the blob delete. If the
- * blob delete fails the transaction rolls back and the record stays for the next sweep. A key that an
- * attachment (as its file, or as a picture's original: migration 094), an avatar (a person's, an Agent's or a group's) or an Agent's look (either of its files, migration 089) references is never
- * deleted (only its stray record is, and that is logged).
- * Returns how many blobs were deleted.
+ * Discards every blob held for longer than `olderThanMs` (with any partial file), each in its own transaction (`dropHeld`): one that a row
+ * names is kept, and only its record goes. (That is nothing odd: an erasure holds every file it takes a row from, and another chat may
+ * have the file too.) If the delete fails the transaction rolls back and the record stays for the next sweep. One that somebody is
+ * working on is passed over. Returns how many blobs were deleted.
  */
 export async function sweepPendingBlobs(
   deps: { db: Db; blobs: BlobStore },
@@ -103,19 +120,8 @@ export async function sweepPendingBlobs(
   for (const { key } of rows) {
     try {
       const deleted = await deps.db.tx(async (t) => {
-        const found = await t.query<{ referenced: boolean }>(
-          `select ${referenced("p.key")} as referenced
-             from pending_blobs p
-            where p.key = $1
-              for update of p skip locked`,
-          [key],
-        );
-        const row = found.rows[0];
-        if (!row) return false; // released meanwhile, or another sweep has it
-        if (!row.referenced) await deps.blobs.delete(key);
-        await t.query("delete from pending_blobs where key = $1", [key]);
-        if (row.referenced) log.error({ key, outcome: "referenced_kept" }, "a held blob is referenced; dropped its record and kept the blob");
-        return !row.referenced;
+        const held = await t.query("select 1 from pending_blobs where key = $1 for update skip locked", [key]);
+        return held.rowCount === 1 && (await dropHeld(t, deps.blobs, key));
       });
       if (deleted) swept++;
     } catch {

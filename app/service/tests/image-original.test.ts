@@ -341,7 +341,9 @@ describe("the original never costs the picture (any failure on its side: the pic
     const w = await ownWorld("io_release_fails");
     const vendor = await plainPng(96, 64, "#336699");
     const { blobs, originalKey } = watching(vendor);
-    const fdb = failingDb({ inTx: (sql, params) => sql.startsWith("delete from pending_blobs") && params?.[0] === originalKey() });
+    // (Once: the file is discarded in a transaction of its own, and its record with it.)
+    let releases = 0;
+    const fdb = failingDb({ inTx: (sql, params) => sql.startsWith("delete from pending_blobs") && params?.[0] === originalKey() && ++releases === 1 });
     const { p, lines } = pictures(vendor, blobs);
     const out = await drawPicture({ ...p, db: fdb }, requestOn(w, fdb));
     if (out.kind !== "made") throw new Error(`not made: ${out.kind}`);
