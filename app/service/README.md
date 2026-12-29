@@ -7560,7 +7560,7 @@ answers in a group of Agents or between two, whether to speak unasked) is told t
 person's forward is never asked about as their wish for quiet, for everybody's answer or for a discussion, and is no new line of theirs.
 Everything that acts on what a person says reads nothing: memory and what it learns of manners, hearsay, 「以后都可以…」, reminders, errands,
 what searching and drawing need, leave to an external Agent. The assistant connected from an app (`POST /api/mcp`) is told only that there
-is a forward.
+is a forward. `scripts/try-forward.mjs` asks a real model whether it does what a forward says, and whether it can say what is in one.
 
 **Refused calls** (limits redesign, Part 1; `call_refusals`, migration 077; `messages/read.ts` `refusalsOf`): when a LIMIT
 refused a call of a person's message on an Agent — the Agent's owner's number for others' use reached (`others_limit`), or too

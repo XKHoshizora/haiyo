@@ -94,7 +94,7 @@ export function talkRequest(said: readonly ContextEntry[], ask: string, now = ne
 export interface Answered { text: string; calls: ToolTrace[] }
 
 /** One reply, its rounds and all, as the worker plays them. Null: the model gave none. */
-async function answer(req: Request, round: ReturnType<typeof chatRounds>, at: object): Promise<Answered | null> {
+export async function answer(req: Request, round: ReturnType<typeof chatRounds>, at: object): Promise<Answered | null> {
   const guard = new LoopGuard({ maxRounds: DEFAULT_TOOLS.maxRounds, perTool: req.perTool });
   const refs = new RunRefs({}, true);
   const scope = { id: "try", agentId: AGENT.id, ownerId: OWNER.id, conversationId: "try", place: req.place, timeZone: ZONE, refs, heardTo: 0 } as unknown as RunScope;
