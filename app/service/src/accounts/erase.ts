@@ -363,6 +363,7 @@ async function eraseRows(t: Tx, personId: string, tell: MailPolicy | null): Prom
         and not exists (select 1 from memberships o where o.conversation_id = m.conversation_id and o.principal_id <> all($2::uuid[]))`,
     [personId, ids],
   )).rows.map((r) => r.id);
+  await t.query("select 1 from attachments where conversation_id = any($1::uuid[]) order by id for update", [own]); // (in a forward's order, as messages/removed.ts)
   const gone = await t.query<{ blob_key: string | null; original_key: string | null }>(
     "delete from attachments where conversation_id = any($1::uuid[]) returning blob_key, original_key",
     [own],
