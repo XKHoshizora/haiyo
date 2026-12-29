@@ -1,6 +1,7 @@
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { labelledEntry } from "../src/agents/context.ts";
+import { beforeIt } from "../src/agents/context.ts";
 import { ONLY_CALLED, ONLY_THIS, yourTurn } from "../src/agents/friends/said-before.ts";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
@@ -414,6 +415,13 @@ describe("a reply in a group", () => {
     const m = markOf(lastCall());
     const given = lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
     expect(given).toEqual([`〔${m} mia｜群成员〕帮我把下面这句翻成英文`, `〔${m} ned｜群成员〕哈哈哈`, `〔${m} mia｜群成员〕周六两点老地方见`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 就这句`]);
+  });
+
+  it("... and only where somebody called it is it told that it was called", () => {
+    const [said, wordless, own, fact] = [{ entry: { role: "user" } }, { entry: { role: "user" }, bare: true }, { entry: { role: "assistant" } }, { entry: { role: "user", created: true } }] as Array<Parameters<typeof beforeIt>[0][number]>;
+    expect([beforeIt([said!, wordless!], 1, true), beforeIt([said!, wordless!], 1, false), beforeIt([said!, said!], 1, true)]).toEqual([ONLY_CALLED, ONLY_THIS, ONLY_THIS]);
+    // Nothing of anybody's before it, a tap, a message that is not there.
+    expect([beforeIt([own!, fact!, said!], 2, true), beforeIt([said!, { ...said!, pick: true }], 1, true), beforeIt([said!], -1, true), beforeIt([said!, fact!, said!], 2, true)]).toEqual([null, null, null, ONLY_THIS]);
   });
 
   it("... and a call that quotes what is there no more is not one without a word of what for", async () => {

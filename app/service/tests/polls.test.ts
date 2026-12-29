@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { ONLY_THIS } from "../src/agents/friends/said-before.ts";
+import { ONLY_CALLED, ONLY_THIS } from "../src/agents/friends/said-before.ts";
 import { partText } from "../src/agents/runtime/context.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -201,12 +201,13 @@ it("a tap on the Agent's own option can start a poll, and undoing 162 preserves 
   gateway.callTools([{ name: "offer_choices", input: { question: "选哪个", options: input.options } }]).reply("选吧");
   await app.agentWorker.runOnce();
   const choice = source + 1;
+  await say(other, room, "停车位在哪边？");
   expect((await api(app, guest, "POST", path(room) + "/" + choice + "/card", { option: 1, clientTxn: "choose" })).status).toBe(201);
   gateway.reply("好");
   await app.agentWorker.runOnce();
   expect(gateway.calls.at(-1)?.tools?.some(t => t.name === "start_poll")).toBe(true);
   // The tap finishes what was asked before it: none of that is mere background.
-  const told = () => JSON.stringify(gateway.calls.at(-1)!.messages).includes(ONLY_THIS);
+  const told = () => [ONLY_CALLED, ONLY_THIS].some((s) => JSON.stringify(gateway.calls.at(-1)!.messages).includes(s));
   expect(told()).toBe(false);
   // Nor is the poll's own record, asked about right after: nobody wrote it.
   await say(guest, room, "@host_bot 现在谁投了？");

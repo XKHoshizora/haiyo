@@ -662,7 +662,7 @@ interface Loaded {
   personSaid?: string;
   /** Of a `user` message, its sender's own text, or what they picked: no quote, no file. */
   says?: string;
-  /** Somebody's message that calls and says no more, not even with a quote or a file. */
+  /** Somebody's message with no word beside whom it mentions, not even a quote or a file. */
   bare?: true;
   /** It picks one of the Agent's own options: it finishes what was asked before. */
   pick?: true;
@@ -1504,13 +1504,13 @@ type Said = Pick<Loaded, "bare" | "pick"> & { entry: Pick<ContextEntry, "role" |
 /**
  * What the system says in front of the message at `target` of `lines` as they are shown, the one a reply is for (friends/said-before.ts), or null:
  * where nobody else's message stands before it since the Agent last spoke (the system's own facts are nobody's writing), and for a tap on the
- * Agent's own options, which finishes what was asked before. (Exported with `behindLine` for scripts/try-dated.mjs, which sends what is sent here.)
+ * Agent's own options, which finishes what was asked before. `called`: the message calls the Agent (no reply nobody asked for). (Exported with `behindLine` for scripts/try-dated.mjs, which sends what is sent here.)
  */
-export function beforeIt(lines: readonly Said[], target: number): string | null {
+export function beforeIt(lines: readonly Said[], target: number, called: boolean): string | null {
   const it = lines[target];
   if (it === undefined || it.pick) return null;
   if (lines.slice(0, target).findLast((l) => !l.entry.created)?.entry.role !== "user") return null;
-  return it.bare ? ONLY_CALLED : ONLY_THIS;
+  return called && it.bare ? ONLY_CALLED : ONLY_THIS;
 }
 
 /** `entry` behind `words`, the system's own: in front of its label, wherever that is. */
@@ -1954,7 +1954,7 @@ export async function loadContext(
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
   // (Not where it is told at the end that it is its turn, `last`: the two were not measured together.)
   const target = run.group?.only === undefined || last.length > 0 ? -1 : ordered.findIndex((l) => l.seq === run.group!.only && !l.entry.created);
-  const words = beforeIt(ordered, target);
+  const words = beforeIt(ordered, target, run.group?.turn !== undefined);
   const asShown = (): ContextEntry[] => {
     const plain = [...ordered.map((l) => shown(l, mark)), ...last.map((e) => labelledEntry(e, null, mark))];
     if (words === null || mark === null) return plain;

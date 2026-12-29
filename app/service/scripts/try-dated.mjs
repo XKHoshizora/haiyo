@@ -59,7 +59,7 @@ export function turnOf(s, arm, at = new Date()) {
     return s.place === "own" ? entry : labelledEntry(entry, { name: who, handle: who, role: who === OWNER.name ? "你的主人" : "群成员", quoted: false }, MARK);
   });
   if (s.place !== "own") {
-    const line = beforeIt(s.talk.map(([, who, text], i) => ({ entry: entries[i], ...(who !== AGENT.name && text.trim() === `@${AGENT.name}` ? { bare: true } : {}) })), entries.length - 1);
+    const line = beforeIt(s.talk.map(([, who, text], i) => ({ entry: entries[i], ...(who !== AGENT.name && text.trim() === `@${AGENT.name}` ? { bare: true } : {}) })), entries.length - 1, true);
     if (line !== null) entries.push(behindLine(entries.pop(), MARK, line));
   }
   const plan = new ContextPlan(entries, 100_000, 1);
