@@ -371,7 +371,7 @@ describe("when a group gains its Agents", () => {
 
   it("an Agent that won the pick below its threshold cannot come back as a maker's opening", async () => {
     const owner = await person(), a = await agent(owner), b = await agent(owner);
-    judge.answer(byName({ [a.name]: 0.4, [b.name]: 0.35 }));
+    judge.answer(byName({ [a.name]: 0.45, [b.name]: 0.1 }));
     const id = await group(owner, [a, b]);
     expect(judge.calls.length).toBe(1);
     expect(await runs(id)).toEqual([]);

@@ -305,13 +305,35 @@ describe.each([false, true])("who replies unasked (memory %s)", (memory) => {
     expect(await runsOf(bob.id, w.g)).toEqual([]);
     expect(await stateOf(bob.id, w.g)).toEqual(UNTOUCHED);
 
-    // 0.6 is under the default threshold (normal: 0.65): nobody, and it is not logged at info (the normal case).
+    // That any of them should is 0.6, under the default threshold (normal: 0.65): nobody, and it is not logged at info (the normal case).
     await settleAndAge();
-    judge.answer(byName({ anna: 0.1, bob_bot: 0.6, nobody: 0.3 }));
+    judge.answer(byName({ anna: 0.1, bob_bot: 0.5, nobody: 0.4 }));
     const unsure = await say(w.third, w.g, "有人去过云南吗？");
     expect(await decide(w.g, unsure)).toEqual(noneTriggered());
     expect(await runsOf(bob.id, w.g)).toEqual([]);
     expect(skipped()).toEqual([]);
+  });
+
+  it("several who could each answer share the pick out: the most probable replies though none alone reaches the threshold", async () => {
+    const w = await world();
+    const anna = await agentOf(w.owner, "anna", w.g);
+    const bob = await agentOf(w.member, "bob_bot", w.g);
+    judge.answer(byName({ anna: 0.4, bob_bot: 0.5, nobody: 0.1 }));
+    const asked = await say(w.third, w.g, "你们谁知道这个怎么弄？");
+    expect((await decide(w.g, asked)).runs).toHaveLength(1);
+    expect((await proactiveRuns(bob.id, w.g)).map((r) => r.covers)).toEqual([asked]);
+    expect(await runsOf(anna.id, w.g)).toEqual([]);
+  });
+
+  it("an Agent still asked to be quiet does not speak on the others' share", async () => {
+    const w = await world();
+    const anna = await agentOf(w.owner, "anna", w.g);
+    const bob = await agentOf(w.member, "bob_bot", w.g);
+    await db.query(`insert into agent_group_state (agent_id, conversation_id, quiet, quiet_half_life_s, quiet_at) values ($1, $2, 0.33, 3600, now())
+      on conflict (agent_id, conversation_id) do update set quiet = 0.33, quiet_half_life_s = 3600, quiet_at = now()`, [anna.id, w.g]);
+    judge.answer(byName({ anna: 0.5, bob_bot: 0.49, nobody: 0.01 }));
+    expect((await decide(w.g, await say(w.third, w.g, "你们谁知道这个怎么弄？"))).runs).toEqual([]);
+    expect([await runsOf(anna.id, w.g), await runsOf(bob.id, w.g)]).toEqual([[], []]);
   });
 
   it("two options tied: the one with the lower id", async () => {

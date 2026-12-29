@@ -259,19 +259,54 @@ describe("continuing a group call", () => {
     expect((await db.query("select calls, optional_calls, unasked_calls from judge_usage")).rows).toEqual([{ calls: 1, optional_calls: 1, unasked_calls: 0 }]);
   });
 
-  it("a former proactive reply is no call even when it was addressed to this sender", async () => {
-    const { g, sender, a } = await world();
+  it("an Agent that answered by itself is gone on with by the person it answered, and by nobody else", async () => {
+    const { g, sender, member, a } = await world();
     await db.query("update agents set proactive = true where principal_id = $1", [a.id]);
     judge.answer(() => ({ follow: 0.1, pick: { a1: 1, nobody: 0 } }));
     await decide(await say(sender, g, "大家知道几点开门吗"));
     expect(await queued()).toMatchObject([{ lane: "proactive" }]);
     models.reply("九点开门。");
     await app.agentWorker.runOnce();
-    await db.query("update agents set proactive = false where principal_id = $1", [a.id]);
     judge.calls.splice(0);
-    await decide(await say(sender, g, "几点关门"));
-    expect(keys()).toEqual([]);
+    // Somebody else, right after it: the ordinary pick alone.
+    judge.answer(() => ({ pick: { a1: 0, nobody: 1 } }));
+    await decide(await say(member, g, "那我下午去"));
+    expect(keys()).not.toContain("follow");
     expect(await queued()).toHaveLength(0);
+    await db.query("delete from messages where conversation_id = $1 and sender_id = $2", [g, member.id]);
+    judge.answer(() => ({ follow: 0.9 }));
+    const seq = await say(sender, g, "几点关门");
+    await decide(seq);
+    expect(await queued()).toEqual([{ agent_id: a.id, lane: "own", caller_id: sender.id, triggered_by: "human", calls: [seq], asker_ids: [sender.id] }]);
+  });
+
+  it.each([0.35, 0.97])("asked to be quiet after it spoke up by itself, it is, whatever the follow-up's answer (%s)", async (quiet) => {
+    const { g, sender, a } = await world();
+    await db.query("update agents set proactive = true where principal_id = $1", [a.id]);
+    judge.answer(() => ({ follow: 0.1, pick: { a1: 1, nobody: 0 } }));
+    await decide(await say(sender, g, "大家知道几点开门吗"));
+    models.reply("九点开门。");
+    await app.agentWorker.runOnce();
+    judge.answer(() => ({ follow: 0.9, q_a1: quiet, pick: { a1: 0.9, nobody: 0.1 } }));
+    await decide(await say(sender, g, "没问你，先别插话"));
+    expect(await queued()).toEqual([]);
+    expect((await db.query("select quiet from agent_group_state where conversation_id = $1 and agent_id = $2", [g, a.id])).rows[0].quiet).toBeGreaterThan(0.1);
+    expect((await db.query("select optional_calls from judge_usage")).rows).toEqual([{ optional_calls: 1 }]);
+  });
+
+  it("an unasked reply made on its owner's 重试 can be asked on too, an opening is not", async () => {
+    const { g, sender, a } = await world();
+    const run = async (origin: number) => db.query(
+      "update agent_runs set lane = 'own', caller_id = $2, call_seqs = '{}', origin_seq = $3 where conversation_id = $1", [g, a.ownerId ?? sender.id, origin]);
+    const asked = (await db.query("select seq::int from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq desc limit 1", [g, sender.id])).rows[0].seq as number;
+    await run(asked);
+    await decide(await say(sender, g, "再画一张"));
+    expect(keys()).toEqual(["follow"]);
+    judge.calls.splice(0);
+    await db.query("delete from agent_runs where conversation_id = $1 and status = 'queued'", [g]);
+    await db.query("update messages set kind = 'system' where conversation_id = $1 and seq = $2", [g, asked]);
+    await decide(await say(sender, g, "再画一次"));
+    expect(keys()).toEqual([]);
   });
 
   it("a quote naming a different Agent leaves the explicit call in charge", async () => {

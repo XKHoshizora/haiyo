@@ -284,7 +284,8 @@ const positive = (fallback: number, max: number) => z.number().int().min(1).max(
 const defaulted = <T extends z.ZodRawShape>(shape: T) => z.strictObject(shape).prefault({} as never);
 
 // The defaults are those calibrated on the real judgement model (batch 2D): the right Agent's pick probability was at
-// least 0.74 where a reply was expected, the top Agent's at most 0.70 where none was.
+// least 0.74 where a reply was expected, the top Agent's at most 0.70 where none was. Held since 2026-12-30 to all the Agents' share together:
+// the same samples, 62 of 62 answered at 0.65 for 61, and none of the others more than before.
 const proactiveSchema = z.strictObject({
   // Measured 2026-12-18 (calibration/group-follow.jsonl, held-out half: 30 of 30 continuations, 1 of 30 others).
   followAt: threshold(0.5),
