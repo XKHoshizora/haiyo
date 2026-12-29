@@ -33,6 +33,7 @@ import { StartHere } from "./pages/StartHere.jsx";
 import { AddFriendModal } from "./pages/AddFriendModal.jsx";
 import { useNow } from "./pages/useAction.js";
 import { useJumpTo } from "./pages/useJumpTo.js";
+import { ForwardHost } from "./pages/ForwardSheet.jsx";
 import { PickWordsHost } from "./pages/PickWords.jsx";
 import { NewTopicHost } from "./pages/AgentChatBits.jsx";
 import { ReportHost } from "./pages/ReportModal.jsx";
@@ -403,6 +404,7 @@ export default function Shell() {
       <ToastRegion />
       <ReportHost />
       <PickWordsHost />
+      <ForwardHost />
       <NewTopicHost />
       {/* A share link's Agent (`/a/<id>`): its card over the list (pages/AgentCard.jsx). */}
       <SharedAgent />

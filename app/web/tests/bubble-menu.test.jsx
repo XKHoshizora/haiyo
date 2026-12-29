@@ -439,7 +439,7 @@ describe("a message's menu in a conversation", () => {
     const a = document.querySelector(".bubble a.said-link");
     const labels = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent);
     await hold(a);
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "复制链接", "撤回"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "复制链接", "撤回"]);
     // (The release of the hold opens nothing.)
     expect(fireEvent.click(a)).toBe(false);
     fireEvent.click(screen.getByRole("menuitem", { name: "复制链接" }));
@@ -451,12 +451,12 @@ describe("a message's menu in a conversation", () => {
     fireEvent.pointerDown(a, { pointerId: 2, pointerType: "mouse", button: 2 });
     const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
     act(() => void a.dispatchEvent(event));
-    expect([event.defaultPrevented, labels()]).toEqual([true, ["回复", "复制", "选择文字", "复制链接", "撤回"]]);
+    expect([event.defaultPrevented, labels()]).toEqual([true, ["回复", "复制", "选择文字", "转发", "多选", "复制链接", "撤回"]]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     // Beside the link it is the message's menu as it was.
     await act(async () => vi.advanceTimersByTimeAsync(1100));
     await hold(a.closest(".bubble"));
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "撤回"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "撤回"]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     fireEvent.pointerDown(a, { pointerId: 3, pointerType: "touch", isPrimary: true });
@@ -470,7 +470,7 @@ describe("a message's menu in a conversation", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const li = liOf("你们好");
     await hold(li.querySelector(".bubble"));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "复制", "选择文字", "转发", "多选", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "复制" }));
     await flush();
     expect(writeText).toHaveBeenCalledWith("@阿波 你们好");
@@ -529,7 +529,7 @@ describe("a message's menu in a conversation", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const card = document.querySelector(".file-card");
     await hold(card);
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "选择文字", "下载", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "选择文字", "转发", "多选", "下载", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载" }));
     expect(click).toHaveBeenCalledTimes(1);
     await hold(card);
@@ -544,7 +544,7 @@ describe("a message's menu in a conversation", () => {
     fireEvent.click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     await flush();
     await hold(document.querySelector(".album-cell"));
-    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "下载 图1.png", "下载 图2.png", "举报"]);
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["回复", "转发", "多选", "下载 图1.png", "下载 图2.png", "举报"]);
   });
 
   it("an album of two and one of ten files in one list: each menu offers 回复, its own words and its own files' 下载, each under its name", async () => {
@@ -559,10 +559,10 @@ describe("a message's menu in a conversation", () => {
     });
     const labels = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent);
     await hold(document.querySelector("li[data-msg='m1'] .album-cell"));
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "下载 图1.png", "下载 文2.pdf", "举报"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "下载 图1.png", "下载 文2.pdf", "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: "下载 文2.pdf" }));
     await hold(document.querySelector("li[data-msg='m2'] .album-files .file-card"));
-    expect(labels()).toEqual(["回复", "复制", "选择文字", ...ten.map((f) => `下载 ${f.name}`), "举报"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", ...ten.map((f) => `下载 ${f.name}`), "举报"]);
     fireEvent.click(screen.getByRole("menuitem", { name: `下载 ${ten[9].name}` }));
     expect(saved).toEqual([
       [`/api/attachments/${albumFileId(2)}`, "文2.pdf"],
@@ -704,7 +704,7 @@ describe("the stylesheet", () => {
   it("on a touch screen the 回复 button is not drawn (the menu is the way) and a bubble, or a card standing in for one, has no callout or selection", () => {
     expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.msg-action \{ position: absolute; width: 1px; height: 1px;[^}]*opacity: 0; \}/);
     expect(css).toMatch(/\.msg-action:focus-visible \{ position: static;[^}]*opacity: 1; \}/);
-    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.table-preview, \.chart-preview, \.doc-preview, \.diagram-file, \.proposal-card, \.choice-card, \.errand-question, \.msg-picture-note \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
+    expect(css).toMatch(/@media \(pointer: coarse\) \{[\s\S]*?\.bubble, \.attachment-image, \.attachment-media, \.file-card, \.table-preview, \.chart-preview, \.doc-preview, \.diagram-file, \.proposal-card, \.choice-card, \.errand-question, \.msg-picture-note, \.record-card \{ -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; \}/);
     expect(css).not.toMatch(/@media \(hover: none\) \{ \.msg-action/);
   });
 

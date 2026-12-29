@@ -88,7 +88,7 @@ describe("pictures made from source in a conversation", () => {
     await click(screen.getByText("小安", { selector: ".list-col .row-name" }));
     await flush();
     await press(item(2));
-    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["回复", "选择文字", "下载", "举报"]);
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["回复", "选择文字", "转发", "多选", "下载", "举报"]);
     await click(screen.getByRole("menuitem", { name: "选择文字" }));
     expect(document.querySelector(".pick-words").textContent).toBe("草图.svg");
   });

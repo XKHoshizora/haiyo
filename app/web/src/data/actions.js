@@ -16,8 +16,9 @@ import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, draftErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, timerErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
+import { recordLineViews } from "./viewmodel.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks, holdNames, nameKey, everyoneIn } from "./order.js";
-import { ALBUMS_OFF_REFILL_TEXT, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
+import { ALBUMS_OFF_REFILL_TEXT, forwardFailureText, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
   clearStaged,
@@ -388,6 +389,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   const unsure = createUnsure({ lines: linesToSettle, ask: settleLine, timers });
 
+  /** Something of mine was refused in this chat: what the refusal says of the chat itself is taken, or asked for. */
+  function refusedThere(conversationId, error) {
+    if (error.code === "cannot_send" && !isTurnedAway(error)) {
+      setModel(setCanSend(getModel(), conversationId, { ok: false, reason: error.reason ?? "not_friends" }));
+      request({ social: true, conversation: conversationId });
+    } else if (error.status === 404) request({ conversation: conversationId });
+  }
+
   /** A send or an upload was refused or failed: the unsent entry fails (unless it is of an earlier stay). `known`: as `markFailed`. */
   function failed(clientTxn, conversationId, token, error, known) {
     if (token.epoch === epoch() && error.status === 401) signedOut();
@@ -401,10 +410,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       request({ conversation: conversationId });
       return { ok: false, clientTxn, error, refilled: true };
     }
-    if (error.code === "cannot_send" && !isTurnedAway(error)) {
-      setModel(setCanSend(getModel(), conversationId, { ok: false, reason: error.reason ?? "not_friends" }));
-      request({ social: true, conversation: conversationId });
-    } else if (error.status === 404) request({ conversation: conversationId });
+    refusedThere(conversationId, error);
     return { ok: false, clientTxn, error };
   }
 
@@ -2176,6 +2182,30 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       if (token.epoch === epoch()) setModel(result.ok && !staleness(token) ? keepTakenBack(applyRemoved(next, conversationId, seq, true), conversationId, seq, words) : next);
       return result;
     },
+    /**
+     * Messages `seqs` of the chat `from` into `conversationId`, `merged` as one record of them, with a `note` of mine after them. Nothing of it
+     * stands in the chat before the answer, whose messages are held at once. `clientTxn`: the caller's, the same on a retry, so what was stored and
+     * whose answer was lost is not stored again. → {ok} or {ok: false, text}.
+     */
+    forwardMessages(conversationId, { from, seqs, merged = false, note = "", clientTxn }) {
+      const token = tokenFor(conversationId);
+      const words = messageText(wellFormed(note));
+      const body = { from, seqs, ...(merged ? { merged: true } : {}), ...(hasVisibleText(words) ? { note: words } : {}), clientTxn };
+      return attempt(() => api.forwardMessages(conversationId, body), {
+        text: forwardFailureText,
+        after: ({ messages }) => {
+          if (!staleness(token)) setModel(messages.reduce(applyPosted, getModel()));
+        },
+        refetch: () => request({ conversation: conversationId }),
+        onFail: (error) => {
+          if (!staleness(token)) refusedThere(conversationId, error);
+        },
+      });
+    },
+    /** A new `clientTxn`, for one forward into one chat. */
+    newTxn: () => uuid(),
+    /** The lines of the record that message `seq` is, as they are drawn. */
+    readRecord: (conversationId, seq) => attempt(() => api.getRecord(conversationId, seq), { map: (answer) => recordLineViews(answer.lines, now()), text: commonErrorText }),
     // Keep the full roster only in the open disclosure. A newer version invalidates it.
     pollVoters: async (conversationId, seq, version) => {
       const token = tokenFor(conversationId);

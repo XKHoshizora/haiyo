@@ -1,12 +1,13 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
-import { agentDeleted, copiedTextOf, drawnTextOf, isAgent } from "../state/selectors.js";
+import { agentDeleted, copiedTextOf, drawnTextOf, saidByAgent } from "../state/selectors.js";
 import { isQuestionCard } from "../state/question.js";
-import { PROPOSAL_ONLY, albumWords, withPictureLabel } from "../data/viewmodel.js";
+import { PROPOSAL_ONLY, albumWords, withForwardLabel, withPictureLabel } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
 import { serverNow } from "../api/serverClock.js";
-import { CircleAlert, Copy, Download, ImageDown, Images, Link, Reply, TextSelect, Undo2, User } from "../icons.js";
+import { CircleAlert, Copy, Download, Forward, ImageDown, Images, Link, ListChecks, Reply, TextSelect, Undo2, User } from "../icons.js";
 import { shellOffers } from "../shell/bridge.js";
 import { canCopyPictures, copyPicture } from "../ui/copyPicture.js";
+import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { savePicture } from "../ui/photoSave.js";
 
 /** A message's text as drawn, as plain text (the one function: state/selectors.js `drawnTextOf`, ui/drawnText.js). */
@@ -64,7 +65,7 @@ export const wordActions = (dispatch, { conversationId, seq, copied, drawn = nul
  */
 const drawnBy = (state, conv, msg) => {
   if (msg.report || msg.relayed || msg.tap !== undefined || isQuestionCard(conv, msg)) return null;
-  return msg.kind === "text" && msg.from !== ME && isAgent(state, msg.from) ? "agent" : "person";
+  return msg.kind === "text" && saidByAgent(state, msg) ? "agent" : "person";
 };
 
 /** Downloads `url` as `name` ("": as the answer calls it): a link that is pressed, so nothing navigates and the page stays as it is. */
@@ -78,10 +79,18 @@ export function save(url, name) {
   link.remove();
 }
 
-const MESSAGE_KINDS = new Set(["text", "image", "file", "album"]);
+const MESSAGE_KINDS = new Set(["text", "image", "file", "album", "record"]);
 
 /** Whether 回复 is offered for `msg` (the button under it and its menu alike). */
 export const canReply = (msg) => MESSAGE_KINDS.has(msg.kind) && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && !msg.removed;
+
+/**
+ * Whether `msg` of `conv` can be forwarded to other chats: what somebody said, once it is stored, wherever I can read it. Not a card, nor what an
+ * Agent only passes on, nor a line of my computer's desk, nor a tapped choice; a reply that only proposes something has nothing in it to send.
+ */
+export const canForward = (state, conv, msg) =>
+  Boolean(conv?.id) && canReply(msg) && Number.isSafeInteger(msg.seq) && !msg.recalled && !msg.report && !msg.relayed && !msg.desk && msg.tap === undefined && !isQuestionCard(conv, msg) &&
+  (msg.kind !== "text" || Boolean(msg.text?.trim() || msg.picture || msg.files));
 
 /** In a file's bubble the name is text. In a quote the caption owns the mention ranges. */
 export const replyTarget = (msg) => {
@@ -91,11 +100,14 @@ export const replyTarget = (msg) => {
   return msg;
 };
 
-/** `msg` as what it says: a text itself, of a file or a picture (there the name is `text`, the mentions are its caption's: `replyTarget`) what is said beside it. */
+/** `msg` as what it says: a text itself, of a file or a picture (there the name is `text`, the mentions are its caption's: `replyTarget`) what is said beside it; of a record nothing: its card says it. */
 export const wordsOf = (msg) => (msg.kind === "text" ? msg : { ...msg, text: msg.caption ?? "" });
 
-/** The reply chip and both pending and delivered quotes draw mentions before adding file labels. */
-export function quoteWords(state, quote) {
+/** The reply chip and both pending and delivered quotes draw mentions before adding file labels. What was forwarded is never quoted as the words of who sent it on: 「[转发] …」 (a quote from the service has it in its words). */
+export const quoteWords = (state, quote) => (quote.forwarded ? withForwardLabel(messageWords(state, quote)) : messageWords(state, quote));
+
+/** What a message is, on one line: its words, and what stands with them. */
+export function messageWords(state, quote) {
   const words = drawnTextOf(state, quote);
   if (quote.attachmentCount) return albumWords(words, quote.attachmentCount);
   const names = quote.fileNames ?? quote.files?.map((file) => file.name);
@@ -103,6 +115,12 @@ export function quoteWords(state, quote) {
   const text = [words, label].filter(Boolean).join(" · ");
   if (quote.picture) return withPictureLabel(text);
   return text || (quote.proposal ? PROPOSAL_ONLY : "");
+}
+
+/** `msg` itself on one line, as the chat list says a last message: an Agent's words without their Markdown. */
+export function lineOf(state, msg) {
+  const words = messageWords(state, replyTarget(msg));
+  return msg.kind === "text" && saidByAgent(state, msg) ? previewOfMarkdown(words) : words;
 }
 
 /** What 设为形象 says once the picture is the look (design 2026-12-10 slice 1), in the Agent's name. */
@@ -123,12 +141,12 @@ export function lookFromMessageAgent(state, conv, msg) {
 
 /**
  * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text, or what is said beside a picture or a file), 选择文字 (the same words, and
- * what its cards say: `lines`, ui/cardLines.js — a file's name, a poll), 复制链接 (`link`: the menu was opened on one), 复制图片 (a picture, where the browser can: ui/copyPicture.js), 保存图片 (a picture), 设为形象 (my own Agent's
+ * what its cards say: `lines`, ui/cardLines.js — a file's name, a poll), 转发 and 多选 (`onSelect(msg)`: the list can tick messages; null elsewhere) for what `canForward`, 复制链接 (`link`: the menu was opened on one), 复制图片 (a picture, where the browser can: ui/copyPicture.js), 保存图片 (a picture), 设为形象 (my own Agent's
  * drawing in its own conversation `conv`: `lookFromMessageAgent`), 下载原图 (an Agent's picture whose original the vendor made is kept:
  * `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it (null: nothing can be written here, so nothing is quoted); `dispatch`
  * shows the toast; `actions` is the store's (设为形象 is one).
  */
-export function messageActions({ state, dispatch, actions, msg, conv, onReply, link = null, lines = { above: [], below: [] } }) {
+export function messageActions({ state, dispatch, actions, msg, conv, onReply, onSelect = null, link = null, lines = { above: [], below: [] } }) {
   const out = [];
   // Asked at the tap, too: a menu may have been open while hello answered. Only a picture (one of an album as well) and its original can go
   // to Photos; any other file's 下载 stays the browser's own download.
@@ -143,6 +161,10 @@ export function messageActions({ state, dispatch, actions, msg, conv, onReply, l
   if (MESSAGE_KINDS.has(msg.kind) && !msg.removed && (spoken || lines.above.length + lines.below.length > 0)) {
     const by = drawnBy(state, conv, msg);
     out.push(...wordActions(dispatch, { conversationId: conv?.id, seq: msg.seq, copied: spoken ? copiedText(state, said) : "", drawn: spoken && by ? { by, text: said.text, mentions: said.mentions } : null, lines }));
+  }
+  if (canForward(state, conv, msg)) {
+    out.push({ id: "forward", label: "转发", icon: Forward, run: () => dispatch({ type: "forward/open", forward: { from: conv.id, msgs: [msg], merged: false } }) });
+    if (onSelect) out.push({ id: "select", label: "多选", icon: ListChecks, run: () => onSelect(msg) });
   }
   if (link) out.push({ ...copyAction(dispatch, link), id: "copy-link", label: "复制链接", icon: Link });
   const shown = msg.kind === "image" ? msg.src : msg.kind === "text" ? msg.picture?.url : null;
