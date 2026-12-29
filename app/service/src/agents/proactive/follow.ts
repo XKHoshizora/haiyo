@@ -32,6 +32,8 @@ export interface Follow {
 }
 
 /**
+ * What somebody says right after an Agent answered THEM goes on with that Agent, whether they had called it or it had spoken up by itself:
+ * then the message it answered (its `origin_seq`) is theirs. After an answer to somebody else only the ordinary pick is asked.
  * Only a quote can choose an older line. Otherwise find the last other speaker BEFORE
  * testing who it was. A system notice is nobody's words. Age is measured at send, so
  * neither the debounce nor a slow judgement takes time away from the person.
@@ -58,10 +60,10 @@ export async function followCandidate(q: Queryable, id: string, seq: number, con
         and person.left_seq is null and person.joined_seq < h.seq and person.role = 'speaker' and not ${disabledSql("h.sender_id")}
         and prev.kind in ('text','file') and ${notReport("prev")} and prev.seq > person.joined_seq
         and (h.body ? 'replyToSeq' or (prev.created_at >= h.created_at - interval '10 minutes' and exists (
-          select 1 from agent_runs r where ${postingRun("prev", "r")} and prev.client_txn = r.id::text
-            and r.caller_id = h.sender_id and r.triggered_by = 'human' and r.lane <> 'proactive' and r.errand_id is null
-            and exists (select 1 from messages call where call.conversation_id = r.conversation_id
-                        and call.seq = any(r.call_seqs) and call.sender_id = h.sender_id))))
+          select 1 from agent_runs r where ${postingRun("prev", "r")} and prev.client_txn = r.id::text and r.errand_id is null
+            and (r.lane = 'proactive' or (r.caller_id = h.sender_id and r.triggered_by = 'human'))
+            and exists (select 1 from messages call where call.conversation_id = r.conversation_id and call.sender_id = h.sender_id
+                        and call.seq = any(case when r.lane = 'proactive' then array[r.origin_seq] else r.call_seqs end)))))
         and m.left_seq is null and m.joined_seq < h.seq and not m.group_stopped
         and not a.paused and (a.model_source is not null ${bound})
         and (a.group_mentions = 'members' or p.owner_id = h.sender_id)

@@ -36,7 +36,8 @@ import { afterProactive, afterQuiet, thresholdNow, type GroupState } from "./thr
  *    (`lockAgent`, id order) and read again, then its `agent_group_state` row (id order: state.ts), the quiet answers
  *    are applied (`afterQuiet`; a sure one tells the group once an hour, `agent_quieted`), and the winner — the Agent
  *    option with the highest pick probability, ties to the lowest id — replies when the message has led to no proactive
- *    reply yet, its probability reaches its threshold (`thresholdNow`), the new messages did not ask it to be quiet (the hush
+ *    reply yet, the probability that ANY of them should reaches its threshold (`thresholdNow`; the pick is one choice, so Agents who
+ *    could each answer share it out, and none alone would reach it), the new messages did not ask it to be quiet (the hush
  *    rule) and it can speak now (no reply of it there under way and no call waiting for one: nothing passes the head); when it
  *    cannot, nobody does (there is no second choice). Its reply is queued in lane `proactive`, called for by nobody, and stays so
  *    (a call meanwhile waits behind it, and it ends quietly as it begins when one does; a halt ends it, runs.ts), and its
@@ -294,6 +295,7 @@ async function unaskedShareSpent(q: Queryable, day: string, config: Pick<DecideD
 
 /** What the judgement said that counts: the winner of the pick, if any, and each quiet answer by Agent. */
 interface Answered {
+  /** `p`: that somebody should answer, whichever of them (`topOption` `any`): what a threshold is held to. */
   winner: { option: Option; p: number } | null;
   quiet: Map<string, number>;
 }
@@ -310,8 +312,8 @@ function answered(options: readonly Option[], answers: ReadonlyMap<string, Answe
     const a = asked.has(quietKey(o)) ? answers.get(quietKey(o)) : undefined;
     if (a?.type === "noul") quiet.set(o.agentId, a.p);
   }
-  const winner = topOption(options, answers.get(PICK), true);
-  return { winner, quiet, partial: winner === null };
+  const top = topOption(options, answers.get(PICK), true);
+  return { winner: top && { option: top.option, p: top.any }, quiet, partial: top === null };
 }
 
 interface Judged {
@@ -458,7 +460,7 @@ async function affordable(db: Db, options: Option[], config: DecideDeps["config"
 }
 
 /**
- * Why the winner `agent` (pick probability `p`, quiet probability `quiet` for the new messages, its threshold's `state` with
+ * Why the winner `agent` (`p`: that any of them should answer, quiet probability `quiet` for the new messages, its threshold's `state` with
  * the others' messages since its surcharge) does not reply, or null when it does: the message at `seq` already led to a
  * proactive reply here — of any Agent: a surcharge was stamped after it (`already_decided`; at most one reply per
  * message, however often it is decided; the stamp stays when a call takes the reply over); this message asked it to be
