@@ -21,7 +21,7 @@ import { parseArgs } from "node:util";
 import { register } from "tsx/esm/api";
 
 register();
-const { labelledEntry } = await import("../src/agents/context.ts");
+const { behindLine, forFrom, labelledEntry } = await import("../src/agents/context.ts");
 const { ContextPlan } = await import("../src/agents/runtime/context.ts");
 const { dayOf } = await import("../src/agents/runtime/days.ts");
 const { detectLanguage } = await import("../src/agents/runtime/language.ts");
@@ -58,6 +58,11 @@ export function turnOf(s, arm, at = new Date()) {
     const entry = { role: "user", text, attachments: [], ...(arm === "dated" ? { day: dayOf(said, now, ZONE) } : {}) };
     return s.place === "own" ? entry : labelledEntry(entry, { name: who, handle: who, role: who === OWNER.name ? "你的主人" : "群成员", quoted: false }, MARK);
   });
+  if (s.place !== "own") {
+    const lines = s.talk.map(([ago, who, text], i) => ({ seq: i, entry: {}, speaker: { id: who }, ...(who === AGENT.name ? {} : { sent: { at: -ago * DAY + i * 60_000, bare: text.trim() === `@${AGENT.name}` } }) }));
+    const from = forFrom(lines, lines.length - 1, new Set());
+    if (from >= 0) entries[from] = behindLine(entries[from], MARK);
+  }
   const plan = new ContextPlan(entries, 100_000, 1);
   plan.keepOlder();
   const language = detectLanguage(s.talk.at(-1)[2]) ?? undefined;

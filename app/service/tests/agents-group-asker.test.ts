@@ -4,7 +4,7 @@ import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
-import { latestRunId, markOf, mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
+import { behind, latestRunId, markOf, mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { byName, scriptedJudge } from "./helpers/judge.ts";
@@ -316,7 +316,7 @@ describe("a newcomer asks someone's Agent what was said before they joined", () 
         role: "user",
         parts: [
           { type: "text", text: `〔${m} mike｜群成员〕看上面这条` },
-          { type: "text", text: `〔${m} sam｜群成员〕${QUESTION}` },
+          { type: "text", text: `${behind(m)}〔${m} sam｜群成员〕${QUESTION}` },
         ],
       },
     ]);
@@ -1074,7 +1074,7 @@ describe("more of what reaches back, and more of who asked", () => {
         parts: [
           { type: "text", text: `〔${m} mona｜群成员〕看这个文件` },
           { type: "text", text: `〔${m} mona｜群成员〕看这张图` },
-          { type: "text", text: `〔${m} sam｜群成员〕${QUESTION}` },
+          { type: "text", text: `${behind(m)}〔${m} sam｜群成员〕${QUESTION}` },
         ],
       },
     ]);
@@ -1169,7 +1169,7 @@ describe("what the rule does not change", () => {
           { type: "text", text: `〔${m} mike｜群成员〕${SECRET.m2}` },
           { type: "text", text: `〔${m} mike｜群成员〕` },
           { type: "text", text: `[文件：${FILE_NAME}]\n${SECRET.file}` },
-          { type: "text", text: `〔${m} vivi｜你的主人〕@helper_bot 帮大家总结一下` },
+          { type: "text", text: `${behind(m)}〔${m} vivi｜你的主人〕@helper_bot 帮大家总结一下` },
         ],
       },
     ]);

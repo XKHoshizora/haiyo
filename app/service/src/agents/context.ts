@@ -77,6 +77,7 @@ import {
   IMAGE_MAX_BYTES,
   isAlbumEntry,
   holdsNewest,
+  MIN_CONVERSATION_TOKENS,
   minimalTokens,
   OPEN_FIRST,
   OPEN_WANTED,
@@ -213,7 +214,7 @@ export interface ContextRun {
     namesakes?: Namesakes;
     /** The one call the reply answers, when it does nothing else: other Agents who have just spoken are named to it, last (friends/said-before.ts). */
     turn?: number;
-    /** The one message the reply is for, called or not (`turn`, or what a reply nobody asked for was started by): what came before it is background (friends/said-before.ts `ONLY_THIS`). */
+    /** The one message the reply is for, called or not (`turn`, or what a reply nobody asked for was started by): what came before the request is background (friends/said-before.ts `ONLY_THIS`). */
     only?: number;
   } | null;
   /**
@@ -661,8 +662,10 @@ interface Loaded {
   personSaid?: string;
   /** Of a `user` message, its sender's own text, or what they picked: no quote, no file. */
   says?: string;
-  /** Somebody's message that calls and says no more, not even with a quote or a file: it means what stands before it. */
-  bare?: true;
+  /** Of a group's `user` message: when it was sent, and whether it calls and says no more, not even with a quote or a file. */
+  sent?: { at: number; bare: boolean };
+  /** It picks one of the Agent's own options: it finishes what was asked before. */
+  pick?: true;
   quote: number | null;
   calls: number[];
   /** Its entry: as loaded, without numbers; with a reply's numbers once what is shown is known (`build`, `loadContext`). */
@@ -1393,7 +1396,8 @@ async function loadPage(
     const loadedOne: Loaded = { day: dayOf(r.created_at, now, zone), quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (role === "user") loadedOne.says = (picked && choice ? choice.card.options[choice.selected!] : r.text) ?? "";
-    if (role === "user" && !picked && !quoted && passed === null && (r.attachments ?? []).length === 0 && noWords(r.text ?? "", r.mentions)) loadedOne.bare = true;
+    if (role === "user" && picked) loadedOne.pick = true;
+    if (speaker !== null) loadedOne.sent = { at: r.created_at.getTime(), bare: replyTo === null && passed === null && (r.attachments ?? []).length === 0 && noWords(r.text ?? "", r.mentions) };
     if (choice && Number(choice.seq) === seq) {
       const fact = cardFactOf(choice, stamp, namesakes);
       // Keep the state immediately after a possible replay. File references can match only on the numbered pass.
@@ -1494,8 +1498,36 @@ const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.
 const noWords = (text: string, mentions: readonly Mention[] | null): boolean =>
   !/[\p{L}\p{N}]/u.test((mentions ?? []).toSorted((a, b) => b.start - a.start).reduce((t, m) => t.slice(0, m.start) + t.slice(m.start + m.length), text));
 
-/** `entry`, the message a reply is for, behind the system's word that what stands before it is background (friends/said-before.ts `ONLY_THIS`): in front of its label, wherever that is. */
-function behindLine(entry: ContextEntry, mark: string): ContextEntry {
+/** What `forFrom` reads of a message. */
+type Said = Pick<Loaded, "seq" | "sent" | "pick"> & { entry: Pick<ContextEntry, "created">; speaker: { id: string } | null };
+
+/** A person who sends a request in several messages sends the next at most this long after the one before. */
+const RIGHT_ON_MS = 120_000;
+
+/**
+ * Where what a reply is for begins among `lines`, as they are shown: the message at `target` and whatever else belongs to the request, or -1
+ * where nobody else wrote before that since the Agent last spoke (then it begins a turn by itself). A message that only calls means the one
+ * before it; what its sender wrote right on end before it is of it, and so is what they forwarded for it (`brought`). The system's own facts
+ * go with the message after them, and are nobody's writing. (Exported with `behindLine` for scripts/try-dated.mjs, which sends what the service sends.)
+ */
+export function forFrom(lines: readonly Said[], target: number, brought: ReadonlySet<number>): number {
+  if (target < 0 || lines[target]!.pick) return -1;
+  let from = target, message = lines[target]!;
+  const before = (): Said | null => {
+    while (lines[from - 1]?.entry.created) from--;
+    const l = lines[from - 1];
+    return l?.sent ? l : null;
+  };
+  const take = (l: Said) => { from--; message = l; };
+  let l = before();
+  if (l && message.sent?.bare) { take(l); l = before(); }
+  const oldest = lines.findIndex((x) => brought.has(x.seq));
+  while (l && ((oldest >= 0 && from > oldest) || (l.speaker!.id === message.speaker!.id && message.sent!.at - l.sent!.at <= RIGHT_ON_MS))) { take(l); l = before(); }
+  return l ? from : -1;
+}
+
+/** `entry`, where what a reply is for begins, behind the system's word that what stands before it is background (friends/said-before.ts `ONLY_THIS`): in front of its label, wherever that is. */
+export function behindLine(entry: ContextEntry, mark: string): ContextEntry {
   const line = `${systemLabel(mark)}${ONLY_THIS}\n`;
   const cut = entry.cut ? { cut: { ...entry.cut, head: line + entry.cut.head } } : {};
   if (isAlbumEntry(entry)) return { ...entry, ...cut, lead: line + (entry.lead ?? "") };
@@ -1933,14 +1965,16 @@ export async function loadContext(
   // (An old message a call quotes, brought back from before the page, was not said just now.)
   const spoken = ordered.filter((l) => ordinary.has(l)).map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
-  // The message it is for, and with one that only calls the message before it, which it means: a model answered such a call 「在呢，怎么啦？」.
-  // Nothing is said of what stands before it right after the Agent's own words (then the message begins a turn by itself), nor where it is
-  // told at the end that it is its turn (`last`: measured by itself, and what others have just said is then no mere background).
-  const theirs = (at: number) => ordered[at]?.entry.role === "user";
-  const target = run.group?.only === undefined ? -1 : ordered.findIndex((l) => l.seq === run.group!.only && !l.entry.created);
-  const first = target > 0 && ordered[target]!.bare && theirs(target - 1) ? target - 1 : target;
-  const only = last.length === 0 && theirs(first - 1) ? first : -1;
-  const asShown = (): ContextEntry[] => [...ordered.map((l, i) => (i === only && mark !== null ? behindLine(shown(l, mark), mark) : shown(l, mark))), ...last.map((e) => labelledEntry(e, null, mark))];
+  // (Not where it is told at the end that it is its turn, `last`: measured by itself, and what others have just said is then no mere background.)
+  const only = run.group?.only === undefined || last.length > 0 ? -1 : forFrom(ordered, ordered.findIndex((l) => l.seq === run.group!.only && !l.entry.created), brought);
+  const asShown = (): ContextEntry[] => {
+    const plain = [...ordered.map((l) => shown(l, mark)), ...last.map((e) => labelledEntry(e, null, mark))];
+    if (only < 0 || mark === null) return plain;
+    // Only where some of what it speaks of has room as well, beside the newest message whole (and beside what the system text may still say of
+    // what is not shown, `measureHistory`): it never costs that message its place, nor the summary.
+    const behind = plain.map((e, i) => (i === only ? behindLine(e, mark) : e));
+    return fitsWhole(behind, budget - MIN_CONVERSATION_TOKENS, ratio) ? behind : plain;
+  };
   let entries = asShown();
   /** The place of the newest message somebody wrote, and the older words that may go before it (`olderWords`); "": none. */
   const newest = ordered.findLastIndex((l) => l.entry.role === "user" && !l.entry.created);

@@ -8,7 +8,7 @@ import { CARE, groupSystemText, OLD_MATTER, systemPrompt, UNASKED_PASSAGE, weeks
 import { estimateTokens } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
-import { markOf, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { behind, markOf, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -107,8 +107,6 @@ const bodiesFrom = async (conv: string, senderId: string) =>
   (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq", [conv, senderId])).rows.map(
     (r) => r.body,
   );
-/** What stands before the one message a reply is for, where others wrote before it since the Agent last spoke. */
-const behind = (m: string): string => `〔${m} 系统〕${ONLY_THIS}\n`;
 interface RunView {
   status: string;
   error: string | null;
@@ -402,6 +400,35 @@ describe("a reply in a group", () => {
     await answer("醋也行。");
     m = markOf(lastCall());
     expect(given()).toEqual([`〔${m} ned｜群成员〕好`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 醋呢`]);
+  });
+
+  it("... and a request sent in several messages is all of it what it is for, but not what the same person said a while ago", async () => {
+    const { mia, ned, owner, g, agent } = await world();
+    await addOwn(owner, g, agent.id);
+    const given = () => lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
+    const old = await say(mia, g, "以后每天七点叫我");
+    await db.query("update messages set created_at = created_at - interval '10 minutes' where conversation_id = $1 and seq = $2", [g, old]);
+    await say(mia, g, "帮我把下面这句翻成英文");
+    await say(mia, g, "周六两点老地方见");
+    await say(mia, g, "@helper_bot");
+    await answer("See you at two on Saturday, the usual place.");
+    const m = markOf(lastCall());
+    expect(given()).toEqual([`〔${m} mia｜群成员〕以后每天七点叫我`, `${behind(m)}〔${m} mia｜群成员〕帮我把下面这句翻成英文`, `〔${m} mia｜群成员〕周六两点老地方见`, `〔${m} mia｜群成员〕@helper_bot`]);
+  });
+
+  it("... and a call that quotes what is there no more does not mean the message before it", async () => {
+    const { mia, ned, owner, g, agent } = await world();
+    await addOwn(owner, g, agent.id);
+    const gone = await say(mia, g, "那句不对");
+    await say(ned, g, "晚饭谁订位？");
+    const call = await api(app, mia, "POST", `/api/conversations/${g}/messages`, { text: "@helper_bot", replyToSeq: gone, clientTxn: `gr${++txn}` });
+    expect(call.status).toBe(201);
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/messages/${gone}/recall`, {})).status).toBe(200);
+    await answer("你指哪句？");
+    const m = markOf(lastCall());
+    const given = lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
+    expect(given.at(-2)).toBe(`〔${m} ned｜群成员〕晚饭谁订位？`);
+    expect(given.at(-1)!.startsWith(`${behind(m)}〔${m} mia｜群成员〕`)).toBe(true);
   });
 
   it("stores its reasoning as its own conversation does — what message text refuses removed, trimmed, at most 32 000 characters — and nothing anyone but its owner reads or is pushed carries the reasoning or the persona", async () => {
@@ -888,7 +915,8 @@ describe("with AGENT_GROUP_CONTEXT_TOKENS=2000", () => {
     const call = small.calls.at(-1)!;
     const m = markOf(call);
     const shown = labelled(call);
-    expect(shown.at(-1)).toBe(`${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`);
+    // (All of it is hers, sent right on end: nothing that stands before what she asks.)
+    expect(shown.at(-1)).toBe(`〔${m} mia｜群成员〕@helper_bot 总结一下`);
     const kept = shown.slice(0, -1);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept).toEqual(sent.slice(-kept.length).map((t) => `〔${m} mia｜群成员〕${t}`));

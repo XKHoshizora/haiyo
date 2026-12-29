@@ -1,3 +1,4 @@
+import { ONLY_THIS } from "../../src/agents/friends/said-before.ts";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../../src/db.ts";
 import { api, type Actor, type ApiResult } from "./actors.ts";
@@ -75,6 +76,9 @@ export function markOf(call: { system: string }): string {
   if (!found) throw new Error("markOf: the call's system text names no mark");
   return found[1]!;
 }
+
+/** What stands before what a reply is for, where others wrote before that since the Agent last spoke (friends/said-before.ts). `m`: `markOf`. */
+export const behind = (m: string): string => `〔${m} 系统〕${ONLY_THIS}\n`;
 
 /** No run has this id (what `latestRunId` names when there is no run to name). */
 export const NO_RUN = "00000000-0000-4000-8000-000000000000";

@@ -4,7 +4,7 @@ import { siteDate } from "../src/agents/runtime/prompt.ts";
 import { siteDateTime } from "../src/agents/tools/clock.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
-import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { behind, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -110,7 +110,7 @@ describe("the days of older messages in what a model is sent", () => {
     await say(zhou, id, "今天是第几天？", [bot]);
     const [given] = await replies();
     expect(given).toEqual([
-      "user", `〔M 系统〕${line(at)}`, "〔M 阿青｜你的主人〕明天出发", `〔M 系统〕${today()}`, expect.stringMatching(/^〔M 小周｜群成员[^]*〕@小栗 今天是第几天？$/),
+      "user", `〔M 系统〕${line(at)}`, "〔M 阿青｜你的主人〕明天出发", `〔M 系统〕${today()}`, expect.stringMatching(new RegExp(`^${behind("M")}〔M 小周｜群成员[^]*〕@小栗 今天是第几天？$`)),
     ]);
   });
 

@@ -1,4 +1,5 @@
 // 转发 (docs/design/2026-12-29-forwarding.md, "Who reads a forward, and what they are told"): what each model is given of a forward.
+import { ONLY_THIS } from "../src/agents/friends/said-before.ts";
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { optionsFor, requestFor } from "../src/agents/proactive/candidates.ts";
@@ -111,6 +112,14 @@ it("in a group it calls nobody; whoever is called after it reads it, though othe
   // The note that comes with a forward can call, and then the one reply answers it.
   await forward(w.zhou, g, w.from, [await say(w.lan, w.from, "周六两点")], { note: `@${x.handle} 这个时间行吗` });
   expect((await runs(g)).filter((r) => r.status === "queued")).toHaveLength(1);
+  await reply();
+  // ... and all that was forwarded with the note is what it is about: only what somebody else said before that is background.
+  await say(chen, g, "停车位有几个？");
+  await forward(w.zhou, g, w.from, [await say(w.lan, w.from, "表格周三交"), await say(w.lan, w.from, "表里要填电话")], { note: `@${x.handle} 帮忙整理一下` });
+  const asked = turnsOf(await reply()).at(-1)!.text;
+  const [other, form, phone, note, line] = ["停车位有几个？", "表格周三交", "表里要填电话", "帮忙整理一下", ONLY_THIS].map((s) => asked.lastIndexOf(s));
+  expect([other! >= 0, line! > other!, form! > line!, phone! > form!, note! > phone!]).toEqual([true, true, true, true, true]);
+  expect(asked.split(ONLY_THIS)).toHaveLength(2);
 });
 
 it("somebody else's Agent, in its chat with a visitor, reads no more of whose words they are than the page shows", async () => {
