@@ -299,6 +299,12 @@ export function ChatView({ conv, covered = false, shown = true }) {
     closeSearch();
     searchButton.current?.focus();
   };
+  /** (Taken, so that it ends nothing else: 多选.) */
+  const onSearchKey = (e) => {
+    if (!isEscape(e)) return;
+    e.preventDefault();
+    leaveSearch();
+  };
   /** Bumped when the person may have started looking (tab shown, window focused, scrolled to the newest). */
   const [attention, setAttention] = useState(0);
   const listRef = useRef(null);
@@ -612,7 +618,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const [announcement, setAnnouncement] = useState("");
   const announced = useRef({ convId: null, seq: 0 });
 
-  const selecting = useSelecting(conv, shown, listRef);
+  // (The chat's panel lying over it ends it as well: Back is the panel's then.)
+  const selecting = useSelecting(conv, shown && !covered, listRef);
 
   // Left on a phone (its list is shown again): a search put aside is over.
   useEffect(() => {
@@ -1138,7 +1145,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
           {/* (Opened with words in it there is something to read: no keyboard comes up over it.) */}
-          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => isEscape(e) && leaveSearch()} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
+          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
           <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
           <IconBtn label="关闭会话搜索" onClick={leaveSearch}><X size={16}/></IconBtn>
         </div>

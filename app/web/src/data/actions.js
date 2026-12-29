@@ -18,7 +18,7 @@ import { attachmentsPerMessage } from "./sync.js";
 import { createUnsure } from "./unsure.js";
 import { recordLineViews } from "./viewmodel.js";
 import { agentKey, createOrder, holdAgent, holdAgentList, failedAgentList, holdAgentLook, holdLooks, holdNames, nameKey, everyoneIn } from "./order.js";
-import { ALBUMS_OFF_REFILL_TEXT, forwardFailureText, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
+import { ALBUMS_OFF_REFILL_TEXT, FORWARD_UNSURE_TEXT, forwardFailureText, goesAgain, ignoredText, isTurnedAway, retryHopeless } from "./uploadErrors.js";
 import {
   albumOffers,
   clearStaged,
@@ -2186,9 +2186,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * Messages `seqs` of the chat `from` into `conversationId`, `merged` as one record of them, with a `note` of mine after them. Nothing of it
      * stands in the chat before the answer, whose messages are held at once. `clientTxn`: the caller's, the same on a retry, so what was stored and
      * whose answer was lost is not stored again. (Asked again for fewer of them, one having been taken back meanwhile, the service says the key was
-     * used: the chat has what went the first time.) → {ok} or {ok: false, text}.
+     * used: the chat has what went the first time.) → {ok} or {ok: false, text, unsure}, `unsure`: no answer came, so it may be there.
      */
-    forwardMessages(conversationId, { from, seqs, merged = false, note = "", clientTxn }) {
+    async forwardMessages(conversationId, { from, seqs, merged = false, note = "", clientTxn }) {
       const token = tokenFor(conversationId);
       const words = messageText(wellFormed(note));
       const body = { from, seqs, ...(merged ? { merged: true } : {}), ...(hasVisibleText(words) ? { note: words } : {}), clientTxn };
@@ -2197,8 +2197,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         request({ conversation: conversationId });
         return { messages: [] };
       });
-      return attempt(sent, {
-        text: forwardFailureText,
+      const res = await attempt(sent, {
+        text: (error) => (lostAnswer(error) ? FORWARD_UNSURE_TEXT : forwardFailureText(error)),
         after: ({ messages }) => {
           if (!staleness(token)) setModel(messages.reduce(applyPosted, getModel()));
         },
@@ -2207,6 +2207,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
           if (!staleness(token)) refusedThere(conversationId, error);
         },
       });
+      return res.ok ? res : { ...res, unsure: lostAnswer(res.error) };
     },
     /** A new `clientTxn`, for one forward into one chat. */
     newTxn: () => uuid(),

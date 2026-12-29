@@ -162,8 +162,8 @@ describe("the sheet", () => {
     await send();
     expect([boxOf("小助手").checked, boxOf("小安").checked, boxOf("小安").disabled]).toEqual([true, false, true]);
     expect(chatRow("小安").textContent).toContain("已转发");
-    expect(within(sheet()).getByRole("alert").textContent).toBe("有 1 个会话没转发到，原因写在名字下面");
-    expect(chatRow("小助手").querySelector(".forward-missed").textContent).toBe("暂时发不出去，请稍后重试");
+    expect(within(sheet()).getByRole("alert").textContent).toBe("有 1 个会话可能没转发到，原因写在名字下面");
+    expect(chatRow("小助手").querySelector(".forward-missed").textContent).toBe("没收到回音，不确定有没有发到。点重试，不会重复发");
     expect([submit().textContent, toastText()]).toEqual(["重试", null]);
     expect(within(sheet()).getByLabelText("留句话").readOnly).toBe(true);
     refuse = false;
@@ -171,6 +171,26 @@ describe("the sheet", () => {
     expect(forwardMessages.mock.calls.map(([id]) => id)).toEqual([D1, A1, A1]);
     expect(forwardMessages.mock.calls[2][1].clientTxn).toBe(forwardMessages.mock.calls[1][1].clientTxn);
     expect([sheet(), toastText()]).toEqual([null, "已转发"]);
+  });
+
+  it("a chat that refused has nothing of it: my words can still be changed, and what is no longer ticked is no longer counted", async () => {
+    const forwardMessages = vi.fn(async () => Promise.reject(apiError(429, "rate_limited")));
+    await open(HELLO, { api: { forwardMessages } });
+    await choose(1, "转发");
+    tick("小安", "小助手");
+    note("看看");
+    await send();
+    expect(within(sheet()).getByRole("alert").textContent).toBe("有 2 个会话没转发到，原因写在名字下面");
+    expect(within(sheet()).getByLabelText("留句话").readOnly).toBe(false);
+    tick("小安");
+    expect(within(sheet()).getByRole("alert").textContent).toBe("有 1 个会话没转发到，原因写在名字下面");
+    expect(submit().textContent).toBe("重试");
+  });
+
+  it("an album with words of its own says both what it is and what is said", async () => {
+    await open([album(G1, 1, ANN, [storedPng(2), storedPng(3)], "山上的")]);
+    await choose(1, "转发");
+    expect(within(sheet()).getByLabelText("要转发的内容").textContent).toBe("[2 张图片] 山上的");
   });
 
   it("an answer that was lost, and one of the messages taken back before 重试: the chat has them, so it is said to be sent", async () => {
@@ -381,6 +401,32 @@ describe("多选", () => {
     expect(bar()).toBeNull();
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     expect(bar()).toBeNull();
+  });
+
+  it("Escape in the chat's own search closes the search alone; what was ticked stays", async () => {
+    await open(MIXED);
+    await choose(1, "多选");
+    await click(screen.getByRole("button", { name: "搜索本会话" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "在本会话中搜索" }), { key: "Escape" });
+    await flush();
+    expect(screen.queryByRole("textbox", { name: "在本会话中搜索" })).toBeNull();
+    expect(bar()).not.toBeNull();
+  });
+
+  it("on a phone the group's panel opened over the chat ends it: Back closes the panel at once", async () => {
+    window.matchMedia = (query) => ({ matches: query.includes("max-width"), addEventListener() {}, removeEventListener() {} });
+    try {
+      await open(MIXED);
+      await choose(1, "多选");
+      await click(screen.getByRole("button", { name: "群资料" }));
+      expect(bar()).toBeNull();
+      window.history.back();
+      await elapse(60);
+      expect(document.querySelector("main").hasAttribute("inert")).toBe(false);
+      expect(li(1)).not.toBeNull();
+    } finally {
+      delete window.matchMedia;
+    }
   });
 
   it("the header's own way back (a phone's) ends it first, then leaves the chat", async () => {

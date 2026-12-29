@@ -53,6 +53,9 @@ export function textFailureText(error) {
   return failureText(error, "暂时发不出去，请稍后重试");
 }
 
+/** The answer to a forward never came: it may have reached the chat. The same key goes with 重试, so it is there once either way. */
+export const FORWARD_UNSURE_TEXT = "没收到回音，不确定有没有发到。点重试，不会重复发";
+
 /** Why a forward did not reach a chat: as a text, but for what is said of the messages it was made from. */
 export function forwardFailureText(error) {
   if (error?.code === "too_much_to_forward") return "内容太多了，分几次转发吧";
