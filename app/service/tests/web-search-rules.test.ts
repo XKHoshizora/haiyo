@@ -21,7 +21,7 @@ import { searchWebTool } from "../src/agents/tools/web/tool.ts";
 import { createSlots } from "../src/slots.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { insertMessage } from "../src/messages/model.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { costOf, grant, METER_ENV, meteredAgent, paidReply } from "./helpers/metering.ts";
@@ -1271,6 +1271,27 @@ describe("fix round 1 (review websearch2-review.md)", () => {
     expect(await lastRun(agent.id)).toMatchObject({ status: "queued", lane: "own", triggered_by: "human" });
     expect(await searchRun(worker, gateway, [query])).toEqual([{ error: WEB_QUERY_PRIVATE }]);
     expect(engine.queries).toEqual([]);
+  });
+
+  it("a forward is nothing the owner typed: neither its words nor those of a line before it are let out by it; the same words typed are", async () => {
+    const gateway = scriptedGateway();
+    const engine = fakeEngine();
+    const { worker } = webWorker(gateway, engine);
+    const { owner, own, agent } = await owned("gfw");
+    await db.query("insert into agent_notes (agent_id, text, vault) values ($1, $2, false)", [agent.id, "主人住在北京市海淀区中关村南大街五号"]);
+    const friend = await signUp(app, "gfw_mia");
+    const { conversationId: chat } = await befriend(app, owner, friend);
+    const query = "海淀区中关村南大街 美食";
+    const said = "海淀区中关村南大街那边有什么好吃的？";
+    await say(owner, own, said);
+    gateway.reply("我不太清楚。");
+    expect(await worker.runOnce()).toBe(true);
+    const sent = await api(app, owner, "POST", `/api/conversations/${own}/forwards`, { from: chat, seqs: [await say(friend, chat, said)], clientTxn: "gfw" });
+    expect(sent.status).toBe(201);
+    expect(await searchRun(worker, gateway, [query])).toEqual([{ error: WEB_QUERY_PRIVATE }]);
+    expect(engine.queries).toEqual([]);
+    await say(owner, own, said);
+    expect((await searchRun(worker, gateway, [query]))[0]).toMatchObject({ results: expect.any(Array) });
   });
 
   it("the owner's own @ while a member's call is queued waits for a reply of its own (a reply's caller never changes): the member's reply answers no call the owner wrote, so the owner's words are not its to search; the owner's own reply after it may", async () => {

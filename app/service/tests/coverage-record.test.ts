@@ -6,7 +6,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import { albumFileSpec, fileSpec, NO_SUCH_FILE, READ_FILE } from "../src/agents/tools/file.ts";
 import { attachmentCoverageSchema, storedFilesProblem } from "../src/messages/model.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -753,6 +753,20 @@ describe("a recording the Agent was given with a posted answer", () => {
     const again = gateway.calls.at(-1)!;
     expect(clips(again).length).toBe(0);
     expect(texts(again).some((s) => s.includes("a.wav") && s.endsWith(delivered))).toBe(true);
+  });
+
+  it("a recording that was forwarded is heard in the reply to it, whether a note came with it or not", async () => {
+    const { owner, conv } = await owned("hqfwd", "listens");
+    const mia = await signUp(app, "hqfwd_mia");
+    const { conversationId: chat } = await befriend(app, owner, mia);
+    const { seq } = await sendAlbum(mia, chat, [["语音.wav", wave(1)], ["语音2.wav", wave(1)]]);
+    for (const over of [{}, { note: "她说了什么？" }]) {
+      const sent = await api(app, owner, "POST", `/api/conversations/${conv}/forwards`, { from: chat, seqs: [seq], clientTxn: `hqfwd${++txn}`, ...over });
+      expect(sent.status, JSON.stringify(sent.json)).toBe(201);
+      gateway.reply("她说周六去。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect([over, clips(gateway.calls.at(-1)!).length]).toEqual([over, 2]);
+    }
   });
 
   it("a later round that has to drop the clip leaves the record that it was heard", async () => {

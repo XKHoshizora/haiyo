@@ -104,12 +104,14 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     kind: "human" | "agent";
     text: string | null;
     tap: string | null;
-    forwarded: MessageBody | null;
     mentions: Mention[] | null;
     attachments: AttachmentRef[];
+    /** What a forward's reader needs of its body, by name: `forwardForModel`. */
+    forwarded: MessageBody | null;
   }>(
     `select coalesce(r.covers_seq, m.seq)::text as at, m.seq::text as seq, m.sender_id, sp.display_name as name, ${handleOf("sp")} as handle, sp.kind,
-            m.body ->> 'text' as text, case when m.kind = 'tap' then m.id::text end as tap, case when m.kind = 'forward' then m.body end as forwarded, m.mentions, ${attachmentsSql("m")} as attachments
+            m.body ->> 'text' as text, case when m.kind = 'tap' then m.id::text end as tap, m.mentions, ${attachmentsSql("m")} as attachments,
+            case when m.kind = 'forward' then jsonb_strip_nulls(jsonb_build_object('forwarded', m.body -> 'forwarded', 'attachments', m.body -> 'attachments', 'attachment', m.body -> 'attachment')) end as forwarded
        ${PLACED_FROM}
        join principals sp on sp.id = m.sender_id
       ${PLACED_WHERE}

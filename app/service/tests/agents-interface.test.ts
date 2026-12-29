@@ -175,6 +175,28 @@ describe("the interface for a recording in the owner's chat", () => {
     expect([saved.via, saved.basis, saved.replied]).toEqual(["openai_chat", "owner", ["openai_chat", "openai_responses"]]);
   });
 
+  it("a recording that was forwarded with a note goes to Responses, as one that was sent, and the next question returns to Chat", async () => {
+    const s = await relay("aif_fwd");
+    const { conversationId: own } = await mustCreateAgent(app, s.owner, { handle: "aif_fwd_other" });
+    const upload = await app.inject({
+      method: "POST", url: `/api/conversations/${own}/attachments`,
+      headers: { cookie: s.owner.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "clip.wav", type: "audio/wav", data: wave(1) }]),
+    });
+    const sent = await api(app, s.owner, "POST", `/api/conversations/${own}/messages`, { attachmentId: upload.json().id, clientTxn: `clip${++txn}` });
+    expect((await api(app, s.owner, "POST", `/api/conversations/${s.conv}/forwards`, { from: own, seqs: [sent.json.message.seq], note: "听听", clientTxn: `clip${++txn}` })).status).toBe(201);
+    answerBy(new Set());
+    // (The other Agent may have an answer of its own to give: only this one's requests are looked at.)
+    await db.query("update agent_runs set status = 'cancelled' where conversation_id = $1", [own]);
+    const worker = instance();
+    expect(await worker.runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/responses"]);
+    expect(stub.requests[0]!.raw.includes("audio_url")).toBe(true);
+    await say(s.owner, s.conv, "2");
+    expect(await worker.runOnce()).toBe(true);
+    expect(paths()).toEqual(["/v1/responses", "/v1/chat/completions"]);
+  });
+
   it("in a group a member's recording before a separate mention goes to Responses, and the Agent's next turn returns to Chat", async () => {
     const s = await relay("aif_group");
     const [mia, ned] = [await signUp(app, "aif_group_mia"), await signUp(app, "aif_group_ned")];

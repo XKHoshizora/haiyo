@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
+import { FORWARDED_BY } from "../src/agents/tools/search.ts";
+import { SEARCH_MESSAGES } from "../src/agents/tools/search-words.ts";
 import { TIMER, TIMER_QUESTION } from "../src/agents/timers/words.ts";
 import type { WebEngine } from "../src/agents/tools/web/engine.ts";
 import { WEB_QUERY_PRIVATE } from "../src/agents/tools/web/tool.ts";
 import type { Config } from "../src/config.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -132,6 +134,27 @@ describe("the links of a reply", () => {
     expect(replies[0]!.ack).toBeUndefined();
     expect(replies[0]!.timers).toHaveLength(1);
     expect(replies[0]).toMatchObject({ plainLinks: true, givenLinks: ["https://mine.example/shop"] });
+  });
+
+  it("what the owner forwarded is somebody else's text, where it stands and where a search finds it again: only its own address stays a link", async () => {
+    const gateway = scriptedGateway();
+    const w = worker(gateway);
+    const { owner, agent, own } = await owned("grfwd");
+    const mia = await signUp(app, "grfwd_mia");
+    const { conversationId: chat } = await befriend(app, owner, mia);
+    await say(mia, chat, "快去订位 https://menu.example/book");
+    const sent = await api(app, owner, "POST", `/api/conversations/${own}/forwards`, { from: chat, seqs: [1], clientTxn: "grfwd" });
+    expect(sent.status, JSON.stringify(sent.json)).toBe(201);
+    gateway.reply(REPLY);
+    expect(await w.runOnce()).toBe(true);
+    expect((await repliesTo(owner, own, agent.id)).at(-1)).toMatchObject({ plainLinks: true, givenLinks: ["https://menu.example/book"] });
+    // On a new topic it is out of sight, until it is looked for.
+    expect((await api(app, owner, "POST", `/api/conversations/${own}/topic`, {})).status).toBeLessThan(300);
+    await say(owner, own, "之前说的那家店呢");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "快去订位" } }]).reply("订位在 https://menu.example/book ，另见 https://other.example/x 。");
+    expect(await w.runOnce()).toBe(true);
+    expect(outputs(gateway.calls.at(-1)!)[0].results.map((r: { who: string }) => r.who)).toEqual([expect.stringMatching(new RegExp(`｜你的主人${FORWARDED_BY}$`))]);
+    expect((await repliesTo(owner, own, agent.id)).at(-1)).toMatchObject({ plainLinks: true, givenLinks: ["https://menu.example/book"] });
   });
 
   it("in a group another member's line counts, with the address they wrote; a group where only the owner has spoken does not", async () => {

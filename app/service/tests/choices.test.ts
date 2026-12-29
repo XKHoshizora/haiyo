@@ -136,6 +136,26 @@ it("typing instead closes the card with the next reply", async () => {
   expect((await tap(owner, room, seq)).status).toBe(409);
 });
 
+it("a forward instead closes the card as well; and a reply with buttons goes on as its words, with its question", async () => {
+  const { room, seq, owner } = await offer();
+  const friend = await signUp(app, "friend");
+  const { conversationId: chat } = await befriend(app, owner, friend);
+  const forward = async (to: string, from: string, seqs: number[]) => {
+    const r = await api(app, owner, "POST", "/api/conversations/" + to + "/forwards", { from, seqs, clientTxn: "fw" + ++id });
+    expect(r.status).toBe(201);
+    return r.json.messages[0];
+  };
+  const sent = await forward(chat, room, [seq]);
+  expect((await read(friend, chat, sent.seq)).text).toBe("你喜欢哪种？\n样式？");
+  expect((await read(friend, chat, sent.seq)).card).toBeUndefined();
+  expect((await read(owner, room, seq)).card.closed).toBeNull();
+  await forward(room, chat, [(await say(friend, chat, "典雅")).seq]);
+  gateway.reply("好");
+  await run();
+  expect((await read(owner, room, seq)).card.closed).toBe("moved_on");
+  expect((await tap(owner, room, seq)).status).toBe(409);
+});
+
 it("newer unaddressed words invalidate every continuation without lending their own authority", async () => {
   const { room, seq, owner, agent } = await offer();
   await db.query("update agents set reply_mode = 'mention' where principal_id=$1", [agent.id]);

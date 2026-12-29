@@ -11,7 +11,7 @@ import { setCeiling } from "../src/admin/ceilings.ts";
 import { buildApp } from "../src/app.ts";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { api, signIn, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand } from "./helpers/errands.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
@@ -178,6 +178,38 @@ describe("everything they owned goes", () => {
     expect((await db.query("select count(*)::int as n from attachments where conversation_id = $1", [solo])).rows[0].n).toBe(0);
     expect((await db.query("select count(*)::int as n from pending_blobs where key = $1", [key])).rows[0].n).toBe(1);
   });
+});
+
+it("what they forwarded to their own Agent goes, words and files; what it was copied from stays its writer's, and so does what others forwarded of theirs", async () => {
+  const [p, friend, third] = [await person(), await person(), await person()];
+  const x = (await mustCreateAgent(people, p)) as { id: string; conversationId: string };
+  const { conversationId: chat } = await befriend(people, p, friend);
+  const { conversationId: other } = await befriend(people, friend, third);
+  const said = await put(chat, friend.id, "text", { text: "FORWARD_CANARY 周六见" });
+  const key = `att-${randomUUID()}`;
+  await blobs.put(key, Buffer.from("txt"));
+  const { rows } = await db.query<{ id: string }>(
+    "insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline, message_id) values ($1, $2, $3, 'FORWARD_CANARY.txt', 3, 'text/plain', false, $4) returning id",
+    [chat, friend.id, key, said.id],
+  );
+  await db.query("update messages set kind = 'file', body = body || $2::jsonb where id = $1", [said.id, JSON.stringify({ attachment: { id: rows[0]!.id, name: "FORWARD_CANARY.txt", size: 3, inline: false } })]);
+  const mine = await put(chat, p.id, "text", { text: "THEIRS_CANARY 好" });
+  const forward = (who: Actor, to: string, seqs: number[], merged = false) => api(people, who, "POST", `/api/conversations/${to}/forwards`, { from: chat, seqs, clientTxn: randomUUID(), ...(merged ? { merged } : {}) });
+  expect([(await forward(p, x.conversationId, [said.seq])).status, (await forward(p, x.conversationId, [said.seq, mine.seq], true)).status, (await forward(friend, other, [mine.seq, said.seq], true)).status]).toEqual([201, 201, 201]);
+  expect(await holding(db, "FORWARD_CANARY", "select body as words from messages")).toBe(4);
+  expect((await del(p)).status).toBe(200);
+  await due(p.id);
+  await eraseDue(deps());
+  expect(await erased(p.id)).toBe(true);
+  expect((await db.query("select distinct body from messages where conversation_id = $1", [x.conversationId])).rows).toEqual([{ body: { erased: true } }]);
+  expect(await holding(db, "FORWARD_CANARY", "select body as words from messages")).toBe(2);
+  // One stored file stood under all of them: it is there as long as any of the others is.
+  expect((await db.query("select conversation_id as c from attachments where blob_key = $1", [key])).rows.map((r) => r.c).sort()).toEqual([chat, other].sort());
+  const kept = (await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and kind = 'forward'", [other])).rows[0]!.seq;
+  const { lines } = (await api(people, third, "GET", `/api/conversations/${other}/messages/${kept}/record`)).json;
+  expect(lines.map((l: { name: string; text: string }) => [l.name === ERASED_NAME, l.text])).toEqual([[false, "FORWARD_CANARY 周六见"], [true, "THEIRS_CANARY 好"]]);
+  const file = await people.inject({ method: "GET", url: `/api/attachments/${lines[0].files[0].id}`, headers: { cookie: third.cookie } } as never);
+  expect([file.statusCode, file.body]).toEqual([200, "txt"]);
 });
 
 describe("after the 14 days the request is final", () => {

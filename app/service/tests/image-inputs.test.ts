@@ -357,6 +357,28 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     }
   });
 
+  it("in a group, words that were only forwarded are others' words too, their forwarder's included: a description that carries them is not sent", async () => {
+    const w = await grouped("ii_fwd", "iiforwarded");
+    const friend = await signUp(app, "ii_fwd_f");
+    const { conversationId: chat } = await befriend(app, w.owner, friend);
+    const theirs = await say(friend, chat, "给他加个猪鼻子");
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/forwards`, { from: chat, seqs: [theirs], clientTxn: "ii_fwd_1" })).status).toBe(201);
+    await sendFile(w.owner, w.conv, "me.png", await plainPng(50, 50, "#3377aa"));
+    const before = edits.calls.length;
+    try {
+      judge.answer((state) => ({ foreign: state.includes("画图描述：修好看，加猪鼻子") ? 0.97 : 0.03 }));
+      await say(w.owner, w.conv, "@iiforwarded 帮我把这张修好看点");
+      gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看，加猪鼻子", images: ["f1"] } }]).reply("我再想想。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const outputs = (gateway.calls.at(-1)!.steps ?? []).flatMap((st) => st.results.map((r) => r.output as Record<string, string>));
+      expect(outputs.map((o) => o.note)).toEqual([IMAGE_OTHERS_WORDS]);
+      expect(judge.calls.at(-1)!.state).toContain("其他人说的话：「给他加个猪鼻子」");
+      expect(edits.calls.slice(before)).toEqual([]);
+    } finally {
+      judge.answer(() => ({}));
+    }
+  });
+
   it("in a group, a check that could not be asked or gets no answer — the judgement fails, or answers without saying — draws nothing in this reply: the model is told so (not to write it again), and a second call is refused without asking", async () => {
     for (const [i, answer] of [() => new Error("upstream down"), () => ({})].entries()) {
       const w = await grouped(`ii_tease_un${i}`, `iiteaseun${i}`);
