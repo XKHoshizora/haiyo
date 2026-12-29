@@ -165,6 +165,28 @@ describe("long-press on touch", () => {
     expect(opened).toHaveBeenCalledTimes(2);
   });
 
+  it("the release over the menu itself, where a tall one lies under the finger, takes no item: the next tap on it does", () => {
+    render(<Item />);
+    const clicked = (el, pointerType) => act(() => void el.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, pointerType })));
+    const item = () => screen.getByRole("menuitem", { name: "复制" });
+    const hold = () => {
+      touch(bubble(), "pointerDown");
+      act(() => vi.advanceTimersByTime(HOLD_MS));
+    };
+    hold();
+    touch(bubble(), "pointerUp");
+    clicked(item(), "touch");
+    expect([calls, menu() !== null]).toEqual([[], true]);
+    touch(item(), "pointerDown");
+    touch(item(), "pointerUp");
+    clicked(item(), "touch");
+    expect([calls, menu()]).toEqual([["copy"], null]);
+    // One that no pointer made (Enter, a screen reader) takes it at once.
+    hold();
+    clicked(item(), "");
+    expect(calls).toEqual(["copy", "copy"]);
+  });
+
   it("an item runs its action and closes the menu; a tap elsewhere, a scroll and Esc close it", () => {
     render(<Item />);
     touch(bubble(), "pointerDown");
