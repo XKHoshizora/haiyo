@@ -9,17 +9,19 @@ import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, recallCalls,
 import { announceTimers } from "../agents/timers/announce.ts";
 import { withdrawRecalled, type PostDeps } from "../errands/opening.ts";
 import { closePersonNow } from "../errands/person-close.ts";
-import { personSend, type PersonSend } from "../errands/person-thread.ts";
+import { personSend, type PersonSend, type ThreadSent } from "../errands/person-thread.ts";
 import { SHOWN_MAX } from "../errands/resolve.ts";
 import { AppError, albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
+import type { WriteLock } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { accountEligible, requirePrincipal } from "../session.ts";
-import { ALBUM_MIN, ATTACHMENTS_MAX, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
+import { FORWARD_MAX, storeForwards } from "./forward.ts";
+import { ALBUM_MIN, ATTACHMENTS_MAX, recordLineSchema, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
 import { ReadMarkers } from "./read-markers.ts";
-import { getMessage, getSentByTxn, listMessages, toWireFor } from "./read.ts";
+import { getMessage, getSentByTxn, listMessages, recordLinesOf, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
 import { discardRemovedFiles } from "./removed.ts";
 import { decodeSearchCursor, searchAll, searchConversation, type SearchDeps } from "./search.ts";
@@ -82,6 +84,19 @@ const albumBody = z.strictObject({
   mentions: z.array(z.strictObject({ id: uuidParam, start: z.number().int(), length: z.number().int() })).max(100).optional(),
 });
 
+/**
+ * Forwarding (messages/forward.ts): strict, so that nothing of a request is dropped unsaid. A route of its own, for the ordinary send drops
+ * what it does not know: a server without this one would store other people's words as the sender's.
+ */
+const forwardBody = z.strictObject({
+  from: uuidParam,
+  seqs: z.array(positiveInt).min(1).max(FORWARD_MAX),
+  merged: z.literal(true).optional(),
+  note: messageText(0, MESSAGE_TEXT_MAX).optional(),
+  clientTxn: clientTxnParam,
+});
+const forwardResult = z.object({ messages: z.array(wireMessageSchema), duplicate: z.boolean() });
+
 // Search terms (schemas.ts `searchTerm`): `%`, `_` and `\` are ordinary characters (see search.ts).
 const searchLimit = positiveIntString(50);
 const searchCursor = z
@@ -117,7 +132,7 @@ export interface SendDone {
  * THE SEND OPERATION (docs/design/2026-12-11-dsh-plugin-own-chat.md §How 4): the account's gates, the sender's send budget (one limiter
  * instance, whichever way the send came), the message stored and its calls decided in ONE transaction in the service's lock order, then
  * published and its runs announced; a repeated `clientTxn` returns the message it stored and starts nothing. The web's two send routes and
- * the plugin page's send call it; nothing else stores a person's message.
+ * the plugin page's send call it, and forwarding shares all of it but what is stored (`deliver`); nothing else stores a person's message.
  */
 export type SendOperation = (req: FastifyRequest, by: SendBy, conversationId: string, input: SendInput) => Promise<SendDone>;
 /** What the message routes share with the other ways in: the send, its budget, and the budget the message list's reads spend. */
@@ -159,17 +174,26 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
   /** Reads of the message list (up to 100 rows and their rendering each): a budget of its own, as large as the reads of one message (security review S1-3). */
   const listLimit = perPrincipalLimit(app, 120);
 
+  /** What a send stored: its messages, in order; with `duplicate` those found again. */
+  interface Sent { messages: StoredMessage[]; duplicate: boolean; lock: WriteLock; poll?: true }
   /**
-   * One send (`SendOperation`), by any way in: stored, its calls decided, rendered for its sender; then published, its runs announced, the
-   * proactive note.
+   * What a person sends, by any way in and of any kind: stored by `store`, its calls decided, rendered for its sender; then published, its
+   * runs announced, the proactive note. Several messages of one request (a forward and its note) are stored together and are ONE thing said:
+   * one trigger, one push and one note, for the last of them.
    */
-  const sendAs: SendOperation = async (req, by, conversationId, input) => {
-    const me = "session" in by ? await requirePrincipal(req) : { id: by.ownerId, sessionId: null };
-    if (input.tap && (!("session" in by) || config.chatChoices !== "on")) throw notFound();
-    const plain = hub && "session" in by && by.plain;
-    if (!("session" in by) && !(await accountEligible(db, me.id, config.legal.required))) throw accountIneligible();
-    await sendLimit(req, me.id);
-
+  async function deliver(
+    req: FastifyRequest,
+    senderId: string,
+    conversationId: string,
+    o: {
+      /** The part a person errand's card may have in it (`personSend`); null: none is asked for (a tap). */
+      thread: { errandReplyOf?: string } | null;
+      /** Called after that part and before the conversation's row is taken (`SendBy`). */
+      hold?: (t: Tx) => Promise<void>;
+      store: (t: Tx, gate?: PersonSend) => Promise<Sent>;
+      desk?: (t: Tx, message: StoredMessage) => ReturnType<typeof queueDesk>;
+    },
+  ): Promise<{ messages: StoredMessage[]; wires: WireMessage[]; duplicate: boolean }> {
     // Rendered inside the transaction, under the locks that just proved the sender may read it. An owner's
     // message to their Agent, and a message in a group whose mentions (decided in the send) mean Agent members, queue their replies in the
     // same transaction (agents/runs.ts `maybeTrigger`; over an owner's replies a minute, a failed `rate_limited` run
@@ -183,31 +207,33 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     // commit); A's tagged message is an owner's interjection, the trigger's as today. A reply refused because P's way is lost rolled back
     // with nothing stored; the card is then ended in a transaction of its own, and the refusal answered.
     let gate: PersonSend | null = null;
-    const errandReplyOf = "errandReplyOf" in input ? input.errandReplyOf : undefined;
     let sentAll;
     try {
       sentAll = await db.tx(async (t) => {
-        if (!input.tap) gate = await personSend(t, { config }, { conversationId, senderId: me.id, ...(errandReplyOf === undefined ? {} : { errandReplyOf }) });
+        if (o.thread !== null) gate = await personSend(t, { config }, { conversationId, senderId, ...o.thread });
         // A send without a session: what its authority rests on, taken and checked under lock before anything is read or stored.
-        if (!("session" in by)) await by.hold(t);
-        const sent = await sendMessage(t, conversationId, me.id, input, config, gate ?? undefined);
+        await o.hold?.(t);
+        const sent = await o.store(t, gate ?? undefined);
+        const last = sent.messages.at(-1)!;
         if (sent.poll) {
-          const [wire] = await toWireFor(t, me.id, [sent.message], config);
-          if (!wire?.card?.mode) throw notFound();
-          return { ...sent, wire, triggered: noneTriggered(), thread: null, desk: null };
+          const wires = await toWireFor(t, senderId, sent.messages, config);
+          if (!wires[0]?.card?.mode) throw notFound();
+          return { ...sent, last, wires, triggered: noneTriggered(), thread: null, desk: null };
         }
-        const thread = sent.duplicate || gate === null ? null : await (gate as PersonSend).after(t, sent.message);
+        // (Each message is tagged; the first of them did all there is to do to the card, and its locks are held.)
+        let thread: ThreadSent | null = null;
+        if (!sent.duplicate && gate !== null) for (const m of sent.messages) {
+          const tagged = await (gate as PersonSend).after(t, m);
+          thread ??= tagged;
+        }
         // A message of the person thread runs no trigger (B): P's reply is never the visitor's path, and A's interjection ended this card's
         // step only (`after`), never X's ordinary replies in S or the calls waiting there.
-        // Only THIS entrance has the sending login and original structure. Never run this test on the rendered message or on a
-        // delivery its sender did not mark as the first.
-        const desk = plain && !sent.duplicate && thread === null && sent.lock.conversation.type === "agent"
-          ? await queueDesk(t, sent.message, input.text!, me.sessionId!, config.legal.required) : null;
+        const desk = o.desk && !sent.duplicate && thread === null && sent.lock.conversation.type === "agent" ? await o.desk(t, last) : null;
         const triggered: Triggered =
-          sent.duplicate || desk !== null ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, sent.message, config);
-        const [rendered] = await toWireFor(t, me.id, [sent.message], config);
-        if (!rendered) throw new Error("sendMessage: sender cannot read the message it just stored");
-        return { ...sent, wire: rendered, triggered, thread, desk };
+          sent.duplicate || desk !== null ? noneTriggered() : thread !== null ? { ...noneTriggered(), runs: thread.cancelled, stopped: thread.stopped } : await maybeTrigger(t, sent.lock, last, config);
+        const wires = await toWireFor(t, senderId, sent.messages, config);
+        if (wires.length !== sent.messages.length) throw new Error("sendMessage: sender cannot read the message it just stored");
+        return { ...sent, last, wires, triggered, thread, desk };
       });
     } catch (err) {
       // (One life: a reply refused because the card is due to close — its deadline, its way, X's side, a switch — closes it now, in a
@@ -216,15 +242,15 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       if (lost !== null) await closePersonNow(errandPostDeps(), lost);
       throw err;
     }
-    const { message, duplicate, wire, triggered, lock, thread, desk } = sentAll;
+    const { messages, last: message, duplicate, wires, triggered, lock, thread, desk } = sentAll;
     if (sentAll.poll) {
       if (!duplicate) app.realtime.pollChanged(message.conversationId, message.id);
-      return { message, wire, duplicate };
+      return { messages, wires, duplicate };
     }
     if (desk) hub?.deskWake?.(desk);
     // (H: a card whose turns changed — P's reply, A's interjection — is delivered again: its version was raised and its push marked.)
     if (thread !== null && (thread.queued !== null || thread.changed)) app.deps.errands.afterCommit(thread.errandId, thread.queued ? { queued: thread.queued } : {});
-    if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);
+    if (!duplicate) conversations.publish({ messages: [...messages.map((m) => (m === message ? m : { ...m, alertSeats: [] })), ...triggered.notices], conversations: [] }, req.log);
     // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
     const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };
     actOnTriggered(own, { announce: (run) => app.agentPort.announce(run), log: req.log, interrupt: (ids) => app.agentPort.interruptRuns(ids), tell: (told) => app.agentPort.actOnTold(told), ...afterWaiting(app.deps.config) });
@@ -237,7 +263,28 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     if (!duplicate && proactive !== null && lock.conversation.type === "group") {
       proactive.noted(message.conversationId, message.seq, message.senderId, message.kind === "tap" || calledAnAgent(triggered));
     }
-    return { message, wire, duplicate };
+    return { messages, wires, duplicate };
+  }
+
+  /** One send (`SendOperation`), by any way in. */
+  const sendAs: SendOperation = async (req, by, conversationId, input) => {
+    const me = "session" in by ? await requirePrincipal(req) : { id: by.ownerId, sessionId: null };
+    if (input.tap && (!("session" in by) || config.chatChoices !== "on")) throw notFound();
+    const plain = hub && "session" in by && by.plain;
+    if (!("session" in by) && !(await accountEligible(db, me.id, config.legal.required))) throw accountIneligible();
+    await sendLimit(req, me.id);
+    const { messages, wires, duplicate } = await deliver(req, me.id, conversationId, {
+      thread: input.tap ? null : input.errandReplyOf === undefined ? {} : { errandReplyOf: input.errandReplyOf },
+      ...("session" in by ? {} : { hold: by.hold }),
+      store: async (t, gate) => {
+        const { message, ...sent } = await sendMessage(t, conversationId, me.id, input, config, gate);
+        return { ...sent, messages: [message] };
+      },
+      // Only THIS entrance has the sending login and original structure. Never run this test on the rendered message or on a
+      // delivery its sender did not mark as the first.
+      ...(plain ? { desk: (t: Tx, message: StoredMessage) => queueDesk(t, message, input.text!, me.sessionId!, config.legal.required) } : {}),
+    });
+    return { message: messages[0]!, wire: wires[0]!, duplicate };
   };
 
   // The ordinary schema intentionally strips unknown fields. Notice any extra structure (including a forward from a newer
@@ -336,6 +383,38 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       },
     },
     (req, reply) => send(req, reply, req.body),
+  );
+
+  // 转发 (docs/design/2026-12-29-forwarding.md): messages of a chat one sees, into this one. `:id` is where they go.
+  api.post(
+    "/api/conversations/:id/forwards",
+    { schema: { params: idParams, querystring: empty, body: forwardBody, response: { 200: forwardResult, 201: forwardResult } } },
+    async (req, reply) => {
+      const me = await requirePrincipal(req);
+      await sendLimit(req, me.id);
+      const { note, merged, ...given } = req.body;
+      const input = { ...given, merged: merged === true, ...(note !== undefined && hasVisibleText(note) ? { note } : {}) };
+      const { wires, duplicate } = await deliver(req, me.id, req.params.id, { thread: {}, store: (t, gate) => storeForwards(t, req.params.id, me.id, input, config, gate) });
+      return reply.code(duplicate ? 200 : 201).send({ messages: wires, duplicate });
+    },
+  );
+
+  // A forwarded record as it is opened: all its lines.
+  api.get(
+    "/api/conversations/:id/messages/:seq/record",
+    {
+      schema: {
+        params: z.object({ id: uuidParam, seq: positiveIntString() }), querystring: empty,
+        response: { 200: z.object({ lines: z.array(recordLineSchema) }) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await oneMessageLimit(req, me.id);
+      const lines = await recordLinesOf(db, me.id, req.params.id, req.params.seq);
+      if (!lines) throw notFound();
+      return { lines };
+    },
   );
 
   api.get(

@@ -2,6 +2,7 @@ import { lockAccount } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
+import { forwardedNames, forwardForModel, forwardRead, stampIn, type ForwardRead } from "../../messages/forwarded.ts";
 import { attachmentsOf, notAcknowledgement, postingRun, type AttachmentRef, type Mention, type MessageBody } from "../../messages/model.ts";
 import { FRIEND_TURN_SQL, friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
@@ -66,7 +67,7 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
   const row = await t.query<{ revision: number; turn_agent: string | null; turn_kind: TurnKind | null; turn_key: string | null; turn_redraft: boolean; seq: string; rests: boolean; recalled: boolean | null }>(
     `select f.revision, f.turn_agent, f.turn_kind, f.turn_key, f.turn_redraft, (select c.seq from conversations c where c.id = f.conversation_id)::text as seq,
             f.turn_kind = 'turn' and (select m.body -> 'recalled' = 'true'::jsonb from messages m
-              where m.conversation_id = f.conversation_id and m.kind in ('text', 'file') order by m.seq desc limit 1) as recalled,
+              where m.conversation_id = f.conversation_id and m.kind in ('text', 'file', 'forward') order by m.seq desc limit 1) as recalled,
             ${pairOwnerDisabledSql("f")} as rests
        from agent_friendships f where f.id = $1 and f.turn_agent = $2 and f.turn_at <= coalesce($3::timestamptz, now()) for update of f`,
     [friendshipId, agent.id, now],
@@ -145,6 +146,8 @@ export interface ChatLine {
   handle: string;
   /** Its words. In a friend chat a message with files adds what was sent, by name alone (a turn there is given no file: it has no tool to read one). */
   text: string;
+  /** It passes on somebody else's words, and `text` is those, marked as that: nothing its writer said. Null for every other line. */
+  forward: ForwardRead | null;
   quote: string | null;
   /** `words` with what it quotes before them, the quoted files numbered with `refs` (agents/context.ts `loadQuotes`). */
   withQuote(words: string, refs: RunRefs | null): string;
@@ -166,19 +169,20 @@ export interface ChatLine {
  * answers (`answered`) are among them however old they are.
  *
  * `group`: a group's lines carry their files themselves, and leave out, as an ordinary group's do, what the vendor of `route` will not take
- * from this Agent here (agents/context.ts `refusedThere`; never a line it answers: it is asked to).
+ * from this Agent here (agents/context.ts `refusedThere`; never a line it answers: it is asked to). `timeZone`: the turn's clock, on which
+ * the lines of a forwarded record are timed.
  */
 export async function chatLines(
-  q: Queryable, conversationId: string, agentId: string, limit: number, answered: readonly number[] = [], after = 0, group?: { route: string },
+  q: Queryable, conversationId: string, agentId: string, limit: number, answered: readonly number[] = [], after = 0, group?: { route: string }, timeZone = "UTC",
 ): Promise<ChatLine[]> {
   type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null; own_files?: string[] | null; timed?: unknown };
   const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
                           p.display_name as name, ${handleOf("p")} as handle, m.body, m.mentions${group ? `,
-                          case when m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
+                          case when m.kind in ('file', 'forward') then ${ownFilesSql("m")} end as own_files,
                           case when ${notAcknowledgement("m")} then r.timed end as timed` : ""}
                      from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id${group ? `
                      left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}` : ""}
-                    where m.conversation_id = $2 and m.kind in ('text', 'file') and m.removed_at is null and m.seq > $4::bigint${group ? `
+                    where m.conversation_id = $2 and m.kind in ('text', 'file', 'forward') and m.removed_at is null and m.seq > $4::bigint${group ? `
                       and (m.seq = any($5::bigint[]) or not m.seq <@ ${refusedThere("$6")})` : ""}`;
   const more = group ? [[...answered], group.route] : [];
   const { rows } = await q.query<Row>(`${visible} order by m.seq desc limit $3`, [agentId, conversationId, limit, after, ...more]);
@@ -192,16 +196,18 @@ export async function chatLines(
     rows.push(...found);
   }
   const { quoteFor, quotedFiles, withQuote } = await loadQuotes(q, { conversationId, agentId, ...(group ? { route: group.route, ownFiles: true as const } : {}) }, rows.map(r => r.body.replyToSeq), after);
+  const voices = await forwardedNames(q, rows.map((r) => r.body));
   return rows.reverse().map((r) => {
     const files = attachmentsOf(r.body);
     const names = files.map((a) => a.name);
     const replyTo = r.body.replyToSeq ?? null;
-    const said = typeof r.body.text === "string" ? r.body.text : "";
+    const forward = forwardForModel(r.body, { by: r.sender_id, reader: agentId, named: false, names: voices, stamp: stampIn(timeZone) });
+    const said = forward !== null ? forwardRead(forward) : typeof r.body.text === "string" ? r.body.text : "";
     const sent = group || files.length === 0 ? "" : `（发了文件：${names.join("、")}）`;
     return { seq: Number(r.seq), senderId: r.sender_id, timed: timedOf(r.timed ?? null), ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
       withQuote: (words, refs) => withQuote(words, replyTo, refs), files: group ? files : [], own: new Set(r.own_files ?? []),
       fileNames: [...names, ...(replyTo === null ? [] : quotedFiles.get(replyTo) ?? []).map((a) => a.name)],
-      mentions: r.mentions, quote: quoteFor(replyTo), text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+      mentions: r.mentions, quote: quoteFor(replyTo), forward, text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
   });
 }
 

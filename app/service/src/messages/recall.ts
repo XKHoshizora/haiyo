@@ -16,7 +16,7 @@ export async function recallMessage(t: Tx, senderId: string, conversationId: str
             now() >= m.created_at + make_interval(mins => $4) as expired
        from messages m ${VISIBLE_JOIN}
        join principals p on p.id = m.sender_id and p.kind = 'human'
-      where m.conversation_id = $2 and m.seq = $3 and m.sender_id = $1 and m.kind in ('text', 'file')
+      where m.conversation_id = $2 and m.seq = $3 and m.sender_id = $1 and m.kind in ('text', 'file', 'forward')
         and ${notDesk("m")}
         and (m.removed_at is null or m.body -> 'recalled' = 'true'::jsonb)
         and not exists (select 1 from message_cards c where c.message_id = m.id)`,

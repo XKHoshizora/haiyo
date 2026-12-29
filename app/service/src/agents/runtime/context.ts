@@ -95,6 +95,7 @@ export interface ContextEntry {
   /**
    * An album (two files or more) in a group: the speaker's label (agents/context.ts `labelledEntry`), shown first, before its
    * files (design 2026-12-01 §6.2). A message with one file or none carries its label at the start of `text`, as before albums.
+   * Of a forwarded one, in any conversation, also what says whose it is (messages/forwarded.ts `forwardForModel`).
    */
   lead?: string;
   /** The quote (`> ` lines) and the message's own text or caption; may be empty when there is an attachment. */
@@ -141,6 +142,11 @@ export interface ContextEntry {
    * left out — cut from the front to what the budget holds when it does not fit whole (`ContextPlan`).
    */
   pinned?: true;
+  /**
+   * Words somebody forwarded (messages/forwarded.ts `forwardForModel`), where the entry does not fit whole: `head`, what says whose they are
+   * (its speaker's label with it), then the end of `rest`. The words never stand without their head. Absent: it is cut as any text is.
+   */
+  cut?: { head: string; rest: string };
   /**
    * The turn a new Agent's greeting answered (agents/context.ts `loadPage`; fix round, review #6): what is so, in the system's voice — no
    * message of anyone's, so never "something to answer" (`hasOwnerTurn`). Absent on every other entry.
@@ -420,11 +426,14 @@ function newestOf(entries: readonly ContextEntry[], ratio: number): { newest: Co
 /**
  * Whether `budget` holds what a call needs at least (`MIN_CONVERSATION_TOKENS`), planned at `ratio`; false when there is
  * no owner's message. When the newest is an album, all of its mandatory part (`minimalTokens`) and nothing less: no file's
- * label and no word of its caption is cut (design §6.2; else the run ends `context_too_small`).
+ * label and no word of its caption is cut (design §6.2; else the run ends `context_too_small`). When it is a forward, as much of its words
+ * as of any message, beside what says whose they are (`ContextEntry.cut`).
  */
 export function holdsNewest(entries: readonly ContextEntry[], budget: number, ratio = 1): boolean {
   const n = newestOf(entries, ratio);
-  return n !== null && budget - n.beside >= (isAlbumEntry(n.newest) ? n.whole : Math.min(MIN_CONVERSATION_TOKENS, n.whole));
+  if (n === null) return false;
+  const { cut } = n.newest;
+  return budget - n.beside >= (cut ? Math.min(estimateTokens(cut.head, ratio) + MIN_CONVERSATION_TOKENS, n.whole) : isAlbumEntry(n.newest) ? n.whole : Math.min(MIN_CONVERSATION_TOKENS, n.whole));
 }
 
 /** Whether `budget` holds the newest message whole (true when there is none). */
@@ -622,9 +631,9 @@ function bare(e: ContextEntry, text: string): ContextEntry {
   return out;
 }
 
-/** All of `e` as one text, to be cut from the front: an album's lead, labels and text; else its text and its file's label. */
+/** All of `e` as one text, to be cut from the front: an album's lead, labels and text; else its text and its file's label. Of a forward, without its head (`cut`). */
 const wholeText = (e: ContextEntry): string =>
-  (isAlbumEntry(e) ? [e.lead ?? "", ...filesOf(e).map(nameText), e.text] : [e.text, ...filesOf(e).slice(0, 1).map(nameText)]).filter((s) => s !== "").join("\n");
+  e.cut ? [...filesOf(e).map(nameText), e.cut.rest].join("\n> ") : (isAlbumEntry(e) ? [e.lead ?? "", ...filesOf(e).map(nameText), e.text] : [e.text, ...filesOf(e).slice(0, 1).map(nameText)]).filter((s) => s !== "").join("\n");
 
 /** An entry with where it is in the entries the plan was made of. */
 interface Placed {
@@ -764,13 +773,20 @@ export class ContextPlan {
    * A call of the assignment (`ContextEntry.pinned`): kept whole when it fits, else cut from the front to what is left — but an album,
    * which is never cut (a cut would show its caption's end without its speaker or its files; design §6.2): its files are left out one
    * by one, the last first, until its lead, quote, caption and the labels of the files left fit — each file left out recorded as the
-   * budget's (`coverage`); when not even its lead, quote and caption fit, it is left out whole.
+   * budget's (`coverage`); when not even its lead, quote and caption fit, it is left out whole. A forward (`ContextEntry.cut`) is cut
+   * whatever files it has.
    */
   private keepPinned(p: Placed): void {
     if (this.keep(p)) return;
-    if (isAlbumEntry(p.entry)) return this.keepAlbumInPart(p);
-    if (this.floor && this.left < estimateTokens(CUT_FRONT, this.ratio)) return;
-    const text = CUT_FRONT + lastToWeight(wholeText(p.entry), Math.max(0, weightWithin(this.left, this.ratio) - weight(CUT_FRONT)));
+    if (isAlbumEntry(p.entry) && !p.entry.cut) return this.keepAlbumInPart(p);
+    this.keepEnd(p);
+  }
+
+  /** `p` cut from the front to what is left: its end, behind what a forward's words never go without (`ContextEntry.cut`), or nothing where that does not fit. */
+  private keepEnd(p: Placed): void {
+    const front = (p.entry.cut?.head ?? "") + CUT_FRONT;
+    if ((this.floor || p.entry.cut) && this.left < estimateTokens(front, this.ratio)) return;
+    const text = front + lastToWeight(wholeText(p.entry), weightWithin(this.left, this.ratio) - weight(front));
     this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
     this.left -= estimateTokens(text, this.ratio);
   }
@@ -795,11 +811,7 @@ export class ContextPlan {
    * it leaves no room for a word.
    */
   private keepNewest(p: Placed): void {
-    if (this.keep(p)) return;
-    if (this.floor && this.left < estimateTokens(CUT_FRONT, this.ratio)) return;
-    const text = CUT_FRONT + lastToWeight(wholeText(p.entry), weightWithin(this.left, this.ratio) - weight(CUT_FRONT));
-    this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
-    this.left -= estimateTokens(text, this.ratio);
+    if (!this.keep(p)) this.keepEnd(p);
   }
 
   /** Keeps the entry by name when it fits. */

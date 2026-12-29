@@ -2,6 +2,7 @@ import { addDays, midnightAfter } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
+import { forwardedTextSql } from "./forwarded.ts";
 import { attachmentsSql, MESSAGE_COLUMNS, notDesk, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 import { cardText } from "./choices.ts";
@@ -211,7 +212,10 @@ export function filesHolding(files: ReadonlyArray<{ id: string; name: string }>,
 /** The names of message `m`'s files (`message_file_names`, migration 081: joined by U+001F, which no name and no term holds). */
 const FILE_NAMES = "case when m.body ?| array['attachment', 'attachments'] then message_file_names(m.body) end";
 
-/** What is looked at of a message: its text (captions included), its files' names, and what a question with buttons or a tap says (`cardJoin`). */
+/** What a message says: its text, or the words it forwards (messages/forwarded.ts), which are other people's. */
+const SAID = `case when m.kind = 'forward' then ${forwardedTextSql("m")} else m.body ->> 'text' end`;
+
+/** What is looked at of a message: what it says (`SAID`: captions included), its files' names, and what a question with buttons or a tap says (`cardJoin`). */
 interface Words {
   said: string | null;
   files: string | null;
@@ -221,7 +225,7 @@ const textsOf = (w: Words): Array<string | null> => [w.said, w.files, w.card];
 const anyOf = (matches: (text: string | null) => boolean) => (w: Words): boolean => textsOf(w).some(matches);
 
 /** The kinds a search finds: never a system notice; a tap only where what it says is looked at. */
-const kinds = (cards: boolean): string => (cards ? "m.kind in ('text', 'file', 'tap')" : "m.kind in ('text', 'file')");
+const kinds = (cards: boolean): string => (cards ? "m.kind in ('text', 'file', 'forward', 'tap')" : "m.kind in ('text', 'file', 'forward')");
 
 const PICKED = "question.body->'card'->'options'->>(m.body->>'option')::int";
 const CARD_WORDS = `case when m.kind='tap' then '${cardText("")}' || (${PICKED})
@@ -271,7 +275,7 @@ async function readBatch(deps: SearchDeps, r: Range, bySeq: boolean, asks: Ask[]
   const { rows } = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, (t) =>
     t.query<Omit<Place, "seq"> & Words & { seq: string }>(
       `${r.first}select m.conversation_id as "conversationId", m.seq::text as seq, ${CREATED_AT_TEXT} as "createdAt",
-              case when m.may then m.body ->> 'text' end as said, case when m.may then ${FILE_NAMES} end as files, case when m.may then m.words end as card
+              case when m.may then ${SAID} end as said, case when m.may then ${FILE_NAMES} end as files, case when m.may then m.words end as card
          from unnest($${n + 1}::uuid[], $${n + 2}::timestamptz[], $${n + 3}::bigint[], $${n + 4}::int[]) as chat (id, at, seq, few)
         cross join lateral (
           select m.*, (${r.may}) as may, ${r.cards === "" ? "null::text" : "choice.words"} as words
@@ -305,7 +309,7 @@ const look = (
   });
 
 /** What was found, read again to be shown: a message that has changed since it was looked at has its words looked at once more. */
-const FOUND_WORDS = (r: Range): string => `m.body ->> 'text' as said, ${FILE_NAMES} as files, ${r.cards === "" ? "null::text" : "choice.words"} as card`;
+const FOUND_WORDS = (r: Range): string => `${SAID} as said, ${FILE_NAMES} as files, ${r.cards === "" ? "null::text" : "choice.words"} as card`;
 
 // ───────── a person's search, in one chat and in all
 
@@ -329,7 +333,7 @@ export interface SearchPage<Before> extends Reached<Before> {
   principals: Record<string, SyncPrincipal>;
 }
 
-/** What a person may find, in one chat and in all alike: text and file messages, and where buttons are shown what those say. */
+/** What a person may find, in one chat and in all alike: text and file messages and forwards, and where buttons are shown what those say. */
 function personRange(readerId: string, config: ReadConfig): Range {
   const cards = config.chatChoices === "on";
   return { values: [readerId], first: "", joined: "", within: "", may: kinds(cards), cards: cards ? cardJoin() : "" };
@@ -484,9 +488,11 @@ export interface SearchRowsOptions {
   withoutDesk?: boolean;
   /**
    * Only text messages, so `limit` counts what is left: never a file message's caption or a file's name (`search_own_words`, design
-   * 2026-12-01 §3). Absent or false: text and file messages.
+   * 2026-12-01 §3) and never a forward's words, which are not its sender's. Absent or false: text and file messages and forwards.
    */
   textOnly?: boolean;
+  /** Never a forward (`found_elsewhere`): what is found is told to others as its sender's words. Absent or false: found, and marked (`SearchRow.kind`). */
+  withoutForwards?: boolean;
   /** Also what a question with buttons and a tap on one say, in the conversation of `window` and after its line. */
   choices?: boolean;
   /** A further look at the text of a message that holds the words: one it refuses is no hit (`search_own_words`: only quoted). */
@@ -506,9 +512,9 @@ export interface SearchRow {
   seq: string;
   created_at: Date;
   sender_id: string;
-  /** `text` or `file`, and with `choices` also `tap` (`kinds`). */
-  kind: "text" | "file" | "tap";
-  /** What it says; with `choices` also what its buttons or its tap say. */
+  /** `text`, `file` or `forward`, and with `choices` also `tap` (`kinds`). */
+  kind: "text" | "file" | "forward" | "tap";
+  /** What it says; with `choices` also what its buttons or its tap say. Of a `forward` these are NOT its sender's words. */
   text: string | null;
   /**
    * A message's files, in the sender's order (`attachmentsSql`: an album's every file, a one-file message's one, only well-formed
@@ -556,6 +562,8 @@ export interface Beside {
   sender_name: string;
   sender_handle: string;
   sender_kind: "human" | "agent";
+  /** As a found message's: of a `forward`, not its sender's words. */
+  kind: SearchRow["kind"];
   text: string | null;
   /** Of a question with buttons, or a tap on one: what was asked, and what was picked (null: nothing yet, as far as may be read). */
   card: { question: string; picked: string | null } | null;
@@ -650,6 +658,7 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
   if (o.withoutThreads) may.push("m.errand_reply_of is null");
   if (o.sentBy !== undefined) may.push(`m.sender_id = ${given(o.sentBy)}::uuid`);
   if (o.textOnly) may.push("m.kind = 'text'");
+  if (o.withoutForwards) may.push("m.kind <> 'forward'");
   if (o.withoutDesk) may.push(notDesk("m"));
   const cardsAlso = o.choices && window ? ` and m.conversation_id=${window.id} and question.seq > ${window.after}` : undefined;
   return {
@@ -664,7 +673,7 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
 
 /**
  * The messages that match among `conversationIds` (and only those) as `readerId` sees them now (VISIBLE_JOIN: current members only,
- * nothing from before they joined), text and file messages but the fixed greeting, by the filters and the window, the newest first (by
+ * nothing from before they joined), text and file messages and forwards but the fixed greeting, by the filters and the window, the newest first (by
  * when they were sent), at most `limit`; and how far it looked. With `parts`, when there are none, those that
  * hold parts of the words, found on the same way back, the likeliest first. With `oldest`, the last place is the oldest's of more than `limit` that match equally well. Rows, not wire messages: what an Agent's search tool turns into its results.
  */
@@ -746,7 +755,7 @@ export async function withBeside(deps: SearchDeps, readerId: string, o: SearchRo
   const { rows: beside } = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, (t) =>
     t.query<Beside & { chat: string; of: string }>(
       `${r.first}select hit.id as chat, hit.seq::text as of, next.away, m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle,
-            sp.kind as sender_kind, m.body ->> 'text' as text, ${r.cardsAlso === undefined ? "null::jsonb" : "choice.words"} as card,
+            sp.kind as sender_kind, m.kind, ${SAID} as text, ${r.cardsAlso === undefined ? "null::jsonb" : "choice.words"} as card,
             (select coalesce(jsonb_agg(f ->> 'name' order by o), '[]'::jsonb) from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from unnest($${n + 1}::uuid[], $${n + 2}::bigint[], $${n + 4}::int[]) as hit (id, seq, before)
       cross join lateral (

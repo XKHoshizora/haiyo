@@ -1,7 +1,8 @@
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable } from "../../db.ts";
 import { cardsFor } from "../../messages/choices.ts";
-import { attachmentsSql, notAcknowledgement, notReport, type AttachmentRef, type Mention } from "../../messages/model.ts";
+import { forwardedNames, forwardForModel, forwardRead, stampIn } from "../../messages/forwarded.ts";
+import { attachmentsSql, notAcknowledgement, notReport, type AttachmentRef, type Mention, type MessageBody } from "../../messages/model.ts";
 import { postingRun } from "../../messages/read.ts";
 import { handleOf } from "../../principals/store.ts";
 import { DISPLAY_NAME_MAX } from "../../schemas.ts";
@@ -26,20 +27,22 @@ import { fitted, hasItems, SECTIONS, shownForm, whoIn, type Item, type Passage, 
 /**
  * Whose messages are read for Agent `agentId`'s summary of `conversationId` (`group`: a group's), with the Agent as reader
  * (`VISIBLE_JOIN`: nothing from before it joined): in its own conversation its owner's (`ownerId`) and its own, in a group
- * everyone's; text and file messages and what somebody picked of an Agent's options, never a notice nor the fixed greeting, nor an errand's report (`notReport`: a report is
+ * everyone's; text and file messages, forwards and what somebody picked of an Agent's options, never a notice nor the fixed greeting, nor an errand's report (`notReport`: a report is
  * inert and in no summary, errands A10; a reply's context leaves it out alike — lane B's agents/context.ts — so the places agree).
+ * `timeZone`: the clock a forwarded record's lines are timed by (UTC when not said).
  */
 export interface PlacedReader {
   agentId: string;
   ownerId: string;
   conversationId: string;
   group: boolean;
+  timeZone?: string;
 }
 
 /** `$1` the Agent, `$2` the conversation, `$3`/`$4` the places (after, up to and with), `$5` group, `$6` the owner. */
 const PLACED_FROM = `from messages m ${VISIBLE_JOIN}
   left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}`;
-const PLACED_WHERE = `where m.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file', 'tap') and (m.body -> 'fixed') is distinct from 'true'::jsonb
+const PLACED_WHERE = `where m.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file', 'tap', 'forward') and (m.body -> 'fixed') is distinct from 'true'::jsonb
     and ${notAcknowledgement("m")} and ${notReport("m")}
     and m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4
     and ($5::boolean or m.sender_id in ($1, $6))`;
@@ -64,7 +67,8 @@ export async function countPlaced(q: Queryable, r: PlacedReader, after: number, 
 /**
  * A message as a summary reads it: its place, who sent it (their account; their name, handle as everyone is shown it —
  * `handleOf` — and kind, as a reply's context reads them to label it), its text and its files (an album's, or its one).
- * Of a tap on an Agent's option (messages/choices.ts), which has no text: what was asked and what was picked.
+ * Of a tap on an Agent's option (messages/choices.ts), which has no text: what was asked and what was picked. Of a forward: its words
+ * marked as other people's, as a reply is shown them (messages/forwarded.ts), and `forwarded`.
  */
 export interface PlacedMessage {
   at: number;
@@ -78,6 +82,7 @@ export interface PlacedMessage {
   mentions: Mention[] | null;
   /** Its files in the sender's order (messages/model.ts `attachmentsSql`); none for a text. */
   attachments: AttachmentRef[];
+  forwarded?: true;
 }
 
 /** A tap as a summary reads it: nobody is named in it, for who tapped is the message's sender. */
@@ -101,9 +106,12 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     tap: string | null;
     mentions: Mention[] | null;
     attachments: AttachmentRef[];
+    /** What a forward's reader needs of its body, by name: `forwardForModel`. */
+    forwarded: MessageBody | null;
   }>(
     `select coalesce(r.covers_seq, m.seq)::text as at, m.seq::text as seq, m.sender_id, sp.display_name as name, ${handleOf("sp")} as handle, sp.kind,
-            m.body ->> 'text' as text, case when m.kind = 'tap' then m.id::text end as tap, m.mentions, ${attachmentsSql("m")} as attachments
+            m.body ->> 'text' as text, case when m.kind = 'tap' then m.id::text end as tap, m.mentions, ${attachmentsSql("m")} as attachments,
+            case when m.kind = 'forward' then jsonb_strip_nulls(jsonb_build_object('forwarded', m.body -> 'forwarded', 'attachments', m.body -> 'attachments', 'attachment', m.body -> 'attachment')) end as forwarded
        ${PLACED_FROM}
        join principals sp on sp.id = m.sender_id
       ${PLACED_WHERE}
@@ -117,6 +125,11 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     const c = cards.get(`${r.agentId}|${id}`);
     return c === undefined || c.selected === null || Number(c.seq) < begins ? "" : pickedText(c.card.question, c.card.options[c.selected]!);
   };
+  const names = await forwardedNames(q, rows.flatMap((row) => (row.forwarded === null ? [] : [row.forwarded])));
+  const passedOn = (row: { sender_id: string; forwarded: MessageBody | null }): string | null => {
+    const read = row.forwarded === null ? null : forwardForModel(row.forwarded, { by: row.sender_id, reader: r.agentId, named: !r.group, names, stamp: stampIn(r.timeZone ?? "UTC") });
+    return read === null ? null : forwardRead(read);
+  };
   return rows.map((row) => ({
     at: Number(row.at),
     seq: Number(row.seq),
@@ -124,9 +137,10 @@ export async function readPlaced(q: Queryable, r: PlacedReader, after: number, u
     name: row.name,
     handle: row.handle,
     kind: row.kind,
-    text: row.tap === null ? (row.text ?? "") : picked(row.tap),
+    text: row.tap === null ? (row.text ?? passedOn(row) ?? "") : picked(row.tap),
     mentions: row.mentions,
     attachments: row.attachments,
+    ...(row.forwarded === null ? {} : { forwarded: true as const }),
   }));
 }
 
@@ -167,6 +181,11 @@ export interface Summary {
   items: Sections | null;
   /** Its words did not open (words/lock.ts): nothing is shown of it, and no job builds on it or writes over it. */
   lost?: true;
+  /**
+   * A forward was among what it covers: other people's words are in it, whoever's conversation it is of (agents/given.ts). Kept beside its
+   * items, and carried by every summary built on it.
+   */
+  foreign?: true;
 }
 
 /** An account id as `items` holds one (anything else is no account: such an item is not read). */
@@ -196,7 +215,10 @@ export async function readSummary(q: Queryable, conversationId: string, agentId:
     [conversationId, agentId],
   );
   const row = rows[0];
-  return row ? { fromSeq: Number(row.from_seq), uptoSeq: Number(row.upto_seq), items: storedItems(row.items), ...(didOpen(row.items) ? {} : { lost: true }) } : null;
+  return row ? {
+    fromSeq: Number(row.from_seq), uptoSeq: Number(row.upto_seq), items: storedItems(row.items), ...(didOpen(row.items) ? {} : { lost: true }),
+    ...((row.items as { foreign?: unknown } | null)?.foreign === true ? { foreign: true } : {}),
+  } : null;
 }
 
 /**
@@ -262,7 +284,7 @@ export async function writeSummary(q: Queryable, conversationId: string, agentId
      values ($1, $2, $3, $4, $5::jsonb, null, now())
      on conflict (conversation_id, agent_id) do update
        set from_seq = excluded.from_seq, upto_seq = excluded.upto_seq, items = excluded.items, text = null, updated_at = now()`,
-    [conversationId, agentId, s.fromSeq, s.uptoSeq, JSON.stringify(s.items)],
+    [conversationId, agentId, s.fromSeq, s.uptoSeq, JSON.stringify(s.foreign ? { ...s.items, foreign: true } : s.items)],
   );
 }
 

@@ -68,6 +68,12 @@ describe("the guide's text", () => {
     expect(guideText(ON)).toContain("只要其中几个字，点「选择文字」，电脑上也可以直接拖选。");
   });
 
+  it("says where a message is forwarded, and no longer that it cannot be", () => {
+    const [there, missing] = guideText(ON).split(" 没有：");
+    expect(there).toContain("有「回复」「复制」「转发」「撤回」「举报」；要转发几条，点「多选」选好，再点「逐条转发」或「合并转发」");
+    expect(missing).not.toContain("转发");
+  });
+
   it("takes its numbers from where they are kept", () => {
     expect(guideText(ON)).toContain(`不到 ${RECALL_MINUTES} 分钟的消息`);
     expect(guideText(ON)).toContain(`申请删除后 ${DELETION_GRACE_DAYS} 天内`);

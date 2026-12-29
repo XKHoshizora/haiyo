@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
+import { transcriptLine, type Stamp } from "../messages/forwarded.ts";
 import type { WireMessage } from "../messages/model.ts";
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
+import { recordLinesOf } from "../messages/read.ts";
 import { liveSessions, type Principal } from "../session.ts";
 import { catchUp } from "../sync/read.ts";
 import type { WhisperPlace } from "../whispers/store.ts";
@@ -39,7 +41,7 @@ const WHISPERS_AT_ONCE = 100;
 const namedIn = (m: WireMessage): string[] => [...mentionedIn(m), ...[...(m.mentions ?? []), ...((m.replyTo?.visible && m.replyTo.mentions) || [])].map((x) => x.id)];
 
 /** The lines of `chat`, a page at a time, as far as the person may read it at that moment; `gone`, once they may not. */
-async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): AsyncGenerator<Line[] | "gone"> {
+async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names, stamp: Stamp): AsyncGenerator<Line[] | "gone"> {
   // (A poll with everybody who voted, as the app opens it: messages/routes.ts, `?voters=all`.)
   const config = { ...deps.config, fullVoters: true };
   const people = new Map<string, SyncPrincipal>();
@@ -49,7 +51,8 @@ async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): As
     for (const p of await readPrincipals(deps.db, new Set(ids), { id: me.id, config })) people.set(p.id, p);
   };
   const asked = new Map<string, string>();
-  const at = { ...chat.place, asked };
+  const records = new Map<number, string>();
+  const at = { ...chat.place, asked, records };
   let after = 0;
   let behind: WhisperPlace | null = null;
   for (;;) {
@@ -63,6 +66,11 @@ async function* linesOf(deps: Deps, me: Principal, chat: Chat, names: Names): As
     for (const m of page.messages) {
       const errand = errandFor(m, named);
       if (errand) asked.set(...errand);
+    }
+    records.clear();
+    for (const m of page.messages) {
+      const said = m.kind === "forward" ? await recordLinesOf(deps.db, me.id, chat.id, m.seq) : null;
+      if (said) records.set(m.seq, said.flatMap((l) => transcriptLine(l, stamp)).join("\n"));
     }
     const last = page.readTo?.get(chat.id) ?? after;
     const more = page.more && last > after;
@@ -105,6 +113,7 @@ export async function* myData(deps: Deps, me: Principal): AsyncGenerator<DataFil
   const facts = await readFacts(deps, me);
   const { chats, names } = await readChats(deps, me.id);
   const clock = clockOf(facts.timeZone);
+  const stamp: Stamp = (at) => clock.moment(at.toISOString());
 
   yield { name: FIRST_PAGE, text: one(firstPage(facts, chats, clock)) };
   yield { name: ABOUT_PAGE, text: one(aboutPage(facts, clock)) };
@@ -114,7 +123,7 @@ export async function* myData(deps: Deps, me: Principal): AsyncGenerator<DataFil
     yield chatHead(chat);
     let day = "";
     let empty = true;
-    for await (const lines of linesOf(deps, me, chat, names)) {
+    for await (const lines of linesOf(deps, me, chat, names, stamp)) {
       if (lines === "gone") {
         empty = false;
         yield chatGone;
@@ -143,7 +152,7 @@ export async function* myData(deps: Deps, me: Principal): AsyncGenerator<DataFil
       yield `${i === 0 ? "" : ","}\n${json({ title, kind, members, made, last, page: chatPage(i) }).slice(0, -1)},"lines":[`;
       let first = true;
       let gone = false;
-      for await (const lines of linesOf(deps, me, chat, names)) {
+      for await (const lines of linesOf(deps, me, chat, names, stamp)) {
         if (lines === "gone") {
           gone = true;
           break;

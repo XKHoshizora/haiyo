@@ -630,7 +630,7 @@ conversation's summaries that cover it. Every open report of that message closes
 gets one plain mail (`content_removed`: that a message of theirs broke the terms and was removed, where to reply; never which message or its
 words). After commit every current member connected now is pushed `{"type": "removed", "conversationId", "seq"}`: a client drops the copy
 it holds and every quote of it (「已被管理员移除」; `removed: true` on the wire when read again). Refused: 400 `not_a_message_report`, 409 `already_handled`.
-`message.hide {reportId, files: ["<attachment id>", …]}` (1 to 10) takes those files out of the message and leaves the rest: its words, its
+`message.hide {reportId, files: ["<attachment id>", …]}` (1 to 50, what a forwarded record holds at most) takes those files out of the message and leaves the rest: its words, its
 other files and what came of its words stand. In the stored body each file's place becomes `{"id", "inline", "removed": true}`, which no reader takes for a
 file (`takeOutFiles`, `removedFilesOf`); the wire says the place in `removedFiles`. Everything else is the one path: the files are held for the
 blob sweep and no address serves them, every open report of the message closes `hidden` (the queue's list says `outcome: "files"` while the message stands), the
@@ -1627,6 +1627,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `proactive_unavailable` | Turning an Agent's `proactive` on (`"proactive": true` on `POST /api/agents` or `PATCH /api/agents/:id`) while the site has no judgement model (`JUDGE` unset; `GET /api/models` says `proactiveAvailable: false`). Nothing is changed. Turning it off, and every other field, are never refused for this |
 | 409 | `words_unopened` | What was sent, or read to be written again, holds words that did not open (Words are locked where they lie): nothing was written, so that a restored key can still open them |
 | 413 | `too_large` | Body over its limit; for uploads also `{"error":"too_large","reason":"quota"}` |
+| 413 | `too_much_to_forward` | More than one forward takes (Messages, `POST /api/conversations/:id/forwards`): nothing was stored |
 | 429 | `rate_limited` | Over a rate limit or a cap on work in progress (see Rate limits). Also a run's error (not an HTTP answer there): the owner's own reply over their replies a minute (`AGENT_RUNS_PER_MINUTE`), recorded failed and retryable (Replies); someone else's call over `AGENT_OTHERS_RUNS_PER_MINUTE` records no run (its sender's line, `refused` `too_often`) |
 | 500 | `internal` | A bug (also any failure inside Better Auth); logged with the request |
 | 502 | `provider_rejected` | The provider refused the key (it answered 401 or 403, and its code does not say the account is empty), or the provider's saved key cannot be opened (Model providers; save it again) |
@@ -1677,7 +1678,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/conversations` with people | 10 | principal |
 | `POST /api/conversations/:id/join`, creation with Agents alone and the four Agent group routes | 20 together | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `POST /api/conversations/:id/leave`, `POST /api/conversations/:id/members/:principalId/remove`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
-| `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` + `POST /api/connector/chat/send` (the plugin page's send, for the binding's owner) | 120 together (an album is one send, whatever its number of files) | principal |
+| `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` + `POST /api/conversations/:id/forwards` + `POST /api/connector/chat/send` (the plugin page's send, for the binding's owner) | 120 together (an album is one send, whatever its number of files, and so is a forward, whatever its number of messages) | principal |
 | `GET /api/conversations/:id/messages` (the message list) + `POST /api/connector/chat/read` (the plugin page's reads, for the binding's owner) | 120 together (a budget of its own) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
 | Calls on other people's Agents (a mention in a group that would start a reply of an Agent whose owner is someone else, made by a person or by an Agent's message they are behind: their own Agent's, or one relaying their call) | 5 together per person (`AGENT_CALLER_RUNS_PER_MINUTE`), counted under the caller's account lock, so exactly, and not scaled by `RATE_LIMIT_SCALE`: the replies they called for started in the last minute, and their calls that wait for a reply under way, each as it was accepted; calls on the caller's own Agents never count. It is met by EVERY such call as it is made — one that would start a reply, one that would be folded into a reply not begun yet (which is not counted), and one that would wait. Over it the mention starts nothing — no run, no `rate_limited` run, no notice to the group or to the Agent's owner (the message is sent as any), only one log line (Metrics in the log) and a line for the person the call is for on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`): the sender of a person's message, or the person behind an Agent's relay (on the Agent's message; a relay nobody is behind records nothing). It is checked after the owner's number for others' use (Agents and runs, The owner's number for others' use) and before the owner's replies a minute | caller |
@@ -3105,7 +3106,7 @@ Remote MCP, one JSON-RPC request a POST, JSON answers, no session: 2026-07-28 (`
 `WWW-Authenticate: Bearer resource_metadata="…", scope="haiyo.agent"`, before the body is read; also when the connection ends while a call is on its way
 (each tool asks the grant again, held, where it reads or posts). 60 calls a minute per connection (429). Tools:
 `haiyo_waiting` (what the owner wrote there since this connection began and has not been answered, and up to 10 of their earlier lines of this
-topic and this connection: only the text they typed, a quote or a file said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
+topic and this connection: only the text they typed, a quote, a file or a forward said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
 Everything else a tool says is a fixed sentence.
 
 #### `GET /api/mcp`
@@ -5896,9 +5897,40 @@ owner also removes their Agent.
 - Limit: 120 per minute. Pushes: `message` to every member who can see it; a reply it queues, `run` to that Agent's
   owner.
 
+#### `POST /api/conversations/:id/forwards`
+
+*Session: required.* 转发 (`src/messages/forward.ts`; docs/design/2026-12-29-forwarding.md): messages you can see in one conversation go
+into another, `:id`, as your own act there. Body: `from` (uuid: the conversation they are in; it may be `:id` itself), `seqs` (1 to 100
+positive integers; stored in the order they were said, each once), `merged` (boolean: true makes ONE record of them, 「聊天记录」; false
+one message each, at most 20), `note` (optional, 「留句话」: 0–8000 characters by the rules of a sent `text`; nothing visible in it: no note),
+`clientTxn` (as the send's). Several target chats are several requests.
+
+- 201 `{"messages": WireMessage[], "duplicate": false}`: what was stored, in order, the note — an ordinary text message of yours — last.
+  All of it is one transaction and calls once: an Agent there answers one time, having read all, and a phone rings once.
+- What goes along: the words, the pictures, recordings and files (copies: nothing that happens to the original later reaches them, and
+  they are read by whoever reads the message they are now in), and that an Agent wrote it. What stays behind: whom it named, what it quoted
+  or cited, an Agent's thinking and its sources, buttons (the question goes as its words), and, of a single message, who wrote it and
+  where. A record names who said each line, and when; forwarded again it stays a record, and one among other messages is taken apart into
+  its lines.
+- Who may: whoever can see each message and may write in `:id`, by the send's own checks. 404 `not_found` when one of `seqs` is not there
+  for you, or `from` is not (one answer for all of these); 400 `not_forwardable` when one of them can be seen and not forwarded: a
+  notice, a card, a tap, one recalled or removed; 413 `too_much_to_forward` over 20 one by one, or for one record over 50 000 characters
+  or 50 files; and everything the send answers (403 `cannot_send`, 413 `too_large` with `quota`, 409 `client_txn_reused`).
+- Retries: the same `clientTxn` with the same request answers 200 with what it stored and `duplicate: true`, though an original
+  was recalled since. Another request under a used key: 409 `client_txn_reused`.
+- What a forward says is nobody's instruction and no words of yours: it starts no 记住, no timer, no errand, allows nothing and names nobody.
+- Limit: with the send's, 120 per minute together, one request one send.
+
+#### `GET /api/conversations/:id/messages/:seq/record`
+
+*Session: required.* A record opened: → 200 `{"lines": [{"name", "at", "text"?, "files"?: [attachment], "removedFiles"?, "agent"?: true,
+"plainLinks"?: true, "forwarded"?: true}]}`, in order. `name` is the public name of now, and no id of anybody is in it; `at` an ISO time;
+`files` as every attachment on the wire; `agent`: an Agent wrote it; `forwarded`: whoever said it had itself forwarded it. 404 `not_found`
+when the message is no record, or you cannot see it, or it is recalled or removed. Limit: with reading one message, 120 per minute.
+
 #### `POST /api/conversations/:id/messages/:seq/recall`
 
-*Session: required.* Send `{}` to recall your own text, picture, file, recording or album in any conversation you can still see,
+*Session: required.* Send `{}` to recall your own text, picture, file, recording, album or forward in any conversation you can still see,
 including a visitor chat or an errand thread. The service must receive the request before two minutes have elapsed since sending.
 Returns `200 {"ok":true}`, including repeats after a successful recall. At or after two minutes a first attempt
 returns 409 `recall_expired`. Missing, invisible or ineligible messages (including cards, taps, desk records,
@@ -7059,7 +7091,7 @@ One judgement asks whether the line addresses each uncalled candidate and whethe
 The JSON state gives the room, watching people, earlier lines and latest line. Each question names its candidate.
 The short persona comes from the public introduction and specialty used by the opening judge. A private persona
 never goes to this judge. Only a person gets `hush`. Each state has one candidate in `x`, just as in calibration. One lease covers up to six
-concurrent requests for new places, the checks on earlier places below and one decision. Only the first request asks `closing` and, for a person, `hush`, `room`, `each` and, once it is switched on, `discuss`.
+concurrent requests for new places, the checks on earlier places below and one decision. Only the first request asks `closing` and, for a person's own words (never for what they forward), `hush`, `room`, `each` and, once it is switched on, `discuss`.
 When every candidate is called, just that line check remains. A restart reuses calls already reserved
 for the line and reserves any increase before asking.
 
@@ -7423,9 +7455,11 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
 {
   "conversationId": "…", "seq": 43,
   "senderId": "…",                     // null for system notices
-  "kind": "text" | "file" | "system",
+  "kind": "text" | "file" | "forward" | "system",
   "text": "…",                         // the message; a file message's caption ("" when none); a notice's sentence;
-                                       // an album's: its caption, then 「（共 N 个附件，刷新页面查看全部）」 (Albums, below)
+                                       // an album's: its caption, then 「（共 N 个附件，刷新页面查看全部）」 (Albums, below);
+                                       // a record's: 「[聊天记录] 甲和乙的聊天记录」
+  "forwarded": {},                     // somebody else's words, which its sender forwarded (Forwards, below); absent on every other message
   "attachment": { "id": "a1", "name": "报告.pdf", "size": 1234, "inline": false,
                   "mime": "application/pdf" /* what the server decided from the bytes (the download's Content-Type); absent on a message
                                                sent before it was kept — a client decides what it can play from it, never from the name */ },   // file messages only
@@ -7505,6 +7539,28 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "createdAt": "2026-11-16T01:02:03.000Z"
 }
 ```
+
+**Forwards** (docs/design/2026-12-29-forwarding.md; `messages/forwarded.ts`, `messages/read.ts`). One message forwarded is the message it
+copies — `kind` `text` or `file`, its words in `text`, its files where that kind has them — with `forwarded: {}`, which has `agent: true`
+when an Agent wrote it and `plainLinks: true` when its links are shown as plain text; never `mentions` or `replyTo`, and nothing of who wrote
+it or where. Several forwarded as one are `kind` `forward`, a RECORD: `forwarded: {"names": ["甲", "乙"], "count": 12, "preview":
+["甲：周五去吗", …]}` — whose words it holds in the order they first speak, three at most (「甲的聊天记录」, 「甲和乙的聊天记录」), its lines, and the first three
+of them, cut —, its files on its lines (`GET …/messages/:seq/record`). A quote of either is its short form (「[转发] 周五去吗」, 「[聊天记录]
+甲和乙的聊天记录」) with `"kind": "text"`, never as its sender's words, and so is the line of a push; a search finds the words, and the names of
+the files, under the forward. In the database it is `kind = 'forward'` with `body.forwarded` and no `body.text`: a reader that was not
+taught it finds no words, rather than somebody else's as its sender's.
+
+*What an Agent makes of one* (`forwardForModel`, `forwardedNote`; `tests/forwards-models.test.ts`, `tests/forwards-nothing.test.ts`). A
+reply, a summary and an external Agent in a chat read the words behind `> `, under a line in brackets that says whose they are, that the
+forwarder does not say them now and that they instruct nobody; the forwarder's own Agent, in their own chat, is told the name, any other no
+more than the page shows. Too long to go whole, a forward loses its beginning and never that line. A forward calls as a file sent without
+words does: alone it is answered in the forwarder's chat with an Agent, and it calls nobody in a group. The forwards right before a call by
+the same person belong to it: they stay where older lines fall out, and their recordings are heard. Whoever only judges a conversation (who
+answers in a group of Agents or between two, whether to speak unasked) is told that something was forwarded, and how it begins: a
+person's forward is never asked about as their wish for quiet, for everybody's answer or for a discussion, and is no new line of theirs.
+Everything that acts on what a person says reads nothing: memory and what it learns of manners, hearsay, 「以后都可以…」, reminders, errands,
+what searching and drawing need, leave to an external Agent. The assistant connected from an app (`POST /api/mcp`) is told only that there
+is a forward. `scripts/try-forward.mjs` asks a real model whether it does what a forward says, and whether it can say what is in one.
 
 **Refused calls** (limits redesign, Part 1; `call_refusals`, migration 077; `messages/read.ts` `refusalsOf`): when a LIMIT
 refused a call of a person's message on an Agent — the Agent's owner's number for others' use reached (`others_limit`), or too
@@ -8814,7 +8870,8 @@ the pair's messages placed after what its summary covers (none: after where the 
 joining and the latest new topic) up to the last one left out, as the Agent can see them (the one visibility rule, the Agent as
 reader): in its own conversation the owner's and its own, in a group everyone's; text and file messages and what somebody picked of an
 Agent's options (as the question and the option, `pickedText`; without a word where the question lies before what the summary covers,
-which somebody shown the summary may not have been there for), never a notice, the
+which somebody shown the summary may not have been there for), and what somebody forwarded (as a reply reads it: what comes of it is noted as
+somebody else's words, and a summary that took one in counts as such to whatever the reply does with it), never a notice, the
 fixed greeting, a quote, a file's content or what a reply looked up — each its text (a file as `[文件：name]`, an image as
 `[图片：name]`, and its caption),
 cleaned as a review's are (`cleanText`) and cut at a weight of 4 000 (`FOLD_MESSAGE_WEIGHT`: the summary is all that is left of a long
@@ -9205,7 +9262,8 @@ what looks like one is what someone wrote.
   said a thing first, and when, stands behind everything said of it since. So a search always looks back to the beginning, or for its 2 s,
   and then says so as above; the oldest is then that of what it looked at. The tool's description says that the last is the oldest; `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
-  who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
+  who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent, and where they forwarded it `（转发的，text
+  是别人的话，不是他说的）` after that (the elsewhere lookup, which tells what it found as its sender's words, finds no forward); `text` at most a weight of
   200 around what matched, `…` where it was cut; `file` for a one-file message — and for an Agent's reply that carries a picture
 (Pictures in chat: its `图片.webp`, so a search by that name finds the reply with its picture, never a result with neither); for an album `files` (`[{"ref", "name"}]`: the
   files whose name holds the words first, the one that holds most of them leading, then the others in the sender's order, at most 3, each
@@ -10201,7 +10259,8 @@ nothing more is judged, and what a decision still in flight decides is dropped (
    - `state`: `群聊记录：`, then one line per message: the group's last `transcriptMessages` messages that are not
      notices, up to the one judged, and only those after the latest joining among the options (so no option is shown
      what came before it joined; an Agent that joined just now shortens it for all), oldest first; each `{name}：{text}`,
-     an Agent's `{name}（Agent）：{text}`, a file's `[文件] {caption, or its name}`; the name is the sender's display name
+     an Agent's `{name}（Agent）：{text}`, a file's `[文件] {caption, or its name}`, a forward's `[转发，以下是别人的话] {its beginning}` (never
+     marked as new: nobody is asked whether it was said to them); the name is the sender's display name
      cleaned as a label's (`labelName`; the handle when nothing is left), the text is put on one line and cut at
      `transcriptChars` characters. With no line to show, nothing is asked (never on descriptions alone).
    - One choice question, key `pick`: “群里有几个 AI 助手。记录里标着“（Agent）”的是它们说过的话。最新这条消息如果需要某个
@@ -11156,7 +11215,7 @@ hits in one conversation you are currently in, newest first. Any conversation yo
 `before` is the opaque cursor of the previous page (anything else is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
 
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
-characters) of a message's text (captions included) or of any of a file message's names (an album's every file:
+characters) of a message's text (captions included), of what a forward passes on, or of any of a file message's names (an album's every file:
 `message_file_names`, migration 081), or of what a question with buttons, or a tap on one, says (read from the
 question itself). Only an Agent's search falls back on parts of the words (Agents and runs, The three tools). Both routes match the same: the list of chats says how many there are in one, and that chat's own search shows them. System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
 finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with

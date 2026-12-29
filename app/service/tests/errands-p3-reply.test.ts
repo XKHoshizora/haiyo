@@ -5,6 +5,7 @@ import { ensureSocial } from "../src/conversations/store.ts";
 import { queueClamp } from "../src/errands/basis.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { runEnded } from "../src/errands/engine.ts";
+import { loadStep } from "../src/errands/loaders.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
 import { addDelivery, errandOfRun } from "../src/errands/store.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -316,6 +317,32 @@ describe("A's own messages in S while A's person card is open", () => {
     expect(refused.status).toBe(403);
     // A sending errandReplyOf itself is refused (the tag is the service's to set for A).
     expect((await say(a, s, "再补一句", { errandReplyOf: id })).json).toEqual({ error: "errand_closed" });
+  });
+
+  test("a forward answers no card: P's goes by the ordinary rule, whatever it says, and X owes nothing for it; A's is A's act in the thread, and X's step is given no word of it", async () => {
+    const { id, s } = await openCard();
+    const { conversationId: chat } = await befriend(app, zhou, await signUp(app, "lan"));
+    const words = await say(zhou, chat, "可以，周六九点，我去");
+    const forward = (who: Actor, from: string, seqs: number[], extra: Record<string, unknown> = {}) =>
+      api(app, who, "POST", `/api/conversations/${s}/forwards`, { from, seqs, clientTxn: `p3-${++txn}`, ...extra });
+    const before = await errandRow(id);
+    // The request has no place for the card's id; without it P may write here only as anybody may.
+    expect((await forward(zhou, chat, [words.json.message.seq], { errandReplyOf: id })).status).toBe(400);
+    const refused = await forward(zhou, chat, [words.json.message.seq]);
+    expect([refused.status, refused.json.error]).toEqual([403, "cannot_send"]);
+    await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $2, 'live', 'approved')", [x.id, zhou.id]);
+    const sent = await forward(zhou, chat, [words.json.message.seq]);
+    expect([sent.status, sent.json.messages?.[0].errandReplyOf], JSON.stringify(sent.json)).toEqual([201, undefined]);
+    expect(await errandRow(id)).toEqual(before);
+    expect([await runsOf(id), await owed(id)]).toEqual([[], []]);
+    expect((await say(zhou, s, "我想想", { errandReplyOf: id })).status).toBe(201);
+    // (Behind the visitor's own reply, which their forward asked for.)
+    expect(await owed(id)).toEqual([{ side: "initiator", kind: "step" }]);
+    const mine = await forward(a, x.own, [(await say(a, x.own, "他要是不去就算了")).json.message.seq]);
+    expect([mine.status, mine.json.messages[0].errandReplyOf]).toEqual([201, id]);
+    expect([await runsOf(id), await owed(id)]).toEqual([[], []]);
+    const step = await loadStep(db, { errandId: id, conversationId: s, upTo: 1000, revision: 0, maxWeight: 4000, person: true });
+    expect(step.thread.map((t) => t.text)).toEqual([OPENING, "我想想"]);
   });
 
   test("an interjection: X's QUEUED step for the card is cancelled (owner_spoke) and not requeued; nothing owed; the turn passes to P", async () => {

@@ -2,7 +2,8 @@ import type { Config, ProactiveConfig } from "../../config.ts";
 import type { Queryable } from "../../db.ts";
 import { MAX_CHOICE_OPTIONS, type Question } from "../../judge/client.ts";
 import { modelsUsable } from "../../models/resolve.ts";
-import { attachmentsSql, notAcknowledgement, notReport, type Mention } from "../../messages/model.ts";
+import { forwardedNote } from "../../messages/forwarded.ts";
+import { attachmentsSql, notAcknowledgement, notReport, type Mention, type MessageBody } from "../../messages/model.ts";
 import { costsNothing } from "../../metering/prices.ts";
 import { anySourceSql } from "../../metering/admit.ts";
 import { handleOf } from "../../principals/store.ts";
@@ -233,7 +234,8 @@ export interface JudgeRequest {
  * be quiet that a later message covered is still asked about, and one judged already is not asked about again) (an
  * Agent's `{name}（Agent）：{text}`; a file `[文件] {caption or name}`, an album `[文件×N] {caption or names}`), the name a label's (`labelName`; with
  * the handle where two in the group have it, there, at a mention and in every question about them: `callName`, `sayWhich`), the text on one
- * line and cut at `transcriptChars` characters — then, when there are options, one choice over them and `nobody` about
+ * line and cut at `transcriptChars` characters (a forward: that it is one, and how it begins; never with `NEW_MARK`, for the quiet and the
+ * lasting-facts questions read what somebody said in the lines that have it, and that is nothing the forwarder said) — then, when there are options, one choice over them and `nobody` about
  * the latest message, and a quiet question about each option that sent one of the messages shown, asked of the new
  * messages; then, for each listener (an owner whose Agents remember), whether a new message by someone else says
  * something lasting about the owner (`{key}`: asked only when a person with no block with the owner either way sent
@@ -257,11 +259,11 @@ export async function requestFor(
 ): Promise<JudgeRequest | null> {
   if (options.length === 0 && listeners.length === 0 && !follow) return null;
   const after = Math.max(...(options.length > 0 ? options : listeners).map((o) => o.joinedSeq), window?.after ?? 0, follow?.joinedSeq ?? 0);
-  const transcript = (through: number, limit: number) => q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; mentions: Mention[] | null; files: string[] }>(
+  const transcript = (through: number, limit: number) => q.query<{ seq: string; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; forwarded: MessageBody | null; mentions: Mention[] | null; files: string[] }>(
     `select m.seq::text as seq, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind,
-            m.body ->> 'text' as text, m.mentions, (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
+            m.body ->> 'text' as text, case when m.kind = 'forward' then m.body end as forwarded, m.mentions, (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
-      where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file') and m.removed_at is null and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
+      where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 and m.kind in ('text', 'file'${window === undefined ? ", 'forward'" : ""}) and m.removed_at is null and (not $5::boolean or ${notAcknowledgement("m")}) and ${notReport("m")}
       order by m.seq desc
       limit $4`,
     [conversationId, after, through, limit, window !== undefined],
@@ -275,10 +277,11 @@ export async function requestFor(
   const line = (r: (typeof rows)[number], fresh: boolean) => {
     // One file as before albums; an album `[文件×N]` and its caption, or its names when it has none (design 2026-12-01 §8 S18).
     const words = sayWhich(r.text ?? "", r.mentions, namesakes);
-    const text = r.kind !== "file" ? words : r.files.length > 1 ? `[文件×${r.files.length}] ${words || r.files.join("、")}` : `[文件] ${words || r.files[0] || ""}`;
+    const text = r.forwarded !== null ? forwardedNote(r.forwarded) : r.kind !== "file" ? words : r.files.length > 1 ? `[文件×${r.files.length}] ${words || r.files.join("、")}` : `[文件] ${words || r.files[0] || ""}`;
     return groupLine(callName({ id: r.sender_id, name: r.name, handle: r.handle }, namesakes), r.sender_kind === "agent", text, fresh, P.transcriptChars, follow?.quoted && Number(r.seq) === follow.reply);
   };
-  const lines = rows.map(r => line(r, Number(r.seq) > judged));
+  const said = rows.filter((r) => r.forwarded === null);
+  const lines = rows.map(r => line(r, r.forwarded === null && Number(r.seq) > judged));
   // Pin the reply even outside the short window, within the same visibility floor.
   // It is context, never an extra line for a listener to flag.
   if (follow && follow.reply > after && follow.reply < Number(rows[0]!.seq)) {
@@ -290,9 +293,10 @@ export async function requestFor(
   if (options.length > 0) {
     const spoke = new Set(rows.map((r) => r.sender_id));
     questions.push(pickQuestion(options));
-    for (const o of options) if (spoke.has(o.agentId)) questions.push({ key: quietKey(o), type: "noul", instructions: quietInstructions(o.name) });
+    // (Every new line is a forward: nobody has asked for quiet.)
+    if (said.some((r) => Number(r.seq) > judged)) for (const o of options) if (spoke.has(o.agentId)) questions.push({ key: quietKey(o), type: "noul", instructions: quietInstructions(o.name) });
   }
-  const flaggable = await listenerQuestions(q, rows, judged, listeners);
+  const flaggable = await listenerQuestions(q, said, judged, listeners);
   for (const f of flaggable) {
     const owner = callName({ id: f.listener.ownerId, name: f.listener.ownerName, handle: f.listener.ownerHandle }, namesakes);
     questions.push({ key: f.key, type: "noul", instructions: (f.kind === "hearsay" ? hearsayInstructions : ownInstructions)(owner) });

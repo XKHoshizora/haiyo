@@ -89,6 +89,22 @@ size, type, inline and preview; not the original of a drawn picture, nor `made` 
 `forward` with `forwarded: { names, count, preview: 3 lines }` and a `text` an old page can show; its lines come from
 `GET /api/conversations/:id/messages/:seq/record` when it is opened.
 
+In full (every name a string, the public one of now; no id of anybody or anything at the source anywhere):
+
+- A single forward: `forwarded: {}`, with `agent: true` when an Agent wrote it, `plainLinks: true` when its links are to be shown as plain text.
+  `kind` `file` with `attachment`, or `attachments` + `caption`, as any file message; an Agent's reply is `text` with `attachment` (its picture)
+  and `files`, as any reply. `removedFiles` as on any message. It never has `mentions` or `replyTo`.
+- A record: `names`: whose words it holds, in the order they first speak, the first three at most (one: 「甲的聊天记录」, two: 「甲和乙的聊天记录」,
+  three: more than two); `count`: its lines; `preview`: up to three strings 「甲：话」, one line each, cut; `text`: 「[聊天记录] 甲和乙的聊天记录」.
+  No `attachment`: its files are on its lines.
+- `…/record` → `{ lines: [ { name, at, text?, files?: [attachment], removedFiles?, agent?: true, plainLinks?: true, forwarded?: true } ] }`; 404 for a
+  message that is no record, or that the caller cannot see, or that is removed. `at` is an ISO time, `files` have the shape of every attachment
+  on the wire, their previews included, and are fetched as any attachment.
+- A quote of a forward (`replyTo`): `text` is the short form (「[转发] …」, 「[聊天记录] …」), `kind` `text`, with nothing else.
+- The answer of the request: `201` (a repeat `200`) `{ messages: [ … ], duplicate }`, the messages as the forwarder reads them, in order, the note
+  last. Refused: 400 `not_forwardable`, 413 `too_much_to_forward`, 404 `not_found` (a chat or a message one cannot see), and everything a
+  send into that chat answers.
+
 ## Who is taught to read it
 
 | Reader | What it gets |

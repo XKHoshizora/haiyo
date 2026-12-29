@@ -9,7 +9,8 @@ import type { Queryable } from "../db.ts";
 import { audioSeconds } from "../attachments/audio.ts";
 import { pdfLocked, pdfPages } from "../attachments/pdf-pages.ts";
 import { AUDIO, IMAGE_TOKENS, PDF_TOKENS_PER_PAGE, pdfTokens } from "../metering/prices.ts";
-import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type Mention } from "../messages/model.ts";
+import { broughtWith, forwardedNames, forwardedNote, forwardedTextSql, forwardEntry, forwardForModel, stampIn } from "../messages/forwarded.ts";
+import { attachmentCoverageSchema, attachmentsSql, notAcknowledgement, notReport, type AttachmentCoverage, type AttachmentRef, type CoverageReason, type Mention, type MessageBody } from "../messages/model.ts";
 import { passagesFor } from "../messages/passages.ts";
 import { postingRun } from "../messages/read.ts";
 import { partsOf } from "../messages/search.ts";
@@ -585,7 +586,7 @@ export async function causeLine(q: Queryable, conversationId: string, seqs: numb
  * messages that called for it (`agent_runs.call_seqs`: its assignment, which holds the latest it covers too — none for a told
  * reply or a greeting, which answer no call; its
  * `covers_seq` alone when not known — a call `runs.ts dropRefusedCalls` dropped is in neither), those that are text or
- * file messages the Agent can see (`VISIBLE_JOIN`) — one at or before the run's line
+ * file messages or forwards the Agent can see (`VISIBLE_JOIN`) — one at or before the run's line
  * `line` (`askerLine`) only when it has text: it is shown even there, but as its text only (fix round 3: not its file).
  * Never an errand's report (`notReport`: a report is inert, and no run reads it as what it is asked). What it was asked is
  * answered, whoever spoke since. None: nothing is left to answer.
@@ -597,8 +598,8 @@ export async function callsSeen(q: Queryable, agentId: string, runId: string, li
        join messages m on m.conversation_id = r.conversation_id
         and m.seq = any(case when ${originOnlySql("r")} then array[r.origin_seq] else coalesce(r.call_seqs, array[r.covers_seq]) end)
        ${VISIBLE_JOIN}
-      where r.id = $2 and m.kind in ('text', 'file'${choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
-        and (m.seq > $3 or coalesce(m.body ->> 'text', '') <> '')
+      where r.id = $2 and m.kind in ('text', 'file', 'forward'${choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
+        and (m.seq > $3 or coalesce(m.body ->> 'text', ${forwardedTextSql("m")}, '') <> '')
       order by m.seq`,
     [agentId, runId, line],
   );
@@ -724,6 +725,8 @@ interface MessageRow {
   sender_kind: "human" | "agent";
   sender_present: boolean;
   text: string | null;
+  /** The body of a forward (messages/forwarded.ts), which has no `text`; null of every other message. */
+  forwarded: MessageBody | null;
   /** Whom its text means (`messages.mentions`): among people or Agents of one name, the text says which (names.ts `sayWhich`). */
   mentions: Mention[] | null;
   /**
@@ -1004,16 +1007,18 @@ export async function loadQuotes(
   const quotedSeqs = [...new Set(targets.filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n)))];
   /**
    * A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known — an album's
-   * as how many files and the first one's name (`quotedAlbumLabel`).
+   * as how many files and the first one's name (`quotedAlbumLabel`). A forward is shown as one (`passedOn`: which they are): its words
+   * were never those of whoever sent it.
    */
   const quotes = new Map<number, string>();
+  const passedOn = new Set<number>();
   const quotedFiles = new Map<number, AttachmentRef[]>();
   /** A quoted file message's own attachments' ids (`ownFilesSql`): only those get a number. */
   const quotedOwn = new Map<number, ReadonlySet<string>>();
   if (quotedSeqs.length > 0) {
-    const quoted = await q.query<{ tap_id?: string; seq: string; text: string | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
-      `select ${run.choices ? "case when m.kind = 'tap' then m.id end as tap_id, " : ""}m.seq::text as seq, m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
-              case when $5::boolean and m.kind = 'file' then ${ownFilesSql("m")} end as own_files
+    const quoted = await q.query<{ tap_id?: string; seq: string; text: string | null; forwarded: MessageBody | null; attachments: AttachmentRef[]; own_files: string[] | null }>(
+      `select ${run.choices ? "case when m.kind = 'tap' then m.id end as tap_id, " : ""}m.seq::text as seq, m.body ->> 'text' as text, ${FORWARDED}, ${attachmentsSql("m")} as attachments,
+              case when $5::boolean and m.kind in ('file', 'forward') then ${ownFilesSql("m")} end as own_files
          from messages m ${run.agentId === null ? "" : VISIBLE_JOIN}
         where ${run.agentId === null ? "$1::uuid is null and " : ""}m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.removed_at is null and m.seq > $4 and ${notReport("m")}${notThread(run, "m")}${run.route === undefined ? "" : ` and not m.seq <@ ${refusedThere("$6")}`}`,
       [run.agentId, run.conversationId, quotedSeqs, after, run.refs !== undefined || run.ownFiles === true, ...(run.route === undefined ? [] : [run.route])],
@@ -1025,6 +1030,10 @@ export async function loadQuotes(
         quotes.set(Number(r.seq), cardText(source.card.options[source.selected]!));
       }
       if (r.text) quotes.set(Number(r.seq), r.text);
+      if (r.forwarded !== null) {
+        quotes.set(Number(r.seq), forwardedNote(r.forwarded, Infinity));
+        passedOn.add(Number(r.seq));
+      }
       if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
       if (r.own_files !== null) quotedOwn.set(Number(r.seq), new Set(r.own_files));
     }
@@ -1050,8 +1059,10 @@ export async function loadQuotes(
     const numbered = labels.length > 0 && labels.every((a) => a.ref !== undefined);
     return entryText(own, quoteFor(seq, numbered, labels[0]), numbered ? labels.map(attachmentLabel) : []);
   }
-  return { quoteFor, quotedFiles, withQuote };
+  return { quoteFor, quotedFiles, passedOn, withQuote };
 }
+/** SQL, of message `m`: what a forward passes on, its whole body; null of anything else. */
+const FORWARDED = "case when m.kind = 'forward' then m.body end as forwarded";
 
 /**
  * SQL, a multirange of seqs: what the vendor of the route in `route` (a parameter, "$16") will not take from this Agent (`$1`) in this
@@ -1133,7 +1144,7 @@ async function loadPage(
   only: readonly number[] | null = null,
   unread = false,
   earlierFiles?: EarlierFiles,
-): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null }> {
+): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null; brought: ReadonlySet<number> }> {
   const group = run.group !== null;
   // A group plan needs just the maker's visible card posts. Keep every lookup field private.
   const groupCards = group && run.choices && run.group?.place !== "social" && run.replay !== undefined;
@@ -1150,15 +1161,15 @@ async function loadPage(
     `select p.*,
             case when $8::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then exists (
               select 1 from messages m ${VISIBLE_JOIN}
-               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.removed_at is null and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""})
+               where m.conversation_id = $2 and m.seq > $3 and m.seq < p.seq::bigint and m.removed_at is null and m.kind in ('text', 'file', 'forward'${run.choices ? ", 'tap'" : ""})
                  and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
             ) end as earlier,
             case when $13::boolean and count(*) over () = $7 and p.seq::bigint = min(p.seq::bigint) over () then (${unreadSql("p.seq::bigint")}) end as unread
        from (select ${run.choices ? "case when m.body ? 'card' then m.id end as choice_id, " : ""}m.seq::text as seq, m.sender_id, sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             $8::boolean and exists (select 1 from memberships sm
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
-            m.body ->> 'text' as text, m.mentions, ${attachmentsSql("m")} as attachments,
-            case when $14::boolean and m.seq > $3 and (m.kind = 'file' or
+            m.body ->> 'text' as text, ${FORWARDED}, m.mentions, ${attachmentsSql("m")} as attachments,
+            case when $14::boolean and m.seq > $3 and (m.kind in ('file', 'forward') or
               (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments')))
               then ${ownFilesSql("m")} end as own_files,
             m.body -> 'replyToSeq' as reply_to, coalesce(r.call_seqs, array[r.covers_seq])::text[] as calls, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting, r.timed,
@@ -1176,7 +1187,7 @@ async function loadPage(
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and m.removed_at is null and ($4::bigint is null or m.seq < $4::bigint)
-        and m.kind in ('text', 'file'${run.choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread(run, "m")}
+        and m.kind in ('text', 'file', 'forward'${run.choices ? ", 'tap'" : ""}) and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}${notThread(run, "m")}
         and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true or r.timed is not null)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
@@ -1222,10 +1233,12 @@ async function loadPage(
     const drawn = drawnFor.get(id);
     return drawn !== undefined && drawn.triggerSeq > (run.group?.after ?? 0) ? drawn.subject : "";
   };
-  const { quoteFor, quotedFiles, withQuote } = await loadQuotes(q, run, rows.map(r => r.reply_to), run.group?.after ?? 0);
+  const { quoteFor, quotedFiles, passedOn, withQuote } = await loadQuotes(q, run, rows.map(r => r.reply_to), run.group?.after ?? 0);
   // The messages the reply answers: in a group the calls of its assignment, in its own conversation the calls it accepted. A picture of
   // one of them is labelled as this request's (`ContextAttachment.of`), apart from every older picture in the conversation.
   const answered = new Set(run.answersNoCall === true ? [] : (run.group?.calls ?? run.addressed ?? [run.coversSeq]));
+  const names = await forwardedNames(q, rows.flatMap((r) => (r.forwarded === null ? [] : [r.forwarded])));
+  const brought = broughtWith(rows.map((r) => ({ seq: Number(r.seq), senderId: r.sender_id, forward: r.forwarded !== null })), answered, group);
   // The diagnostic gives outcomes without ids. Coverage names each file, and the post corrects
   // it if the request that answered had to leave the recordings out. The join above also finds
   // acknowledgements, when coverage is still only a plan. Take just the final post's record and
@@ -1298,23 +1311,30 @@ async function loadPage(
         ? { senderId: r.sender_id, files: r.attachments!, reason: seq <= (run.group?.after ?? 0) ? ("not_visible" as const) : ("budget" as const) }
         : null;
     const own = r.own_files === null ? null : new Set(r.own_files);
+    // Somebody else's words, which its sender passed on: marked as that, and nothing its sender said (`Loaded.personSaid`, `says`). Only
+    // the forwarder's own Agent, in their own chat, is told whose they are (messages/forwarded.ts).
+    const forward = r.forwarded === null ? null : forwardForModel(r.forwarded, { by: r.sender_id, reader: run.agentId, named: !group, names, stamp: stampIn(run.timeZone ?? run.replay?.timeZone ?? "UTC") });
+    const passed = forward === null ? null : forwardEntry(forward, files.length);
+    const foreign = replyTo !== null && passedOn.has(replyTo);
     const build: Loaded["build"] = (refs, show) => {
       // Old replies may already contain copies. Leave the person's transcript and the words of every other
       // speaker untouched, but do not put the very same examples back in the assistant's voice on the next turn.
-      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : picked ?? sayWhich(r.text ?? "", r.mentions, namesakes);
+      const words = role === "assistant" ? withoutDeliveryLabels(r.text ?? "") : passed?.text ?? picked ?? sayWhich(r.text ?? "", r.mentions, namesakes);
       // What it quotes is numbered before its own files are.
       const said = withQuote(words, replyTo, refs);
       const plain: ContextEntry = {
+        ...passed,
         role,
         text: block === null ? said : said === "" ? block : `${said}\n\n${block}`,
+        ...(foreign ? { others: true as const } : {}),
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
         attachments: files.map((a) => {
-          const file = toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined);
+          const file = toAttachment(a, seq, run.conversationId, refs, own, role === "user" && (answered.has(seq) || brought.has(seq)) ? "answered" : undefined);
           // A posted answer's record is a fact whatever this run answers: a follow-up answers the same calls after that answer.
           // Without one, only a recording the Agent has answered past and is not answering now is said to be absent.
           const went = !file.audio || !earlierFiles ? undefined : earlierFiles.heard.has(a.id) ? "sent" : earlierFiles.coverage.get(fileKey(seq, a.id));
           if (went !== undefined) file.audioHistory = went;
-          else if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq)) file.audioHistory = "unknown";
+          else if (file.audio && earlierFiles && seq <= earlierFiles.through && !answered.has(seq) && !brought.has(seq)) file.audioHistory = "unknown";
           return file;
         }),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
@@ -1341,7 +1361,7 @@ async function loadPage(
           return { name: a.name, size: a.size, ref, ...(made === undefined ? {} : { made }) };
         }));
       }
-      return calls?.has(seq) ? { ...entry, pinned: true as const } : entry;
+      return calls?.has(seq) || brought.has(seq) ? { ...entry, pinned: true as const } : entry;
     };
     const excerpt = facts !== null && hasExcerpt(r.tool_calls);
     const ask = facts !== null && holdsAsk(r.tool_calls);
@@ -1389,7 +1409,7 @@ async function loadPage(
     return [{ ...loadedOne, entry: created, build: () => created, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
   });
   const older = rows[rows.length - 1]?.unread ?? null;
-  return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit && (!group || rows.at(-1)?.earlier === true), unread: older === null ? null : unreadCoverage(run, older) };
+  return { loaded, brought, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit && (!group || rows.at(-1)?.earlier === true), unread: older === null ? null : unreadCoverage(run, older) };
 }
 
 /**
@@ -1402,7 +1422,7 @@ async function loadPage(
 const unreadSql = (before: string): string =>
   `select coalesce(jsonb_agg(jsonb_build_object('seq', m.seq, 'attachments', ${attachmentsSql("m")}) order by m.seq), '[]'::jsonb)
      from messages m ${VISIBLE_JOIN}
-    where m.conversation_id = $2 and m.sender_id = $6 and m.kind = 'file' and m.seq > $3 and m.seq < ${before} and ${notReport("m")}
+    where m.conversation_id = $2 and m.sender_id = $6 and m.kind in ('file', 'forward') and m.seq > $3 and m.seq < ${before} and ${notReport("m")}
       and m.seq = any($15::bigint[])`;
 
 /** What `unreadSql` found, as the coverage record has it (`LoadedContext.unread`): each file `omitted` for the budget. */
@@ -1436,9 +1456,11 @@ export function labelledEntry(
   const label = speakerLabel(mark, as, role, called === true);
   // (A quote's own writer is not looked up: any quote here counts as somebody else's.)
   const others = role !== "你的主人" || quoted ? { others: true as const } : {};
-  if (isAlbumEntry(entry)) return { ...entry, ...others, lead: label };
+  // (What a forward's words go behind when they are cut starts with who forwarded them.)
+  const cut = entry.cut ? { cut: { ...entry.cut, head: label + entry.cut.head } } : {};
+  if (isAlbumEntry(entry)) return { ...entry, ...others, ...cut, lead: label + (entry.lead ?? "") };
   const prefix = label + (quoted ? "\n" : "");
-  return { ...entry, ...others, text: prefix + entry.text,
+  return { ...entry, ...others, ...cut, text: prefix + entry.text,
     ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: prefix + entry.cardFact.brief } } : {}) };
 }
 
@@ -1456,7 +1478,7 @@ const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.
 
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
-  [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.as ?? ""].some((s) => s.includes(mark));
+  [l.entry.lead ?? "", l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.as ?? ""].some((s) => s.includes(mark));
 
 // Reserve every number that is already in the material, before numbering a single result.
 export function reserveCitations(
@@ -1464,7 +1486,7 @@ export function reserveCitations(
   lines: readonly { entry: ContextEntry; speaker?: { name: string; handle: string } | null; quotedNames?: readonly string[] }[],
 ): void {
   refs.plant(system.text);
-  for (const l of lines) for (const said of [l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) refs.plant(said);
+  for (const l of lines) for (const said of [l.entry.lead ?? "", l.entry.text, l.entry.receipt ?? "", ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) refs.plant(said);
   // Plant the text of the first fit too. Calls with file arguments are still records here: only the
   // numbered pass below can check them. Planting a past argument would reserve its own number (R2-m3).
   for (const l of lines) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) refs.plant(partText(p)!);
@@ -1599,7 +1621,7 @@ async function filedAway(q: Queryable, run: ContextRun, after: number, upto: num
        join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
        ${VISIBLE_JOIN}
        left join agent_runs r on m.sender_id = $1 and ${postingRun("m", "r")}
-      where a.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file') and ${notReport("m")}
+      where a.conversation_id = $2 and m.removed_at is null and m.kind in ('text', 'file', 'forward') and ${notReport("m")}
         and coalesce(r.covers_seq, m.seq) > $3 and coalesce(r.covers_seq, m.seq) <= $4
         and not a.inline and a.mime !~ '^(image|audio|video)/' and (a.mime <> $5 or a.made is not null)
       order by m.seq desc, a.created_at desc, a.id
@@ -1612,7 +1634,8 @@ async function filedAway(q: Queryable, run: ContextRun, after: number, upto: num
 /**
  * What goes before the message being answered (messages/passages.ts): of the stretch `filedAway` reads, the words that share the most with
  * `question`. Its messages as the conversation itself gives them to the Agent (`loadPage`): what it may see, nothing removed, no report, no
- * fixed sentence, nothing the vendor asked now has refused, and a tap only when its question is in the stretch too. "" when nothing is
+ * fixed sentence, nothing the vendor asked now has refused, and a tap only when its question is in the stretch too. No forward: each line
+ * stands under the name of whoever sent it. "" when nothing is
  * shared, and when the read failed or took too long: it is made in a savepoint, so that the reply goes on as it would without it.
  */
 async function olderWords(q: Queryable, run: ContextRun, log: Pick<FastifyBaseLogger, "warn">, after: number, upto: number, question: string): Promise<string> {
@@ -1773,9 +1796,10 @@ export async function loadContext(
   // In the owner's chat only the owner's own turn, and of it only what was addressed to the Agent. Where other people are, a
   // recording goes as a picture does: whatever the reply's current turn holds that this Agent may see. Either way it goes once,
   // with the first reply that has it in its turn; on later turns it is its name and what went with the answer then.
-  const audioSeqs: LoadedContext["audioSeqs"] = !run.hears ? undefined
+  const brought = new Set<number>();
+  const audioSeqs = (): LoadedContext["audioSeqs"] => !run.hears ? undefined
     : run.group !== null ? "turn"
-    : run.ownerTurn && !run.answersNoCall ? run.addressed ?? [run.coversSeq] : [];
+    : run.ownerTurn && !run.answersNoCall ? [...(run.addressed ?? [run.coversSeq]), ...brought] : [];
   const earlierFiles: EarlierFiles | undefined = run.hears ? { through: 0, coverage: new Map(), heard: new Set() } : undefined;
   // Read by seq, but shown in answered order: everything that belongs at or after the oldest seq read is known, and
   // only that is used while more is left unread (a reply may belong before messages not read yet).
@@ -1794,6 +1818,7 @@ export async function loadContext(
     const asks = run.group === null && run.answersNoCall !== true;
     const page = await loadPage(q, run, lower, from, before, run.group === null ? PAGE : run.group.maxMessages, null, asks, earlierFiles);
     loaded.push(...page.loaded);
+    for (const seq of page.brought) brought.add(seq);
     unreadTurn = page.unread;
     more = page.more;
     if (page.oldest !== null) oldest = page.oldest;
@@ -2043,7 +2068,7 @@ export async function loadContext(
     entries,
     places,
     ...opened,
-    ...(audioSeqs ? { audioSeqs } : {}),
+    ...(run.hears ? { audioSeqs: audioSeqs() } : {}),
     topicStart: start,
     leftOut,
     ...(fold === null ? {} : { fold }),
@@ -2053,7 +2078,7 @@ export async function loadContext(
     refs: run.refs ?? null,
     ...(run.opens ? { opens: run.opens } : {}),
     ...(run.tables ? { tables: run.tables } : {}),
-    ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: run.group.calls } : run.addressed !== undefined ? { recorded: run.addressed } : {}),
+    ...(run.answersNoCall === true ? { recorded: [] } : run.group !== null ? { recorded: [...run.group.calls, ...brought] } : run.addressed !== undefined ? { recorded: [...run.addressed, ...brought] } : {}),
     ...(turnUnread.length > 0 ? { unread: turnUnread } : {}),
     ...(hidden.length > 0 ? { hidden } : {}),
   };

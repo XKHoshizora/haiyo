@@ -4,7 +4,8 @@ import { announceEnded } from "../../agents/group-leave.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Queryable } from "../../db.ts";
 import type { Choice } from "../../messages/choices.ts";
-import { ATTACHMENTS_MAX, attachmentsOf, MESSAGE_COLUMNS, toStored, type MessageRow } from "../../messages/model.ts";
+import { forwardedInFull, forwardedNames, stampIn } from "../../messages/forwarded.ts";
+import { attachmentsOf, FORWARD_FILES_MAX, MESSAGE_COLUMNS, toStored, type MessageRow } from "../../messages/model.ts";
 import { proposalFor } from "../../messages/read.ts";
 import { forgetRemovedContext, removeAttachments, takeOutFiles } from "../../messages/removed.ts";
 import { onChoice, onDraft, type More } from "../../mydata/lines.ts";
@@ -28,7 +29,8 @@ import { CommandRefused, type Command } from "../registry.ts";
  */
 
 const REPORT = z.strictObject({ reportId: z.uuid() });
-const HIDE = z.strictObject({ reportId: z.uuid(), files: z.array(z.uuid().toLowerCase()).min(1).max(ATTACHMENTS_MAX).optional() });
+// (A forwarded record holds more files than any other message.)
+const HIDE = z.strictObject({ reportId: z.uuid(), files: z.array(z.uuid().toLowerCase()).min(1).max(FORWARD_FILES_MAX).optional() });
 type ReportInput = z.infer<typeof REPORT>;
 
 /** A decision about a report: a test, or anything else, with a case reference (§2g's top-up reasons do not apply). */
@@ -211,7 +213,7 @@ export const messageHide: Command<z.infer<typeof HIDE>> = {
     const files = await removeAttachments(t, report.message_id, whole ? null : input.files);
     const removed = whole
       ? await t.query<MessageRow>(
-          `update messages m set body = '{"removed": true}'::jsonb, kind = case when m.kind = 'file' then 'text' else m.kind end, mentions = null,
+          `update messages m set body = '{"removed": true}'::jsonb, kind = case when m.kind in ('file', 'forward') then 'text' else m.kind end, mentions = null,
                   removed_at = coalesce(m.removed_at, now())
             where m.id = $1 returning ${MESSAGE_COLUMNS}`,
           [report.message_id],
@@ -285,14 +287,15 @@ export interface MaterialMessage {
 /**
  * Message `messageId` while it is still there: its words, its files' names and what its card says, by the readers the download of one's own
  * data has (mydata/lines.ts). Nothing around it: of a question neither whom it was for nor who chose what; a draft only when the reporter is
- * the Agent's owner (nobody else was shown it), without the name and the notes of theirs that were kept in its place.
+ * the Agent's owner (nobody else was shown it), without the name and the notes of theirs that were kept in its place. A forward says that
+ * it is one, for its words are not its sender's: a record all its lines, with the names and times its readers are shown.
  */
-async function attachedMessage(q: Queryable, messageId: string, reporterId: string): Promise<MaterialMessage | null> {
+async function attachedMessage(q: Queryable, messageId: string, reporterId: string, timeZone: string): Promise<MaterialMessage | null> {
   const { rows } = await q.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.id = $1 and m.removed_at is null`, [messageId]);
   if (!rows[0]) return null;
   const m = toStored(rows[0]);
   const { attachments: places, card } = m.body as { attachments?: unknown[]; card?: Choice };
-  const text = typeof m.body.text === "string" ? m.body.text : "";
+  const text = m.kind === "forward" ? forwardedInFull(m.body, await forwardedNames(q, [m.body]), stampIn(timeZone)) : typeof m.body.text === "string" ? m.body.text : "";
   const files = attachmentsOf(m.body).map((f) => ({ id: f.id, name: f.name, inline: f.inline, index: places ? places.indexOf(f) + 1 : 1 }));
   const draft = await proposalFor(q, m, reporterId);
   const more = [
@@ -304,9 +307,9 @@ async function attachedMessage(q: Queryable, messageId: string, reporterId: stri
 
 /**
  * The report's note ('' for none); for a look report, the reported picture's file key while it is still current; for a message report the
- * reporter attached the message to, that message (`attachedMessage`) while it is still there. Null for no report.
+ * reporter attached the message to, that message (`attachedMessage`, times on the clock of `timeZone`) while it is still there. Null for no report.
  */
-export async function reportMaterialOf(q: Queryable, reportId: string): Promise<{ kind: MaterialKind; note: string; pictureKey: string | null; message: MaterialMessage | null } | null> {
+export async function reportMaterialOf(q: Queryable, reportId: string, timeZone: string): Promise<{ kind: MaterialKind; note: string; pictureKey: string | null; message: MaterialMessage | null } | null> {
   const { rows } = await q.query<{ kind: MaterialKind; note: string | null; picture_key: string | null; message_id: string | null; reporter_id: string }>(
     `select r.target_kind as kind, r.note, null::text as picture_key, case when ${ATTACHED} then r.message_id end as message_id, r.reporter_id
        from agent_reports r where r.id = $1
@@ -317,5 +320,5 @@ export async function reportMaterialOf(q: Queryable, reportId: string): Promise<
   );
   const r = rows[0];
   if (!r) return null;
-  return { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key, message: r.message_id === null ? null : await attachedMessage(q, r.message_id, r.reporter_id) };
+  return { kind: r.kind, note: r.note ?? "", pictureKey: r.picture_key, message: r.message_id === null ? null : await attachedMessage(q, r.message_id, r.reporter_id, timeZone) };
 }

@@ -5,8 +5,10 @@ import { REASONING_LEVELS } from "../config.ts";
 import { currentAlertSeatsSql } from "../conversations/attention.ts";
 import type { Tx } from "../db.ts";
 import type { LineCode } from "../errands/types.ts";
+import type { Forwarded } from "./forwarded.ts";
 
-export type MessageKind = "text" | "file" | "system" | "tap";
+/** `forward`: words of other people's, passed on (messages/forwarded.ts). They are in `body.forwarded`, never in `body.text`. */
+export type MessageKind = "text" | "file" | "system" | "tap" | "forward";
 
 /**
  * What an owner asked an Agent to keep, change or forget and was not done, as their memory notice says it. `text`: what was not kept, or
@@ -188,7 +190,7 @@ export interface AttachmentRef {
  * (the picture first) — its `kind` still `text`.
  * Later kinds (task cards...) add fields, so readers must not assume more than this.
  */
-export type MessageBody = MessageBodyFields & (OneFileBody | AlbumBody);
+export type MessageBody = MessageBodyFields & (OneFileBody | AlbumBody | ForwardFilesBody);
 /** What every body may carry beside its files. */
 type MessageBodyFields = {
   remembered?: true;
@@ -201,6 +203,8 @@ type MessageBodyFields = {
 type OneFileBody = { attachment?: AttachmentRef; attachments?: never };
 /** An album: `attachments` (`ALBUM_MIN` to `ATTACHMENTS_MAX` files), never `attachment`. */
 type AlbumBody = { attachments: AlbumFiles; attachment?: never };
+/** A forward with two files or more: a record holds those of all its lines, up to `FORWARD_FILES_MAX`. (With one: `attachment`.) */
+type ForwardFilesBody = { forwarded: Forwarded; attachments: AttachmentRef[]; attachment?: never };
 type R = AttachmentRef;
 /**
  * An album's files in the sender's order: 2 to 10 (`ALBUM_MIN`, `ATTACHMENTS_MAX`) BY TYPE — no other length compiles. Narrow a
@@ -212,6 +216,8 @@ export type AlbumFiles = [R, R] | [R, R, R] | [R, R, R, R] | [R, R, R, R, R] | [
 export const ALBUM_MIN = 2;
 /** The most files one message carries (design 2026-12-01 §9): the album route's schema and the composer's staging stop here. */
 export const ATTACHMENTS_MAX = 10;
+/** The most files one forwarded record holds (docs/design/2026-12-29-forwarding.md, Limits). */
+export const FORWARD_FILES_MAX = 50;
 
 /**
  * THE RULE all three readers of a body's files share — `attachmentsOf` here, `attachmentsSql` (SQL) and migration 081's
@@ -310,13 +316,15 @@ export function isAlbumFiles(files: readonly unknown[]): files is AlbumFiles {
 /**
  * Why `body` may not be stored, or null when it may (`insertMessage` refuses it before the INSERT): the RUN-TIME half of
  * `MessageBody`'s two shapes, for a value the type did not hold (a cast, `unknown`, JSON). Both `attachment` and `attachments`; an
- * `attachments` that is not an album (`isAlbumFiles`: 2 to 10 files). Today's `attachment` is stored as it was before albums, unchecked.
+ * `attachments` that is not an album (`isAlbumFiles`: 2 to 10 files; a forward's may be up to `FORWARD_FILES_MAX`). Today's `attachment` is
+ * stored as it was before albums, unchecked.
  */
 export function storedFilesProblem(body: unknown): string | null {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const { attachment, attachments } = body as { attachment?: unknown; attachments?: unknown };
+  const { attachment, attachments, forwarded } = body as { attachment?: unknown; attachments?: unknown; forwarded?: unknown };
   if (attachments === undefined) return null;
   if (attachment !== undefined) return "a body holds attachment or attachments, never both";
+  if (forwarded !== undefined && Array.isArray(attachments) && attachments.length >= ALBUM_MIN && attachments.length <= FORWARD_FILES_MAX && attachments.every(isFile)) return null;
   if (!Array.isArray(attachments) || !isAlbumFiles(attachments)) return `attachments must be ${ALBUM_MIN} to ${ATTACHMENTS_MAX} files`;
   return null;
 }
@@ -379,7 +387,7 @@ const albumSize = () => z.number().int().min(ALBUM_MIN).max(ATTACHMENTS_MAX);
  * A file message's size in the coverage record and on the wire: 1 to `ATTACHMENTS_MAX`. The quiet line is owed for an album AND for a
  * single file the model did not look at whole (the owner's ruling at the step-0 integration, T4; design §13 question 1).
  */
-const coveredSize = () => z.number().int().min(1).max(ATTACHMENTS_MAX);
+const coveredSize = () => z.number().int().min(1).max(FORWARD_FILES_MAX);
 /**
  * One file of a file message (an album, or a single file) in the record. `i` is its ONE-BASED POSITION IN THE ALBUM (1 for the sender's first file) — NOT the run-wide
  * file label: `RunRefs.file` (agents/tools/refs.ts) allocates those across the whole run, so an album's first file can be `f2`, or
@@ -715,7 +723,8 @@ const wireShape = {
   seq: z.number(),
   /** `null` for system notices. */
   senderId: z.string().nullable(),
-  kind: z.enum(["text", "file", "system"]),
+  /** `forward`: a record alone (`forwarded`). A single forward is a `text` or a `file` like the message it copies. */
+  kind: z.enum(["text", "file", "system", "forward"]),
   card: z.object({
     question: z.string(), options: z.array(z.string()), askedId: z.string(), asked: z.string(), maker: z.string(),
     selected: z.number().nullable(), closesAt: z.string(), closed: z.enum(["answered", "time", "gone", "moved_on", "all_voted", "replaced"]).nullable(),
@@ -768,6 +777,17 @@ const wireShape = {
     .optional(),
   /** For system notices: the `SystemEvent` (without `text`), so a client can re-render it. */
   system: z.looseObject({ event: z.string() }).optional(),
+  /**
+   * Passed on by its sender: other people's words (messages/forwarded.ts). A single one: whether an Agent wrote them and whether its links are
+   * plain. A record (`kind` `forward`): whose words it holds (the first three at most, by the names they have now), how many lines, and the
+   * first three of them; the rest is asked for (`GET …/messages/:seq/record`).
+   */
+  forwarded: z
+    .union([
+      z.object({ names: z.array(z.string()), count: z.number().int().positive(), preview: z.array(z.string()) }),
+      z.object({ agent: z.literal(true).optional(), plainLinks: z.literal(true).optional() }),
+    ])
+    .optional(),
   /** The body and files are gone. Only a sender's own removal also carries recalled. */
   removed: z.literal(true).optional(),
   recalled: z.literal(true).optional(),
@@ -1021,3 +1041,16 @@ export const wireMessageSchema = z.union([wireOneSchema, wireAlbumSchema, wireTa
 export type WireAlbum = Omit<z.infer<typeof wireAlbumSchema>, "attachments"> & { attachments: AlbumFiles };
 /** A message as one reader receives it: one of `wireMessageSchema`'s three variants, an album typed as `WireAlbum`. */
 export type WireMessage = z.infer<typeof wireOneSchema> | WireAlbum | z.infer<typeof wireTapSchema>;
+
+/** One line of a forwarded record as it is opened: whose, by the public name they have now, and what they said. Nobody's id. */
+export const recordLineSchema = z.object({
+  name: z.string(),
+  at: z.string(),
+  text: z.string().optional(),
+  files: z.array(wireAttachmentSchema).optional(),
+  removedFiles: z.array(z.object({ id: z.string(), index: z.number().int().positive(), inline: z.boolean() })).optional(),
+  agent: z.literal(true).optional(),
+  plainLinks: z.literal(true).optional(),
+  forwarded: z.literal(true).optional(),
+});
+export type RecordLine = z.infer<typeof recordLineSchema>;

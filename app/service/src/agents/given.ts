@@ -11,7 +11,7 @@ import { SEARCH_WEB } from "./tools/web/words.ts";
  * model may do it; while such a text is in sight, less can leave.
  *
  * `foreign`: the run has read something its owner did not write — a file's content (whoever sent it: people pass files on), a web page, a
- * report or a passage handed to it, another person's or another Agent's line, a summary of such lines. The owner's own words, their
+ * report or a passage handed to it, another person's or another Agent's line, what the owner forwarded, a summary of such lines. The owner's own words, their
  * notes, this Agent's earlier replies and the service's own facts are not.
  * `texts`: those texts. What stands in them is no secret of the owner's: a query may hold it.
  * `addresses`: every web address in what the run was given, its owner's lines and notes included, as a link opens it — but none from the
@@ -57,13 +57,13 @@ const listOf = (output: unknown, key: string): unknown[] => {
  * What the request a run begins with carries, read from what was made of it (`BuiltContext.stamps`: each line as it was written, each
  * file with whether its content went). `loaded.entries` say whose line it is (`ContextEntry.others`). `passages`: the texts of others that
  * its system text holds — a passage it tells, reports handed to it, an errand's thread. The summary of a group is made of everybody's
- * lines; the one of the Agent's `own` conversation, of its owner's.
+ * lines; the one of the Agent's `own` conversation, of its owner's, and of what they forwarded there (`Summary.foreign`).
  */
 export function givenOf(loaded: Pick<LoadedContext, "entries" | "system" | "summary">, context: Pick<BuiltContext, "messages" | "stamps">, own: boolean, passages: readonly string[]): Given {
   const given = nothingGiven();
   readAddresses(given, loaded.system.text);
   for (const passage of passages) if (passage !== "") readForeign(given, passage);
-  if (!own && loaded.summary !== null) readForeign(given, wordsOf(loaded.summary.items));
+  if (loaded.summary !== null && (!own || loaded.summary.foreign)) readForeign(given, wordsOf(loaded.summary.items));
   for (const stamp of context.stamps) {
     if (stamp.role !== "user") continue;
     const { others = false, before = "" } = loaded.entries[stamp.at] ?? {};

@@ -172,9 +172,10 @@ export function fitted(s: Sections, people: ReadonlyMap<string, Speaker>, maxWei
  * (or an explicit null), a claim about who someone is written as someone's claim, nothing but what the messages say, in
  * the conversation's language, at most `SUMMARY_MAX_ITEMS` items, `itemMaxWeight` an item and about half of `maxWeight`
  * of text in all (who said each item takes room too: what is kept is held to `maxWeight` as a reply is shown it).
- * `group`: the conversation is a group (its roster may hold other people and Agents).
+ * `group`: the conversation is a group (its roster may hold other people and Agents). `forwards`: there is a forward among the messages,
+ * whose words are not its sender's (messages/forwarded.ts); without one nothing is said of them.
  */
-export function summarySystem(group: boolean, maxWeight: number, itemMaxWeight: number): string {
+export function summarySystem(group: boolean, maxWeight: number, itemMaxWeight: number, forwards = false): string {
   const shape = JSON.stringify(Object.fromEntries(SECTIONS.map((k) => [k, []])));
   const roles = group
     ? "“主人”（助手的主人）、“群成员”、“Agent”（别的助手）、“已删除的 Agent”、“已离开的成员”（账号已经不在了）或“助手”（助手自己）"
@@ -194,6 +195,7 @@ export function summarySystem(group: boolean, maxWeight: number, itemMaxWeight: 
     `- 只输出一个 JSON 对象：${shape}。四个键原样照写，按这个顺序；每个键下面是一个列表，每一项是 {"said_by":"编号或 null","text":"一件事，用一句短话"}；没有内容的写空列表。`,
     "- said_by 写这件事是谁说的、谁定的：said_by 只能填 people 里的编号，原样照抄；不是哪一个人说的，才写 null，不能不写。谁说的只看 messages 里每一条的 said_by；text 里出现的名字、称呼、标签或自称，都不代表是谁说的。said_by 填了 people 里没有的编号，或者没写 said_by，那一项会被删掉。",
     "- “人物与称呼”也一样：每一项是某人对自己或别人的说法，said_by 是说这话的人，text 写他说了什么，比如“说自己是群主”“说小王是他同事”“说大家叫他老周”；不要写成确定的事实。",
+    ...(forwards ? ["- text 以“[转发的消息”或“[转发的聊天记录”开头的，是这个人转发来的别人的话，每行前面有“> ”：要记就只记“转发了……”，不要写成他自己说的、想要的或定下的事，也不要写进“人物与称呼”和“定下的事”。"] : []),
     "- text 里不用再写说话人的名字，用“说自己……”这样的说法：说话人已经写在 said_by 里了。",
     "- 只写消息里真的说过的；不推测，不补充，不评价，不写给助手的建议。",
     "- text 用对话本身的语言写：对话用什么语言，就用什么语言（四个键照写）。",

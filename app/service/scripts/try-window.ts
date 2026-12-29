@@ -367,7 +367,7 @@ async function answered(c: Longer, r: Request, call: ToolCall): Promise<unknown>
     const equal = hits.length > 0 ? hits.length : alike;
     const sender = (l: Placed) => ({ sender_id: l.who === "owner" ? OWNER : AGENT, sender_name: l.who === "owner" ? c.ownerName : c.agentName, sender_handle: l.who, sender_kind: l.who === "owner" ? ("human" as const) : ("agent" as const) });
     // (As `withBeside`: the next lines on either side, the nearest first; the question being answered, the last there is, is beside nothing.)
-    const beside = (l: Placed, away: number) => ({ away, seq: String(l.seq), ...sender(l), text: l.text, card: l.tap ? { question: l.tap.question, picked: l.tap.picked } : null, files: l.file ? [l.file.name] : [] });
+    const beside = (l: Placed, away: number) => ({ away, seq: String(l.seq), ...sender(l), kind: "text" as const, text: l.text, card: l.tap ? { question: l.tap.question, picked: l.tap.picked } : null, files: l.file ? [l.file.name] : [] });
     const shown = withOldest(found, SEARCH_RESULTS_MAX, equal);
     const oldest = Math.min(...shown.map(({ l }) => l.seq));
     return {

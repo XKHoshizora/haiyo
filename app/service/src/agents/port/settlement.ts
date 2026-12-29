@@ -215,7 +215,7 @@ export const settlementMethods = {
         // fact nevertheless. No later speaker should copy an action that never took place.
         const current = (await t.query<{ stopped: boolean; newer: boolean }>(
           `select stop_asked as stopped, exists (select 1 from messages where conversation_id = $2
-             and seq > $3 and kind in ('text', 'file')) as newer from agent_runs
+             and seq > $3 and kind in ('text', 'file', 'forward')) as newer from agent_runs
             where id = $1 and status = 'done' and follow_up_of is null for update`,
           [run.id, run.conversationId, posted.seq],
         )).rows[0];

@@ -55,6 +55,8 @@ export const ONLY_PARTS = `没有一条消息${LIKELIEST_FIRST}`;
 export const ONLY_PARTS_SINCE = `其中没有一条${LIKELIEST_FIRST}`;
 /** Who wrote a result that the Agent itself wrote. */
 export const BY_YOU = "你自己";
+/** Said after who sent a forward (转发): its text is not that person's. */
+export const FORWARDED_BY = "（转发的，text 是别人的话，不是他说的）";
 
 /**
  * What every place's search description says of its results before albums, and what a request whose final plan
@@ -382,10 +384,10 @@ function besideText(b: Beside, clean: (s: string) => string): string {
 function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string, said: string, cut: boolean): { results: Result[]; refs: MessageRef[]; more: boolean } {
   const clean = cleanToolText(scope);
   // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.
-  const whoOf = (m: Pick<SearchRow, "sender_id" | "sender_name" | "sender_handle" | "sender_kind">, chat: string): string => {
+  const whoOf = (m: Pick<SearchRow, "sender_id" | "sender_name" | "sender_handle" | "sender_kind" | "kind">, chat: string): string => {
     if (m.sender_id === scope.agentId) return BY_YOU;
     const name = callName({ id: m.sender_id, name: m.sender_name, handle: m.sender_handle }, found.namesakes.get(chat) ?? NO_NAMESAKES);
-    return `${clean(name)}｜${speakerRole(m.sender_id, m.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group")}`;
+    return `${clean(name)}｜${speakerRole(m.sender_id, m.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group")}${m.kind === "forward" ? FORWARDED_BY : ""}`;
   };
   const handed = found.rows;
   const placeOfRow = (row: SearchRow, seq = row.seq): string => `${row.conversation_id} ${seq}`;

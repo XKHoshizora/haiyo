@@ -6,7 +6,8 @@ import { blockedEitherWay } from "../../social/relations.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { lockAgent } from "../store.ts";
-import type { Mention } from "../../messages/model.ts";
+import { forwardedNames, forwardedNote, forwardedShort } from "../../messages/forwarded.ts";
+import type { Mention, MessageBody } from "../../messages/model.ts";
 import { handleOf } from "../../principals/store.ts";
 import { namesakesIn, sayWhich } from "../names.ts";
 import { callName, sameNamed } from "../runtime/prompt.ts";
@@ -478,7 +479,7 @@ async function lockReached(t: Tx, errandIds: readonly (string | null)[], princip
 async function lockCalls(t: Tx, agentId: string, ownerId: string, ids: readonly string[]): Promise<Map<string, LockedCall>> {
   const { rows } = await t.query<CallRow & { typed: boolean; release_act: LockedCall["release_act"] }>(
     `select ${CALL_COLUMNS}, exists(select 1 from messages m where m.conversation_id=c.conversation_id and m.seq=c.seq
-                       and m.sender_id=c.caller_id and m.kind in ('text','file')) as typed, (select rl.act from external_releases rl where rl.id = c.release_id) as release_act
+                       and m.sender_id=c.caller_id and m.kind in ('text','file','forward')) as typed, (select rl.act from external_releases rl where rl.id = c.release_id) as release_act
        from external_waiting c where c.id = any($1::uuid[]) and c.agent_id = $2 and c.owner_id = $3 order by c.id for update of c`,
     [[...ids], agentId, ownerId],
   );
@@ -1148,7 +1149,7 @@ export async function receiptsFor(q: Queryable, readerId: string, conversationId
 export interface WaitingCallView {
   id: string;
   seq: number;
-  /** The message's whole text. */
+  /** The message's whole text; of a forward, that it is one and what it holds, never as its sender's own words. */
   text: string;
   at: string;
   expiresAt: string;
@@ -1196,7 +1197,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
     sender_name: string | null;
     sender_handle: string | null;
     sender_erased: boolean | null;
-    calls: Array<{ id: string; seq: string; text: string | null; mentions: Mention[] | null; at: string; expires_at: string; retry: boolean; lane: "own" | "others"; errand: boolean }>;
+    calls: Array<{ id: string; seq: string; text: string | null; forwarded: MessageBody | null; mentions: Mention[] | null; at: string; expires_at: string; retry: boolean; lane: "own" | "others"; errand: boolean }>;
   }>(
     // R6: a group is the DISPLAYED sender (who reads the receipt) in a place — never cut by lane or errand turn; a release partitions the
     // ids it is given by run identity itself (`releaseWaiting`).
@@ -1208,7 +1209,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
         order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
         ${limit === null ? "" : `limit ${limit}`})
      select g.conversation_id, cv.type, cv.title, g.sender_id, ps.display_name as sender_name, ${handleOf("ps")} as sender_handle, ps.erased_at is not null as sender_erased,
-            (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'mentions', m.mentions, 'at', c.arrived_at, 'expires_at', c.expires_at,
+            (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'forwarded', case when m.kind = 'forward' then m.body end, 'mentions', m.mentions, 'at', c.arrived_at, 'expires_at', c.expires_at,
                                                'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
                from external_waiting c left join messages m on m.conversation_id = c.conversation_id and m.seq = c.seq
               where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id
@@ -1220,12 +1221,13 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
   const here = asRead ? await namesakesIn(q, [...new Set(rows.map((r) => r.conversation_id))]) : null;
   const by = (r: (typeof rows)[number]) => ({ id: r.sender_id ?? "", name: r.sender_name ?? SOMEONE, handle: r.sender_handle ?? "" });
   const senders = sameNamed(asRead ? rows.filter((r) => r.sender_id !== null && !r.sender_erased).map(by) : []);
+  const names = await forwardedNames(q, rows.flatMap((r) => r.calls.flatMap((c) => (c.forwarded === null ? [] : [c.forwarded]))));
   return rows.map((r) => {
     const namesakes = new Map([...senders, ...(here?.get(r.conversation_id) ?? [])]);
     const calls = r.calls.map((c) => ({
       id: c.id,
       seq: Number(c.seq),
-      text: sayWhich(c.text ?? "", c.mentions, namesakes),
+      text: c.forwarded ? (asRead ? forwardedNote(c.forwarded, Infinity) : forwardedShort(c.forwarded, names)) : sayWhich(c.text ?? "", c.mentions, namesakes),
       at: new Date(c.at).toISOString(),
       expiresAt: new Date(c.expires_at).toISOString(),
       retry: c.retry,

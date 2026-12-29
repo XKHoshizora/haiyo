@@ -242,7 +242,7 @@ export const isOwners = (line: Line, agent: { ownerId: string }): boolean => lin
 /** Hours since anybody last wrote here, taken back since or not (since the group was made, when nobody has). A notice is no one's words. */
 export async function quietHours(q: Queryable, id: string): Promise<number> {
   const { rows } = await q.query<{ hours: number }>(
-    `select (extract(epoch from now() - coalesce((select m.created_at from messages m where m.conversation_id = c.id and m.kind in ('text', 'file')
+    `select (extract(epoch from now() - coalesce((select m.created_at from messages m where m.conversation_id = c.id and m.kind in ('text', 'file', 'forward')
                                                    order by m.seq desc limit 1), c.created_at)) / 3600)::float8 as hours
        from conversations c where c.id = $1`, [id],
   );
@@ -309,7 +309,7 @@ export async function judgementsDue(q: Queryable, limit: number): Promise<Array<
   const { rows } = await q.query<{ conversationId: string; seq: number }>(
     `select g.conversation_id as "conversationId", latest.seq::float8 as seq
        from agent_groups g join lateral (
-         select seq from messages where conversation_id = g.conversation_id and kind in ('text', 'file') and seq > g.judged_seq
+         select seq from messages where conversation_id = g.conversation_id and kind in ('text', 'file', 'forward') and seq > g.judged_seq
           order by seq desc limit 1
        ) latest on true
       where g.judge_at <= now() and not g.fused order by g.judge_at, g.conversation_id limit $1`, [limit],
@@ -558,16 +558,16 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
       `update agent_groups g set judge_at = clock_timestamp() + make_interval(secs =>
            ($3::double precision * (1 + case when p.kind = 'human' then 0 else least(cardinality(g.waiting), $5) end) + $4::double precision) / 1000)
          from messages m join principals p on p.id = m.sender_id
-        where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind in ('text', 'file')
+        where g.conversation_id = $1 and m.conversation_id = $1 and m.seq = $2 and m.kind in ('text', 'file', 'forward')
           and not g.fused and g.judge_at <= now() and g.judged_seq < $2 and not exists (
-            select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind in ('text', 'file'))
+            select 1 from messages n where n.conversation_id = $1 and n.seq > $2 and n.kind in ('text', 'file', 'forward'))
         returning g.judge_at::text as lease, g.judged_seq::float8 as judged, g.waiting, g.causes, g.start_due_at is null as hushed`,
       [id, seq, timeout, config.friends.pollMs, GROUP_ASKED],
     )).rows[0];
     if (!group) return null;
     const { rows } = await t.query<Line & { owner: string; removed: boolean }>(
       `select m.seq::float8 as seq, coalesce(p.owner_id, p.id) as owner, m.removed_at is not null as removed, ${LINE_COLUMNS}
-         from (select seq from messages where conversation_id = $1 and kind in ('text', 'file') and seq > $2 and seq <= $3 order by seq desc limit $4) recent
+         from (select seq from messages where conversation_id = $1 and kind in ('text', 'file', 'forward') and seq > $2 and seq <= $3 order by seq desc limit $4) recent
          join messages m on m.conversation_id = $1 and m.seq = recent.seq join principals p on p.id = m.sender_id
         where m.seq = $3 or p.kind = 'human' order by m.seq`,
       [id, group.judged, seq, config.proactive.transcriptMessages],
@@ -619,7 +619,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     // No candidates, no transcript, no room in the bucket and a failed or partial call all reach the SAME final write.
     // Without an answer nobody who owes a person one loses their place, after a person's line or an Agent's.
     const shown = options.length ? await continueLines(db, id, line.seq, config.proactive, namesakes) : null;
-    const rules = rulesFor(config.friends, { picked: line.picked, called: line.called }, options);
+    const forwarded = shown?.latest.forwarded === true;
+    const rules = rulesFor(config.friends, { picked: line.picked, called: line.called, forwarded }, options);
     const requests = groupQuestions(options, line.human, rules);
     const room = line.roster.map((m) => ({ ...m, name: callName(m, namesakes), owner: callName({ id: m.ownerId, name: m.owner, handle: m.ownerHandle }, namesakes) }));
     const refusal = shown && await reserve(line.owner, requests.length);
@@ -632,7 +633,8 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     // An Agent that does not take part by itself answers what is put to it, and volunteers nothing.
     return {
       ...decideLine(options, answers, line.human, rules, line.called), options, answers, room,
-      quiet: line.human && toldToStop(answers, config.friends) === true, closing: line.human && closes(answers, config.friends),
+      // (A 「谢谢，再见」 that somebody else said ends nothing here.)
+      quiet: line.human && toldToStop(answers, config.friends) === true, closing: line.human && !forwarded && closes(answers, config.friends),
     };
   };
   const heard = await Promise.all(lines.map(async (line) => {
@@ -668,7 +670,7 @@ export async function decideGroup(deps: FriendsWorkerDeps, at: { conversationId:
     if (!(await lockConversation(t, id))) return null;
     const current = (await t.query<{ waiting: string[]; causes: Record<string, GroupCause>; judged: number; overtaken: boolean }>(
       `select g.waiting, g.causes, g.judged_seq::float8 as judged, newer.line as overtaken
-         from agent_groups g, (select exists (select 1 from messages where conversation_id = $1 and kind in ('text', 'file') and seq > $3) as line) newer
+         from agent_groups g, (select exists (select 1 from messages where conversation_id = $1 and kind in ('text', 'file', 'forward') and seq > $3) as line) newer
         where g.conversation_id = $1 and not g.fused and case when newer.line then $4 and g.judged_seq < $3 else g.judge_at = $2 end for update of g`,
       [id, lease, seq, newest.human],
     )).rows[0];
@@ -964,7 +966,7 @@ export async function groupPosted(t: Tx, config: Config, run: { id: string; conv
        judge_at = now(), judge_reserved = 0, start_due_at = case when start_due_at is not null then now() end, start_lease_until = null, start_lease_token = null,
        start_backoff = case when causes -> waiting[1]::text ->> 'why' = 'start' then start_backoff else 0 end, fused = (
        select count(*) filter (where p.kind = 'agent') >= $2
-        from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind in ('text', 'file')
+        from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind in ('text', 'file', 'forward')
                 and not exists (select 1 from agent_runs f where f.id::text = m.client_txn and f.agent_id = m.sender_id
                                 and f.conversation_id = m.conversation_id and f.follow_up_of is not null)
                order by m.seq desc limit $2) recent

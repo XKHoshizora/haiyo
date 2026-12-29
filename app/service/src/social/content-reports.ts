@@ -67,7 +67,7 @@ export async function reportContent(t: Tx, reporterId: string, target: ContentTa
      select $1::uuid, 'message', m.conversation_id, m.id,
             case when sp.kind = 'agent' then sp.id end, case when sp.kind = 'human' then sp.id end, $4::boolean, $5::text, $6::text
        from messages m ${VISIBLE_JOIN} join principals sp on sp.id = m.sender_id
-      where m.conversation_id = $2::uuid and m.seq = $3::bigint and m.kind in ('text', 'file') and m.sender_id <> $1::uuid and m.removed_at is null
+      where m.conversation_id = $2::uuid and m.seq = $3::bigint and m.kind in ('text', 'file', 'forward') and m.sender_id <> $1::uuid and m.removed_at is null
      on conflict (reporter_id, message_id) where handled_at is null and target_kind = 'message' ${addReportEvidence(7)}
      ${fresh}, ${ownAgentSql("agent_reports")} as "ownAgent"`,
     [reporterId, target.conversationId, target.seq, target.attach, reason, note, evidenceHeading(reason)],

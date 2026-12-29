@@ -374,7 +374,7 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
     if (!can(s.role, "reports.material")) throw new AppError(403, "forbidden");
     const reportId = req.params.id.toLowerCase();
     if (!(await materialGrant(db, s.operatorId, req.query.operation.toLowerCase(), reportId))) throw new AppError(403, "material_not_granted");
-    const m = await reportMaterialOf(db, reportId);
+    const m = await reportMaterialOf(db, reportId, config.siteTimezone);
     if (m === null) throw new AppError(404, "not_found");
     return m;
   };

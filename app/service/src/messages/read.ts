@@ -41,10 +41,12 @@ import {
   type AttachmentRef,
   type CoverageReason,
   type MessageRow,
+  type RecordLine,
   type StoredMessage,
   type WireCoverage,
   type WireMessage,
 } from "./model.ts";
+import { asForwarded, forwardedLines, forwardedMark, forwardedNames, forwardedOf, forwardedShort, nameIn, NO_NAMES, recordCard, type Names } from "./forwarded.ts";
 export { acknowledgementTxn, postingRun } from "./model.ts";
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
 import { didOpen } from "../words/lock.ts";
@@ -421,7 +423,8 @@ const NOTHING_LOOKED: Looked = { found: [], queries: [], cites: [] };
  * `visibleQuote` is — and each message its tools found (`looked.found`); shows a proposal and `via` to the Agent's owner
  * only, the search words (`looked.queries`) to that owner in the Agent's own conversation only; and `withReasoning`
  * only when this reader may read the reasoning (`toWireForReaders`): otherwise each field is absent, so the message is
- * exactly as one stored without any. A reply's `lookups` — counts only — go to whoever is shown it.
+ * exactly as one stored without any. A reply's `lookups` — counts only — go to whoever is shown it. `names`: of whose words the records
+ * among them hold (`forwardedNames`).
  */
 function toWire(
   msg: StoredMessage,
@@ -430,19 +433,25 @@ function toWire(
   withReasoning: boolean,
   via: WireVia | null,
   looked: Looked = NOTHING_LOOKED,
+  names: Names = NO_NAMES,
 ): WireMessage {
   if (msg.kind === "tap") {
     return { conversationId: msg.conversationId, seq: msg.seq, senderId: msg.senderId, kind: "tap", createdAt: msg.createdAt.toISOString(),
       ...(msg.body.removed === true ? { removed: true as const } : {}) };
   }
+  // A forward (转发, messages/forwarded.ts): a single one is the message it copies, marked; a record its card.
+  const copied = asForwarded(msg);
+  if (copied !== null) return { ...toWire(copied, null, null, false, null), forwarded: forwardedMark(msg) };
+  const record = msg.kind === "forward" && forwardedOf(msg.body) !== null;
   const wire: WireMessage = {
     conversationId: msg.conversationId,
     seq: msg.seq,
     senderId: msg.kind === "system" ? null : msg.senderId,
-    kind: msg.kind,
-    text: wireText(msg),
+    kind: msg.kind === "forward" && !record ? "text" : msg.kind,
+    text: record ? forwardedShort(msg.body, names) : wireText(msg),
     createdAt: msg.createdAt.toISOString(),
   };
+  if (record) return { ...wire, forwarded: recordCard(msg.body, names) };
   if (msg.body.removed === true) return { ...wire, text: "", removed: true, ...(msg.body.recalled === true ? { recalled: true as const } : {}) };
   const { album, one } = filesOf(msg);
   if (album) {
@@ -461,7 +470,10 @@ function toWire(
   if (typeof replyToSeq === "number") {
     // (A quoted message an operator removed is quoted as one this reader cannot see: none of its words are left.)
     const q = visibleQuote && (visibleQuote.body as { removed?: unknown }).removed !== true ? visibleQuote : null;
-    if (q && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
+    if (q && q.kind === "forward" && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
+      // (Other people's words: said to be passed on, never quoted as its sender's.)
+      wire.replyTo = { seq: replyToSeq, visible: true, senderId: q.senderId, text: truncate(forwardedShort(q.body, names), QUOTE_MAX_CHARS), kind: "text" };
+    } else if (q && q.conversationId === msg.conversationId && q.seq === replyToSeq) {
       const preview = displayPreview(wireText(q), q.kind === "system" ? [] : q.mentions ?? []);
       const quote: Extract<NonNullable<WireMessage["replyTo"]>, { visible: true }> = {
         seq: replyToSeq,
@@ -639,7 +651,7 @@ export async function toWireForReaders(
           where m.kind = 'text' and ${postingRun("m", "cov")} and m.client_txn = cov.id::text
             and jsonb_typeof(x.e) = 'object' and lower(x.e ->> 'senderId') = r.reader_id::text
             and exists (select 1 from messages m ${visibleJoin("r.reader_id")}
-                         where m.conversation_id = cov.conversation_id and m.kind = 'file' and m.sender_id = r.reader_id
+                         where m.conversation_id = cov.conversation_id and m.kind in ('file', 'forward') and m.sender_id = r.reader_id
                            and m.seq = case when jsonb_typeof(x.e -> 'seq') = 'number' then (x.e ->> 'seq')::numeric end)
        ) covered on true
       where m.id = any($2::bigint[])`,
@@ -696,7 +708,9 @@ export async function toWireForReaders(
   const files = msgs.flatMap((m) => {
     if (!shownToAnyone.has(m.id) || m.body.removed === true) return [];
     // (An Agent's reply: a PDF it made has one, its title and pages.)
-    const attached = m.kind === "file" ? attachmentsOf(m.body).filter((f) => !withoutText(f)) : m.kind === "text" ? replyFilesOf(m.body) : [];
+    // (Of a record, the page asks for its lines: `recordLinesOf`.)
+    const of = asForwarded(m) ?? m;
+    const attached = of.kind === "file" ? attachmentsOf(of.body).filter((f) => !withoutText(f)) : of.kind === "text" ? replyFilesOf(of.body) : [];
     return attached.map((f) => ({ id: f.id, messageId: m.id }));
   });
   const previews = await previewsOf(q, files);
@@ -748,6 +762,7 @@ export async function toWireForReaders(
     );
     for (const r of rows) quotes.set(`${r.reader_id}|${r.conversation_id}|${r.seq}`, withObjectBody(toStored(r)));
   }
+  const names = await forwardedNames(q, [...msgs.filter((m) => shownToAnyone.has(m.id)), ...quotes.values()].flatMap((m) => (m.kind === "forward" && forwardedOf(m.body)?.record ? [m.body] : [])));
 
   // What a reply's tools found, and what its text's citations point at: each message by the same rule as the reply itself (VISIBLE_JOIN,
   // the reader's own), so a reader is pointed only at what they can open — not at a message from before they joined, of
@@ -768,7 +783,7 @@ export async function toWireForReaders(
          cross join unnest($2::uuid[], $3::bigint[]) as wanted (conversation_id, seq)
          join messages m on m.conversation_id = wanted.conversation_id and m.seq = wanted.seq
          ${visibleJoin("r.reader_id")}
-        where m.kind in ('text', 'file')`,
+        where m.kind in ('text', 'file', 'forward')`,
       [readers, wanted.map((r) => r.conversationId), wanted.map((r) => r.seq)],
     );
     for (const r of rows) foundSeen.add(`${r.reader_id}|${r.conversation_id}|${r.seq}`);
@@ -901,7 +916,7 @@ export async function toWireForReaders(
       const quoted = quotes.get(`${reader}|${m.conversationId}|${m.body.replyToSeq}`) ?? null;
       const quotedReport = quoted !== null && isReport(quoted) ? errands.get(quoted.id) : undefined;
       const quote = quoted !== null && isReport(quoted) && quotedReport?.ownerId !== reader ? null : quoted;
-      const wire = toWire(m, quote, proposalShown(proposals, m, reader), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
+      const wire = toWire(m, quote, proposalShown(proposals, m, reader), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key), names);
       if (wire.removed) {
         list.push(wire);
         continue;
@@ -1086,6 +1101,26 @@ export async function listMessages(
     nextBefore: found.length > limit ? page[0]!.seq : null,
     principals: await principalsOf(q, messages, { id: readerId, config }),
   };
+}
+
+/** All lines of the record at `seq` (合并转发), or null: it cannot be seen, or is no record (any more). */
+export async function recordLinesOf(q: Queryable, readerId: string, conversationId: string, seq: number): Promise<RecordLine[] | null> {
+  const { rows } = await q.query<MessageRow>(
+    `select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.seq = $3 and m.kind = 'forward'`,
+    [readerId, conversationId, seq],
+  );
+  const m = rows[0] && toStored(rows[0]);
+  if (!m || !forwardedOf(m.body)?.record) return null;
+  const lines = forwardedLines(m.body);
+  const names = await forwardedNames(q, [m.body]);
+  const previews = await previewsOf(q, lines.flatMap((l) => l.attachments.filter((f) => !withoutText(f)).map((f) => ({ id: f.id, messageId: m.id }))));
+  return lines.map(({ senderId, at, text, attachments, removed, agent, plainLinks, forwarded }) => ({
+    name: nameIn(names, senderId), at,
+    ...(text ? { text } : {}),
+    ...(attachments.length > 0 ? { files: attachments.map((f) => { const preview = previews.get(`${m.id}/${f.id.toLowerCase()}`); return { ...wireFile(f), ...(preview ? { preview } : {}) }; }) } : {}),
+    ...(removed.length > 0 ? { removedFiles: removed } : {}),
+    ...(agent ? { agent } : {}), ...(plainLinks ? { plainLinks } : {}), ...(forwarded ? { forwarded } : {}),
+  }));
 }
 
 /** One visible message, or null (not a member, not visible, or not there — indistinguishable). */

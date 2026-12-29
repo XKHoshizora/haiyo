@@ -12,6 +12,7 @@ import { selfFor } from "../memory/self.ts";
 import { isCard } from "../messages/card-label.ts";
 import { groupCanPoll, START_POLL } from "../messages/polls.ts";
 import { choiceCalls, OFFER_CHOICES } from "../messages/choices.ts";
+import { broughtWith, broughtWithSql, forwardEntry } from "../messages/forwarded.ts";
 import { KeyOriginError, ReplyWindows, resolveForRun, routeOf, type ResolvedRun } from "../models/resolve.ts";
 import type { RunDiagnostics } from "./diagnostics.ts";
 import { afterClaim } from "./runtime/deliveries.ts";
@@ -565,18 +566,20 @@ export class DbAgentPort implements AgentPort {
       // A tap that answers the Agent's question about what its owner typed: the one thing it can complete is a timer those words ask for.
       // Whether it does is for the timer's own reader to say (agents/exchange.ts), so that the tool offered here finds it there.
       const tapped = state.tap_only ? { tapOnly: true, ...((await ownerExchange(t, run.id)) !== null ? { continues: true as const } : {}) } : {};
-      const activity = ownerInstruction && ownerTurn(inSite, place, agent.ownerId, state);
+      // (A forward alone is their turn, and its files are read as any they send; but no word in it is theirs.)
+      const theirTurn = ownerTurn(inSite, place, agent.ownerId, state);
+      const activity = ownerInstruction && theirTurn;
       // One fact decides that a recording was already heard (`agent_heard`): the route never goes to Responses for it again.
       // Where other people are no statement is spent asking: the first plan shows whether its turn holds a recording
       // (`DbAgentPort.beginOnce`), and only then is this reply planned once more on the route that hears it (`audioRoute`).
       const hasAudio = async () => (await t.query(
         `select 1 from messages m ${VISIBLE_JOIN}
            join attachments a on a.message_id = m.id and a.conversation_id = m.conversation_id
-          where m.conversation_id = $2 and m.seq = any($3::bigint[]) and m.sender_id = $4 and a.mime like 'audio/%'
+          where m.conversation_id = $2 and (m.seq = any($3::bigint[]) or ${broughtWithSql("m", "$3::bigint[]")}) and m.sender_id = $4 and a.mime like 'audio/%'
             and not exists (select 1 from agent_heard h where h.agent_id = $1 and h.attachment_id = a.id) limit 1`,
         [agent.id, run.conversationId, state.call_seqs, agent.ownerId],
       )).rowCount === 1;
-      const asked = flagsOf().audioOmissions ? undefined : activity ? hasAudio : flagsOf().audioRoute ? async () => true : undefined;
+      const asked = flagsOf().audioOmissions ? undefined : theirTurn ? hasAudio : flagsOf().audioRoute ? async () => true : undefined;
       let resolved;
       try {
         resolved = await source.resolve(t, agent, levelOf(agent, state.lane, forOthers), asked);
@@ -848,7 +851,7 @@ export class DbAgentPort implements AgentPort {
         coversSeq: covers,
         timeZone: zone,
         group: cap,
-        ...(activity ? { ownerTurn: true as const } : {}),
+        ...(theirTurn ? { ownerTurn: true as const } : {}),
         ...(inSite && state.errand_id === null ? { hears: true as const } : {}),
         ...(source.route ? { route: source.route(resolved) } : {}),
         skipSummary,
@@ -1136,7 +1139,7 @@ export class DbAgentPort implements AgentPort {
     const asked = opening ? [] : askedOf(cause);
     const after = asked.length > 0 ? await causeLine(t, run.conversationId, asked) : 0;
     const namesakes = await namesakesHere(t, run.conversationId);
-    const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after, friend ? undefined : { route: routeOf(resolved.call) }))
+    const lines = opening ? [] : (await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES, unprompted ? undefined : seqsOf(cause), after, friend ? undefined : { route: routeOf(resolved.call) }, zone))
       .map((l) => ({ ...l, as: callName({ id: l.senderId, name: l.name, handle: l.handle }, namesakes), said: sayWhich(l.text, l.mentions, namesakes) }));
     const roster = friend ? [] : await groupRoster(t, run.conversationId);
     const people = friend ? [] : await groupPeople(t, run.conversationId);
@@ -1147,6 +1150,7 @@ export class DbAgentPort implements AgentPort {
     if (cause && answers && !answer) return { end: NOTHING_LEFT };
     // The lines it answers: whose they are, their pictures told apart from the older ones, their files what its record names.
     const owed = new Set(answer ? seqsOf(cause) : []);
+    const brought = broughtWith(lines.map((l) => ({ seq: l.seq, senderId: l.senderId, forward: l.forward !== null })).reverse(), owed, true);
     const person = answer && !answer.agent ? answer.senderId : null;
     if (person && person !== agent.ownerId) zone = await personZone(t, person);
     const ownName = owner.rows[0]!.display_name;
@@ -1184,6 +1188,8 @@ export class DbAgentPort implements AgentPort {
     const words = friend ? lines.map((l) => l.said) : saidOnce(lines.map((l) => ({ agent: l.agent, text: l.said })));
     const files = (l: (typeof lines)[number], refs: RunRefs | null) =>
       l.files.map((a) => ({ ...toAttachment(a, l.seq, run.conversationId, refs, l.own, owed.has(l.seq) ? "answered" : undefined), saysWhy: true as const }));
+    // (What somebody forwarded, they did not say.)
+    const ownWords = (l: (typeof lines)[number] | undefined) => (l === undefined || l.forward !== null ? "" : l.text);
     // Each entry, and how it is written with its files' numbers, once a reply that may read them is planned.
     const written = new Map<ContextEntry, (refs: RunRefs | null) => ContextEntry>();
     const write = (entry: (refs: RunRefs | null) => ContextEntry): ContextEntry => {
@@ -1192,11 +1198,12 @@ export class DbAgentPort implements AgentPort {
       return plain;
     };
     const entries: ContextEntry[] = lines.map((l, i) => write((refs) => {
-      const text = l.withQuote(words[i]!, refs);
+      const passed = l.forward === null ? null : forwardEntry(l.forward, l.files.length);
+      const text = passed && l.files.length > 1 ? passed.text : l.withQuote(words[i]!, refs);
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       // (`pinned`: one it answers that is too long for the room there is, and not the last here, is cut and not left out.)
-      return labelledEntry({ role: "user", text, attachments: files(l, refs), ...(l.files.length ? { source: { seq: l.seq, senderId: l.senderId } } : {}), ...(owed.has(l.seq) ? { pinned: true as const } : {}) }, {
+      return labelledEntry({ ...passed, role: "user", text, attachments: files(l, refs), ...(l.files.length ? { source: { seq: l.seq, senderId: l.senderId } } : {}), ...(owed.has(l.seq) || brought.has(l.seq) ? { pinned: true as const } : {}) }, {
         name: l.name, handle: l.handle, as: l.as, quoted: l.quote !== null,
         role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
       }, mark);
@@ -1235,7 +1242,7 @@ export class DbAgentPort implements AgentPort {
     // friends/groups.ts `queueGroup`): it is told which, last, as nothing else here asks it anything.
     const reminder = answer && !cause?.spoke && entries.at(-1)?.role === "assistant" ? write((refs) => {
       const sent = files(answer, refs);
-      return labelledEntry(stillOwed(answer.as, answer.said || (sent.length > 1 ? quotedAlbumLabel(sent) : sent.map(attachmentLabel).join(""))), null, mark);
+      return labelledEntry(stillOwed(answer.as, answer.said || (sent.length > 1 ? quotedAlbumLabel(sent) : sent.map(attachmentLabel).join("")), answer.forward !== null), null, mark);
     }) : null;
     if (reminder) entries.push(reminder);
     const moment = timed && says(timedTurn(timed, zone, this.deps.timers?.now?.() ?? now, saidShown(timed, after, false)));
@@ -1247,7 +1254,7 @@ export class DbAgentPort implements AgentPort {
     if (entries.at(-1)?.role !== "user") return { end: NOTHING_LEFT };
     // An answer to one line, no redraft and nothing it announced: what other Agents have just said is no news to anybody.
     if (cause && answer && !row.redraft && !state.follow_up_of && seqsOf(cause).length === 1)
-      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq), sentAlone(answer.said, files(answer, null)), wantsOf(cause)).map((e) => labelledEntry(e, null, mark)));
+      entries.push(...yourTurn(spokenSince(lines.map((l) => ({ seq: l.seq, agent: l.agent, as: l.senderId === agent.id ? null : l.as })), cause.seq), sentAlone(answer.said, files(answer, null), answer.forward !== null), wantsOf(cause)).map((e) => labelledEntry(e, null, mark)));
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
     // By name, the cost of each labelled line is known here. Set aside the lines it answers BEFORE the newest
     // replies spend the budget, and before any file's content does (`floor`). A pin alone could be left with no
@@ -1257,7 +1264,7 @@ export class DbAgentPort implements AgentPort {
     // older question back, and the system's own last line: a timer's moment, what it announced and did not do (with the reply that announced
     // it), what an opening is for.
     const announced = state.follow_up_of ? entries.findLastIndex((e) => e.role === "assistant") : -1;
-    const pins = entries.flatMap((e, i) => (e.closes || e === reminder || i === announced || (e.created && i === entries.length - 1) || owed.has(places[i]!) ? [i] : []));
+    const pins = entries.flatMap((e, i) => (e.closes || e === reminder || i === announced || (e.created && i === entries.length - 1) || owed.has(places[i]!) || brought.has(places[i]!) ? [i] : []));
     const history = (budget: number): { entries: ContextEntry[]; places: number[]; floor?: ConversationFloor } => {
       const held = (kept: ContextEntry[], places: number[]) => {
         const units = pins.flatMap((i) => (entries[i]!.closes ? [] : [[kept.indexOf(entries[i]!)]])).reverse();
@@ -1302,7 +1309,7 @@ export class DbAgentPort implements AgentPort {
         budget,
         planRatio: planned,
         ...kept,
-        personSaid: answer?.text ?? lines.findLast((l) => l.senderId !== agent.id)?.text ?? "",
+        personSaid: ownWords(answer ?? lines.findLast((l) => l.senderId !== agent.id)),
         ...(await filesToOpen(t, { agentId: agent.id, conversationId: run.conversationId, route: routeOf(resolved.call) }, could, resolved.vision)),
         topicStart: 0,
         leftOut: null,

@@ -21,8 +21,8 @@ import type { CloudProduct } from "./products.ts";
  *
  * ONLY THE OWNER'S TYPED WORDS LEAVE HAIYO. The assistant can usually read its owner's mail and files and act for them, so a sentence
  * somebody else wrote must not reach it, not even in quotes and with a warning. `linesOf` is the one reader: text the owner sent in this
- * one conversation, by its `text` field alone. A quote, a file, its name, a notice, a report, an earlier answer, a title and every
- * person's name have no way through it; where the owner's line came with a quote or a file, that fact is said and nothing of it. And only
+ * one conversation, by its `text` field alone. A quote, a file, its name, a forward, a notice, a report, an earlier answer, a title and every
+ * person's name have no way through it; where the owner's line came with a quote or a file, or is a forward, that fact is said and nothing of it. And only
  * what was written after this connection began (`Grant.sinceSeq`): never the chat before it, nor what an assistant it replaced was shown,
  * nor what was written while none was connected.
  *
@@ -44,7 +44,7 @@ export interface Line {
   /** When it was sent (ISO). */
   at: string;
   /** What came with it and is not shown here. */
-  notShown?: Array<"quote" | "file">;
+  notShown?: Array<"quote" | "file" | "forward">;
 }
 export interface Waiting {
   item: string;
@@ -63,15 +63,17 @@ const referenceOf = (runId: string, seqs: readonly number[]): string => `${runId
  * given (`$4`…), oldest first.
  */
 async function linesOf(q: Queryable, g: Grant, where: string, params: readonly unknown[]): Promise<Array<Line & { seq: number }>> {
-  const { rows } = await q.query<{ seq: string; body: MessageBody; created_at: Date }>(
-    `select m.seq::text as seq, m.body, m.created_at from messages m ${VISIBLE_JOIN}
-      where m.conversation_id = $2 and m.sender_id = $1 and m.seq > $3 and m.kind in ('text', 'file') and ${notReport("m")} and ${where}`,
+  const { rows } = await q.query<{ seq: string; kind: string; body: MessageBody; created_at: Date }>(
+    `select m.seq::text as seq, m.kind, m.body, m.created_at from messages m ${VISIBLE_JOIN}
+      where m.conversation_id = $2 and m.sender_id = $1 and m.seq > $3 and m.kind in ('text', 'file', 'forward') and ${notReport("m")} and ${where}`,
     [g.ownerId, g.conversationId, g.sinceSeq, ...params],
   );
   return rows
     .map((r) => {
-      const notShown: Line["notShown"] = [...(typeof r.body.replyToSeq === "number" ? (["quote"] as const) : []), ...(attachmentsOf(r.body).length > 0 ? (["file"] as const) : [])];
-      return { seq: Number(r.seq), text: typeof r.body.text === "string" ? r.body.text : "", at: r.created_at.toISOString(), ...(notShown.length > 0 ? { notShown } : {}) };
+      // (A forward is somebody else's words and files: that there is one, and nothing else.)
+      const forward = r.kind === "forward";
+      const notShown: Line["notShown"] = forward ? ["forward"] : [...(typeof r.body.replyToSeq === "number" ? (["quote"] as const) : []), ...(attachmentsOf(r.body).length > 0 ? (["file"] as const) : [])];
+      return { seq: Number(r.seq), text: !forward && typeof r.body.text === "string" ? r.body.text : "", at: r.created_at.toISOString(), ...(notShown.length > 0 ? { notShown } : {}) };
     })
     .sort((a, b) => a.seq - b.seq);
 }

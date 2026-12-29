@@ -17,7 +17,7 @@ export interface Line {
   /** Whose words these are, as the person sees them; absent on a notice of the site. */
   who?: Who;
   mine?: true;
-  /** What the app writes beside the name: 转述, 定时, 只有你能看到. */
+  /** What the app writes beside the name: 转述, 定时, 转发, 只有你能看到. */
   mark?: string;
   quote?: { who?: string; text: string };
   text: string;
@@ -75,6 +75,8 @@ export interface Place {
   errand?: "agent" | "person";
   /** Whom my errands here are for, by the errand's id: its own card names them (`errandFor`), the card of the vault does not. */
   asked?: ReadonlyMap<string, string>;
+  /** The lines of the forwarded records here, written out, by the record's number: the message itself has only its card. */
+  records?: ReadonlyMap<number, string>;
 }
 
 /** Whether what `m` says is passed on and not said: the app draws such words as they were written, and nobody in them. */
@@ -250,8 +252,9 @@ export function lineOf(m: WireMessage, me: string, names: Names, at: Place): Lin
     ...(m.card ? onChoice(m.card, text) : []),
     ...(m.proposal ? onDraft(m.proposal) : []),
     ...block("来源", (m.webSources ?? []).map((s) => `${s.n}. ${s.title} ${s.url}`)),
+    ...block("聊天记录", [at.records?.get(m.seq) ?? null]),
   ];
-  const mark = m.report ? "转述" : m.timed ? "定时" : undefined;
+  const mark = m.report ? "转述" : m.timed ? "定时" : m.forwarded === undefined ? undefined : "agent" in m.forwarded && m.forwarded.agent ? "转发自 Agent" : "转发";
   return {
     ...base,
     kind: "message",

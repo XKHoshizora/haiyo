@@ -64,7 +64,7 @@ describe("a command can only be the plain text of one fresh owner send", () => {
   });
 
   it("off by default, and neither the ordinary plugin chat nor a quote, forward, file or picked mention becomes a job", async () => {
-    const { owner, agent, pc, send, turn, view, count, take } = await setup();
+    const { owner, agent, pc, base, send, turn, view, count, take } = await setup();
     expect((await view()).enabled).toBe(false);
     const first = await send("before");
     expect(first.status).toBe(201);
@@ -77,6 +77,11 @@ describe("a command can only be the plain text of one fresh owner send", () => {
     expect((await send("file", { attachmentId: file.rows[0].id })).status).toBe(201);
     expect((await send("pick", { text: "@" + agent.name, mentions: [{ id: agent.id, start: 0, length: agent.name.length + 1 }] })).status).toBe(201);
     expect((await signed("/api/connector/chat/send", pc, { agentId: agent.id, clientTxn: "page", text: "1" })).status).toBe(200);
+    // Nor what the owner forwards there, from this chat or another, nor the note with it.
+    for (const [i, over] of [{}, { merged: true }, { note: "1" }].entries()) {
+      const sent = await call(owner, "POST", base + "/forwards", { from: agent.conversationId, seqs: [first.json.message.seq], clientTxn: "forwarded" + i, ...over });
+      expect([sent.status, sent.json.messages?.some((m: { desk?: true }) => m.desk)]).toEqual([201, false]);
+    }
     expect((await take()).json.deliver).toBeNull();
     expect(await count()).toBe(0);
   });

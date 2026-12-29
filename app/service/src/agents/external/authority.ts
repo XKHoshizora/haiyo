@@ -262,7 +262,7 @@ export async function writeDeferredAsk(t: Tx, agentId: string, conversationId: s
 export async function deferredAsksOf(q: Queryable, agentId: string, conversationId: string, choices = false): Promise<Map<number, DeferredAsk>> {
   const { rows } = await q.query<{ seq: string; kind: DeferredAsk["kind"]; authorised_by: string | null }>(
     `select message_seq::text as seq, kind, authorised_by from external_deferred_asks where agent_id = $1 and conversation_id = $2${choices
-      ? " and exists(select 1 from messages m where m.conversation_id=$2 and m.seq=external_deferred_asks.message_seq and m.kind in ('text','file'))" : ""}`,
+      ? " and exists(select 1 from messages m where m.conversation_id=$2 and m.seq=external_deferred_asks.message_seq and m.kind in ('text','file','forward'))" : ""}`,
     [agentId, conversationId],
   );
   return new Map(rows.map((r) => [Number(r.seq), { kind: r.kind, authorisedBy: r.authorised_by }]));
@@ -339,7 +339,7 @@ export type WriteMode =
 const RUN_FOR_WRITE = `select p.owner_id, r.conversation_id, r.caller_id, r.lane, r.status, r.error, r.owner_retry, r.offered_at is not null as offered, r.held_back_by is not null as held,
          r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision,
          exists (select 1 from external_run_asks k where k.run_id = r.id) as has_asks,
-         array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any($2::bigint[]) and m.sender_id = p.owner_id and m.kind in ('text','file')) as owners_seqs,
+         array(select m.seq::text from messages m where m.conversation_id = r.conversation_id and m.seq = any($2::bigint[]) and m.sender_id = p.owner_id and m.kind in ('text','file','forward')) as owners_seqs,
          exists (select 1 from errands e where e.id = r.errand_id and e.owner_id = p.owner_id and r.agent_id in (e.initiator_id, e.target_id)) as owners_errand,
          array(select q.seq::text || ':' || coalesce(q.rev::text, '')
                  from agent_runs c join external_run_asks q on q.run_id = c.id
@@ -451,7 +451,7 @@ export async function asksOf(q: Queryable, runIds: readonly string[]): Promise<M
   if (runIds.length === 0) return out;
   const { rows } = await q.query<Record<string, unknown>>(
     `select exists(select 1 from messages m where m.conversation_id=k.conversation_id and m.seq=k.seq
-                       and m.sender_id=k.caller_id and m.kind in ('text','file')) as typed,
+                       and m.sender_id=k.caller_id and m.kind in ('text','file','forward')) as typed,
             k.run_id, k.seq::text as seq, k.rev, k.kind, k.authorised_by, k.caller_id, k.lane, k.via, k.errand_id, k.errand_step, k.errand_report, k.errand_turn, k.errand_revision
        from external_run_asks k
       where k.run_id = any($1::uuid[]) and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq)

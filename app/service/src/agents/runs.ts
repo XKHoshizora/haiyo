@@ -1015,7 +1015,7 @@ const heardIn = (conversation: string, from: string, to: string | null): string 
       left join agent_runs hr on hp.kind = 'agent' and ${postingRun("hm", "hr")}
       left join lateral unnest(case when hp.kind = 'human' then array[hm.sender_id] else hr.asker_ids end) as hx (id) on true
      where hm.conversation_id = ${conversation} and hm.seq > ${from}${to === null ? "" : ` and hm.seq <= ${to}`}
-       and hm.kind in ('text', 'file'))`;
+       and hm.kind in ('text', 'file', 'forward'))`;
 
 /**
  * SQL: a run's `asker_ids` with `param` (a parameter position holding `Askers`; null: no call's) and those `heard`
@@ -2583,7 +2583,7 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
   );
   const gaveWay: Announced[] = greeting.rows.map((r) => ({ ownerId: agent.ownerId, conversationId, run: toWireRun(r) }));
   // An external Agent's: the owner's message is the owner's act (THE evaluator's row, `decideCall`).
-  const ask = standing === null ? null : runnable(decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human", typed: message.kind === "text" || message.kind === "file" }, message.seq));
+  const ask = standing === null ? null : runnable(decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human", typed: message.kind !== "tap" }, message.seq));
   const pair = await pairOf(t, agent.id, conversationId);
   if (pair.active !== null || pair.waiting > 0) {
     if (await foldCall(t, pair, ask, caller, message.seq, "human", askers)) return { ...noneTriggered(), runs: gaveWay };
@@ -2698,7 +2698,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   }
   const pair = await pairOf(t, agent.id, conversationId);
   const caller = callerOf(agent.ownerId, sender);
-  const decided = standing === null ? null : decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human", typed: message.kind === "text" || message.kind === "file" }, message.seq);
+  const decided = standing === null ? null : decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human", typed: message.kind !== "tap" }, message.seq);
   const told = noneTold();
   // The accounts in id order, last (the lock order), before the owner's number is decided under its lock.
   await lockAccounts(t, [agent.ownerId, sender]);
@@ -3727,7 +3727,7 @@ async function stopLockedRun(
 
 /**
  * Most replies name their calls directly. The two kinds of social turn have empty call_seqs: an Agent group
- * records the lines it chose to answer (friends/groups.ts `GroupCause`, a person's line and those kept under it), and a pair's CONTINUE answers the last text or file it saw, never an opener.
+ * records the lines it chose to answer (friends/groups.ts `GroupCause`, a person's line and those kept under it), and a pair's CONTINUE answers the last text, file or forward it saw, never an opener.
  * A group's inherited audience (group_cause.asked) still limits what a reply to another Agent may read.
  * A reply nobody asked for (and its owner's 重试 of one) has none either: it answers the message it was decided on, its origin
  * (origin.ts), so that message's recall stops it like a call's. A reminder come due answers every line it was set from (agents/timers;
@@ -3735,7 +3735,7 @@ async function stopLockedRun(
  */
 export const callsForRecall = `coalesce(${personLinesSql("r")}, case
   when r.friendship_id is not null and r.opener is null then array[
-    (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file'))]
+    (select max(f.seq) from messages f where f.conversation_id = r.conversation_id and f.seq <= r.covers_seq and f.kind in ('text', 'file', 'forward'))]
   when ${originOnlySql("r")} then array[r.origin_seq]
   when r.timed is not null then (select array_agg(s.seq::bigint) from jsonb_array_elements_text(coalesce(r.timed -> 'saidSeqs', jsonb_build_array(r.timed -> 'saidSeq'))) s (seq))
   else coalesce(r.call_seqs, array[r.covers_seq]) end)`;
