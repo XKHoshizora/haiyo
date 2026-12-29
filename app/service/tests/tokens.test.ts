@@ -712,11 +712,13 @@ describe("replies learn their model's ratio; what they are held at does not depe
       const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, name: "Planner", model: { source: "site", id: "small" }, persona: PERSONA, memory: false });
       expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
       for (let i = 0; i < 24; i++) await say(mia, g, englishText(i));
-      await say(mia, g, `@${name}_bot go on`);
+      // Somebody else asks: what is set before that (friends/said-before.ts `ONLY_THIS`) never costs the question its place.
+      await say(ned, g, `@${name}_bot go on`);
       const calls = gateway.calls.length;
       gateway.reply("OK.");
       expect(await app.agentWorker.runOnce()).toBe(true);
       expect(gateway.calls.length).toBe(calls + 1);
+      expect(textsOf(lastCall()).at(-1)!.endsWith(`｜群成员〕@${name}_bot go on`)).toBe(true);
       return textsOf(lastCall()).length;
     };
     const none = await shownWith("gpa", null);

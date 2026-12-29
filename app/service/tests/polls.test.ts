@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { ONLY_CALLED, ONLY_THIS } from "../src/agents/friends/said-before.ts";
 import { partText } from "../src/agents/runtime/context.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -193,17 +194,31 @@ it("a departing voter stays named, a pending deletion cannot tap, and a tombston
 });
 
 it("a tap on the Agent's own option can start a poll, and undoing 162 preserves the choice and the poll's words", async () => {
-  const { owner, guest, room, ask } = await prepare();
+  const { owner, guest, other, room, ask } = await prepare();
   const seq = await ask(guest);
   await answer(owner, room, seq, 0);
   const source = await say(guest, room);
   gateway.callTools([{ name: "offer_choices", input: { question: "选哪个", options: input.options } }]).reply("选吧");
   await app.agentWorker.runOnce();
   const choice = source + 1;
+  await say(other, room, "停车位在哪边？");
   expect((await api(app, guest, "POST", path(room) + "/" + choice + "/card", { option: 1, clientTxn: "choose" })).status).toBe(201);
   gateway.reply("好");
   await app.agentWorker.runOnce();
   expect(gateway.calls.at(-1)?.tools?.some(t => t.name === "start_poll")).toBe(true);
+  // The tap finishes what was asked before it: none of that is mere background.
+  const told = () => [ONLY_CALLED, ONLY_THIS].some((s) => JSON.stringify(gateway.calls.at(-1)!.messages).includes(s));
+  expect(told()).toBe(false);
+  // Nor is the poll's own record, asked about right after: nobody wrote it.
+  await say(guest, room, "@host_bot 现在谁投了？");
+  gateway.reply("一个人");
+  await app.agentWorker.runOnce();
+  expect(told()).toBe(false);
+  await say(other, room, "停车位有几个？");
+  await say(guest, room, "@host_bot 那现在呢？");
+  gateway.reply("还是一个人");
+  await app.agentWorker.runOnce();
+  expect(told()).toBe(true);
   expect((await read(owner, room, seq)).card.closed).toBeNull();
   await app.realtime.idle();
   const url = testDatabaseUrl();

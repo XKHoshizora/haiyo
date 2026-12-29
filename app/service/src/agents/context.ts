@@ -51,7 +51,7 @@ import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedRead
 import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withDeliveries, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
 import { DOCX_MIME, PDF_MIME } from "../attachments/making/document.ts";
 import { madeFiles } from "../attachments/making/store.ts";
-import { spokenSince, yourTurn } from "./friends/said-before.ts";
+import { ONLY_CALLED, ONLY_THIS, spokenSince, yourTurn } from "./friends/said-before.ts";
 import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
@@ -77,6 +77,7 @@ import {
   IMAGE_MAX_BYTES,
   isAlbumEntry,
   holdsNewest,
+  MIN_CONVERSATION_TOKENS,
   minimalTokens,
   OPEN_FIRST,
   OPEN_WANTED,
@@ -213,6 +214,8 @@ export interface ContextRun {
     namesakes?: Namesakes;
     /** The one call the reply answers, when it does nothing else: other Agents who have just spoken are named to it, last (friends/said-before.ts). */
     turn?: number;
+    /** The one message the reply is for, called or not (`turn`, or what a reply nobody asked for was started by): the system says so in front of it (friends/said-before.ts `ONLY_THIS`). */
+    only?: number;
   } | null;
   /**
    * The ratio the context is planned at (metering/tokens.ts `planRatio` of the model's learned ratio, read once by the
@@ -659,6 +662,10 @@ interface Loaded {
   personSaid?: string;
   /** Of a `user` message, its sender's own text, or what they picked: no quote, no file. */
   says?: string;
+  /** Somebody's message with no word beside whom it mentions, not even a quote or a file. */
+  bare?: true;
+  /** It picks one of the Agent's own options: it finishes what was asked before. */
+  pick?: true;
   quote: number | null;
   calls: number[];
   /** Its entry: as loaded, without numbers; with a reply's numbers once what is shown is known (`build`, `loadContext`). */
@@ -1389,6 +1396,8 @@ async function loadPage(
     const loadedOne: Loaded = { day: dayOf(r.created_at, now, zone), quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (role === "user") loadedOne.says = (picked && choice ? choice.card.options[choice.selected!] : r.text) ?? "";
+    if (role === "user" && picked) loadedOne.pick = true;
+    if (speaker !== null && replyTo === null && passed === null && (r.attachments ?? []).length === 0 && noWords(r.text ?? "", r.mentions)) loadedOne.bare = true;
     if (choice && Number(choice.seq) === seq) {
       const fact = cardFactOf(choice, stamp, namesakes);
       // Keep the state immediately after a possible replay. File references can match only on the numbered pass.
@@ -1484,6 +1493,33 @@ function bySystem(text: string, mark: string): string {
 
 /** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded), and the day of what is not the Agent's own. */
 const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.entry.role === "user" ? { ...l.entry, day: l.day } : l.entry, l.speaker, mark);
+
+/** Whether `text` has not a word beside whom it calls. */
+const noWords = (text: string, mentions: readonly Mention[] | null): boolean =>
+  !/[\p{L}\p{N}]/u.test((mentions ?? []).toSorted((a, b) => b.start - a.start).reduce((t, m) => t.slice(0, m.start) + t.slice(m.start + m.length), text));
+
+/** What `beforeIt` reads of a message. */
+type Said = Pick<Loaded, "bare" | "pick"> & { entry: Pick<ContextEntry, "role" | "created"> };
+
+/**
+ * What the system says in front of the message at `target` of `lines` as they are shown, the one a reply is for (friends/said-before.ts), or null:
+ * where nobody else's message stands before it since the Agent last spoke (the system's own facts are nobody's writing), and for a tap on the
+ * Agent's own options, which finishes what was asked before. `called`: the message calls the Agent (no reply nobody asked for). (Exported with `behindLine` for scripts/try-dated.mjs, which sends what is sent here.)
+ */
+export function beforeIt(lines: readonly Said[], target: number, called: boolean): string | null {
+  const it = lines[target];
+  if (it === undefined || it.pick) return null;
+  if (lines.slice(0, target).findLast((l) => !l.entry.created)?.entry.role !== "user") return null;
+  return called && it.bare ? ONLY_CALLED : ONLY_THIS;
+}
+
+/** `entry` behind `words`, the system's own: in front of its label, wherever that is. */
+export function behindLine(entry: ContextEntry, mark: string, words: string): ContextEntry {
+  const line = `${systemLabel(mark)}${words}\n`;
+  const cut = entry.cut ? { cut: { ...entry.cut, head: line + entry.cut.head } } : {};
+  if (isAlbumEntry(entry)) return { ...entry, ...cut, lead: line + (entry.lead ?? "") };
+  return { ...entry, ...cut, text: line + entry.text, ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: line + entry.cardFact.brief } } : {}) };
+}
 
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
@@ -1916,7 +1952,17 @@ export async function loadContext(
   // (An old message a call quotes, brought back from before the page, was not said just now.)
   const spoken = ordered.filter((l) => ordinary.has(l)).map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
-  const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last.map((e) => labelledEntry(e, null, mark))];
+  // (Not where it is told at the end that it is its turn, `last`: the two were not measured together.)
+  const target = run.group?.only === undefined || last.length > 0 ? -1 : ordered.findIndex((l) => l.seq === run.group!.only && !l.entry.created);
+  const words = beforeIt(ordered, target, run.group?.turn !== undefined);
+  const asShown = (): ContextEntry[] => {
+    const plain = [...ordered.map((l) => shown(l, mark)), ...last.map((e) => labelledEntry(e, null, mark))];
+    if (words === null || mark === null) return plain;
+    // Only where some of what it speaks of has room as well, beside the newest message whole (and beside what the system text may still say of
+    // what is not shown, `measureHistory`): it never costs that message its place, nor the summary.
+    const behind = plain.map((e, i) => (i === target ? behindLine(e, mark, words) : e));
+    return fitsWhole(behind, budget - MIN_CONVERSATION_TOKENS, ratio) ? behind : plain;
+  };
   let entries = asShown();
   /** The place of the newest message somebody wrote, and the older words that may go before it (`olderWords`); "": none. */
   const newest = ordered.findLastIndex((l) => l.entry.role === "user" && !l.entry.created);

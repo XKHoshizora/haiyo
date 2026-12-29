@@ -20,7 +20,7 @@ import { estimateTokens } from "../src/metering/tokens.ts";
 import { storedFilesProblem, type AttachmentRef } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
-import { markOf, mustCreateAgent, PNG } from "./helpers/agents.ts";
+import { behind, markOf, mustCreateAgent, PNG } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -548,7 +548,7 @@ describe("an album, on the real port", () => {
       "[文件：m2.txt]",
       "米",
       "我的两个",
-      expect.stringMatching(new RegExp(`^〔${mark} [^〕]*albgn[^〕]*〕@albg_bot 看看上面的$`)),
+      expect.stringMatching(new RegExp(`^${behind(mark)}〔${mark} [^〕]*albgn[^〕]*〕@albg_bot 看看上面的$`)),
     ]);
   });
 });

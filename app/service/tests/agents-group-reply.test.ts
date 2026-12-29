@@ -1,14 +1,15 @@
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { labelledEntry } from "../src/agents/context.ts";
-import { yourTurn } from "../src/agents/friends/said-before.ts";
+import { beforeIt } from "../src/agents/context.ts";
+import { ONLY_CALLED, ONLY_THIS, yourTurn } from "../src/agents/friends/said-before.ts";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
 import { CARE, groupSystemText, OLD_MATTER, systemPrompt, UNASKED_PASSAGE, weeksAround } from "../src/agents/runtime/prompt.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
-import { markOf, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { behind, markOf, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -311,7 +312,7 @@ describe("a reply in a group", () => {
           { type: "text", text: `〔${m} ned｜群成员〕@other_bot 今天几号？` },
           { type: "text", text: `〔${m} 阿杰｜Agent〕十一月十七日。` },
           { type: "text", text: `〔${m} owen｜你的主人〕我也在` },
-          { type: "text", text: `〔${m} mia｜群成员〕@helper_bot 帮我们总结一下` },
+          { type: "text", text: `${behind(m)}〔${m} mia｜群成员〕@helper_bot 帮我们总结一下` },
         ],
       },
     ]);
@@ -367,11 +368,75 @@ describe("a reply in a group", () => {
           { type: "text", text: `〔${m} owen｜你的主人〕补充一句` },
           { type: "text", text: `〔${m} ned｜群成员〕` },
           { type: "text", text: "[文件：notes.txt]\n第一行\nsecond line\n" },
-          { type: "text", text: `〔${m} mia｜群成员〕\n> 补充一句\n@helper_bot 那这个呢` },
+          { type: "text", text: `${behind(m)}〔${m} mia｜群成员〕\n> 补充一句\n@helper_bot 那这个呢` },
         ],
       },
     ]);
     expect(JSON.stringify(gateway.calls.slice(first))).not.toContain("OLD-FILE-gr5");
+  });
+
+  it("the message it is for stands behind the word that the rest is background: only after others' messages since it last spoke, and with a message that only calls, the one before it", async () => {
+    const { mia, owner, ned, g, agent } = await world();
+    await addOwn(owner, g, agent.id);
+    const given = () => lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
+    await say(mia, g, "@helper_bot 第一个问题");
+    await answer("第一个回答");
+    expect(given()).toEqual([expect.not.stringContaining(ONLY_THIS)]);
+    await say(mia, g, "@helper_bot 那第二个呢");
+    await answer("第二个回答");
+    expect(given()).toEqual([expect.not.stringContaining(ONLY_THIS)]);
+    await say(owner, g, "以后每天七点叫我");
+    await say(ned, g, "菜板发霉了还能用吗？");
+    await say(mia, g, "@helper_bot");
+    await answer("换一块吧。");
+    let m = markOf(lastCall());
+    expect(given()).toEqual([`〔${m} owen｜你的主人〕以后每天七点叫我`, `〔${m} ned｜群成员〕菜板发霉了还能用吗？`, `${behind(m, ONLY_CALLED)}〔${m} mia｜群成员〕@helper_bot`]);
+    // A mark beside the call is no word of what for; one word is, and it is the message itself again.
+    await say(ned, g, "那盐呢？");
+    await say(mia, g, "@helper_bot ？");
+    await answer("盐可以。");
+    m = markOf(lastCall());
+    expect(given()).toEqual([`〔${m} ned｜群成员〕那盐呢？`, `${behind(m, ONLY_CALLED)}〔${m} mia｜群成员〕@helper_bot ？`]);
+    await say(ned, g, "好");
+    await say(mia, g, "@helper_bot 醋呢");
+    await answer("醋也行。");
+    m = markOf(lastCall());
+    expect(given()).toEqual([`〔${m} ned｜群成员〕好`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 醋呢`]);
+  });
+
+  it("... and of a request sent in several messages, somebody else's in between, it is told the last, and never which belong to it", async () => {
+    const { mia, ned, owner, g, agent } = await world();
+    await addOwn(owner, g, agent.id);
+    await say(mia, g, "帮我把下面这句翻成英文");
+    await say(ned, g, "哈哈哈");
+    await say(mia, g, "周六两点老地方见");
+    await say(mia, g, "@helper_bot 就这句");
+    await answer("See you at two on Saturday, the usual place.");
+    const m = markOf(lastCall());
+    const given = lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
+    expect(given).toEqual([`〔${m} mia｜群成员〕帮我把下面这句翻成英文`, `〔${m} ned｜群成员〕哈哈哈`, `〔${m} mia｜群成员〕周六两点老地方见`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 就这句`]);
+  });
+
+  it("... and only where somebody called it is it told that it was called", () => {
+    const [said, wordless, own, fact] = [{ entry: { role: "user" } }, { entry: { role: "user" }, bare: true }, { entry: { role: "assistant" } }, { entry: { role: "user", created: true } }] as Array<Parameters<typeof beforeIt>[0][number]>;
+    expect([beforeIt([said!, wordless!], 1, true), beforeIt([said!, wordless!], 1, false), beforeIt([said!, said!], 1, true)]).toEqual([ONLY_CALLED, ONLY_THIS, ONLY_THIS]);
+    // Nothing of anybody's before it, a tap, a message that is not there.
+    expect([beforeIt([own!, fact!, said!], 2, true), beforeIt([said!, { ...said!, pick: true }], 1, true), beforeIt([said!], -1, true), beforeIt([said!, fact!, said!], 2, true)]).toEqual([null, null, null, ONLY_THIS]);
+  });
+
+  it("... and a call that quotes what is there no more is not one without a word of what for", async () => {
+    const { mia, ned, owner, g, agent } = await world();
+    await addOwn(owner, g, agent.id);
+    const gone = await say(mia, g, "那句不对");
+    await say(ned, g, "晚饭谁订位？");
+    const call = await api(app, mia, "POST", `/api/conversations/${g}/messages`, { text: "@helper_bot", replyToSeq: gone, clientTxn: `gr${++txn}` });
+    expect(call.status).toBe(201);
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/messages/${gone}/recall`, {})).status).toBe(200);
+    await answer("你指哪句？");
+    const m = markOf(lastCall());
+    const given = lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
+    expect(given.at(-2)).toBe(`〔${m} ned｜群成员〕晚饭谁订位？`);
+    expect(given.at(-1)!.startsWith(`${behind(m)}〔${m} mia｜群成员〕`)).toBe(true);
   });
 
   it("stores its reasoning as its own conversation does — what message text refuses removed, trimmed, at most 32 000 characters — and nothing anyone but its owner reads or is pushed carries the reasoning or the persona", async () => {
@@ -771,7 +836,7 @@ describe("how much of the group it is shown", () => {
     const { call, hold } = await answerHeld(agent.id, g);
     const m = markOf(call);
     const shown = labelled(call);
-    expect(shown.slice(-2)).toEqual([`〔${m} ned｜群成员〕`, `〔${m} mia｜群成员〕@helper_bot 总结一下`]);
+    expect(shown.slice(-2)).toEqual([`〔${m} ned｜群成员〕`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`]);
     // The newest of the 90 that fit, with no gap; the file by its name: its text does not fit after them.
     const kept = shown.slice(0, -2);
     expect(kept.length).toBeGreaterThan(0);
@@ -804,7 +869,7 @@ describe("how much of the group it is shown", () => {
     expect(labelled(call)).toEqual([
       ...sent.slice(22).map((t, i) => `〔${m} ${(22 + i) % 2 === 0 ? "mia" : "ned"}｜群成员〕${t}`),
       `〔${m} ned｜群成员〕`,
-      `〔${m} mia｜群成员〕@helper_bot 总结一下`,
+      `${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`,
     ]);
     expect(JSON.stringify(call.messages)).toContain(`[文件：notes.txt]\\n${FILE_TEXT}`);
     expect(historyTokens(call)).toBeGreaterThan(3000);
@@ -858,7 +923,7 @@ describe("with AGENT_GROUP_CONTEXT_TOKENS=2000", () => {
     const call = small.calls.at(-1)!;
     const m = markOf(call);
     const shown = labelled(call);
-    expect(shown.at(-1)).toBe(`〔${m} mia｜群成员〕@helper_bot 总结一下`);
+    expect(shown.at(-1)).toBe(`${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`);
     const kept = shown.slice(0, -1);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept).toEqual(sent.slice(-kept.length).map((t) => `〔${m} mia｜群成员〕${t}`));

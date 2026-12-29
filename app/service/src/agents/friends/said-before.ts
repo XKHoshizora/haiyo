@@ -100,6 +100,19 @@ export function yourTurn(names: readonly string[], alone: "" | "图片" | "文�
   return [{ role: "user", attachments: [], created: true, closes: words, text: `（系统：${words}）` }];
 }
 
+/**
+ * What stands right before the message a reply in an ordinary group is for (agents/context.ts `beforeIt`), when others wrote before it since the
+ * Agent last spoke: a provider is given all of that as one turn, and a model took up what was in it as well: asked how to save dry bread, it
+ * answered and went on to a wake-up call of three days ago, or set it. The service says which message it is, and that is all it knows: what else
+ * belongs to the same request (one sent in several, a line of somebody else's in between, what was forwarded for it) is the model's to judge. Said of
+ * all that stands above without that, or placed by rules where a request may have begun, it made part of the request background.
+ * Measured on made-up talks used once (2026-12-30, 30 answers each, right without and with it): Haiku 5.5 22 and 26, Luna 5.6 27 and 30; on
+ * talks that point back to what was said earlier, the same with it as without. In the system text, or after the message, such words did little.
+ */
+export const ONLY_THIS = "这次要接的是下面这一条。它可能接着同一个人刚发的几条，那就一起看；上面别的事都不用管。";
+/** ... and before one that only calls the Agent, with no word of what for: told the other, a model answered 「在呢，怎么啦？」. */
+export const ONLY_CALLED = "下面这一条只叫了你，没说是什么事：多半是要你接刚刚发的那几条，看它们在说什么。再往上的旧事都不用管。";
+
 /** What a message without a word of its own brought: a forward, pictures, or files of any other kind among them. "" when it has words. */
 export const sentAlone = (said: string, files: ReadonlyArray<{ image: boolean }>, forwarded = false): "" | "图片" | "文件" | "那段转发" =>
   forwarded ? "那段转发" : said.trim() !== "" || files.length === 0 ? "" : files.every((f) => f.image) ? "图片" : "文件";
