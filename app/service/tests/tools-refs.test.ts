@@ -67,6 +67,12 @@ describe("what a reply's token-shaped strings become", () => {
     ]);
   });
 
+  it("a place left for a number that never came goes too, and cites nothing", () => {
+    const run = numbered();
+    expect(takeCites("〔ref〕我查一下〔Ref 〕，那天是周二〔?〕。〔〕〔 〕〔？〕〔m0〕", run)).toEqual({ text: "我查一下，那天是周二。", cites: [] });
+    expect(takeCites("〔reference〕〔refs〕〔??〕", run).text).toBe("〔reference〕〔refs〕〔??〕");
+  });
+
   it("what is not token-shaped stays as written", () => {
     const kept = "〔注〕〔m1·k7q2〕〔m1234567〕〔x1〕〔m〕〔1〕〔m-1〕【m1】〔ｍ1·k7〕";
     expect(takeCites(kept, numbered())).toEqual({ text: kept, cites: [] });
@@ -350,6 +356,7 @@ describe("what streams of a reply offered tools holds back only an open `〔` th
       ["末尾是〔m1", "末尾是"],
       ["控制\u0001〔m1\u0002〕字", "控制字"],
       ["主〔m〔m2〕1〕人", "主人"],
+      ["那天〔ref〕是〔？〕周二〔re", "那天是周二"],
     ];
     for (const kind of ["text", "reasoning"] as const) {
       for (const [text, expected] of cases) {

@@ -5,7 +5,8 @@
  * `withoutMarkPlaced`, the group mark's pass). Between `〔` and `〕`: `m` or `f`, then one to six digits, spaces around
  * each, read once its inside is NFKC-normalised (full-width letters, digits and spaces are the ones they stand for) and
  * as the number it writes (leading zeros dropped: `〔f01〕` and `〔ｆ１〕` are `f1`). The brackets themselves are the
- * real `〔` `〕` only. Pure, and imports nothing, so the mark's pass and the numbers' can both use it.
+ * real `〔` `〕` only. A place left for a number that never came (`〔ref〕`, `〔?〕`, `〔〕`: a model with nothing to cite writes the word it was
+ * told of) is one too, of the number none has. Pure, and imports nothing, so the mark's pass and the numbers' can both use it.
  */
 
 /** A token's brackets. */
@@ -23,9 +24,13 @@ const INSIDE = /^\s*([mf])\s*([0-9]{1,6})\s*$/i;
 /** The same for a run offered the web tool, whose results are numbered `w` too (tools/web/tool.ts). */
 const INSIDE_WEB = /^\s*([mfw])\s*([0-9]{1,6})\s*$/i;
 
-/** How one begins — `〔`, `〔m`, `〔m1`, as `INSIDE` allows them — once normalised. */
-const BEGINNING = /^〔\s*(?:[mf]\s*(?:[0-9]{1,6}\s*)?)?$/i;
-const BEGINNING_WEB = /^〔\s*(?:[mfw]\s*(?:[0-9]{1,6}\s*)?)?$/i;
+/** The inside of a place left for a number, once normalised, and the number it is read as: numbering starts at 1. */
+const UNFILLED = /^\s*(?:ref|\?)?\s*$/i;
+const NO_NUMBER = "m0";
+
+/** How one begins — `〔`, `〔m`, `〔m1`, `〔re`, as `INSIDE` and `UNFILLED` allow them — once normalised. */
+const BEGINNING = /^〔\s*(?:[mf]\s*(?:[0-9]{1,6}\s*)?|r|re|ref\s*|\?\s*)?$/i;
+const BEGINNING_WEB = /^〔\s*(?:[mfw]\s*(?:[0-9]{1,6}\s*)?|r|re|ref\s*|\?\s*)?$/i;
 
 /** `m` or `f` and the number written, as a number: `m1`. */
 const numbered = (letter: string, digits: string): string => `${letter.toLowerCase()}${Number(digits)}`;
@@ -37,8 +42,9 @@ const numbered = (letter: string, digits: string): string => `${letter.toLowerCa
  */
 export function tokenRef(s: string, web = false): string | null {
   if (s.length > INSIDE_MAX) return null;
-  const m = (web ? INSIDE_WEB : INSIDE).exec(s.normalize("NFKC"));
-  return m ? numbered(m[1]!, m[2]!) : null;
+  const inside = s.normalize("NFKC");
+  const m = (web ? INSIDE_WEB : INSIDE).exec(inside);
+  return m ? numbered(m[1]!, m[2]!) : UNFILLED.test(inside) ? NO_NUMBER : null;
 }
 
 /** Whether `s` (from a `〔`, no `〕` after it) is how a token-shaped string begins (`web`: as `tokenRef`). */
