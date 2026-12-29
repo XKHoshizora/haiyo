@@ -51,7 +51,7 @@ import { baseOf, countPlaced, readSummary, shownSummary, stayOf, type PlacedRead
 import { askResultOf, hasExcerpt, mostRecent, toolCallsOf, withDeliveries, withReplay, type AskedFacts, type ReplayFacts, type ReplayScope } from "./replay.ts";
 import { DOCX_MIME, PDF_MIME } from "../attachments/making/document.ts";
 import { madeFiles } from "../attachments/making/store.ts";
-import { spokenSince, yourTurn } from "./friends/said-before.ts";
+import { ONLY_THIS, spokenSince, yourTurn } from "./friends/said-before.ts";
 import { XLSX_MIME } from "../attachments/making/table.ts";
 import { ASK_AGENT } from "./tools/ask.ts";
 import { GENERATE_IMAGE } from "./tools/image-words.ts";
@@ -213,6 +213,8 @@ export interface ContextRun {
     namesakes?: Namesakes;
     /** The one call the reply answers, when it does nothing else: other Agents who have just spoken are named to it, last (friends/said-before.ts). */
     turn?: number;
+    /** The one message the reply is for, called or not (`turn`, or what a reply nobody asked for was started by): what came before it is background (friends/said-before.ts `ONLY_THIS`). */
+    only?: number;
   } | null;
   /**
    * The ratio the context is planned at (metering/tokens.ts `planRatio` of the model's learned ratio, read once by the
@@ -659,6 +661,8 @@ interface Loaded {
   personSaid?: string;
   /** Of a `user` message, its sender's own text, or what they picked: no quote, no file. */
   says?: string;
+  /** Somebody's message that calls and says no more, not even with a quote or a file: it means what stands before it. */
+  bare?: true;
   quote: number | null;
   calls: number[];
   /** Its entry: as loaded, without numbers; with a reply's numbers once what is shown is known (`build`, `loadContext`). */
@@ -1389,6 +1393,7 @@ async function loadPage(
     const loadedOne: Loaded = { day: dayOf(r.created_at, now, zone), quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (role === "user") loadedOne.says = (picked && choice ? choice.card.options[choice.selected!] : r.text) ?? "";
+    if (role === "user" && !picked && !quoted && passed === null && (r.attachments ?? []).length === 0 && noWords(r.text ?? "", r.mentions)) loadedOne.bare = true;
     if (choice && Number(choice.seq) === seq) {
       const fact = cardFactOf(choice, stamp, namesakes);
       // Keep the state immediately after a possible replay. File references can match only on the numbered pass.
@@ -1484,6 +1489,18 @@ function bySystem(text: string, mark: string): string {
 
 /** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded), and the day of what is not the Agent's own. */
 const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.entry.role === "user" ? { ...l.entry, day: l.day } : l.entry, l.speaker, mark);
+
+/** Whether `text` has not a word beside whom it calls. */
+const noWords = (text: string, mentions: readonly Mention[] | null): boolean =>
+  !/[\p{L}\p{N}]/u.test((mentions ?? []).toSorted((a, b) => b.start - a.start).reduce((t, m) => t.slice(0, m.start) + t.slice(m.start + m.length), text));
+
+/** `entry`, the message a reply is for, behind the system's word that what stands before it is background (friends/said-before.ts `ONLY_THIS`): in front of its label, wherever that is. */
+function behindLine(entry: ContextEntry, mark: string): ContextEntry {
+  const line = `${systemLabel(mark)}${ONLY_THIS}\n`;
+  const cut = entry.cut ? { cut: { ...entry.cut, head: line + entry.cut.head } } : {};
+  if (isAlbumEntry(entry)) return { ...entry, ...cut, lead: line + (entry.lead ?? "") };
+  return { ...entry, ...cut, text: line + entry.text, ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: line + entry.cardFact.brief } } : {}) };
+}
 
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
@@ -1916,7 +1933,14 @@ export async function loadContext(
   // (An old message a call quotes, brought back from before the page, was not said just now.)
   const spoken = ordered.filter((l) => ordinary.has(l)).map((l) => ({ seq: l.seq, agent: l.speaker === null || l.speaker.role === "Agent", as: l.speaker?.as ?? null }));
   const last = run.group?.turn === undefined ? [] : yourTurn(spokenSince(spoken, run.group.turn));
-  const asShown = (): ContextEntry[] => [...ordered.map((l) => shown(l, mark)), ...last.map((e) => labelledEntry(e, null, mark))];
+  // The message it is for, and with one that only calls the message before it, which it means: a model answered such a call 「在呢，怎么啦？」.
+  // Nothing is said of what stands before it right after the Agent's own words (then the message begins a turn by itself), nor where it is
+  // told at the end that it is its turn (`last`: measured by itself, and what others have just said is then no mere background).
+  const theirs = (at: number) => ordered[at]?.entry.role === "user";
+  const target = run.group?.only === undefined ? -1 : ordered.findIndex((l) => l.seq === run.group!.only && !l.entry.created);
+  const first = target > 0 && ordered[target]!.bare && theirs(target - 1) ? target - 1 : target;
+  const only = last.length === 0 && theirs(first - 1) ? first : -1;
+  const asShown = (): ContextEntry[] => [...ordered.map((l, i) => (i === only && mark !== null ? behindLine(shown(l, mark), mark) : shown(l, mark))), ...last.map((e) => labelledEntry(e, null, mark))];
   let entries = asShown();
   /** The place of the newest message somebody wrote, and the older words that may go before it (`olderWords`); "": none. */
   const newest = ordered.findLastIndex((l) => l.entry.role === "user" && !l.entry.created);

@@ -1,3 +1,4 @@
+import { ONLY_THIS } from "../src/agents/friends/said-before.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NOTHING, type RunEnd } from "../src/agents/runtime/port.ts";
 import { queueRun, type Announced } from "../src/agents/runs.ts";
@@ -179,10 +180,14 @@ describe("its seed is its origin, never a call (T2 fix 1, F10)", () => {
   it("its owner's 重试 of a failed one is the owner's own reply answering no call, with the same origin: no line about calls, nothing refused for the seed, and not retried twice", async () => {
     const w = await world();
     const anna = await agentIn(w.owner, "anna", w.g);
+    await say(w.member, w.g, "以后每天七点叫我");
     const seed = await say(w.third, w.g, "今晚做什么菜好？");
     await unasked(anna, w.g, seed);
     gateway.fail("provider_unavailable");
     expect(await app.agentWorker.runOnce()).toBe(true);
+    // What it is for is set apart from what was said before (friends/said-before.ts `ONLY_THIS`), in its retry too.
+    const seedShown = (messages: unknown) => expect(JSON.stringify(messages)).toMatch(new RegExp(`以后每天七点叫我"\\},\\{"type":"text","text":"〔\\w+ 系统〕${ONLY_THIS}\\\\n〔[^"]+〕今晚做什么菜好？"\\}\\]`));
+    seedShown(gateway.calls.at(-1)!.messages);
     const [failed] = await assignments(anna.id, w.g);
     // Its origin stated on its row (`origin_seq`: T2 fix 2, R1), never inferred from its shape.
     expect(failed).toMatchObject({ status: "failed", lane: "proactive", covers: seed, calls: [], origin: seed });
@@ -203,6 +208,7 @@ describe("its seed is its origin, never a call (T2 fix 1, F10)", () => {
     expect((await assignments(anna.id, w.g)).map((r) => r.status)).toEqual(["failed", "done"]);
     const posted = (await db.query<{ body: { replyToSeq?: number; ack?: boolean } }>("select body from messages where conversation_id = $1 and sender_id = $2 and kind = 'text' order by seq", [w.g, anna.id])).rows;
     expect(posted.find((m) => !m.body.ack)!.body.replyToSeq).toBeUndefined();
+    seedShown(prepared.call.messages);
     // Its system text is an unasked reply's: no line about calls, no instruction to answer whoever wrote @ it.
     const { system } = prepared.call;
     expect(system).not.toContain("条消息叫了你");

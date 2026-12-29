@@ -831,8 +831,10 @@ export class DbAgentPort implements AgentPort {
       if (away && calls.length === 0 && told === null && !invitation && timed === null) return { end: NOTHING_LEFT };
       // Not for a reply nobody asked for, one that tells or does something it was given, or one that owes several calls an answer.
       const turn = calls.length === 1 && !unasked && told === null && timed === null && !state.follow_up_of ? { turn: calls[0]! } : {};
+      // The one message it is for: that call, or what a reply nobody asked for was started by (an invitation is no message).
+      const only = turn.turn ?? (unasked && !invitation ? covers : undefined);
       const cap = group
-        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls, namesakes: scene?.namesakes, ...turn }
+        ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: invitation ? covers : line, calls, namesakes: scene?.namesakes, ...turn, ...(only === undefined ? {} : { only }) }
         : social
           ? { maxTokens: config.agentGroupContextTokens, maxMessages: GROUP_CONTEXT_MESSAGES, after: 0, calls, place: "social" as const, namesakes: socialScene?.namesakes }
           : null;

@@ -8689,6 +8689,14 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   group, a visitor's chat, Agents among themselves, an external Agent and its `read_more`. Not dated: a summary, whose writer is given no
   dates, an errand's thread, and what is judged. `scripts/try-dated.mjs` asks a real model, with the lines and without, what needs the day
   (「今天是第几天」) and what does not, where an answer must not begin to talk of dates.
+- **Which message it is for** (`agents/friends/said-before.ts` `ONLY_THIS`, `context.ts` `behindLine`; `ContextRun.group.only`). A provider is given
+  everything said since the Agent last spoke as one turn, and a model took up all of it: started for a question about a chopping board, it wrote
+  what somebody had asked of another Agent days before, or set the wake-up call of last week. So in an ordinary group, in front of the one
+  message a reply is for (the one call it answers, or what a reply nobody asked for was started by), a line of the system's says:
+  `以上是之前的聊天，只当背景。这次只接下面这句，没提到的旧事不用管。` A message that only calls (`@小栗`, no word, quote or file) means the one before
+  it, and the line goes in front of that. None where nobody else wrote since the Agent last spoke, where the reply answers several calls (they
+  are labelled), where it is told at the end that it is its turn (`yourTurn`), or for an invitation. Measured on made-up talks
+  (2026-12-30): beside the constant. The same words in the system text, or after the message, did little.
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
   size passed the limit: a PNG, JPEG or WebP image (what all four protocols take) of at most 5 MB as the image when the
   model sees images, else `[图片：name]` (a GIF always; at most 10 images a call, the newest); a PDF of at most 10 MB as the file when the model reads PDFs,

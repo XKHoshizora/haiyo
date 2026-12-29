@@ -1,7 +1,7 @@
 import { noActivity } from "./helpers/no-activity.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { labelledEntry } from "../src/agents/context.ts";
-import { yourTurn } from "../src/agents/friends/said-before.ts";
+import { ONLY_THIS, yourTurn } from "../src/agents/friends/said-before.ts";
 import { partTokens } from "../src/agents/runtime/context.ts";
 import { isRunEnd, NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
 import { CARE, groupSystemText, OLD_MATTER, systemPrompt, UNASKED_PASSAGE, weeksAround } from "../src/agents/runtime/prompt.ts";
@@ -107,6 +107,8 @@ const bodiesFrom = async (conv: string, senderId: string) =>
   (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 and sender_id = $2 order by seq", [conv, senderId])).rows.map(
     (r) => r.body,
   );
+/** What stands before the one message a reply is for, where others wrote before it since the Agent last spoke. */
+const behind = (m: string): string => `〔${m} 系统〕${ONLY_THIS}\n`;
 interface RunView {
   status: string;
   error: string | null;
@@ -311,7 +313,7 @@ describe("a reply in a group", () => {
           { type: "text", text: `〔${m} ned｜群成员〕@other_bot 今天几号？` },
           { type: "text", text: `〔${m} 阿杰｜Agent〕十一月十七日。` },
           { type: "text", text: `〔${m} owen｜你的主人〕我也在` },
-          { type: "text", text: `〔${m} mia｜群成员〕@helper_bot 帮我们总结一下` },
+          { type: "text", text: `${behind(m)}〔${m} mia｜群成员〕@helper_bot 帮我们总结一下` },
         ],
       },
     ]);
@@ -367,11 +369,39 @@ describe("a reply in a group", () => {
           { type: "text", text: `〔${m} owen｜你的主人〕补充一句` },
           { type: "text", text: `〔${m} ned｜群成员〕` },
           { type: "text", text: "[文件：notes.txt]\n第一行\nsecond line\n" },
-          { type: "text", text: `〔${m} mia｜群成员〕\n> 补充一句\n@helper_bot 那这个呢` },
+          { type: "text", text: `${behind(m)}〔${m} mia｜群成员〕\n> 补充一句\n@helper_bot 那这个呢` },
         ],
       },
     ]);
     expect(JSON.stringify(gateway.calls.slice(first))).not.toContain("OLD-FILE-gr5");
+  });
+
+  it("the message it is for stands behind the word that the rest is background: only after others' messages since it last spoke, and with a message that only calls, the one before it", async () => {
+    const { mia, owner, ned, g, agent } = await world();
+    await addOwn(owner, g, agent.id);
+    const given = () => lastCall().messages.at(-1)!.parts.map((p) => (p.type === "text" ? p.text : ""));
+    await say(mia, g, "@helper_bot 第一个问题");
+    await answer("第一个回答");
+    expect(given()).toEqual([expect.not.stringContaining(ONLY_THIS)]);
+    await say(mia, g, "@helper_bot 那第二个呢");
+    await answer("第二个回答");
+    expect(given()).toEqual([expect.not.stringContaining(ONLY_THIS)]);
+    await say(owner, g, "以后每天七点叫我");
+    await say(ned, g, "菜板发霉了还能用吗？");
+    await say(mia, g, "@helper_bot");
+    await answer("换一块吧。");
+    let m = markOf(lastCall());
+    expect(given()).toEqual([`〔${m} owen｜你的主人〕以后每天七点叫我`, `${behind(m)}〔${m} ned｜群成员〕菜板发霉了还能用吗？`, `〔${m} mia｜群成员〕@helper_bot`]);
+    // Nothing before the message it means: nothing to set apart. With a word beside the call it is the message itself again.
+    await say(ned, g, "那盐呢？");
+    await say(mia, g, "@helper_bot ？");
+    await answer("盐可以。");
+    expect(given().join("")).not.toContain(ONLY_THIS);
+    await say(ned, g, "好");
+    await say(mia, g, "@helper_bot 醋呢");
+    await answer("醋也行。");
+    m = markOf(lastCall());
+    expect(given()).toEqual([`〔${m} ned｜群成员〕好`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 醋呢`]);
   });
 
   it("stores its reasoning as its own conversation does — what message text refuses removed, trimmed, at most 32 000 characters — and nothing anyone but its owner reads or is pushed carries the reasoning or the persona", async () => {
@@ -771,7 +801,7 @@ describe("how much of the group it is shown", () => {
     const { call, hold } = await answerHeld(agent.id, g);
     const m = markOf(call);
     const shown = labelled(call);
-    expect(shown.slice(-2)).toEqual([`〔${m} ned｜群成员〕`, `〔${m} mia｜群成员〕@helper_bot 总结一下`]);
+    expect(shown.slice(-2)).toEqual([`〔${m} ned｜群成员〕`, `${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`]);
     // The newest of the 90 that fit, with no gap; the file by its name: its text does not fit after them.
     const kept = shown.slice(0, -2);
     expect(kept.length).toBeGreaterThan(0);
@@ -804,7 +834,7 @@ describe("how much of the group it is shown", () => {
     expect(labelled(call)).toEqual([
       ...sent.slice(22).map((t, i) => `〔${m} ${(22 + i) % 2 === 0 ? "mia" : "ned"}｜群成员〕${t}`),
       `〔${m} ned｜群成员〕`,
-      `〔${m} mia｜群成员〕@helper_bot 总结一下`,
+      `${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`,
     ]);
     expect(JSON.stringify(call.messages)).toContain(`[文件：notes.txt]\\n${FILE_TEXT}`);
     expect(historyTokens(call)).toBeGreaterThan(3000);
@@ -858,7 +888,7 @@ describe("with AGENT_GROUP_CONTEXT_TOKENS=2000", () => {
     const call = small.calls.at(-1)!;
     const m = markOf(call);
     const shown = labelled(call);
-    expect(shown.at(-1)).toBe(`〔${m} mia｜群成员〕@helper_bot 总结一下`);
+    expect(shown.at(-1)).toBe(`${behind(m)}〔${m} mia｜群成员〕@helper_bot 总结一下`);
     const kept = shown.slice(0, -1);
     expect(kept.length).toBeGreaterThan(0);
     expect(kept).toEqual(sent.slice(-kept.length).map((t) => `〔${m} mia｜群成员〕${t}`));
