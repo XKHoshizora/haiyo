@@ -77,7 +77,10 @@ function plain(v: unknown): unknown {
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k]) => k !== "signal").map(([k, x]) => [k, plain(x)]));
   return v;
 }
-/** The whole result as one JSON value with ids, timestamps, dates and clock times replaced, in order of first appearance. */
+/**
+ * The whole result as one JSON value with ids, timestamps, dates and clock times replaced, in order of first appearance; and what a reply
+ * cost, which goes by the length of what its model read: 1月3日 is shorter than 12月28日.
+ */
 function normalised(v: unknown): unknown {
   const ids = new Map<string, string>();
   const text = JSON.stringify(plain(v))
@@ -91,7 +94,8 @@ function normalised(v: unknown): unknown {
     .replace(/\d{4}年\d{1,2}月\d{1,2}日/g, "<date>")
     .replace(/\d{1,2}月\d{1,2}日/g, "<date>")
     .replace(/(星期|周)[一二三四五六日天]/g, "<weekday>")
-    .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, "<time>");
+    .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, "<time>")
+    .replace(/"points":"0\.\d+"/g, '"points":"<cost>"');
   return JSON.parse(text);
 }
 

@@ -389,7 +389,7 @@ describe("a table written out without its numbers, though somebody sent them", (
     const typed = (name: string, ...sums: Array<number | string>) => ({ name, sheets: [{ name: "担当者別", columns: [{ title: "担当者", type: "text" }, { ...total, total: "sum" }], rows: sums.map((n, i) => [["佐々木", "森"][i]!, n]) }], chart });
     await sendFile(w.owner, w.conv, "九月.xlsx", LEDGER, XLSX);
     await sendFile(w.owner, w.conv, "写真の説明.txt", "ただの説明です。", "text/plain");
-    const told = await replies(w.owner, w.conv, "担当者別の売上合計をグラフにして。佐々木は 1,500 円、森は 2400 円", typed("a.xlsx", 120500, 124000), typed("b.xlsx", 1500, "124,000 円"), { ...typed("c.xlsx", 1500, 7), from: "f1" }, typed("d.xlsx", 1500, 2400));
+    const told = await replies(w.owner, w.conv, "担当者別の売上合計をグラフにして。佐々木は 1,500 円、森は 2400 円", typed("a.xlsx", 120500, 124000), typed("b.xlsx", 1500, "124,000 円"), { ...typed("c.xlsx", 1500, 47), from: "f1" }, typed("d.xlsx", 1500, 2400));
     for (const one of told.slice(0, 3)) expect(one).toEqual({ error: TABLE_NOT_MADE, problems: [numbersAreIn(["f1"], true)] });
     expect(told[3]).toMatchObject({ name: "d.xlsx" });
     // Opened, it may write what it read of it, as before; and a later question is not held to a table that came with an earlier one.

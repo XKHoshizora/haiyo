@@ -10,6 +10,8 @@ import { attachmentsOf, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredM
 
 /** Hold every file (or those of `ids` alone) before changing its message. A failed delete or a crash after commit leaves it for the sweep. */
 export async function removeAttachments(t: Tx, messageId: string, ids: readonly string[] | null = null) {
+  // Locked in the order a forward takes them (attachments/store.ts `shareAttachments`): an album recalled as it is passed on waits, or is waited for.
+  await t.query("select 1 from attachments where message_id = $1 order by id for update", [messageId]);
   const { rows } = await t.query<{ blob_key: string | null; original_key: string | null }>(
     "delete from attachments where message_id = $1 and ($2::uuid[] is null or id = any($2::uuid[])) returning blob_key, original_key", [messageId, ids],
   );
