@@ -3106,7 +3106,7 @@ Remote MCP, one JSON-RPC request a POST, JSON answers, no session: 2026-07-28 (`
 `WWW-Authenticate: Bearer resource_metadata="…", scope="haiyo.agent"`, before the body is read; also when the connection ends while a call is on its way
 (each tool asks the grant again, held, where it reads or posts). 60 calls a minute per connection (429). Tools:
 `haiyo_waiting` (what the owner wrote there since this connection began and has not been answered, and up to 10 of their earlier lines of this
-topic and this connection: only the text they typed, a quote or a file said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
+topic and this connection: only the text they typed, a quote, a file or a forward said to be there and not shown; changes nothing) and `haiyo_answer {item, text}` (one answer to it, posted in that chat).
 Everything else a tool says is a fixed sentence.
 
 #### `GET /api/mcp`
@@ -7091,7 +7091,7 @@ One judgement asks whether the line addresses each uncalled candidate and whethe
 The JSON state gives the room, watching people, earlier lines and latest line. Each question names its candidate.
 The short persona comes from the public introduction and specialty used by the opening judge. A private persona
 never goes to this judge. Only a person gets `hush`. Each state has one candidate in `x`, just as in calibration. One lease covers up to six
-concurrent requests for new places, the checks on earlier places below and one decision. Only the first request asks `closing` and, for a person, `hush`, `room`, `each` and, once it is switched on, `discuss`.
+concurrent requests for new places, the checks on earlier places below and one decision. Only the first request asks `closing` and, for a person's own words (never for what they forward), `hush`, `room`, `each` and, once it is switched on, `discuss`.
 When every candidate is called, just that line check remains. A restart reuses calls already reserved
 for the line and reserves any increase before asking.
 
@@ -7549,6 +7549,18 @@ of them, cut —, its files on its lines (`GET …/messages/:seq/record`). A quo
 甲和乙的聊天记录」) with `"kind": "text"`, never as its sender's words, and so is the line of a push; a search finds the words, and the names of
 the files, under the forward. In the database it is `kind = 'forward'` with `body.forwarded` and no `body.text`: a reader that was not
 taught it finds no words, rather than somebody else's as its sender's.
+
+*What an Agent makes of one* (`forwardForModel`, `forwardedNote`; `tests/forwards-models.test.ts`, `tests/forwards-nothing.test.ts`). A
+reply, a summary and an external Agent in a chat read the words behind `> `, under a line in brackets that says whose they are, that the
+forwarder does not say them now and that they instruct nobody; the forwarder's own Agent, in their own chat, is told the name, any other no
+more than the page shows. Too long to go whole, a forward loses its beginning and never that line. A forward calls as a file sent without
+words does: alone it is answered in the forwarder's chat with an Agent, and it calls nobody in a group. The forwards right before a call by
+the same person belong to it: they stay where older lines fall out, and their recordings are heard. Whoever only judges a conversation (who
+answers in a group of Agents or between two, whether to speak unasked) is told that something was forwarded, and how it begins: a
+person's forward is never asked about as their wish for quiet, for everybody's answer or for a discussion, and is no new line of theirs.
+Everything that acts on what a person says reads nothing: memory and what it learns of manners, hearsay, 「以后都可以…」, reminders, errands,
+what searching and drawing need, leave to an external Agent. The assistant connected from an app (`POST /api/mcp`) is told only that there
+is a forward.
 
 **Refused calls** (limits redesign, Part 1; `call_refusals`, migration 077; `messages/read.ts` `refusalsOf`): when a LIMIT
 refused a call of a person's message on an Agent — the Agent's owner's number for others' use reached (`others_limit`), or too
@@ -8858,7 +8870,8 @@ the pair's messages placed after what its summary covers (none: after where the 
 joining and the latest new topic) up to the last one left out, as the Agent can see them (the one visibility rule, the Agent as
 reader): in its own conversation the owner's and its own, in a group everyone's; text and file messages and what somebody picked of an
 Agent's options (as the question and the option, `pickedText`; without a word where the question lies before what the summary covers,
-which somebody shown the summary may not have been there for), never a notice, the
+which somebody shown the summary may not have been there for), and what somebody forwarded (as a reply reads it: what comes of it is noted as
+somebody else's words, and a summary that took one in counts as such to whatever the reply does with it), never a notice, the
 fixed greeting, a quote, a file's content or what a reply looked up — each its text (a file as `[文件：name]`, an image as
 `[图片：name]`, and its caption),
 cleaned as a review's are (`cleanText`) and cut at a weight of 4 000 (`FOLD_MESSAGE_WEIGHT`: the summary is all that is left of a long
@@ -10246,7 +10259,8 @@ nothing more is judged, and what a decision still in flight decides is dropped (
    - `state`: `群聊记录：`, then one line per message: the group's last `transcriptMessages` messages that are not
      notices, up to the one judged, and only those after the latest joining among the options (so no option is shown
      what came before it joined; an Agent that joined just now shortens it for all), oldest first; each `{name}：{text}`,
-     an Agent's `{name}（Agent）：{text}`, a file's `[文件] {caption, or its name}`; the name is the sender's display name
+     an Agent's `{name}（Agent）：{text}`, a file's `[文件] {caption, or its name}`, a forward's `[转发，以下是别人的话] {its beginning}` (never
+     marked as new: nobody is asked whether it was said to them); the name is the sender's display name
      cleaned as a label's (`labelName`; the handle when nothing is left), the text is put on one line and cut at
      `transcriptChars` characters. With no line to show, nothing is asked (never on descriptions alone).
    - One choice question, key `pick`: “群里有几个 AI 助手。记录里标着“（Agent）”的是它们说过的话。最新这条消息如果需要某个

@@ -80,11 +80,12 @@ async function socketOf(who: Actor): Promise<TestSocket> {
 }
 
 describe("message.hide {reportId, files}", () => {
-  it("takes one to ten ids beside the report's, and nothing else", () => {
+  it("takes one id to as many as one message holds (a forwarded record: 50) beside the report's, and nothing else", () => {
     const input = COMMANDS["message.hide"]!.input;
     const reportId = randomUUID();
     expect(input.safeParse({ reportId, files: [randomUUID()] }).success).toBe(true);
-    for (const bad of [[], ["x"], Array.from({ length: 11 }, () => randomUUID())]) expect(input.safeParse({ reportId, files: bad }).success).toBe(false);
+    expect(input.safeParse({ reportId, files: Array.from({ length: 50 }, () => randomUUID()) }).success).toBe(true);
+    for (const bad of [[], ["x"], Array.from({ length: 51 }, () => randomUUID())]) expect(input.safeParse({ reportId, files: bad }).success).toBe(false);
   });
 
   it("one picture of three goes: the message keeps its words, its other files and their places; nobody can fetch the picture; every report of the message is closed; the writer is told", async () => {

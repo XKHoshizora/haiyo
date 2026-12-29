@@ -40,7 +40,7 @@ const line = {
   properties: {
     text: { type: "string", description: "What your owner typed." },
     at: { type: "string", description: "When, ISO 8601." },
-    notShown: { type: "array", items: { type: "string", enum: ["quote", "file"] }, description: "What came with it in Haiyo and is not available here." },
+    notShown: { type: "array", items: { type: "string", enum: ["quote", "file", "forward"] }, description: "What came with it in Haiyo and is not available here. forward: your owner passed on somebody else's message, with no words of their own." },
   },
   required: ["text", "at"],
   additionalProperties: false,

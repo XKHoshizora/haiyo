@@ -4,7 +4,8 @@ import { lockConversation } from "../../conversations/store.ts";
 import { appendSystem } from "../../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import type { Answer, Judge, Question } from "../../judge/client.ts";
-import { attachmentsSql, type Mention, type StoredMessage } from "../../messages/model.ts";
+import { forwardedNote } from "../../messages/forwarded.ts";
+import { attachmentsSql, type Mention, type MessageBody, type StoredMessage } from "../../messages/model.ts";
 import { friendSpent } from "../../metering/others.ts";
 import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
@@ -97,6 +98,8 @@ export interface TranscriptLine {
   name: string;
   agent: boolean;
   text: string;
+  /** It forwards somebody else's words (messages/forwarded.ts): no question about what its writer asked for is put about it. */
+  forwarded?: true;
 }
 
 /** One line as the judgement is shown it: `名字（Agent）：…` for an Agent's, `名字（主人）：…` for an owner's. */
@@ -159,11 +162,11 @@ export const askedAbout = (sides: readonly OwnerTableSide[]): number[] => sides.
 
 /**
  * After an owner's message, among the sides `about` (those that may speak): the side that speaks (`speaker`, null: nobody); null when a
- * key the table needs was not answered (nobody, too). `hush` → nobody; else the higher yes of `to_<x>` (the first side on an exact tie);
- * no yes → nobody.
+ * key the table needs was not answered (nobody, too). `hush` → nobody (never asked of what the owner only `forwarded`: whoever says stop
+ * there is not the owner); else the higher yes of `to_<x>` (the first side on an exact tie); no yes → nobody.
  */
-export function afterOwner(answers: ReadonlyMap<string, Answer>, about: readonly number[]): { speaker: number | null } | null {
-  const hush = yes(answers, HUSH);
+export function afterOwner(answers: ReadonlyMap<string, Answer>, about: readonly number[], forwarded = false): { speaker: number | null } | null {
+  const hush = forwarded ? false : yes(answers, HUSH);
   if (hush === null) return null;
   if (hush) return { speaker: null };
   let speaker: number | null = null;
@@ -205,14 +208,15 @@ export function pickSpeaker(answer: Answer | undefined, keys: readonly string[],
 const cut = (text: string, chars: number): string => Array.from(text).slice(0, chars).join("");
 
 /** The newest `limit` messages of friend chat `conversationId` up to `upTo` that still have their words (none recalled or removed), oldest
- * first, their text whole (a file: its caption or its names). Who said each, and whom it names, by `callName`: `shared` are the
+ * first, their text whole (a file: its caption or its names; a forward: that it is one, and how it begins). Who said each, and whom it names, by `callName`: `shared` are the
  * conversation's (`namesakesHere`), read once by whoever decides. */
 async function chatLines(q: Queryable, conversationId: string, upTo: number | null, limit: number, shared: Namesakes, deciding: boolean): Promise<Array<TranscriptLine & { seq: number; senderId: string }>> {
-  const { rows } = await q.query<{ seq: string; reply_to: number | null; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; mentions: Mention[] | null; files: string[] }>(
+  const { rows } = await q.query<{ seq: string; reply_to: number | null; sender_id: string; sender_kind: string; name: string; handle: string; kind: string; text: string | null; forwarded: MessageBody | null; mentions: Mention[] | null; files: string[] }>(
     `select m.seq::text as seq, m.mentions, m.body -> 'replyToSeq' as reply_to, m.sender_id, p.kind as sender_kind, p.display_name as name, ${handleOf("p")} as handle, m.kind, m.body ->> 'text' as text,
+            case when m.kind = 'forward' then m.body end as forwarded,
             (select coalesce(array_agg(f ->> 'name' order by o), '{}') from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as files
        from messages m join principals p on p.id = m.sender_id
-      where m.conversation_id = $1 and m.kind in ('text', 'file') and m.removed_at is null and ($2::bigint is null or m.seq <= $2::bigint)
+      where m.conversation_id = $1 and m.kind in ('text', 'file', 'forward') and m.removed_at is null and ($2::bigint is null or m.seq <= $2::bigint)
       order by m.seq desc limit $3`,
     [conversationId, upTo, limit],
   );
@@ -224,7 +228,8 @@ async function chatLines(q: Queryable, conversationId: string, upTo: number | nu
     senderId: r.sender_id,
     name: callName({ id: r.sender_id, name: r.name, handle: r.handle }, shared),
     agent: r.sender_kind === "agent",
-    text: entryText(oneLine(r.kind !== "file" ? sayWhich(r.text ?? "", r.mentions, shared) : `[文件] ${r.text ? sayWhich(r.text, r.mentions, shared) : r.files.join("、")}`), quotes?.quoteFor(r.reply_to) ?? null),
+    ...(r.forwarded === null ? {} : { forwarded: true as const }),
+    text: entryText(oneLine(r.forwarded !== null ? forwardedNote(r.forwarded) : r.kind !== "file" ? sayWhich(r.text ?? "", r.mentions, shared) : `[文件] ${r.text ? sayWhich(r.text, r.mentions, shared) : r.files.join("、")}`), quotes?.quoteFor(r.reply_to) ?? null),
   }));
 }
 
@@ -243,7 +248,7 @@ export function decisionLines(lines: readonly TranscriptLine[], P: Pick<Config["
   if (last === undefined) return null;
   return {
     earlier: lines.slice(Math.max(0, lines.length - 1 - P.transcriptMessages), -1).map((l) => ({ name: l.name, agent: l.agent, text: cut(l.text, P.transcriptChars) })),
-    latest: { name: last.name, agent: last.agent, text: shortenLatest(last.text) },
+    latest: { name: last.name, agent: last.agent, text: shortenLatest(last.text), ...(last.forwarded ? { forwarded: true as const } : {}) },
   };
 }
 
@@ -314,7 +319,7 @@ async function chatState(q: Queryable, friendshipId: string, conversationId: str
                from principals p join agents a on a.principal_id = p.id join principals o on o.id = p.owner_id where p.id in (f.lo_id, f.hi_id)) as sides,
             m.seq::text as seq, m.sender_id, mp.kind as sender_kind
        from agent_friendships f
-       left join lateral (select x.seq, x.sender_id from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file') order by x.seq desc limit 1) m on true
+       left join lateral (select x.seq, x.sender_id from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file', 'forward') order by x.seq desc limit 1) m on true
        left join principals mp on mp.id = m.sender_id
       where f.id = $1`,
     [friendshipId],
@@ -346,9 +351,9 @@ async function chatState(q: Queryable, friendshipId: string, conversationId: str
 async function agentsInARow(q: Queryable, conversationId: string, seq: number): Promise<number> {
   const { rows } = await q.query<{ n: number }>(
     `select count(*)::int as n from messages m
-      where m.conversation_id = $1 and m.kind in ('text', 'file') and m.seq <= $2
+      where m.conversation_id = $1 and m.kind in ('text', 'file', 'forward') and m.seq <= $2
         and m.seq > coalesce((select max(x.seq) from messages x join principals xp on xp.id = x.sender_id
-                               where x.conversation_id = $1 and x.kind in ('text', 'file') and x.seq <= $2 and xp.kind <> 'agent'), 0)`,
+                               where x.conversation_id = $1 and x.kind in ('text', 'file', 'forward') and x.seq <= $2 and xp.kind <> 'agent'), 0)`,
     [conversationId, seq],
   );
   return rows[0]!.n;
@@ -421,9 +426,10 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
   if ((await reserveFriendCalls(deps, sender.senderId, 1, "continue")) !== null) return done({ nobody: "refused" });
   const lines = await continueLines(db, at.conversationId, at.seq, config.proactive, chat.namesakes);
   if (lines === null) return done({ nobody: "stale" });
-  const questions = [hushQuestion(), ...about.map((i) => toQuestion(i, chat.sides[i]!.name))];
+  const forwarded = lines.latest.forwarded === true;
+  const questions = [...(forwarded ? [] : [hushQuestion()]), ...about.map((i) => toQuestion(i, chat.sides[i]!.name))];
   const answers = await askFriendJudge(deps, continueState(names, lines.earlier, lines.latest), questions);
-  const decided = answers === null || !answeredAll(answers, questions) ? null : afterOwner(answers, about);
+  const decided = answers === null || !answeredAll(answers, questions) ? null : afterOwner(answers, about, forwarded);
   if (decided === null) return done({ nobody: "no_answer" });
   if (decided.speaker === null) return done({ nobody: "judged" });
   return done(await writeTurn(deps, at, chat.revision, chat.sides[decided.speaker]!.agentId));
@@ -442,7 +448,7 @@ async function writeTurn(deps: Pick<ContinueDeps, "db" | "config">, at: { friend
           set turn_agent = $2, turn_kind = 'turn', turn_at = now() + make_interval(secs => $4::double precision / 1000), turn_key = null, turn_redraft = false
         where f.id = $1 and f.state = 'live' and f.revision = $3 and f.fused_at is null and f.turn_agent is null
           and (case when f.lo_id = $2 then f.paused_lo else f.paused_hi end) is null
-          and (select max(x.seq) from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file')) = $5
+          and (select max(x.seq) from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file', 'forward')) = $5
         returning f.turn_at as due_at`,
       [at.friendshipId, speaker, revision, deps.config.friends.turnDelayMs, at.seq],
     );
@@ -463,7 +469,7 @@ export async function fuseAfterPost(t: Tx, config: Pick<Config, "friends">, chat
   await t.query("update agent_friendships set start_due_at = now(), start_backoff = 0, start_lease_until = null, start_lease_token = null where id = $1", [chat.friendshipId]);
   const run = await t.query<{ agents: number; n: number }>(
     `select count(*) filter (where p.kind = 'agent')::int as agents, count(*)::int as n
-       from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind in ('text', 'file') order by m.seq desc limit $2) last
+       from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind in ('text', 'file', 'forward') order by m.seq desc limit $2) last
        join principals p on p.id = last.sender_id`,
     [chat.conversationId, config.friends.fuse],
   );

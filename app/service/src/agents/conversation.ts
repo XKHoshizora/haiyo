@@ -787,7 +787,7 @@ export async function postAsAgent(
   const overtaken =
     standing !== null &&
     (
-      await t.query("select 1 from messages m where m.conversation_id = $1 and m.seq > $2 and m.sender_id <> $3 and m.kind in ('text', 'file') limit 1", [
+      await t.query("select 1 from messages m where m.conversation_id = $1 and m.seq > $2 and m.sender_id <> $3 and m.kind in ('text', 'file', 'forward') limit 1", [
         conversationId,
         standing,
         agentId,

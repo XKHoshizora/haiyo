@@ -119,8 +119,8 @@ export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null
         set start_lease_until = now() + make_interval(secs => $3::double precision / 1000), start_lease_token = gen_random_uuid()
        from due where f.id = due.id
      returning f.id, f.conversation_id, f.start_lease_token as token, f.revision,
-               (select max(m.seq) from messages m where m.conversation_id = f.conversation_id and m.kind in ('text', 'file'))::text as last_seq,
-               (extract(epoch from (now() - coalesce((select max(m.created_at) from messages m where m.conversation_id = f.conversation_id and m.kind in ('text', 'file')), f.start_due_at))) / 3600)::float8 as quiet_hours,
+               (select max(m.seq) from messages m where m.conversation_id = f.conversation_id and m.kind in ('text', 'file', 'forward'))::text as last_seq,
+               (extract(epoch from (now() - coalesce((select max(m.created_at) from messages m where m.conversation_id = f.conversation_id and m.kind in ('text', 'file', 'forward')), f.start_due_at))) / 3600)::float8 as quiet_hours,
                (select jsonb_agg(jsonb_build_object(
                          'agentId', p.id, 'ownerId', p.owner_id, 'name', p.display_name, 'handle', ${handleOf("p")}, 'intro', a.intro, 'field', a.field,
                          'unavailable', (a.deleted_at is not null or a.paused or a.disabled_at is not null or a.model_source is null))
@@ -210,7 +210,7 @@ export async function decideStart(deps: StartDeps, lease: StartLease): Promise<S
               start_due_at = now(), start_backoff = f.start_backoff + 1, start_lease_until = null, start_lease_token = null
         where f.id = $1 and f.start_lease_token = $2 and f.state = 'live' and f.revision = $4 and f.fused_at is null and f.turn_agent is null
           and f.paused_lo is null and f.paused_hi is null
-          and coalesce((select max(x.seq) from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file')), 0) = $5`,
+          and coalesce((select max(x.seq) from messages x where x.conversation_id = f.conversation_id and x.kind in ('text', 'file', 'forward')), 0) = $5`,
       [lease.friendshipId, lease.token, opener, lease.revision, lease.lastSeq],
     );
     return (row.rowCount ?? 0) > 0;

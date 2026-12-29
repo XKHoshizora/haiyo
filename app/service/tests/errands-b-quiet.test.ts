@@ -279,6 +279,31 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // What a model reads of a forward (messages/forwarded.ts), and that one counts wherever somebody having written does: a kind more in the
+  // predicates and one column more of the same row. No statement more, no lock more.
+  // (First: the entries below spell these statements as they were.)
+  [
+    shapeOf("m.seq < p.seq::bigint and m.removed_at is null and m.kind in ('text', 'file', 'forward') and (m.body -> 'fixed')"),
+    shapeOf("m.seq < p.seq::bigint and m.removed_at is null and m.kind in ('text', 'file') and (m.body -> 'fixed')"),
+    "forwarding: the page read (agents/context.ts), whether it has a predecessor",
+  ],
+  [
+    shapeOf("m.seq < $4::bigint) and m.kind in ('text', 'file', 'forward') and (m.body -> 'fixed')"),
+    shapeOf("m.seq < $4::bigint) and m.kind in ('text', 'file') and (m.body -> 'fixed')"),
+    "forwarding: the page read",
+  ],
+  [`${shapeOf("case when m.kind = 'forward' then m.body end as forwarded,")} `, "", "forwarding: the page read, what a forward holds"],
+  [
+    shapeOf("m.sender_id = $6 and m.kind in ('file', 'forward') and m.seq > $3"),
+    shapeOf("m.sender_id = $6 and m.kind = 'file' and m.seq > $3"),
+    "forwarding: the page read, the calls' files it did not reach (agents/context.ts `unreadSql`)",
+  ],
+  [
+    shapeOf(`where r.id = $2 and m.kind in ('text', 'file', 'forward') and`),
+    shapeOf(`where r.id = $2 and m.kind in ('text', 'file') and`),
+    "forwarding: the calls a run answers (agents/context.ts `callsSeen`)",
+  ],
+  [shapeOf(`coalesce(m.body ->> 'text', ${forwardedTextSql("m")}, '')`), shapeOf("coalesce(m.body ->> 'text', '')"), "the same"],
   // 2026-12-23: the rows of conversations, Agents and errands are locked `for no key update` (conversations/store.ts `lockConversation`): the
   // same locks, as many. (First: an entry below may spell the end of a statement that takes one.)
   ["for no key update", "for update", "a lock no longer holds back whoever only checks a foreign key to the row"],
@@ -411,7 +436,8 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   // checks those messages too, so a deleted delivery cannot get a fresh number. Undo only that
   // predicate before MULTIATTACH_KNOWN compares the original column. No new statement or lock.
   [
-    shapeOf("case when $14::boolean and m.seq > $3 and (m.kind = 'file' or (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments'))) then"),
+    // (Forwarding: and for the files of a forward.)
+    shapeOf("case when $14::boolean and m.seq > $3 and (m.kind in ('file', 'forward') or (m.sender_id = $1 and (m.body ? 'attachment' or m.body ? 'attachments'))) then"),
     shapeOf("case when $14::boolean and m.seq > $3 and m.kind = 'file' then"),
     "agents/context.ts checks ownership for an Agent's attached files on the same page read",
   ],
@@ -696,7 +722,7 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "a current membership is read without `left_seq`, which is null in every row read (conversations/store.ts `currentMembership`): a column less",
   ],
   [
-    shapeOf("m.removed_at is null and m.kind in ('text', 'file', 'tap') and (m.body -> 'fixed')"),
+    shapeOf("m.removed_at is null and m.kind in ('text', 'file', 'tap', 'forward') and (m.body -> 'fixed')"),
     shapeOf("m.removed_at is null and m.kind in ('text', 'file') and (m.body -> 'fixed')"),
     "what somebody picked of an Agent's options is among the messages a summary is made of, so also in the count of what a reply left out (agents/summary/store.ts `PLACED_WHERE`, 2026-12-24): a kind more in the same predicate, no statement more, no lock more",
   ],

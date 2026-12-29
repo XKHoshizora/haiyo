@@ -51,7 +51,7 @@ export interface GroupStartLease {
 }
 
 /** A line (`m`), words or files, that is still there to be read, neither taken back nor removed. */
-const STANDS = "m.kind in ('text', 'file') and m.removed_at is null";
+const STANDS = "m.kind in ('text', 'file', 'forward') and m.removed_at is null";
 
 /**
  * Leases ONE group that is due, the longest quiet first, or none: open, no fuse, no line being judged, nobody on the waiting list, no
@@ -103,7 +103,7 @@ async function openersInARow(q: Queryable, id: string): Promise<number> {
   const { rows } = await q.query<{ opener: boolean; half: boolean }>(
     `select coalesce(r.group_cause ->> 'why' = 'start', false) as opener, r.follow_up_of is not null as half
        from messages m left join agent_runs r on r.conversation_id = m.conversation_id and r.agent_id = m.sender_id and r.id::text = m.client_txn
-      where m.conversation_id = $1 and m.kind in ('text', 'file') order by m.seq desc limit $2`, [id, BACK],
+      where m.conversation_id = $1 and m.kind in ('text', 'file', 'forward') order by m.seq desc limit $2`, [id, BACK],
   );
   const end = rows.findIndex((r) => !r.opener);
   return rows.slice(0, end < 0 ? rows.length : end).filter((r) => !r.half).length;

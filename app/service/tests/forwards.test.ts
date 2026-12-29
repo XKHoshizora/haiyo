@@ -281,7 +281,7 @@ it("an operator reads a reported forward marked as one, and takes files out of i
 
   const reported = await material(card.seq);
   expect(reported.message.text.split("\n")).toEqual([
-    expect.stringMatching(/^\[聊天记录\] /), expect.stringMatching(/ \d{4}-\d\d-\d\d \d\d:\d\d：难听的话$/), expect.stringMatching(/：看这个 \[文件：坏\.txt\]$/),
+    expect.stringMatching(/^\[聊天记录\] /), expect.stringMatching(/ \d{4}-\d\d-\d\d \d\d:\d\d( UTC)?：难听的话$/), expect.stringMatching(/：看这个 \[文件：坏\.txt\]$/),
   ]);
   expect((await hide({ reportId: reported.id, files: [reported.message.files[0].id] })).status).toBe(200);
   expect((await record(c, to, card.seq)).json.lines[1]).toMatchObject({ text: "看这个", removedFiles: [{ inline: false }] });

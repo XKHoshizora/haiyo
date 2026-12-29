@@ -64,9 +64,12 @@ export function spokenSince(lines: ReadonlyArray<{ seq: number; agent: boolean; 
 /**
  * A question that waits for this Agent though the last word in the room is its own: whose it is (`as`: by the name the label shows) and what it
  * says, quoted as a message is. The system's own voice and nobody's message (`created`), and the turn to answer: what the Agent said stays before it.
+ * `forwarded`: it passed on what somebody else said (`said`: messages/forwarded.ts `forwardedNote`).
  */
-export const stillOwed = (as: string, said: string): ContextEntry => ({
-  role: "user", attachments: [], created: true, text: entryText(`（系统：上面引用的是${as}之前说的话，你还没有回应。现在回应这句话。）`, said),
+export const stillOwed = (as: string, said: string, forwarded = false): ContextEntry => ({
+  role: "user", attachments: [], created: true,
+  text: entryText(forwarded ? `（系统：上面引用的是${as}之前转发来的，你还没有回应。现在回应他转发来的内容。）` : `（系统：上面引用的是${as}之前说的话，你还没有回应。现在回应这句话。）`, said),
+  ...(forwarded ? { others: true as const } : {}),
 });
 
 /** How many voices the line a turn answers asked for (`GroupCause`): one from each of them, a talk among them, or one answer. */
@@ -87,7 +90,7 @@ export const wantsOf = (cause: { each?: true; discuss?: true }): "one" | "each" 
  *
  * `closes` is the same words for a model that has a place for the system's own (models/gateway.ts `asSystem`).
  */
-export function yourTurn(names: readonly string[], alone: "" | "图片" | "文件" = "", wants: ReturnType<typeof wantsOf> = "one"): ContextEntry[] {
+export function yourTurn(names: readonly string[], alone: "" | "图片" | "文件" | "那段转发" = "", wants: ReturnType<typeof wantsOf> = "one"): ContextEntry[] {
   if (names.length === 0) return [];
   const said = names.join("、");
   const words = alone ? `轮到你说了，只说刚发来的${alone}。大家都看到了${said}刚说的，不用再说一遍。`
@@ -97,6 +100,6 @@ export function yourTurn(names: readonly string[], alone: "" | "图片" | "文�
   return [{ role: "user", attachments: [], created: true, closes: words, text: `（系统：${words}）` }];
 }
 
-/** What a message without a word of its own brought: pictures, or files of any other kind among them. "" when it has words. */
-export const sentAlone = (said: string, files: ReadonlyArray<{ image: boolean }>): "" | "图片" | "文件" =>
-  said.trim() !== "" || files.length === 0 ? "" : files.every((f) => f.image) ? "图片" : "文件";
+/** What a message without a word of its own brought: a forward, pictures, or files of any other kind among them. "" when it has words. */
+export const sentAlone = (said: string, files: ReadonlyArray<{ image: boolean }>, forwarded = false): "" | "图片" | "文件" | "那段转发" =>
+  forwarded ? "那段转发" : said.trim() !== "" || files.length === 0 ? "" : files.every((f) => f.image) ? "图片" : "文件";

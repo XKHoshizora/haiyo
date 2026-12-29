@@ -89,7 +89,10 @@ export function candidates<T extends Candidate>(
 
 /** `proactive` false: it takes no part by itself, so it volunteers nothing (absent: it does). `named`: the line has its name (`candidates`). */
 type Option = { id: string; label: string; mentioned: boolean; named?: boolean; proactive?: boolean };
-type Rules = Pick<FriendsConfig, "groupAt" | "groupAddressedAt" | "groupAddsAt" | "groupClosingAt" | "groupTalk" | "groupRoomAt" | "groupEachAt">;
+type Rules = Pick<FriendsConfig, "groupAt" | "groupAddressedAt" | "groupAddsAt" | "groupClosingAt" | "groupTalk" | "groupRoomAt" | "groupEachAt"> & {
+  /** The line only forwards what somebody else said (`rulesFor`): nobody is asked whether it wants quiet. */
+  forwarded?: true;
+};
 export interface Picked {
   id: string;
   why: "called" | "addressed" | "adds";
@@ -149,9 +152,14 @@ export type RoomWording = keyof typeof ROOM_WORDINGS;
 /** What a line is held to, given whom it calls (`whomItCalls`). It is not put to the room when it picked somebody, or when one it calls is
  * not among those asked about (`options`: stopped, spent, closed to the writer, come in later): the question is that one's. An Agent asked
  * about that is only named needs no rule: `addressed` tells a call from 「小红推荐的那家店大家觉得怎么样？」. (An Agent with something of its
- * own to add may still say it, as beside one that answers.) */
-export const rulesFor = <R extends Pick<FriendsConfig, "groupRoomAt">>(rules: R, line: { picked: readonly string[]; called: readonly string[] }, options: ReadonlyArray<{ id: string }>): R =>
-  line.picked.length || line.called.some((id) => !options.some((m) => m.id === id)) ? { ...rules, groupRoomAt: null } : rules;
+ * own to add may still say it, as beside one that answers.)
+ *
+ * `forwarded`: the line is somebody else's words, passed on (messages/forwarded.ts). What they ask for, quiet, an answer from each, a
+ * discussion, anything of the room, whoever forwarded them did not ask: none of it is a question then. That something was forwarded can
+ * still be said to an Agent, or give one something to add. */
+export const rulesFor = <R extends Pick<Rules, "groupRoomAt" | "forwarded">>(rules: R, line: { picked: readonly string[]; called: readonly string[]; forwarded?: boolean }, options: ReadonlyArray<{ id: string }>): R =>
+  line.forwarded ? { ...rules, groupRoomAt: null, groupEachAt: null, forwarded: true }
+    : line.picked.length || line.called.some((id) => !options.some((m) => m.id === id)) ? { ...rules, groupRoomAt: null } : rules;
 export const ROOM_WORDING: RoomWording = "task";
 export const roomQuestion = (wording: RoomWording = ROOM_WORDING, key = ROOM): Question => ({ key, type: "noul", ...ROOM_WORDINGS[wording] });
 
@@ -217,7 +225,7 @@ export function nothingToAdd(answers: ReadonlyMap<string, Answer> | null, rules:
 /** All 240 measured states have exactly one x, a member of room. Keep that invariant even with several
  * candidates. The first request carries the questions about the line. When every candidate was called
  * only the line needs judging, so the first name supplies x but no question about that Agent is asked. */
-export function groupQuestions(options: readonly Option[], person: boolean, rules: Pick<Rules, "groupTalk" | "groupRoomAt" | "groupEachAt">, discussAt = DISCUSSION.at) {
+export function groupQuestions(options: readonly Option[], person: boolean, rules: Pick<Rules, "groupTalk" | "groupRoomAt" | "groupEachAt" | "forwarded">, discussAt = DISCUSSION.at) {
   const requests: Array<{ x: string; questions: Question[] }> = [];
   for (const [i, m] of options.entries()) {
     if (m.mentioned) continue;
@@ -229,7 +237,7 @@ export function groupQuestions(options: readonly Option[], person: boolean, rule
   if (requests.length === 0 && options.length) requests.push({ x: options[0]!.label, questions: [] });
   const first = requests[0];
   if (first) {
-    if (person) first.questions.unshift({ ...hushQuestion(), instructions: "主人在最新这条里，是不是让群里的助手停下、别再聊了？" });
+    if (person && !rules.forwarded) first.questions.unshift({ ...hushQuestion(), instructions: "主人在最新这条里，是不是让群里的助手停下、别再聊了？" });
     first.questions.push({ key: "closing", ...measured(first).closing_a });
     // Whoever is called answers: then nobody has to be found.
     if (person && rules.groupRoomAt !== null && !options.some((m) => m.mentioned)) first.questions.push(roomQuestion());
@@ -277,7 +285,7 @@ export function decideLine(
   // handle or a name: `whomItCalls`) answer:
   // silence would leave them without a word for as long as the judge is away, and one answer too many to a 「别说了」 is the smaller harm.
   // An address needs no opinion about anyone's addition, and only an addition needs positive evidence that the exchange is still open.
-  const stop = person ? toldToStop(answers, rules) : false;
+  const stop = person && !rules.forwarded ? toldToStop(answers, rules) : false;
   if (stop === true) return { picks: [] };
   const end = score("closing");
   const closing = closes(answers, rules);

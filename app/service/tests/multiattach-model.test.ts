@@ -245,7 +245,7 @@ describe("the wire schema", () => {
     expect(coverageWireSchema.parse({ ...ok, seq: 3 })).toEqual(ok);
   });
 
-  it("the stored record: an omitted item requires its reason; i is the 1-based place in the message, 1..n in order (n 1 to 10); counts integral", () => {
+  it("the stored record: an omitted item requires its reason; i is the 1-based place in the message, 1..n in order (n 1 to 50, a forwarded record's most); counts integral", () => {
     const record: AttachmentCoverage = [{ seq: 3, senderId: "p", n: 2, items: [{ i: 1, id: "a", state: "shown" }, { i: 2, id: "b", state: "omitted", reason: "budget" }] }];
     expect(attachmentCoverageSchema.parse(record)).toEqual(record);
     // @ts-expect-error — an omitted item without its reason is not a CoverageItem
@@ -257,7 +257,9 @@ describe("the wire schema", () => {
     expect(at([{ i: 0, id: "a", state: "shown" }, { i: 1, id: "b", state: "shown" }])).toBe(false);
     expect(at([{ i: 1, id: "a", state: "omitted", reason: "budget" }], 1)).toBe(true);
     expect(at([], 0)).toBe(false);
-    expect(at(Array.from({ length: 11 }, (_, k) => ({ i: k + 1, id: `f${k}`, state: "shown" })), 11)).toBe(false);
+    const all = (n: number) => at(Array.from({ length: n }, (_, k) => ({ i: k + 1, id: `f${k}`, state: "shown" })), n);
+    expect(all(50)).toBe(true);
+    expect(all(51)).toBe(false);
   });
 });
 

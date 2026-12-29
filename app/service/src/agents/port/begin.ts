@@ -230,7 +230,7 @@ export const beginMethods = {
             where r.id = $1 and r.conversation_id = $2 and r.agent_id = $3 and r.status = 'done' and not r.stop_asked
               and not exists (select 1 from messages later join principals p on p.id = later.sender_id
                                where later.conversation_id = m.conversation_id and later.seq > m.seq
-                                 and later.kind in ('text', 'file') and p.kind = 'human')`,
+                                 and later.kind in ('text', 'file', 'forward') and p.kind = 'human')`,
           [state.follow_up_of, run.conversationId, run.agentId],
         );
         if (!current.rowCount) return { end: ENDED_QUIETLY };

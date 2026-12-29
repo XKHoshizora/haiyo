@@ -66,7 +66,7 @@ export async function closeChoices(t: Tx, message: StoredMessage, agentId: strin
       where c.conversation_id = $1 and c.agent_id = $2 and c.kind = 'choices' and c.closed_at is null and c.closes_at > now()
         and ($3::uuid is null or c.asked_id in (select m.sender_id from agent_runs r join messages m on m.conversation_id = r.conversation_id
                             and m.seq = any(coalesce(r.call_seqs,array[r.covers_seq]))
-                          where r.id = $3 and m.kind in ('text','file','tap'))) returning c.message_id`,
+                          where r.id = $3 and m.kind in ('text','file','forward','tap'))) returning c.message_id`,
     [message.conversationId, agentId, runId ?? null]);
   if (changed.rows.length) message.changedChoices = changed.rows.map(r => r.message_id);
 }

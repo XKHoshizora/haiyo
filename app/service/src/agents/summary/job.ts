@@ -260,6 +260,8 @@ function shownWeight(m: PlacedMessage, reader: PlacedReader, mark: string | null
  */
 export function lineText(m: PlacedMessage, maxWeight: number): string {
   const labels = m.attachments.map((a) => attachmentLabel({ name: a.name, image: a.inline === true }));
+  // (A forward begins with what says so: its files are no more its sender's than its words are.)
+  if (m.forwarded) return shown([m.text, ...labels].join(" "), maxWeight);
   // The text as stored: an Agent's reply never holds a citation (its cites are stored beside it, tools/refs.ts; one of nothing
   // but token-shaped strings keeps them as text, citing nothing: conversation.ts `postAsAgent`), and what a person typed is
   // shown as typed everywhere.
@@ -348,7 +350,7 @@ export function foldWindow(messages: readonly PlacedMessage[], limit: number, me
  * model (`runSummary`; scripts/try-window.ts). `people`: everyone the two name, as they are now.
  */
 export function foldCall(
-  { group, old, lines, people }: { group: boolean; old: Sections | null; lines: ReadonlyArray<{ sender: string; text: string }>; people: ReadonlyMap<string, Speaker> },
+  { group, old, lines, people }: { group: boolean; old: Sections | null; lines: ReadonlyArray<{ sender: string; text: string; forwarded?: true }>; people: ReadonlyMap<string, Speaker> },
   memory: Pick<SummaryDeps["config"]["memory"], "modelEntryMax" | "summaryMaxWeight" | "reviewMaxOutputTokens">,
 ): { system: string; user: string; maxOutputTokens: number; read: (answer: string) => { items: Sections | null; unknown: number; empty: boolean } } {
   // The call's roster: a key for everyone it is shown — the old summary's speakers first, then the senders of its
@@ -365,7 +367,7 @@ export function foldCall(
   // before it drops any item (prompt.ts `fitted`).
   const longest = new Map([...people].map(([id, p]) => [id, atLongest(p)]));
   return {
-    system: summarySystem(group, memory.summaryMaxWeight, itemMax),
+    system: summarySystem(group, memory.summaryMaxWeight, itemMax, lines.some((l) => l.forwarded)),
     user: summaryInput(
       Object.fromEntries(accounts.map((id) => [keyOf.get(id)!, callPerson(people.get(id)!)])),
       before,
@@ -429,7 +431,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   // A social conversation is never summarised (what a stranger said is no memory of the owner's): no job is made for one (port-impl.ts
   // `finish`), and one asked for anyway does nothing. A place that cannot be read is treated as social: the job does nothing (fails closed).
   if (job.conversationId !== agent.conversationId && (await placeOf(db, job.conversationId, agent).catch((): Place => "social")) === "social") return;
-  const reader: PlacedReader = { agentId: agent.id, ownerId: agent.ownerId, conversationId: job.conversationId, group: job.conversationId !== agent.conversationId };
+  const reader: PlacedReader = { agentId: agent.id, ownerId: agent.ownerId, conversationId: job.conversationId, group: job.conversationId !== agent.conversationId, timeZone: config.siteTimezone };
 
   const base = await summaryBase(db, agent.id, job.conversationId);
   if (base === null) return;
@@ -441,7 +443,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   // items and their speakers would carry that earlier conversation into the writer. Keep the Agent's own
   // base for both lease checks, and start a new passage at the later line when the old one crosses it.
   const lower = Math.max(base, waiting?.after ?? 0);
-  const old = stored !== null && stored.fromSeq > lower && stored.items !== null ? { fromSeq: stored.fromSeq, uptoSeq: stored.uptoSeq, items: stored.items } : null;
+  const old = stored !== null && stored.fromSeq > lower && stored.items !== null ? { ...stored, items: stored.items } : null;
   // Even a passage we cannot give this asker has already been paid for. Count only new material towards
   // the threshold, just as the reply's backlog does, or a change of asker could buy the same window again.
   const start = Math.max(lower, stored && stored.fromSeq > base && stored.items !== null ? stored.uptoSeq : 0);
@@ -476,7 +478,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   )).rows.length > 0;
   // What is folded in: the messages with something left once cleaned, each weighed as a reply would show it.
   const mark = reader.group ? drawMark() : null;
-  const taken = read.slice(0, n).flatMap((m, i) => (texts[i] === "" ? [] : [{ sender: m.senderId, text: texts[i]!, weight: shownWeight(m, reader, mark) }]));
+  const taken = read.slice(0, n).flatMap((m, i) => (texts[i] === "" ? [] : [{ sender: m.senderId, text: texts[i]!, weight: shownWeight(m, reader, mark), ...(m.forwarded ? { forwarded: true as const } : {}) }]));
   const material = taken.reduce((sum, l) => sum + l.weight, 0);
   if (taken.length === 0 || !shouldCall(state, now(), { material, full }, memory.summaryMinFoldWeight)) return;
   // A call worth making that could not start now, for a reason that clears by itself: nothing changes; the next reply's
@@ -511,7 +513,7 @@ export async function runSummary(deps: SummaryDeps, job: SummaryJob, ctx: Summar
   // an empty answer must not earn the line under a reply, even when the writer advanced its bookkeeping.
   outcomeOfJob("failed");
   const lease = claim.lease;
-  const next: Omit<Summary, "items"> = { fromSeq: old?.fromSeq ?? read[0]!.at, uptoSeq: upto };
+  const next: Omit<Summary, "items"> = { fromSeq: old?.fromSeq ?? read[0]!.at, uptoSeq: upto, ...(old?.foreign || taken.some((m) => m.forwarded) ? { foreign: true } : {}) };
 
   const { read: kind, ...call } = foldCall({ group: reader.group, old: old?.items ?? null, lines: taken, people }, memory);
   count(db, "summary_run");

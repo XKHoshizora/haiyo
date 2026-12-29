@@ -594,11 +594,12 @@ describe("F. words of somebody else's on their way to the assistant", () => {
     await plant("text", friend.id, { text: `${PLANTED}-别人` });
     await plant("text", owner.id, { text: `${PLANTED}-转述`, report: true });
     await plant("file", owner.id, { text: "看看这个文件", attachment: { id: randomUUID(), name: `${PLANTED}-文件名.pdf`, size: 1, inline: false } });
+    await plant("forward", owner.id, { forwarded: { lines: [{ senderId: friend.id, at: new Date().toISOString(), text: `${PLANTED}-转发`, files: 1 }] }, attachment: { id: randomUUID(), name: `${PLANTED}-转发的.pdf`, size: 1, inline: false } });
     // The owner quotes the Agent's answer, and asks.
     await say(owner, c.conversationId, "这个呢？", { replyToSeq: first + 1 });
     const looked = await c.client.tool("haiyo_waiting");
     expect(looked.said.waiting[0].lines).toEqual([{ text: "这个呢？", at: expect.any(String), notShown: ["quote"] }]);
-    expect(looked.said.earlier.map((l: any) => [l.text, l.notShown ?? null])).toEqual([["第一句", null], ["看看这个文件", ["file"]]]);
+    expect(looked.said.earlier.map((l: any) => [l.text, l.notShown ?? null])).toEqual([["第一句", null], ["看看这个文件", ["file"]], ["", ["forward"]]]);
     const everything = [looked.raw];
     for (const [method, params] of [["tools/list", {}], ["initialize", { protocolVersion: "2025-06-18" }], ["ping", {}], ["nothing", {}]] as const) everything.push(JSON.stringify((await c.client.rpc(method, params)).json));
     for (const args of [{ item: "x", text: "x" }, { item: PLANTED, text: PLANTED }, { item: looked.said.waiting[0].item, text: "" }, { q: PLANTED }]) everything.push((await c.client.tool("haiyo_answer", args)).raw);

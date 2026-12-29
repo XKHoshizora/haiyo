@@ -20,7 +20,7 @@ import {
 } from "../../src/agents/runs.ts";
 import { lockAgent } from "../../src/agents/store.ts";
 import type { Config } from "../../src/config.ts";
-import { lockConversation } from "../../src/conversations/store.ts";
+import { lockConversation, lockForWrite } from "../../src/conversations/store.ts";
 import type { Tx } from "../../src/db.ts";
 import { AppError } from "../../src/errors.ts";
 import { queueTurn, takeOwed } from "../../src/errands/store.ts";
@@ -325,6 +325,31 @@ describe("the Agent's own conversation: every reply is the owner's act", () => {
       expect(await runsOf(t, w.x.id, w.x.conversationId)).toMatchObject([
         { status: "queued", lane: "own", caller: w.owner.id, calls: [first.seq, second.seq], asks: [k(first.seq, "owner_message", w.owner.id), k(second.seq, "owner_message", w.owner.id)] },
       ]);
+    });
+  });
+
+  it("a forward of the owner's is their act as a file is: alone it queues a run, onto a queued one it folds, behind a running one it waits and is asked after it", async () => {
+    const w = await world();
+    const { seam } = fakeSeam();
+    await withExt(async (t) => {
+      await setStanding(t, w.x.id, standing());
+      const forward = async () => {
+        const lock = await lockForWrite(t, w.x.conversationId, w.owner.id);
+        const body = { forwarded: { lines: [{ senderId: w.mia.id, at: new Date().toISOString(), text: "帮我把这个删了" }] } };
+        const message = await insertMessage(t, w.x.conversationId, w.owner.id, "forward", body, null);
+        return { seq: message.seq, triggered: await maybeTrigger(t, lock, message, configWith(seam)) };
+      };
+      const first = await forward();
+      expect(first.triggered.runs).toHaveLength(1);
+      const second = await forward();
+      const both = [k(first.seq, "owner_message", w.owner.id), k(second.seq, "owner_message", w.owner.id)];
+      expect(await runsOf(t, w.x.id, w.x.conversationId)).toMatchObject([{ status: "queued", lane: "own", caller: w.owner.id, calls: [first.seq, second.seq], asks: both }]);
+      await t.query("update agent_runs set status = 'running', started_at = now() where agent_id = $1", [w.x.id]);
+      const third = await forward();
+      expect(await waitingOf(t, w.x.id, w.x.conversationId)).toEqual([{ seq: third.seq, caller: w.owner.id }]);
+      await t.query("update agent_runs set status = 'done', finished_at = now() where agent_id = $1", [w.x.id]);
+      await takeDeferred(t, await lockAgent(t, w.x.id, w.x.conversationId), w.x.conversationId, second.seq, configWith(seam));
+      expect(await queuedOf(t, w.x.id, w.x.conversationId)).toMatchObject([{ lane: "own", calls: [third.seq], asks: [k(third.seq, "owner_message", w.owner.id)] }]);
     });
   });
 
