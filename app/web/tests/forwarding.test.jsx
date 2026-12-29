@@ -173,6 +173,22 @@ describe("the sheet", () => {
     expect([sheet(), toastText()]).toEqual([null, "已转发"]);
   });
 
+  it("an answer that was lost, and one of the messages taken back before 重试: the chat has them, so it is said to be sent", async () => {
+    let asked = 0;
+    const forwardMessages = vi.fn(async () => Promise.reject(++asked === 1 ? apiError(503, "unavailable") : apiError(409, "client_txn_reused")));
+    const app = await open(HELLO, { api: { forwardMessages } });
+    await choose(1, "多选");
+    await click(li(2));
+    await click(screen.getByRole("button", { name: "合并转发" }));
+    tick("小安");
+    await send();
+    push(app.transport, { type: "removed", conversationId: G1, seq: 2, recalled: true });
+    await flush();
+    await send();
+    expect(forwardMessages.mock.calls.map(([, body]) => body.seqs)).toEqual([[1, 2], [1]]);
+    expect([sheet(), toastText()]).toEqual([null, "已转发"]);
+  });
+
   it("says in plain words why the service refused, for each thing it refuses", async () => {
     const codes = [[413, "too_much_to_forward", "内容太多了，分几次转发吧"], [400, "not_forwardable", "选的消息里有不能转发的，重新选一下"], [404, "not_found", "这个会话或要转发的消息已经看不到了"]];
     let next = 0;

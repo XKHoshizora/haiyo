@@ -2185,13 +2185,19 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /**
      * Messages `seqs` of the chat `from` into `conversationId`, `merged` as one record of them, with a `note` of mine after them. Nothing of it
      * stands in the chat before the answer, whose messages are held at once. `clientTxn`: the caller's, the same on a retry, so what was stored and
-     * whose answer was lost is not stored again. → {ok} or {ok: false, text}.
+     * whose answer was lost is not stored again. (Asked again for fewer of them, one having been taken back meanwhile, the service says the key was
+     * used: the chat has what went the first time.) → {ok} or {ok: false, text}.
      */
     forwardMessages(conversationId, { from, seqs, merged = false, note = "", clientTxn }) {
       const token = tokenFor(conversationId);
       const words = messageText(wellFormed(note));
       const body = { from, seqs, ...(merged ? { merged: true } : {}), ...(hasVisibleText(words) ? { note: words } : {}), clientTxn };
-      return attempt(() => api.forwardMessages(conversationId, body), {
+      const sent = () => api.forwardMessages(conversationId, body).catch((err) => {
+        if (failureOf(err).code !== "client_txn_reused") throw err;
+        request({ conversation: conversationId });
+        return { messages: [] };
+      });
+      return attempt(sent, {
         text: forwardFailureText,
         after: ({ messages }) => {
           if (!staleness(token)) setModel(messages.reduce(applyPosted, getModel()));
