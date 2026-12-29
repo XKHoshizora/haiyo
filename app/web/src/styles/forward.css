@@ -27,6 +27,7 @@
 .msg-pick { flex: none; display: grid; place-items: center; width: 24px; height: 40px; }
 .msg-pick input { width: 20px; height: 20px; margin: 0; accent-color: var(--purple); cursor: inherit; }
 .msg.mine > .msg-pick { order: 1; margin-right: auto; }
+.msg.picking .msg-action { visibility: hidden; }
 .messages.picking > :not(.msg) { pointer-events: none; }
 /* The composer stands there unseen with all that is in it. */
 .composer-place:not([hidden]) { display: contents; }

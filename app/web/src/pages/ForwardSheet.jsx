@@ -87,8 +87,6 @@ function ForwardSheet({ forward: { from, merged, onSent }, msgs, onClose }) {
     form.current?.querySelector(".forward-missed")?.scrollIntoView?.({ block: "nearest" });
   }, [missed]);
 
-  const titleOf = (id) => convTitle(state, state.convs[id] ?? chats.find((c) => c.id === id));
-  const said = failures.length === 1 ? `没转发给${titleOf(failures[0])}：${missed[failures[0]]}` : failures.length > 1 ? `有 ${failures.length} 个会话没转发到，原因写在各自下面` : null;
   return (
     <Modal title="转发给" onClose={onClose} steady footer={
       <>
@@ -96,7 +94,7 @@ function ForwardSheet({ forward: { from, merged, onSent }, msgs, onClose }) {
         <div className="field forward-note">
           <input form="forward-form" value={note} maxLength={TEXT_LIMIT} disabled={busy} onChange={(e) => setNote(e.target.value)} placeholder="留句话（可不填）" aria-label="留句话" autoComplete="off" />
         </div>
-        {said && <p className="field-msg" role="alert">{said}</p>}
+        {failures.length > 0 && <p className="field-msg" role="alert">有 {failures.length} 个会话没转发到，原因写在名字下面</p>}
         <Btn onClick={onClose}>取消</Btn>
         <Btn variant="primary" type="submit" form="forward-form" disabled={busy || picked.length === 0}>
           {busy ? "发送中…" : again ? "重试" : picked.length > 1 ? `发送（${picked.length}）` : "发送"}

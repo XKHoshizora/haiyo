@@ -154,8 +154,8 @@ describe("the sheet", () => {
     await send();
     expect([boxOf("小助手").checked, boxOf("小安").checked, boxOf("小安").disabled]).toEqual([true, false, true]);
     expect(chatRow("小安").textContent).toContain("已转发");
-    expect(within(sheet()).getByRole("alert").textContent).toMatch(/^没转发给小助手：/);
-    expect(chatRow("小助手").querySelector(".forward-missed").textContent).not.toBe("");
+    expect(within(sheet()).getByRole("alert").textContent).toBe("有 1 个会话没转发到，原因写在名字下面");
+    expect(chatRow("小助手").querySelector(".forward-missed").textContent).toBe("暂时发不出去，请稍后重试");
     expect([submit().textContent, toastText()]).toEqual(["重试", null]);
     refuse = false;
     await send();
@@ -172,7 +172,7 @@ describe("the sheet", () => {
     tick("小安");
     for (; next < codes.length; next += 1) {
       await send();
-      expect(within(sheet()).getByRole("alert").textContent).toBe(`没转发给小安：${codes[next][2]}`);
+      expect(chatRow("小安").querySelector(".forward-missed").textContent).toBe(codes[next][2]);
     }
   });
 
@@ -355,6 +355,16 @@ describe("多选", () => {
     expect(bar()).toBeNull();
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     expect(bar()).toBeNull();
+  });
+
+  it("the header's own way back (a phone's) ends it first, then leaves the chat", async () => {
+    await open(MIXED);
+    await choose(1, "多选");
+    expect(screen.queryByRole("button", { name: "返回列表" })).toBeNull();
+    await click(screen.getByRole("button", { name: "退出多选" }));
+    expect(bar()).toBeNull();
+    expect(li(1)).not.toBeNull();
+    expect(screen.getByRole("button", { name: "返回列表" })).toBeTruthy();
   });
 
   it("a ticked message that is taken back is no longer ticked", async () => {
