@@ -10,7 +10,8 @@ import { siteDate } from "./prompt.ts";
  *
  * It stands at the head of what a person (or another speaker) sent, never in the Agent's own earlier replies, whose shape a model copies: a
  * day its own message began is named at the next line that is not its own. The date is written out and never as 「昨天」, so that an old
- * message reads the same in every later call. A chat of today alone has no such line.
+ * message reads the same in every later call (today's line alone is another tomorrow, as the system text's date is). A chat of today alone
+ * has no such line.
  */
 export interface Day {
   line: string;
@@ -18,9 +19,13 @@ export interface Day {
   past: boolean;
 }
 
+/** What today's own line adds, once and near what is asked: a model that knows the days still counted a 「后天」 of yesterday from today. */
+const FROM_THEN = "。前面几天里说的「明天」「后天」，从说的那天算起，不从今天算";
+
 /** The day of a message sent `at`, in a reply made at `now`, on the clock of `timeZone` (the one the system text gives today in). */
 export function dayOf(at: Date, now: Date, timeZone: string): Day {
-  return { line: `（系统记录，以下是${siteDate(at, timeZone)}的消息）\n`, past: siteDateTime(at, timeZone).date < siteDateTime(now, timeZone).date };
+  const past = siteDateTime(at, timeZone).date < siteDateTime(now, timeZone).date;
+  return { line: `（系统记录，以下是${past ? "" : "今天"}${siteDate(at, timeZone)}的消息${past ? "" : FROM_THEN}）\n`, past };
 }
 
 /** The line each of `entries` (what is shown, oldest first) begins with; null: none. */

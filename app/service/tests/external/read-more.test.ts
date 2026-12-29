@@ -139,7 +139,7 @@ describe("read_more's renderer (X1b): the earlier part, as the envelope's histor
     const agent = (await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "A careful helper." })) as { id: string; conversationId: string };
     const own = agent.conversationId;
     await db.query("insert into accounts (principal_id, time_zone) values ($1, 'Pacific/Kiritimati') on conflict (principal_id) do update set time_zone = excluded.time_zone", [owner.id]);
-    const line = (days: number) => ({ type: "text", text: `（系统记录，以下是${siteDate(new Date(Date.now() - days * 86_400_000), "Pacific/Kiritimati")}的消息）\n` });
+    const line = (days: number) => ({ type: "text", text: `（系统记录，以下是${days ? "" : "今天"}${siteDate(new Date(Date.now() - days * 86_400_000), "Pacific/Kiritimati")}的消息${days ? "" : "。前面几天里说的「明天」「后天」，从说的那天算起，不从今天算"}）\n` });
     const ago = (days: number) => db.query("update messages set created_at = now() - make_interval(days => $2) where conversation_id = $1 and created_at > now() - interval '1 hour'", [own, days]);
     await say(own, owner, { text: "OWN-ONE 明天出发" });
     await reply(agent.id, own, "REPLY-ONE 一路顺风");

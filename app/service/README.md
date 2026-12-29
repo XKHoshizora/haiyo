@@ -8678,11 +8678,13 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   block (Persona proposals, "What the Agent sees of it later"); it counts toward the budget like any text.
 - **Which day it was said on** (`runtime/days.ts`; `tests/context-days.test.ts`, `tests/context-days-service.test.ts`). The system text gives
   today alone, and a 「明天」 of three days ago counts from the day it was said. So where what is shown crosses into another day, a line of the
-  system's says which: `（系统记录，以下是2026年12月27日星期日的消息）`, on the clock today is given in. It is the first part of what a person or
+  system's says which: `（系统记录，以下是2026年12月27日星期日的消息）`, on the clock today is given in.
+  Today's own line adds once that a 「明天」「后天」 of the days before counts from the day it was said: with the dates alone a model still counted
+  some of them from today (2026-12-30, 36 answers each on new talks: 19 right with the dates, 30 with that; 2 with neither). It is the first part of what a person or
   another speaker sent (in a group, and wherever there is a mark, under the system's own label), never of the Agent's own words, whose shape a
   model copies: a day that begins with the Agent's message is named at the next line that is not its own. Only where something older than
   today is shown; a chat of today alone is sent as if there were no such line. The date is written out and never as 「昨天」, so an old message
-  reads the same in every later call. The budget counts the lines (`DayCost`), a message that loses its beginning keeps its own, and they are
+  reads the same in every later call (today's line is a plain one from tomorrow). The budget counts the lines (`DayCost`), a message that loses its beginning keeps its own, and they are
   nobody's words (`givenOf`). Every reply that reads a chat has them from one place, `ContextEntry.day` and `ContextPlan`: one's own Agent, a
   group, a visitor's chat, Agents among themselves, an external Agent and its `read_more`. Not dated: a summary, whose writer is given no
   dates, an errand's thread, and what is judged. `scripts/try-dated.mjs` asks a real model, with the lines and without, what needs the day

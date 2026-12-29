@@ -17,7 +17,8 @@ const ZONE = "Asia/Shanghai";
 const NOW = new Date("2026-12-29T02:00:00Z");
 const TODAY = "2026-12-29T01:00:00Z";
 const line = (day: string) => `（系统记录，以下是${day}的消息）\n`;
-const [SAT, SUN, MON, TUE] = [line("2026年12月26日星期六"), line("2026年12月27日星期日"), line("2026年12月28日星期一"), line("2026年12月29日星期二")];
+const today = (day: string) => `（系统记录，以下是今天${day}的消息。前面几天里说的「明天」「后天」，从说的那天算起，不从今天算）\n`;
+const [SAT, SUN, MON, TUE] = [line("2026年12月26日星期六"), line("2026年12月27日星期日"), line("2026年12月28日星期一"), today("2026年12月29日星期二")];
 
 const said = (at: string, text: string, over: Partial<ContextEntry> = {}, now = NOW): ContextEntry => ({ role: "user", text, attachments: [], day: dayOf(new Date(at), now, ZONE), ...over });
 const answer = (text: string): ContextEntry => ({ role: "assistant", text, attachments: [] });
@@ -129,7 +130,7 @@ describe("which day a message was said on, for the model", () => {
     expect(newest.stamps[0]!.cut).toBe(true);
     const owed = [said("2026-12-28T03:00:00Z", long, { pinned: true }), said(TODAY, "今天")];
     const plan = planned(owed, 200).build();
-    expect(plan.messages[0]!.parts.map((p) => (p.type === "text" ? p.text.slice(0, 30) : ""))).toEqual([MON, expect.stringContaining("…"), TUE, "今天"]);
+    expect(plan.messages[0]!.parts.map((p) => (p.type === "text" ? p.text.slice(0, 80) : ""))).toEqual([MON, expect.stringContaining("…"), TUE, "今天"]);
     expect(plan.tokens).toBeLessThanOrEqual(200);
   });
 
@@ -171,8 +172,9 @@ describe("which day a message was said on, for the model", () => {
     ];
     const next = new Date("2026-12-30T02:00:00Z");
     const [now, later] = [planned(chat(NOW)).build(), planned([...chat(next), answer("休息。"), said("2026-12-30T01:00:00Z", "走了", {}, next)]).build()];
-    expect(later.messages.slice(0, now.messages.length)).toEqual(now.messages);
-    expect(later.messages.at(-1)!.parts).toEqual([{ type: "text", text: line("2026年12月30日星期三") }, { type: "text", text: "走了" }]);
+    // (All but today's own line, which is a plain one from tomorrow, as the date in the system text is another.)
+    expect(JSON.stringify(later.messages.slice(0, now.messages.length))).toBe(JSON.stringify(now.messages).replace(JSON.stringify(TUE), JSON.stringify(line("2026年12月29日星期二"))));
+    expect(later.messages.at(-1)!.parts).toEqual([{ type: "text", text: today("2026年12月30日星期三") }, { type: "text", text: "走了" }]);
   });
 
   it("a message answered late stands after newer ones, with its own day, and what follows it has its own again", () => {

@@ -62,6 +62,7 @@ async function replies(text = "好。"): Promise<string[][]> {
 const nightOf = (days: number): Date => new Date(`${siteDateTime(new Date(Date.now() - days * 86_400_000), ZONE).date}T00:30:00+08:00`);
 const moved = (chat: string, to: number, at: Date) => db.query("update messages set created_at = $3 where conversation_id = $1 and seq <= $2 and created_at > now() - interval '1 hour'", [chat, to, at]);
 const line = (at: Date) => `（系统记录，以下是${siteDate(at, ZONE)}的消息）\n`;
+const today = () => `（系统记录，以下是今天${siteDate(new Date(), ZONE)}的消息。前面几天里说的「明天」「后天」，从说的那天算起，不从今天算）\n`;
 const lastSeq = async (chat: string) => Number((await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1", [chat])).rows[0]!.seq);
 
 describe("the days of older messages in what a model is sent", () => {
@@ -76,7 +77,7 @@ describe("the days of older messages in what a model is sent", () => {
 
     await say(owner, bot.own, "到了");
     const second = await replies("玩得开心。");
-    expect(second).toEqual([["user", line(first), "明天出发"], ["assistant", "一路顺风。"], ["user", line(new Date()), "到了"]]);
+    expect(second).toEqual([["user", line(first), "明天出发"], ["assistant", "一路顺风。"], ["user", today(), "到了"]]);
     expect(gateway.calls.at(-1)!.system).toContain(`今天是${siteDate(new Date(), ZONE)}`);
     await say(owner, bot.own, "吃什么？");
     expect(await replies()).toEqual([...second, ["assistant", "玩得开心。"], ["user", "吃什么？"]]);
@@ -109,7 +110,7 @@ describe("the days of older messages in what a model is sent", () => {
     await say(zhou, id, "今天是第几天？", [bot]);
     const [given] = await replies();
     expect(given).toEqual([
-      "user", `〔M 系统〕${line(at)}`, "〔M 阿青｜你的主人〕明天出发", `〔M 系统〕${line(new Date())}`, expect.stringMatching(/^〔M 小周｜群成员[^]*〕@小栗 今天是第几天？$/),
+      "user", `〔M 系统〕${line(at)}`, "〔M 阿青｜你的主人〕明天出发", `〔M 系统〕${today()}`, expect.stringMatching(/^〔M 小周｜群成员[^]*〕@小栗 今天是第几天？$/),
     ]);
   });
 
@@ -133,7 +134,7 @@ describe("the days of older messages in what a model is sent", () => {
     const at = nightOf(1);
     await moved(id, await lastSeq(id), at);
     const given = await asked("还去吗？");
-    expect(given.map((t) => t.filter((p) => p.includes("系统记录")))).toEqual([[`〔M 系统〕${line(at)}`], [], [`〔M 系统〕${line(new Date())}`]]);
+    expect(given.map((t) => t.filter((p) => p.includes("系统记录")))).toEqual([[`〔M 系统〕${line(at)}`], [], [`〔M 系统〕${today()}`]]);
     expect(given[1]).toEqual(["assistant", "去江边吧。"]);
   });
 });

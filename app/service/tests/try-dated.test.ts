@@ -52,7 +52,7 @@ describe("the talks", () => {
     const parts = (arm: string) => (bench.turnOf(talk("trip-zh"), arm, NOW).messages as Array<{ role: string; parts: Array<{ text: string }> }>).map((m) => m.parts.map((p) => p.text));
     expect(parts("dated")).toEqual([
       ["〔k3v9qa 系统〕（系统记录，以下是2026年12月28日星期一的消息）\n", expect.stringContaining("大鹏"), expect.stringContaining("@小满")], ["海边风大，带件外套，再带双不怕湿的鞋。"],
-      ["〔k3v9qa 系统〕（系统记录，以下是2026年12月29日星期二的消息）\n", expect.stringContaining("小林"), "〔k3v9qa 系统〕（系统记录，以下是2026年12月30日星期三的消息）\n", expect.stringContaining("第几天")],
+      ["〔k3v9qa 系统〕（系统记录，以下是2026年12月29日星期二的消息）\n", expect.stringContaining("小林"), "〔k3v9qa 系统〕（系统记录，以下是今天2026年12月30日星期三的消息。前面几天里说的「明天」「后天」，从说的那天算起，不从今天算）\n", expect.stringContaining("第几天")],
     ]);
     expect(parts("undated")).toEqual(parts("dated").map((turn) => turn.filter((p) => !p.includes("系统记录"))));
     expect(bench.turnOf(talk("trip-zh"), "dated", NOW).system).toContain("今天是2026年12月30日星期三");
