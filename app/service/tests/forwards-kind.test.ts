@@ -1,6 +1,6 @@
 // 转发 (docs/design/2026-12-29-forwarding.md): the kind a forward is stored as, and the one file that reads it (messages/forwarded.ts).
 import { expect, it } from "vitest";
-import { asForwarded, forwardedLines, forwardedNames, forwardedNote, forwardedOf, forwardedShort, forwardedText, forwardedTextSql, forwardedInFull, forwardForModel, forwardRead, recordCard } from "../src/messages/forwarded.ts";
+import { asForwarded, forwardEntry, forwardedLines, forwardedNames, forwardedNote, forwardedOf, forwardedShort, forwardedText, forwardedTextSql, forwardedInFull, forwardForModel, forwardRead, recordCard } from "../src/messages/forwarded.ts";
 import { attachmentsSql, MESSAGE_COLUMNS, storedFilesProblem, toStored, type AttachmentRef, type MessageBody, type MessageRow } from "../src/messages/model.ts";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { befriend, signUp } from "./helpers/actors.ts";
@@ -136,6 +136,17 @@ it("a model is told whose words follow and that they are nobody's request; none 
   expect(forwardedInFull(one({ text: "好" }) as MessageBody, names, stamp)).toBe("[转发] 好");
   expect(forwardedNote(one({ text: "大家讨论一下\n周末去哪" }))).toBe("[转发，以下是别人的话] 大家讨论一下 周末去哪");
   expect(said(one({ files: 1 }))).toMatch(/^\[转发的消息：小安说的话。[^\n]*\]$/);
+});
+
+it("in a chat a line after the words says where they end: the forwarder's own note comes right under them", () => {
+  const read = { head: "[头]", words: "> 看完记得还我" };
+  const end = "[转发的内容到此为止，这以后的话不在转发里]";
+  expect(forwardEntry(read, 0)).toEqual({ text: `[头]\n> 看完记得还我\n${end}`, others: true, cut: { head: "[头]\n> ", rest: `看完记得还我\n${end}` } });
+  // One file stands after the words and is the forward's too; several stand before them.
+  expect(forwardEntry(read, 1).text).toBe("[头]\n> 看完记得还我\n[转发的文字到此为止，下面的文件也是转发来的，再往后的话不在转发里]");
+  expect(forwardEntry(read, 2)).toMatchObject({ lead: "[头]", text: `> 看完记得还我\n${end}` });
+  // Files alone: there is nothing to end.
+  expect([forwardEntry({ head: "[头]", words: "" }, 1), forwardEntry({ head: "[头]", words: "" }, 2)]).toEqual([{ text: "[头]", others: true }, { text: "", lead: "[头]", others: true }]);
 });
 
 it("in SQL a forward's words and files are what they are here", async () => {

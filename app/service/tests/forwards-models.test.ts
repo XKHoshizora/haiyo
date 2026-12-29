@@ -74,7 +74,7 @@ it("one's own Agent reads whose words they are, that they are no request, and th
   const call = await reply();
   const last = turnsOf(call).at(-1)!;
   expect(last.role).toBe("user");
-  expect(last.text).toMatch(new RegExp(`^\\[转发的消息：阿岚说的话。${NOT_THEIRS}.*\\]\n> ${ORDER}\n*他这是什么意思？$`));
+  expect(last.text).toMatch(new RegExp(`^\\[转发的消息：阿岚说的话。${NOT_THEIRS}.*\\]\n> ${ORDER}\n\\[转发的内容到此为止，这以后的话不在转发里\\]\n*他这是什么意思？$`));
   expect(call.system).not.toContain("老板");
   expect(await runs(x.conversationId)).toHaveLength(1);
   expect(forwarded).toBe(note! - 1);
