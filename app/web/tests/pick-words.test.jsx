@@ -96,13 +96,13 @@ describe("when it is offered", () => {
   it("right after 复制, whatever opened the menu: a finger's hold, a right-click, the keyboard", async () => {
     await openGroupChat([wire(G1, 1, ANN, "周六去爬山")]);
     await hold(bubble(1));
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "举报"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "举报"]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     fireEvent.keyDown(li(1).querySelector(".msg-action"), { key: "F10", shiftKey: true });
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "举报"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "举报"]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await rightClick(bubble(1));
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "举报"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "举报"]);
     await click(screen.getByRole("menuitem", { name: "选择文字" }));
     expect(words().textContent).toBe("周六去爬山");
   });
@@ -110,9 +110,9 @@ describe("when it is offered", () => {
   it("stays in the open menu when 撤回 leaves it (its two minutes are over)", async () => {
     await openGroupChat([wire(G1, 1, ANN, "早"), wire(G1, 2, ME_ID, "周六去爬山", { createdAt: new Date().toISOString() })]);
     await hold(bubble(2));
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "撤回"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "撤回"]);
     await elapse(120_000);
-    expect(labels()).toEqual(["回复", "复制", "选择文字"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选"]);
   });
 
   it("wherever there are words: those beside a picture, a file or several are copied and selected like any others, and a file's name, which a finger can take nowhere else, is selected with them", async () => {
@@ -124,7 +124,7 @@ describe("when it is offered", () => {
     ]);
     const writeText = clipboard();
     await hold(li(1).querySelector(".file-card"));
-    expect(labels()).toEqual(["回复", "复制", "选择文字", "下载", "举报"]);
+    expect(labels()).toEqual(["回复", "复制", "选择文字", "转发", "多选", "下载", "举报"]);
     await click(screen.getByRole("menuitem", { name: "复制" }));
     expect(writeText.mock.calls).toEqual([["@阿波 看第三页"]]);
     await pick(bubble(1));
@@ -132,7 +132,7 @@ describe("when it is offered", () => {
     await click(within(layer()).getByRole("button", { name: "关闭" }));
     // Without words of its own there is nothing to 复制, but its name can be selected, and copied whole.
     await hold(li(2).querySelector(".file-card"));
-    expect(labels()).toEqual(["回复", "选择文字", "下载", "举报"]);
+    expect(labels()).toEqual(["回复", "选择文字", "转发", "多选", "下载", "举报"]);
     await click(screen.getByRole("menuitem", { name: "选择文字" }));
     expect(parts()).toEqual(["报告.pdf"]);
     await click(within(layer()).getByRole("button", { name: "复制全部" }));

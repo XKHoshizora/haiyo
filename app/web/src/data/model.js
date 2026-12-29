@@ -1646,9 +1646,13 @@ function putRefill(state, conversationId, text, mentions) {
  */
 export const handWords = (state, conversationId, words) => (state.conversations[conversationId] && words.text !== "" ? putBack(state, conversationId, words) : state);
 
-/** The words of the message `seq` held here, as its composer would have them again (`putBack`): a text, or what was said beside files; null without any. */
+/**
+ * The words of the message `seq` held here, as its composer would have them again (`putBack`): a text, or what was said beside files; null without
+ * any, and for what I forwarded: they are not my words, and written again they would be.
+ */
 export function wordsOfHeld(state, conversationId, seq) {
   const m = [...(state.messages[conversationId] ?? []), ...(state.windows[conversationId]?.messages ?? [])].find((x) => x.seq === seq);
+  if (m?.forwarded) return null;
   const text = m?.attachments === undefined ? m?.text : m.caption;
   if (typeof text !== "string" || text.trim() === "") return null;
   return { text, mentions: m.mentions ?? [], replyToSeq: m.replyTo?.visible ? m.replyTo.seq : null, errandReplyOf: m.errandReplyOf };

@@ -18,6 +18,7 @@ import { FileCard } from "../ui/FileCard.jsx";
 import { FileViewer, canOpenFile } from "../ui/FileViewer.jsx";
 import { textForm } from "../ui/fileKind.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
+import { firstChars } from "../ui/graphemes.js";
 import { ChartPreview } from "../ui/ChartPreview.jsx";
 import { DocumentPreview, TablePreview } from "../ui/TablePreview.jsx";
 import { CardMotion } from "../ui/DisplayCards.jsx";
@@ -32,7 +33,8 @@ import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
-import { canReply, copiedText, copyAction, messageActions, quoteWords, replyTarget, wordsOf } from "./messageActions.js";
+import { canReply, copiedText, copyAction, lineOf, messageActions, quoteWords, replyTarget, wordsOf } from "./messageActions.js";
+import { ForwardedTag, RecordCard } from "./Forwarded.jsx";
 import { useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
@@ -53,6 +55,7 @@ import { ShownNotes } from "./ShownNotes.jsx";
 import { UsedNotes } from "./UsedNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
 import { CitesContext } from "../ui/cites.jsx";
+import { PlainWords } from "../ui/MentionText.jsx";
 import { Reply, RotateCw, FileText, ImageOff, Check, CircleAlert, Copy } from "../icons.js";
 import { OTHERS_NOTICE_LINK } from "../data/othersCopy.js";
 
@@ -75,15 +78,15 @@ function Quote({ quote, onJump }) {
 }
 
 /**
- * What a file message says besides the file: the caption (its mentions as tags, its diagram fences drawn), and the quote when it
- * replies to something.
+ * What a file message says besides the file: the caption (its mentions as tags, its diagram fences drawn; an Agent's as its words are), and the
+ * quote when it replies to something.
  */
 function Caption({ msg, quote }) {
   if (!msg.caption && !quote) return null;
   return (
     <div className="bubble">
       {quote}
-      <TextWithDiagrams text={msg.caption} mentions={msg.mentions} />
+      {msg.agentText ? <CitingAgentText msg={{ ...msg, text: msg.caption }} onJump={null} /> : <TextWithDiagrams text={msg.caption} mentions={msg.mentions} />}
     </div>
   );
 }
@@ -375,6 +378,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
         <Caption msg={msg} quote={quote} />
       </>
     );
+  if (msg.kind === "record") return <RecordCard msg={msg} conv={conv} draw={(line) => <Body msg={line} conv={conv} agent={line.agentText === true} onJump={onJump} />} />;
   if (msg.kind === "album")
     return (
       <>
@@ -416,7 +420,11 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
       {picture}
       <div className="bubble">
         {quote}
-        {msg.tap ? <span className="choice-picked">{msg.tap.label}<small>选项</small></span> : agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <TextWithDiagrams text={msg.text} mentions={msg.mentions} />}
+        {msg.tap ? <span className="choice-picked">{msg.tap.label}<small>选项</small></span> : agent ? <CitingAgentText msg={msg} onJump={onJump} /> : (
+          <PlainWords.Provider value={Boolean(msg.forwarded && msg.plainLinks)}>
+            <TextWithDiagrams text={msg.text} mentions={msg.mentions} />
+          </PlainWords.Provider>
+        )}
       </div>
       {files}
     </>
@@ -591,12 +599,13 @@ function SenderFace({ id, conv, name, onOpen }) {
   );
 }
 
-export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenMember = null, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
+/** `pick`: 多选 is on (pages/Selecting.jsx): `{can, ticked, full, toggle}`, the box beside the message; `onSelect(msg)` begins it. */
+export function MessageItem({ msg, fresh = false, conv, onReply, onSelect = null, pick = null, onJump, onOpenMember = null, remote = null, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   // (Its menu also says when it was sent, in full: the time is no longer over each message.)
   const row = useRef(null);
-  const bubbleMenu = useBubbleMenu((link) => messageActions({ state, dispatch, actions, msg, conv, onReply, link, lines: cardLines(row.current) }), () => msg.atTitle || null);
+  const bubbleMenu = useBubbleMenu((link) => (pick ? [] : messageActions({ state, dispatch, actions, msg, conv, onReply, onSelect, link, lines: cardLines(row.current) })), () => msg.atTitle || null);
   // The persona aid's card (A8b): only in my own conversation with the Agent, and only when the service sent its `card` (to the owner alone).
   // Before the hidden test: the notice sentence of the event is not worded here (it has no line of its own), the card is the notice.
   if (msg.kind === "system" && msg.system?.event === "persona_fact") return conv.type === "agent" && msg.system.card ? <PersonaFactCard msg={msg} conv={conv} /> : null;
@@ -687,7 +696,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   const timed = agent && Boolean(msg.timed);
   // Where a timer can be set: my Agent's own chat and any group, one of Agents too, also for whoever only watches it.
   const keepsTimers = conv.type === "agent" || conv.type === "group" || conv.social?.kind === "group";
-  const meta = named || desk || thread || supervisor || timed;
+  const meta = named || desk || thread || supervisor || timed || msg.forwarded;
   // An Agent's answer to me is copied more than anything else of a chat, and a finger finds no hover: 复制 in sight, though the menu has it too.
   // Among several it would stand under every line, and where I only watch nobody answers me: there the menu has it alone. It ends the line of the
   // model, and stands in the foot where the reply has none. (Named in full for a screen reader: a block of code in the answer has a 复制 of its own.)
@@ -700,11 +709,17 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
   const who = mine ? "你" : senderName(state, msg.from);
   return (
     // (`from-agent`: an Agent's message — said by the row itself, now that no tag over it says so in a chat between two.)
-    <li ref={row} className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined}>
+    <li ref={row} className={`msg ${mine ? "mine" : "theirs"}${agent ? " from-agent" : ""}${flash ? " flash" : ""}${pick ? " picking" : ""}`} data-msg={msg.id} data-desk-seq={mine && msg.deskJob ? msg.seq : undefined} onClick={pick?.can ? (e) => e.target.tagName !== "INPUT" && pick.toggle() : undefined}>
       {/* (Who and when, for a screen reader, on every message: the face says neither, and the time is no longer drawn on it.) */}
       <span className="sr-only">{msg.atTitle ? `${who}，${msg.atTitle}` : who}</span>
-      <SenderFace id={msg.from} conv={conv} name={who} onOpen={onOpenMember} />
-      <div className="msg-main" title={msg.atTitle || undefined} {...bubbleMenu.bind}>
+      {/* (The message is inert beside its box: a press anywhere on the row ticks it, no link, picture or menu of it opens. The box says which it is.) */}
+      {pick && (
+        <span className="msg-pick">
+          {pick.can && <input type="checkbox" checked={pick.ticked} disabled={pick.full} onChange={pick.toggle} aria-label={`${who}：${firstChars(lineOf(state, msg), 60)}`} />}
+        </span>
+      )}
+      <SenderFace id={msg.from} conv={conv} name={who} onOpen={pick ? null : onOpenMember} />
+      <div className="msg-main" title={msg.atTitle || undefined} inert={Boolean(pick)} {...bubbleMenu.bind}>
         {meta && (
           <div className="msg-meta">
             {mine && desk}
@@ -717,6 +732,7 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
             {!mine && desk}
             {/* A reply a timer made: it came by itself at its time (pages/Timers.jsx). */}
             {timed && <Tag tone="muted">{TIMED_MARK}</Tag>}
+            {msg.forwarded && <ForwardedTag agent={msg.forwarded.agent} />}
           </div>
         )}
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
@@ -724,7 +740,8 @@ export function MessageItem({ msg, fresh = false, conv, onReply, onJump, onOpenM
             picture (its owner paid for it; Body draws no empty bubble under a picture alone), or that an operator took it out. */}
         {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture && !msg.files && !msg.removedFiles) && (
           <MessageFrom msg={msg} fresh={fresh}>
-            <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />
+            {/* (What somebody sent on is drawn as whoever wrote it said it: an Agent's words, picture and files as an Agent's.) */}
+            <Body msg={msg} conv={conv} agent={agent || msg.agentText === true} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />
           </MessageFrom>
         )}
         {agent && msg.card && (

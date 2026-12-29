@@ -53,6 +53,14 @@ export function textFailureText(error) {
   return failureText(error, "暂时发不出去，请稍后重试");
 }
 
+/** Why a forward did not reach a chat: as a text, but for what is said of the messages it was made from. */
+export function forwardFailureText(error) {
+  if (error?.code === "too_much_to_forward") return "内容太多了，分几次转发吧";
+  if (error?.code === "not_forwardable") return "选的消息里有不能转发的，重新选一下";
+  if (error?.code === "not_found") return "这个会话或要转发的消息已经看不到了";
+  return isTurnedAway(error) ? TURNED_AWAY_TEXT : textFailureText(error);
+}
+
 /** A retry would be refused the same way: the file itself is the problem. */
 export const retryHopeless = (error) => error?.code === "too_large" || error?.status === 413;
 

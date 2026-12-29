@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MediaBody, playableKind } from "../src/ui/MediaBody.jsx";
 import { GrowContext } from "../src/ui/ImageViewer.jsx";
-import { FileCard } from "../src/ui/FileCard.jsx";
 
 afterEach(() => {
   cleanup();
@@ -220,11 +219,3 @@ describe("MediaBody errors and cost", () => {
   });
 });
 
-describe("FileCard meta line", () => {
-  it("the size and 「仅本会话可见」 are two units that wrap whole, never one character onto a third line; the text still reads as one line", () => {
-    const { container } = render(<FileCard name="sd179.mp4" size={1_234_567} url="/x" />);
-    const meta = container.querySelector(".file-card-meta");
-    expect(meta.textContent).toBe("1.2 MB · 仅本会话可见");
-    expect([...meta.children].map((c) => c.tagName)).toEqual(["SPAN", "SPAN"]);
-  });
-});

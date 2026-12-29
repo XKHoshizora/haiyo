@@ -93,6 +93,18 @@ export function ImageViewerProvider({ messages, children }) {
   );
 }
 
+/** The same for the pictures (`images`, as `viewerImages` has them) of a list that is a layer itself (an opened record, pages/Forwarded.jsx): the viewer is one more over it, with its own history entry. */
+export function LayerViewerProvider({ images, children }) {
+  const [opened, setOpened] = useState(null);
+  const api = useMemo(() => ({ open: (id, opener) => setOpened({ id, opener, index: images.findIndex((m) => m.id === id) }) }), [images]);
+  return (
+    <ViewerContext.Provider value={api}>
+      {children}
+      {opened && opened.index >= 0 && createPortal(<Viewer images={images} index={opened.index} opener={opened.opener} openedId={opened.id} onShow={(index) => setOpened({ ...opened, index })} onClose={() => setOpened(null)} layer />, document.body)}
+    </ViewerContext.Provider>
+  );
+}
+
 /**
  * One picture in the viewer, outside any conversation's list (an Agent's look, design 2026-12-07 §3; a picture made from source,
  * ui/DiagramBlock.jsx): nothing to step through, nothing to download or open elsewhere, and a layer with its own history entry (Back
@@ -105,7 +117,7 @@ export function SingleImageViewer({ image, opener = null, extra = null, onClose 
   return createPortal(<Viewer images={[image]} index={0} opener={opener} openedId={image.id} onShow={() => {}} onClose={onClose} single extra={extra} />, document.body);
 }
 
-function Viewer({ images, index, opener, openedId, onShow, onClose, single = false, extra = null }) {
+function Viewer({ images, index, opener, openedId, onShow, onClose, single = false, layer = single, extra = null }) {
   const { state, dispatch } = useStore();
   const msg = images[index];
   const saving = usePhotoSaves();
@@ -132,8 +144,8 @@ function Viewer({ images, index, opener, openedId, onShow, onClose, single = fal
   const go = (to) => to >= 0 && to <= last && onShow(to);
 
   // Back to the picture that opened it: the very node, or — when the list drew it again meanwhile — its new one. A conversation's viewer
-  // keeps its entry as a key of the conversation's (state/appHistory.js); a single picture's is a layer's own entry.
-  useLayer(box, { onClose, history: single, returnTo: () => (opener?.isConnected ? opener : document.querySelector(`[data-image="${CSS.escape(openedId)}"]`)) });
+  // keeps its entry as a key of the conversation's (state/appHistory.js); a single picture's, and one over a layer (`layer`), is a layer's own entry.
+  useLayer(box, { onClose, history: layer, returnTo: () => (opener?.isConnected ? opener : document.querySelector(`[data-image="${CSS.escape(openedId)}"]`)) });
 
   // A button that went away (the end of the list, Retry) leaves the focus in the dialog, on an arrow or the close button.
   useEffect(() => {

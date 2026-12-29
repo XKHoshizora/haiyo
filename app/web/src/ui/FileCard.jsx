@@ -81,9 +81,7 @@ export function FileCard({ name, size, mime = null, url = null, upload = null, o
       {/* (`data-name`: the whole name's width, for the card to size from — styles.css `.file-card-text::after`.) */}
       <div className="file-card-text" data-name={name}>
         <FileName name={name} />
-        <p className="muted file-card-meta">
-          <span>{formatSize(size)} ·</span> <span>仅本会话可见</span>
-        </p>
+        <p className="muted file-card-meta">{formatSize(size)}</p>
         {upload && <progress className="upload-progress" max={100} value={Math.round(upload.progress * 100)} aria-label="上传进度" />}
       </div>
       {url && (
@@ -112,9 +110,7 @@ function OpenCard({ name, size, url, kind, onOpen }) {
         <Icon size={28} aria-hidden="true" className={`file-icon file-icon-${kind}`} />
         <span className="file-card-text" data-name={name}>
           <FileName name={name} />
-          <span className="muted file-card-meta">
-            <span>{formatSize(size)} ·</span> <span>仅本会话可见</span>
-          </span>
+          <span className="muted file-card-meta">{formatSize(size)}</span>
         </span>
       </button>
       <a className="btn btn-ghost btn-sm" href={url} download={name} aria-label={`下载 ${said}`}>
