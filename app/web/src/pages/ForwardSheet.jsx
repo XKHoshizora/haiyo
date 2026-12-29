@@ -2,9 +2,8 @@
 // after the other: one that was not reached stays ticked with the reason, and 重试 goes to those alone. Nothing is said to be sent before the answer.
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
-import { rowsByName } from "../state/nameOrder.js";
-import { accountNames, convTitle, listedConvs, messageGone, myAgents, openChatWith, publishBlock } from "../state/selectors.js";
-import { eligibleFriends, pictureConv } from "../state/social.js";
+import { accountNames, convTitle, listedConvs, messageGone, publishBlock } from "../state/selectors.js";
+import { pictureConv } from "../state/social.js";
 import { useMounted } from "../ui/lifecycle.js";
 import { Btn, ConvAvatar, Modal, Tag } from "../ui/primitives.jsx";
 import { ConvTag, SearchBox, matchesConv } from "./ChatList.jsx";
@@ -14,12 +13,10 @@ import { lineOf } from "./messageActions.js";
 /** How many chats one forward goes to (WeChat's number). */
 export const CHATS_MAX = 9;
 
-/** The chats something can be forwarded to, each once: those of the list as it stands there, then those I took off it, and those with a friend or an Agent of mine that stand in none. */
+/** The chats something can be forwarded to: those I can write in, as the list has them, then those I took off it. */
 export function forwardChats(state) {
-  const listed = listedConvs(state);
-  const others = [...eligibleFriends(state), ...rowsByName(myAgents(state)).map((agent) => agent.id)].map((id) => openChatWith(state, id));
-  const all = [...listed.filter((c) => !c.offList), ...listed.filter((c) => c.offList), ...others];
-  return [...new Set(all)].filter((c) => c && publishBlock(state, c) === null);
+  const open = listedConvs(state).filter((c) => publishBlock(state, c) === null);
+  return [...open.filter((c) => !c.offList), ...open.filter((c) => c.offList)];
 }
 
 /** What is being sent, on one line: a message its words, several how many and which way. */
@@ -48,6 +45,8 @@ function ForwardSheet({ forward: { from, merged, onSent }, msgs, onClose }) {
     .filter((c) => matchesConv(state, c, q) && (picked.includes(c.id) || reached.includes(c.id) || (state.convs[c.id] && publishBlock(state, c) === null)));
   const failures = Object.keys(missed);
   const again = failures.length > 0 && picked.every((id) => missed[id]);
+  // (The words stand once they were sent: a chat whose answer was lost has them already.)
+  const begun = failures.length > 0 || reached.length > 0;
 
   const toggle = (id) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
   const send = async (event) => {
@@ -92,7 +91,7 @@ function ForwardSheet({ forward: { from, merged, onSent }, msgs, onClose }) {
       <>
         <p className="forward-what" aria-label="要转发的内容">{whatIsSent(state, msgs, merged)}</p>
         <div className="field forward-note">
-          <input form="forward-form" value={note} maxLength={TEXT_LIMIT} disabled={busy} onChange={(e) => setNote(e.target.value)} placeholder="留句话（可不填）" aria-label="留句话" autoComplete="off" />
+          <input form="forward-form" value={note} maxLength={TEXT_LIMIT} disabled={busy} readOnly={begun} onChange={(e) => setNote(e.target.value)} placeholder="留句话（可不填）" aria-label="留句话" autoComplete="off" />
         </div>
         {failures.length > 0 && <p className="field-msg" role="alert">有 {failures.length} 个会话没转发到，原因写在名字下面</p>}
         <Btn onClick={onClose}>取消</Btn>

@@ -4,7 +4,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, D1, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at, deferred, direct, emptySocial, group, notice, principal, syncOf, wire } from "./fixtures.js";
-import { CY, DORA, PEOPLE, click, elapse, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
+import { CY, DORA, PEOPLE, click, elapse, flush, installBrowser, openApp, push, rowNames, toastText } from "./harness.jsx";
 import { album, storedPdf, storedPng } from "./albums.js";
 import { searchHitView } from "../src/data/viewmodel.js";
 
@@ -157,6 +157,7 @@ describe("the sheet", () => {
     expect(within(sheet()).getByRole("alert").textContent).toBe("有 1 个会话没转发到，原因写在名字下面");
     expect(chatRow("小助手").querySelector(".forward-missed").textContent).toBe("暂时发不出去，请稍后重试");
     expect([submit().textContent, toastText()]).toEqual(["重试", null]);
+    expect(within(sheet()).getByLabelText("留句话").readOnly).toBe(true);
     refuse = false;
     await send();
     expect(forwardMessages.mock.calls.map(([id]) => id)).toEqual([D1, A1, A1]);
@@ -219,11 +220,12 @@ describe("the sheet", () => {
     expect(named.join(" ")).toMatch(/@?chen/);
   });
 
-  it("lists a friend's chat that stands off my list too, and nobody I have no chat with", async () => {
-    const social = { ...emptySocial(), friends: [PEOPLE[ANN], PEOPLE[DORA]] };
-    await open(HELLO, { social });
+  it("lists a chat I took off my list too, last, and nobody I have no chat with", async () => {
+    const social = { ...emptySocial(), friends: [PEOPLE[ANN], PEOPLE[BO], PEOPLE[DORA]] };
+    await open(HELLO, { social, more: [direct(G3, BO, { hiddenSeq: 0 })] });
+    expect(rowNames()).not.toContain("阿波");
     await choose(1, "转发");
-    expect(sheet().textContent).toContain("小安");
+    expect(chats().map(nameIn).at(-1)).toBe("阿波");
     expect(sheet().textContent).not.toContain("朵拉");
   });
 
