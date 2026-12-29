@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Config } from "../config.ts";
 import { assertCanUpload, lockForWrite, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
@@ -23,21 +24,28 @@ export interface NewAttachment {
   preview?: AttachmentRef["preview"] | null;
 }
 
-/** Sent and unsent together, in one scan. Downloadable originals take site space but do not use the Agent's allowance. */
+/**
+ * Sent and unsent together, in one scan, each stored file once however many rows name it. Downloadable originals take site space but do
+ * not use the Agent's allowance.
+ */
 export async function usedBytes(q: Queryable, uploaderId: string | null = null): Promise<{ site: number; uploader: number }> {
   const { rows } = await q.query<{ site: string; uploader: string }>(
-    `select coalesce(sum(size + coalesce(original_size, 0)), 0) as site,
-            coalesce(sum(size) filter (where uploader_id = $1), 0) as uploader
-       from attachments`,
+    `select coalesce(sum(size + originals), 0) as site, coalesce(sum(size) filter (where theirs), 0) as uploader
+       from (select max(size) as size, coalesce(sum(original_size), 0) as originals, bool_or(uploader_id = $1) as theirs
+               from attachments group by blob_key) f`,
     [uploaderId],
   );
   return { site: Number(rows[0]!.site), uploader: Number(rows[0]!.uploader) };
 }
 
-/** Before streaming we only know to ask whether one more byte fits. At commit we know the exact stored size. */
-export async function assertAttachmentSpace(q: Queryable, config: AttachmentQuotas, uploaderId: string | null, bytes = 1): Promise<void> {
+/**
+ * Before streaming we only know to ask whether one more byte fits. At commit we know the exact stored size. `toSite`: how many of them
+ * the site does not store yet. Where nothing is added there is always room.
+ */
+export async function assertAttachmentSpace(q: Queryable, config: AttachmentQuotas, uploaderId: string | null, bytes = 1, toSite = bytes): Promise<void> {
   const used = await usedBytes(q, uploaderId);
-  if (used.site + bytes > config.attachmentSiteQuotaBytes || (uploaderId !== null && used.uploader + bytes > config.attachmentQuotaBytes)) {
+  const full = (taken: number, more: number, quota: number): boolean => more > 0 && taken + more > quota;
+  if (full(used.site, toSite, config.attachmentSiteQuotaBytes) || (uploaderId !== null && full(used.uploader, bytes, config.attachmentQuotaBytes))) {
     throw new AppError(413, "too_large", { reason: "quota" });
   }
 }
@@ -47,9 +55,8 @@ export async function assertAttachmentSpace(q: Queryable, config: AttachmentQuot
  * Count in a separate statement after the wait so READ COMMITTED sees the preceding writer's commit.
  * The two-key lock has its own namespace, separate from conversation pair locks.
  */
-async function lockSpace(t: Tx, config: AttachmentQuotas, uploaderId: string | null, bytes: number): Promise<void> {
+async function lockSpace(t: Tx): Promise<void> {
   await t.query("select pg_advisory_xact_lock($1::int, 0)", [0x617474]); // "att"
-  await assertAttachmentSpace(t, config, uploaderId, bytes);
 }
 
 /**
@@ -68,7 +75,8 @@ export async function insertAttachment(t: Tx, a: NewAttachment, config: Pick<Con
 }
 
 async function storeAttachment(t: Tx, a: NewAttachment, config: AttachmentQuotas): Promise<AttachmentRef> {
-  await lockSpace(t, config, a.uploaderId, a.size);
+  await lockSpace(t);
+  await assertAttachmentSpace(t, config, a.uploaderId, a.size);
   await releaseBlob(t, a.blobKey);
   const { rows } = await t.query<{ id: string }>(
     `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline, preview)
@@ -87,6 +95,11 @@ export interface Downloadable {
   /** Only when asked (`withOriginal`): a picture's original (migration 094), or null when it has none. */
   original?: { key: string; size: number; mime: string } | null;
 }
+
+/** Who may read a file, as `from`: the attachments whose message, in their own conversation, is visible to `$1` now. */
+const READABLE = `attachments a
+       join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
+       ${VISIBLE_JOIN}`;
 
 /**
  * The attachment, if and only if the message that carries it (in the attachment's own conversation) is
@@ -109,9 +122,7 @@ export async function findDownloadable(
 ): Promise<Downloadable | null> {
   const { rows } = await q.query<{ blob_key: string; name: string; size: string; mime: string; inline: boolean; original_key?: string | null; original_size?: string | null; original_mime?: string | null }>(
     `select a.blob_key, a.name, a.size, a.mime, a.inline${withOriginal ? ", a.original_key, a.original_size, a.original_mime" : ""}
-       from attachments a
-       join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
-       ${VISIBLE_JOIN}
+       from ${READABLE}
       where a.id = $2
         and ($3::uuid is null or (a.conversation_id = $3::uuid and m.seq > $4::bigint and m.seq <= $5::bigint))
         and (not $6::boolean or $3::uuid is not null or not exists (select 1 from conversations sc where sc.id = a.conversation_id and ${socialPlaceSql("sc")}))`,
@@ -122,6 +133,50 @@ export async function findDownloadable(
   const found: Downloadable = { blobKey: r.blob_key, name: r.name, size: Number(r.size), mime: r.mime, inline: r.inline };
   if (withOriginal) found.original = r.original_key && r.original_mime ? { key: r.original_key, size: Number(r.original_size), mime: r.original_mime } : null;
   return found;
+}
+
+/**
+ * Files passed on to another chat (design 2026-12-29 "Files are shared, not copied"): for each of `ids` a new attachment in
+ * `conversationId`, `readerId` its uploader, that names the same blob under the same name, type and preview. No message carries it yet:
+ * the send claims and links it as any upload of theirs. A picture's original and what a document was made from (`made`) stay with the
+ * chat they came from. In the order of `ids`; null, and nothing made, when one of them is not `readerId`'s to read now, by the rule of
+ * `findDownloadable`, or gone. The caller's transaction holds the target conversation's locks and has asked the right to write there.
+ *
+ * The rows shared from stay locked until it ends: a removal of one waits, and then finds the new row (pending.ts `dropHeld`), or it came
+ * first and there is nothing to share. Only what `readerId` holds no row of yet is new to their allowance (413 as for an upload), and
+ * nothing is to the site's. The site lock comes before the rows, as `nameOriginal` takes the two.
+ */
+export async function shareAttachments(t: Tx, readerId: string, ids: readonly string[], conversationId: string, config: AttachmentQuotas): Promise<AttachmentRef[] | null> {
+  if (ids.length === 0) return [];
+  await lockSpace(t);
+  const { rows } = await t.query<{ id: string; name: string; size: string; inline: boolean; mime: string }>(
+    `select a.id, a.name, a.size, a.inline, a.mime from ${READABLE}
+      where a.id = any($2::uuid[])
+      order by a.id
+      for share of a`,
+    [readerId, ids],
+  );
+  const sources = new Map(rows.map((r) => [r.id, r]));
+  const shared: AttachmentRef[] = [];
+  for (const id of ids) {
+    const r = sources.get(id);
+    if (!r) return null;
+    shared.push({ id: randomUUID(), name: r.name, size: Number(r.size), inline: r.inline, mime: r.mime });
+  }
+  const fresh = await t.query<{ bytes: string }>(
+    `select coalesce(sum(size), 0) as bytes
+       from (select distinct a.blob_key, a.size from attachments a
+              where a.id = any($1::uuid[]) and not exists (select 1 from attachments o where o.blob_key = a.blob_key and o.uploader_id = $2)) f`,
+    [ids, readerId],
+  );
+  await assertAttachmentSpace(t, config, readerId, Number(fresh.rows[0]!.bytes), 0);
+  await t.query(
+    `insert into attachments (id, conversation_id, uploader_id, blob_key, name, size, mime, inline, preview)
+     select x.id, $3, $4, a.blob_key, a.name, a.size, a.mime, a.inline, a.preview
+       from unnest($1::uuid[], $2::uuid[]) as x (id, source) join attachments a on a.id = x.source`,
+    [shared.map((s) => s.id), ids, conversationId, readerId],
+  );
+  return shared;
 }
 
 /** The person's own upload that no message carries yet, until the sweep takes it: what their composer shows of it. Null to everybody else. */
@@ -351,7 +406,8 @@ export class OriginalUnheld extends Error {}
  * is gone (`OriginalUnheld`), or the site is full. The caller discards the extra file and keeps the picture.
  */
 export async function nameOriginal(t: Tx, attachmentId: string, original: GeneratedOriginal, config: AttachmentQuotas): Promise<void> {
-  await lockSpace(t, config, null, original.size);
+  await lockSpace(t);
+  await assertAttachmentSpace(t, config, null, original.size);
   const named = await t.query(
     "update attachments set original_key = $2, original_size = $3, original_mime = $4 where id = $1 and original_key is null",
     [attachmentId, original.key, original.size, original.mime],

@@ -432,16 +432,20 @@ describe("replacement, removal and the Agent's deletion purge the old files and 
 // known, they are left to the reference-aware sweep.
 describe("an upload whose COMMIT answer was lost", () => {
   /**
-   * `db` whose transaction runs its work, then commits it (`committed`) or rolls it back, and answers with a lost connection either
-   * way; `readFails`: every query after that fails too (the connection is not back yet).
+   * `db` whose first transaction runs its work, then commits it (`committed`) or rolls it back, and answers with a lost connection either
+   * way; `readFails`: everything after that fails too (the connection is not back yet).
    */
   const droppedAtCommit = ({ committed, readFails }: { committed: boolean; readFails: boolean }): Db => {
     let broken = false;
+    let dropped = false;
     const lost = () => Object.assign(new Error("Connection terminated unexpectedly"), { code: undefined });
     return {
       ...db,
       query: ((text: string, values?: unknown[]) => (broken ? Promise.reject(lost()) : db.query(text, values))) as Db["query"],
       tx: (async (fn: (t: Tx) => Promise<unknown>) => {
+        if (broken) throw lost();
+        if (dropped) return db.tx(fn);
+        dropped = true;
         const undo = new Error("rolled back");
         await db.tx(async (t) => {
           await fn(t);
