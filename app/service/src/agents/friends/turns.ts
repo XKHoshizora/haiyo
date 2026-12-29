@@ -136,6 +136,7 @@ export async function dueTurns(q: Queryable, now: Date | null, limit: number): P
 /** A message of a friend chat as a turn is shown it. */
 export interface ChatLine {
   seq: number;
+  at: Date;
   senderId: string;
   unkept?: unknown;
   /** In a group, of a line of this Agent's own that a timer made: the fact it was made from. */
@@ -175,8 +176,8 @@ export interface ChatLine {
 export async function chatLines(
   q: Queryable, conversationId: string, agentId: string, limit: number, answered: readonly number[] = [], after = 0, group?: { route: string }, timeZone = "UTC",
 ): Promise<ChatLine[]> {
-  type Row = { seq: string; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null; own_files?: string[] | null; timed?: unknown };
-  const visible = `select m.seq::text as seq, m.sender_id, p.kind = 'agent' as agent,
+  type Row = { seq: string; at: Date; sender_id: string; agent: boolean; name: string; handle: string; body: MessageBody; mentions: Mention[] | null; own_files?: string[] | null; timed?: unknown };
+  const visible = `select m.seq::text as seq, m.created_at as at, m.sender_id, p.kind = 'agent' as agent,
                           p.display_name as name, ${handleOf("p")} as handle, m.body, m.mentions${group ? `,
                           case when m.kind in ('file', 'forward') then ${ownFilesSql("m")} end as own_files,
                           case when ${notAcknowledgement("m")} then r.timed end as timed` : ""}
@@ -204,7 +205,7 @@ export async function chatLines(
     const forward = forwardForModel(r.body, { by: r.sender_id, reader: agentId, named: false, names: voices, stamp: stampIn(timeZone) });
     const said = forward !== null ? forwardRead(forward) : typeof r.body.text === "string" ? r.body.text : "";
     const sent = group || files.length === 0 ? "" : `（发了文件：${names.join("、")}）`;
-    return { seq: Number(r.seq), senderId: r.sender_id, timed: timedOf(r.timed ?? null), ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
+    return { seq: Number(r.seq), at: r.at, senderId: r.sender_id, timed: timedOf(r.timed ?? null), ...(r.sender_id === agentId && r.body.unkept ? { unkept: r.body.unkept } : {}), agent: r.agent, name: r.name, handle: r.handle,
       withQuote: (words, refs) => withQuote(words, replyTo, refs), files: group ? files : [], own: new Set(r.own_files ?? []),
       fileNames: [...names, ...(replyTo === null ? [] : quotedFiles.get(replyTo) ?? []).map((a) => a.name)],
       mentions: r.mentions, quote: quoteFor(replyTo), forward, text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };

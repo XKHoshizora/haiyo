@@ -748,6 +748,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "forwarding: the Agent's search also reads what a forward passes on (messages/search.ts `SAID`): the same rows of the same statement, no lock",
   ],
   ["select m.*, (m.kind in (?, ?, ?) and", "select m.*, (m.kind in (?, ?) and", "the same: a kind more in its predicate"],
+  [
+    " end as message_id, m.created_at, ",
+    " end as message_id, case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at, ",
+    "a page of the conversation says when each message was sent, where it said so of the Agent's own alone (the day it was said on, agents/runtime/days.ts): the same column of the same statement, no lock",
+  ],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,

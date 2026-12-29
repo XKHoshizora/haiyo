@@ -5,6 +5,7 @@ import type { AttachmentCoverage, CoverageItem, CoverageReason } from "../../mes
 import type { ModelCall, Part, ReplayCall, ReplayResult, TurnPart } from "../../models/gateway.ts";
 import { characters as countCharacters, stripUnsafeText } from "../../schemas.ts";
 import { notePart } from "./beside.ts";
+import { type Day, DayCost, dayLines } from "./days.ts";
 import { systemTokens, type SystemText } from "./prompt.ts";
 
 /**
@@ -92,6 +93,8 @@ export interface ReplayRound {
 /** One message as it may be shown: the owner's as `user`, the Agent's as `assistant`. */
 export interface ContextEntry {
   role: "user" | "assistant";
+  /** The day it was said on (runtime/days.ts), on what stands on the input side alone: written before it where that day begins. Absent: none is said of it. */
+  day?: Day;
   /**
    * An album (two files or more) in a group: the speaker's label (agents/context.ts `labelledEntry`), shown first, before its
    * files (design 2026-12-01 §6.2). A message with one file or none carries its label at the start of `text`, as before albums.
@@ -416,11 +419,12 @@ export function minimalTokens(e: ContextEntry, ratio = 1): number {
   return own + (e.after ? estimateTokens(e.after, ratio) : 0) + (e.receipt ? estimateTokens(e.receipt, ratio) : 0) + replayParts(e).reduce((n, p) => n + partTokens(p, ratio), 0);
 }
 
-/** The newest message of a call, the tokens it takes whole, and those the system's last word takes beside it (`ContextEntry.closes`). */
+/** The newest message of a call, the tokens it takes whole, and those beside it: the system's last word (`ContextEntry.closes`), and the line that says its day. */
 function newestOf(entries: readonly ContextEntry[], ratio: number): { newest: ContextEntry; whole: number; beside: number } | null {
   const last = entries.at(-1);
   const newest = entries.findLast((e) => e.role === "user" && !e.closes);
-  return newest === undefined ? null : { newest, whole: minimalTokens(newest, ratio), beside: last?.closes ? minimalTokens(last, ratio) : 0 };
+  if (newest === undefined) return null;
+  return { newest, whole: minimalTokens(newest, ratio), beside: (last?.closes ? minimalTokens(last, ratio) : 0) + (newest.day?.past ? estimateTokens(newest.day.line, ratio) : 0) };
 }
 
 /**
@@ -444,13 +448,15 @@ export function fitsWhole(entries: readonly ContextEntry[], budget: number, rati
 
 /**
  * Whether messages loaded newest first already reach past the budget, planned at `ratio`: from the owner's newest message
- * (the Agent's later ones are never shown) their least sizes add up to more than it, so nothing older can be shown.
+ * (the Agent's later ones are never shown) their least sizes, with the lines that say their days, add up to more than it, so nothing older
+ * can be shown.
  */
 export function pastBudget(newestFirst: readonly ContextEntry[], budget: number, ratio = 1): boolean {
   const from = newestFirst.findIndex((e) => e.role === "user");
   if (from < 0) return false;
-  let total = 0;
-  for (const e of newestFirst.slice(from)) {
+  const shown = newestFirst.slice(from);
+  let total = dayLines([...shown].reverse()).reduce((n, line) => n + (line === null ? 0 : estimateTokens(line, ratio)), 0);
+  for (const e of shown) {
     total += minimalTokens(e, ratio);
     if (total > budget) return true;
   }
@@ -688,6 +694,7 @@ export class ContextPlan {
     private readonly floor?: ConversationFloor,
   ) {
     const last = entries.at(-1);
+    this.days = new DayCost(entries, ratio);
     this.closing = last?.closes ? kept(last, entries.length - 1) : null;
     this.left = budget - (last?.closes ? minimalTokens(last, ratio) : 0);
     const newestFirst = entries.flatMap((entry, at): Placed[] => (!entry.closes && (entry.text !== "" || entry.receipt || entry.replay?.length || filesOf(entry).length > 0 || (entry.lead ?? "") !== "") ? [{ entry, at }] : [])).reverse();
@@ -703,17 +710,17 @@ export class ContextPlan {
       // The system's own last line (a timer's moment, what the Agent announced and did not do) is what the turn is about, and is in no
       // exchange: before any of them, so that it is not cut from its front, which would take off that it is the system's. (One longer than
       // the whole budget still is: `keepNewest`.)
-      const word = last?.created && !last.closes ? minimalTokens(last, ratio) : 0;
-      if (word > 0 && word <= this.left) {
+      const word = last?.created && !last.closes ? this.costOf([entries.length - 1], this.left) : null;
+      if (word !== null) {
         this.left -= word;
         this.reserved.add(entries.length - 1);
       }
       let room = Math.min(this.left, Math.floor(floor.window / 2));
       let reserving = true;
       const reserve = (unit: number[]) => {
-        const cost = unit.reduce((n, at) => n + minimalTokens(entries[at]!, ratio), 0);
-        if (cost > room) reserving = false;
-        if (!reserving) {
+        const cost = reserving ? this.costOf(unit, room) : null;
+        if (cost === null) {
+          reserving = false;
           // The ordinary walk may still have room beyond the half-window promise. At its first encounter
           // with a longer turn check the price of the whole exchange; don't silently lose its first line.
           if (unit.length > 1) this.whole.set(unit.at(-1)!, unit);
@@ -750,6 +757,15 @@ export class ContextPlan {
   }
 
   private readonly reserved = new Set<number>();
+  private readonly days: DayCost;
+
+  /** The entries at `ats` whole, with the lines that say their days: their tokens, or null, and nothing taken, where `room` does not hold them. */
+  private costOf(ats: readonly number[], room: number): number | null {
+    const own = ats.reduce((n, at) => n + minimalTokens(this.entries[at]!, this.ratio), 0);
+    const days = this.days.take(ats, room - own);
+    return days === null ? null : own + days;
+  }
+
   private readonly whole = new Map<number, readonly number[]>();
 
   private keepReserved(p: Placed): boolean {
@@ -785,7 +801,11 @@ export class ContextPlan {
   /** `p` cut from the front to what is left: its end, behind what a forward's words never go without (`ContextEntry.cut`), or nothing where that does not fit. */
   private keepEnd(p: Placed): void {
     const front = (p.entry.cut?.head ?? "") + CUT_FRONT;
-    if ((this.floor || p.entry.cut) && this.left < estimateTokens(front, this.ratio)) return;
+    const least = this.floor || p.entry.cut || p.entry.day?.past ? estimateTokens(front, this.ratio) : -Infinity;
+    // (The line that says its day is not cut with it.)
+    const day = this.days.take([p.at], this.left - least);
+    if (day === null) return;
+    this.left -= day;
     const text = front + lastToWeight(wholeText(p.entry), weightWithin(this.left, this.ratio) - weight(front));
     this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
     this.left -= estimateTokens(text, this.ratio);
@@ -797,8 +817,10 @@ export class ContextPlan {
     const labels = files.map((a) => estimateTokens(nameText(a), this.ratio));
     let cost = minimalTokens(p.entry, this.ratio);
     let keep = files.length;
+    const day = this.days.take([p.at], this.left - cost + labels.reduce((n, l) => n + l, 0));
+    if (day === null) return;
+    cost += day;
     while (keep > 0 && cost > this.left) cost -= labels[--keep]!;
-    if (cost > this.left) return;
     const k = kept(p.entry, p.at);
     for (let i = keep; i < files.length; i++) k.dropped[i] = true;
     this.kept.push(k);
@@ -820,8 +842,8 @@ export class ContextPlan {
     // the calls have been bought too: leave no part of their room for the lines in between. They take
     // their places in the ordinary walk even if one of those intervening lines does not fit.
     const unit = this.whole.get(p.at);
-    const cost = unit ? unit.reduce((n, at) => n + minimalTokens(this.entries[at]!, this.ratio), 0) : minimalTokens(p.entry, this.ratio);
-    if (cost > this.left) return false;
+    const cost = this.costOf(unit ?? [p.at], this.left);
+    if (cost === null) return false;
     if (unit) for (const at of unit) this.reserved.add(at);
     this.kept.push(kept(p.entry, p.at));
     this.left -= cost;
@@ -1101,8 +1123,8 @@ export class ContextPlan {
 
   /**
    * The call's turns, oldest first: a turn of the Agent's first is left out (a call starts with the owner's), and
-   * consecutive messages of one side are one turn, their parts in order. The turns never end with the Agent's own: what
-   * is shown starts at the person's newest message (the constructor: an Agent's message after it — its acknowledgement a
+   * consecutive messages of one side are one turn, their parts in order; what begins another day has the line that says so before it
+   * (runtime/days.ts `dayLines`). The turns never end with the Agent's own: what is shown starts at the person's newest message (the constructor: an Agent's message after it — its acknowledgement a
    * retry answers after, its own reply a told reply's group ends with — is not shown).
    * An Agent's reply with a replay (`ContextEntry.replay`) returns as its rounds first — each round's calls in an
    * Agent's turn, then a `tool` turn of their results — and then its text in a turn of its own, headed by its
@@ -1135,12 +1157,13 @@ export class ContextPlan {
     };
     /** An acknowledgement held back to head its answer's turn after the results (`ContextEntry.ack`). */
     let held: Part[] = [];
+    const days = dayLines(oldestFirst.map((k) => k.entry));
     const cards = new Set(oldestFirst.flatMap(({ entry }) => entry.replay?.flatMap(r => r.cardSeq ?? []) ?? []));
     /** What each entry was written as (`PlanStamp`): said here, where the parts are made. */
     const stamps: PlanStamp[] = [];
     const reported: string[] = [];
     for (const [i, { entry, contents, notes, before, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
-      const parts: Part[] = [];
+      const parts: Part[] = days[i] ? [{ type: "text", text: days[i] }] : [];
       const files = filesOf(entry);
       const text = before + entry.text;
       const shown: PlanStamp["files"] = [];

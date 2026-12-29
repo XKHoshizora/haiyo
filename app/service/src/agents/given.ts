@@ -66,13 +66,13 @@ export function givenOf(loaded: Pick<LoadedContext, "entries" | "system" | "summ
   if (loaded.summary !== null && (!own || loaded.summary.foreign)) readForeign(given, wordsOf(loaded.summary.items));
   for (const stamp of context.stamps) {
     if (stamp.role !== "user") continue;
-    const { others = false, before = "" } = loaded.entries[stamp.at] ?? {};
+    const { others = false, before = "", day } = loaded.entries[stamp.at] ?? {};
     const files = new Set(stamp.files.map((f) => f.content));
     for (const part of stamp.parts) {
       if (files.has(part)) {
         if (part.type === "text") readForeign(given, part.text);
         else given.foreign = true;
-      } else if (part.type === "text") {
+      } else if (part.type === "text" && part.text !== day?.line) {
         // (Older words put before the message hold the Agent's own earlier replies, whose addresses nobody gave it.)
         readLine(given, before !== "" && part.text.startsWith(before) ? part.text.slice(before.length) : part.text, others);
       }

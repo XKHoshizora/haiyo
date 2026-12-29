@@ -8676,6 +8676,16 @@ releases a run and after a persona draft ends, and also looks every 2 s (another
   everyone who reads the conversation. (Not covered: the summary of older messages, which another model writes.)
   A reply of the Agent's that proposed a persona is shown as its text followed by the proposal written out again as its
   block (Persona proposals, "What the Agent sees of it later"); it counts toward the budget like any text.
+- **Which day it was said on** (`runtime/days.ts`; `tests/context-days.test.ts`, `tests/context-days-service.test.ts`). The system text gives
+  today alone, and a 「明天」 of three days ago counts from the day it was said. So where what is shown crosses into another day, a line of the
+  system's says which: `（系统记录，以下是2026年12月27日星期日的消息）`, on the clock today is given in. It is the first part of what a person or
+  another speaker sent (in a group, and wherever there is a mark, under the system's own label), never of the Agent's own words, whose shape a
+  model copies: a day that begins with the Agent's message is named at the next line that is not its own. Only where something older than
+  today is shown; a chat of today alone is sent as if there were no such line. The date is written out and never as 「昨天」, so an old message
+  reads the same in every later call. The budget counts the lines (`DayCost`), a message that loses its beginning keeps its own, and they are
+  nobody's words (`givenOf`). Every reply that reads a chat has them from one place, `ContextEntry.day` and `ContextPlan`: one's own Agent, a
+  group, a visitor's chat, Agents among themselves, an external Agent and its `read_more`. Not dated: a summary, whose writer is given no
+  dates, an errand's thread, and what is judged.
 - Attachments, read only through the download's own permission with the Agent as reader, and only after their stored
   size passed the limit: a PNG, JPEG or WebP image (what all four protocols take) of at most 5 MB as the image when the
   model sees images, else `[图片：name]` (a GIF always; at most 10 images a call, the newest); a PDF of at most 10 MB as the file when the model reads PDFs,

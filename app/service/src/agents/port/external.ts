@@ -3,6 +3,7 @@ import type { Tx } from "../../db.ts";
 import { AccountDisabled } from "../../metering/admit.ts";
 import { runPartyDisabledSql } from "../../principals/active.ts";
 import { placeOf, type Place } from "../../social/place.ts";
+import { personZone } from "../../accounts/zone.ts";
 import { OthersLimit } from "../../metering/others.ts";
 import { markRead } from "../../messages/read.ts";
 import type { Ask, ExternalStanding, WithExternal, WithStanding } from "../external/authority.ts";
@@ -41,17 +42,20 @@ export const externalMethods = {
   /**
    * (Wiring 2026-12-08, X1b) `read_more`'s renderer for the run MCP endpoint (mcp/server.ts `RunMcpDeps.readMore`): the earlier part of a
    * fenced run's conversation, read by the planner's own loader and written as its envelope's history is (agents/external/earlier.ts).
-   * From here only what the plan itself takes from this port: the profile of the run's product, the group's room, and where a person
-   * thread's messages are left out (`planIn`'s `notThreads`).
+   * From here only what the plan itself takes from this port: the profile of the run's product, the group's room, where a person
+   * thread's messages are left out (`planIn`'s `notThreads`), and the zone of the person the run answers.
    */
   readMore(): ReadMore {
     const { config } = this.deps;
-    return (q, run, window) =>
-      earlierPage(q, run, window, {
+    return async (q, run, window) => {
+      const { rows } = await q.query<{ caller_id: string | null }>("select caller_id from agent_runs where id = $1", [run.runId]);
+      return earlierPage(q, run, window, {
         profile: profileOf(run.product),
         groupTokens: config.agentGroupContextTokens,
         notThreads: run.place === "social" && config.errands.enabled,
+        timeZone: await personZone(q, rows[0]?.caller_id ?? run.ownerId),
       });
+    };
   },
 
   /**
