@@ -225,6 +225,29 @@ describe("a file goes with the last message that has it", () => {
     // (The other's own turn: there is nothing left to do, and nothing to say.)
     await discardBlob({ db, blobs }, key, noLog);
   });
+
+  it("at the same moment: an album is recalled in the order a forward takes its files, so neither waits for the other for ever", async () => {
+    const { a, b, from, to } = await chats();
+    const uploads = [await upload(a, from, "first"), await upload(a, from, "second")];
+    // The one a forward takes last stands first in the table.
+    const [high, low] = [`f${randomUUID().slice(1)}`, `0${randomUUID().slice(1)}`];
+    await db.query("update attachments set id = $2 where id = $1", [uploads[0], high]);
+    await db.query("update attachments set id = $2 where id = $1", [uploads[1], low]);
+    const seq = await send(a, from, [high, low]);
+    let made: string[] = [];
+    const passing = holdLocks(
+      db,
+      (t) => t.query("select 1 from attachments where id = $1 for share", [low]),
+      async (t) => void (made = (await inTarget(t, b, [high, low], to))!.map((m) => m.name)),
+    );
+    const pid = await passing.pid;
+    const recalled = recall(a, from, seq);
+    const waited = await waitersBehind(db, pid);
+    passing.release();
+    await passing.done;
+    expect([waited, await recalled, made.length, files().length]).toEqual([true, 200, 2, 2]);
+  });
+
   it("an operator removes one of the two messages: the other keeps its file, until it is removed as well", async () => {
     const owner = await enrolledOwner(app, db);
     const { a, b, c, from, to } = await chats();
