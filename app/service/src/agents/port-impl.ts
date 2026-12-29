@@ -53,6 +53,7 @@ import { isTestTurn, type WithExternal, type WithStanding } from "./external/aut
 import type { ExternalProfile } from "./external/profile.ts";
 import { standingSql } from "./external/kind.ts";
 import { settleWaitingRun } from "./external/waiting.ts";
+import { type Day, dayOf } from "./runtime/days.ts";
 import { attachmentLabel, contextBudget, ContextPlan, filesOf, holdsNewest, isAlbumEntry, minimalTokens, type ContextEntry, type ConversationFloor } from "./runtime/context.ts";
 import { GENERATE_IMAGE, answeringLook, imageSpec } from "./tools/image.ts";
 import { offersChart } from "./tools/send-file.ts";
@@ -850,6 +851,7 @@ export class DbAgentPort implements AgentPort {
         conversationId: run.conversationId,
         coversSeq: covers,
         timeZone: zone,
+        now,
         group: cap,
         ...(theirTurn ? { ownerTurn: true as const } : {}),
         ...(inSite && state.errand_id === null ? { hears: true as const } : {}),
@@ -1203,7 +1205,7 @@ export class DbAgentPort implements AgentPort {
       if (l.senderId === agent.id) return { role: "assistant", text, attachments: [], ...afterClaim(l.unkept) };
       const role = speakerRole(l.senderId, l.agent ? "agent" : "human", agent.ownerId);
       // (`pinned`: one it answers that is too long for the room there is, and not the last here, is cut and not left out.)
-      return labelledEntry({ ...passed, role: "user", text, attachments: files(l, refs), ...(l.files.length ? { source: { seq: l.seq, senderId: l.senderId } } : {}), ...(owed.has(l.seq) || brought.has(l.seq) ? { pinned: true as const } : {}) }, {
+      return labelledEntry({ ...passed, role: "user", day: dayOf(l.at, now, zone), text, attachments: files(l, refs), ...(l.files.length ? { source: { seq: l.seq, senderId: l.senderId } } : {}), ...(owed.has(l.seq) || brought.has(l.seq) ? { pinned: true as const } : {}) }, {
         name: l.name, handle: l.handle, as: l.as, quoted: l.quote !== null,
         role: l.senderId === friend?.id ? "对方" : role === "群成员" && owns(l.senderId) ? "对方的主人" : role,
       }, mark);
@@ -1211,11 +1213,11 @@ export class DbAgentPort implements AgentPort {
     const material: Parameters<typeof reserveCitations>[2][number][] = entries.map((entry, i) => ({ entry, speaker: lines[i]!, quotedNames: lines[i]!.fileNames }));
     const places = lines.map((l) => l.seq);
     const name = friend ? callName(friend, namesakes) : "";
-    const says = (text: string) => labelledEntry({ role: "user", text, attachments: [], created: true }, null, mark);
+    const says = (text: string, day?: Day) => labelledEntry({ role: "user", ...(day ? { day } : {}), text, attachments: [], created: true }, null, mark);
     // Before each of its lines that a timer made, the fact it was made from, as in any other room (context.ts).
-    for (const [i, { timed: of }] of [...lines.entries()].reverse()) {
+    for (const [i, { timed: of, at }] of [...lines.entries()].reverse()) {
       if (!of) continue;
-      const fact = says(timedHistory(of, zone, saidShown(of, after, false)));
+      const fact = says(timedHistory(of, zone, saidShown(of, after, false)), dayOf(at, now, zone));
       material.push({ entry: fact });
       entries.splice(i, 0, fact);
       places.splice(i, 0, 0);

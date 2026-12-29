@@ -1,6 +1,7 @@
 import { GROUP_CONTEXT_MESSAGES, loadContext, type ContextRun } from "../context.ts";
 import { namesakesHere } from "../names.ts";
 import { partTokens, type ContextEntry } from "../runtime/context.ts";
+import { type Day, DayCost, dayLines } from "../runtime/days.ts";
 import type { Resolved } from "../../models/resolve.ts";
 import type { Queryable } from "../../db.ts";
 import type { EarlierPage } from "../../mcp/server.ts";
@@ -36,6 +37,8 @@ export interface EarlierOptions {
   groupTokens: number;
   /** A social conversation that can hold a person thread's tagged messages (port-impl.ts `planIn`'s `notThreads`). */
   notThreads: boolean;
+  /** The clock the run's plan is dated on (port/planning.ts `hearerOf`): the days of a page are the envelope's. */
+  timeZone: string;
 }
 
 /** The run's mark occurs in what the window shows: nothing is rendered (it could pass for a label). */
@@ -68,6 +71,7 @@ export async function earlierPage(
     planRatio: 1,
     summary: { stored: null, shown: null },
     upTo,
+    timeZone: o.timeZone,
     answersNoCall: true,
     ...(o.notThreads ? { notThreads: true } : {}),
   };
@@ -89,28 +93,33 @@ export async function earlierPage(
   }
   // What the loader read, each entry at its place, inside the window only (whatever the loader's own bounds were: checked, not trusted).
   const placed = loaded.entries
-    .map((entry: ContextEntry, i) => ({ place: loaded.places[i], role: entry.role, parts: byName(entry), others: entry.others === true }))
-    .filter((e): e is { place: number; role: "user" | "assistant"; parts: RenderedPart[]; others: boolean } => e.place !== undefined && e.place > window.after && e.place < window.before && e.parts.length > 0);
+    .map((entry: ContextEntry, i) => ({ place: loaded.places[i], role: entry.role, day: entry.day, parts: byName(entry), others: entry.others === true }))
+    .filter((e): e is { place: number; role: "user" | "assistant"; day: Day | undefined; parts: RenderedPart[]; others: boolean } => e.place !== undefined && e.place > window.after && e.place < window.before && e.parts.length > 0);
   if (placed.length === 0) return { text: "", next: null };
   const room = Math.min(loaded.budget, o.groupTokens);
+  const days = new DayCost(placed, 1);
   let from = placed.length;
   let used = 0;
   while (from > 0) {
     // One place at a time, newest first: a message and the Agent's replies to it.
     let start = from - 1;
     while (start > 0 && placed[start - 1]!.place === placed[from - 1]!.place) start--;
-    const cost = placed.slice(start, from).reduce((n, e) => n + tokensOf(e.parts), 0);
-    if (from < placed.length && used + cost > room) break;
-    used += cost;
+    const own = placed.slice(start, from).reduce((n, e) => n + tokensOf(e.parts), 0);
+    const lines = days.take(Array.from({ length: from - start }, (_, i) => start + i), from < placed.length ? room - used - own : Infinity);
+    if (lines === null) break;
+    used += own + lines;
     from = start;
   }
   const turns: RenderedTurn[] = [];
   const given = nothingGiven();
-  for (const e of placed.slice(from)) {
+  const page = placed.slice(from);
+  const said = dayLines(page);
+  for (const [i, e] of page.entries()) {
     if (e.role === "user") for (const p of e.parts) if (p.type === "text") readLine(given, p.text, e.others);
+    const parts: RenderedPart[] = [...(said[i] ? [{ type: "text" as const, text: said[i] }] : []), ...e.parts];
     const last = turns[turns.length - 1];
-    if (last?.role === e.role) last.parts.push(...e.parts);
-    else turns.push({ role: e.role, parts: [...e.parts] });
+    if (last?.role === e.role) last.parts.push(...parts);
+    else turns.push({ role: e.role, parts });
   }
   return { text: JSON.stringify(turns), next: placed[from]!.place, given };
 }

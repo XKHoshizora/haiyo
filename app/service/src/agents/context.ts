@@ -59,6 +59,7 @@ import { withoutLinksAndCalls } from "../errands/text.ts";
 import { ERASED, LEFT, recentPolls } from "../messages/polls.ts";
 import { isCard } from "../messages/card-label.ts";
 import { cardsFor, cardText, type CardRow } from "../messages/choices.ts";
+import { type Day, dayOf } from "./runtime/days.ts";
 import { siteDateTime } from "./tools/clock.ts";
 import { saidShown, timedHistory, timedOf } from "./timers/words.ts";
 import { hasVisibleText } from "../schemas.ts";
@@ -188,8 +189,10 @@ export interface ContextRun {
   ownerId: string;
   conversationId: string;
   coversSeq: number;
-  /** The zone the run's facts are dated in (a timer's answer's moment, agents/timers): its hearer's. Absent: the replay's, else UTC. */
+  /** The zone the run's facts are dated in (a timer's answer's moment, agents/timers; the day a message was said on): its hearer's. Absent: the replay's, else UTC. */
   timeZone?: string;
+  /** The run's present, which its system text gives today by. Absent: the clock's. */
+  now?: Date;
   /**
    * The run's conversation is a group, not the Agent's own conversation with its owner (null): the most of the group's
    * history its model is shown — `maxTokens` tokens, counted as the plan counts them (text in weight, attachments at their
@@ -665,6 +668,8 @@ interface Loaded {
    * `show`: which of the recent replies' results it should show (replay.ts `REAL_REPLIES`).
    */
   build: (refs: RunRefs | null, show?: Pick<Loaded, "real" | "asked" | "drawn">) => ContextEntry;
+  /** The day it was posted on (`shown` gives it to what is not the Agent's own). */
+  day: Day;
   /**
    * It returns with its calls (`ContextRun.replay`) and stored a web excerpt (replay.ts `hasExcerpt`);
    * `real`: it is among the most recent such (`mostRecent`, `loadContext`), and is built showing that excerpt.
@@ -763,7 +768,7 @@ interface MessageRow {
   message_id: string | null;
   /** Errands (B11): the run that posted it (`postingRun`), read with `message_id`: an `ask_agent` call's errand is found by it. */
   run_id: string | null;
-  created_at: Date | null;
+  created_at: Date;
   tool_calls: unknown;
   unkept: unknown;
   web_sources: unknown;
@@ -1146,6 +1151,7 @@ async function loadPage(
   earlierFiles?: EarlierFiles,
 ): Promise<{ loaded: Loaded[]; oldest: number | null; more: boolean; unread: AttachmentCoverage | null; brought: ReadonlySet<number> }> {
   const group = run.group !== null;
+  const [zone, now] = [run.timeZone ?? run.replay?.timeZone ?? "UTC", run.now ?? new Date()];
   // A group plan needs just the maker's visible card posts. Keep every lookup field private.
   const groupCards = group && run.choices && run.group?.place !== "social" && run.replay !== undefined;
   const replayRow = groupCards ? "$11::boolean and m.sender_id = $1 and m.body ? 'card' and m.seq > $3" : "$11::boolean and m.sender_id = $1";
@@ -1176,7 +1182,7 @@ async function loadPage(
             pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when ${replayRow} then m.id::text end as message_id,
             case when ${privateRow} then r.id::text end as run_id,
-            case when ${replayRow} then m.created_at end as created_at,
+            m.created_at,
             ${earlierFiles ? "case when m.client_txn = r.id::text and r.follow_up_of is null then r.attachment_coverage end as attachment_coverage," : ""}
             case when m.sender_id = $1 then m.body ->> 'unkept' end as unkept,
             case when ${replayRow} then m.body -> 'toolCalls' end as tool_calls,
@@ -1294,7 +1300,7 @@ async function loadPage(
     const picture = mine.find((a) => a.inline === true);
     const drawing = picture !== undefined && drawnFor.has(picture.id) && scope?.tools.has(GENERATE_IMAGE) === true && toolCallsOf(r.tool_calls)?.some((c) => c.name === GENERATE_IMAGE) === true;
     const facts: ReplayFacts | null =
-      scope !== undefined && role === "assistant" && r.message_id !== null && r.created_at !== null && (hasVisibleText(r.text ?? "") || mine.length > 0)
+      scope !== undefined && role === "assistant" && r.message_id !== null && (hasVisibleText(r.text ?? "") || mine.length > 0)
         ? { messageId: r.message_id, day: siteDateTime(r.created_at, scope.timeZone).date, webSources: r.web_sources, webCites: r.web_cites }
         : null;
     const ack = !group && scope !== undefined && role === "assistant" && !r.placed;
@@ -1380,7 +1386,7 @@ async function loadPage(
           }
         : null;
     const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
-    const loadedOne: Loaded = { quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
+    const loadedOne: Loaded = { day: dayOf(r.created_at, now, zone), quote: visible && quoted ? replyTo : null, calls: r.answers === null ? [] : r.calls.map(Number), entry: build(null), build, excerpt, real: false, ask, asked: false, drawing, drawn: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (role === "user" && !picked) loadedOne.personSaid = r.text ?? "";
     if (role === "user") loadedOne.says = (picked && choice ? choice.card.options[choice.selected!] : r.text) ?? "";
     if (choice && Number(choice.seq) === seq) {
@@ -1397,7 +1403,7 @@ async function loadPage(
     const timed = role === "assistant" && r.placed ? timedOf(r.timed) : null;
     if (timed !== null) {
       const shownSaid = saidShown(timed, lower, run.group === null);
-      const fact: ContextEntry = { role: "user", text: timedHistory(timed, run.timeZone ?? run.replay?.timeZone ?? "UTC", shownSaid), attachments: [], created: true };
+      const fact: ContextEntry = { role: "user", text: timedHistory(timed, zone, shownSaid), attachments: [], created: true };
       return [{ ...loadedOne, entry: fact, build: () => fact, excerpt: false, ask: false, drawing: false, reply: false, placed: false, hidden: null }, loadedOne];
     }
     if (!r.greeting || role !== "assistant") return [loadedOne];
@@ -1449,18 +1455,21 @@ export function labelledEntry(
   speaker: (Pick<Speaker, "name" | "handle" | "role"> & { quoted: boolean; called?: boolean; as?: string }) | null,
   mark: string | null,
 ): ContextEntry {
-  if (mark !== null && entry.created) return { ...entry, text: bySystem(entry.text, mark),
+  if (mark === null) return entry;
+  // (The line that says its day is the system's as well.)
+  const day = entry.day ? { day: { ...entry.day, line: bySystem(entry.day.line, mark) } } : {};
+  if (entry.created) return { ...entry, ...day, text: bySystem(entry.text, mark),
     ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: bySystem(entry.cardFact.brief, mark) } } : {}) };
-  if (speaker === null || mark === null) return entry;
+  if (speaker === null) return { ...entry, ...day };
   const { name, handle, as = labelName(name, handle), role, quoted, called } = speaker;
   const label = speakerLabel(mark, as, role, called === true);
   // (A quote's own writer is not looked up: any quote here counts as somebody else's.)
   const others = role !== "你的主人" || quoted ? { others: true as const } : {};
   // (What a forward's words go behind when they are cut starts with who forwarded them.)
   const cut = entry.cut ? { cut: { ...entry.cut, head: label + entry.cut.head } } : {};
-  if (isAlbumEntry(entry)) return { ...entry, ...others, ...cut, lead: label + (entry.lead ?? "") };
+  if (isAlbumEntry(entry)) return { ...entry, ...day, ...others, ...cut, lead: label + (entry.lead ?? "") };
   const prefix = label + (quoted ? "\n" : "");
-  return { ...entry, ...others, ...cut, text: prefix + entry.text,
+  return { ...entry, ...day, ...others, ...cut, text: prefix + entry.text,
     ...(entry.cardFact ? { cardFact: { ...entry.cardFact, brief: prefix + entry.cardFact.brief } } : {}) };
 }
 
@@ -1473,8 +1482,8 @@ function bySystem(text: string, mark: string): string {
   return !text.startsWith(open, at) || !text.endsWith("）") ? label + text : text.slice(0, at) + label + text.slice(at + open.length, -1);
 }
 
-/** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded). */
-const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.entry, l.speaker, mark);
+/** A loaded message as the model is shown it (`labelledEntry`, with the run's `mark`; with no mark, as loaded), and the day of what is not the Agent's own. */
+const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.entry.role === "user" ? { ...l.entry, day: l.day } : l.entry, l.speaker, mark);
 
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>

@@ -5,6 +5,7 @@ import type { ExternalProfile } from "../../src/agents/external/profile.ts";
 import { project, renderEnvelope, type RenderedTurn } from "../../src/agents/external/view.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
+import { siteDate } from "../../src/agents/runtime/prompt.ts";
 import type { Config } from "../../src/config.ts";
 import type { FencedRun } from "../../src/agents/external/tokens.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
@@ -130,6 +131,37 @@ describe("read_more's renderer (X1b): the earlier part, as the envelope's histor
     expect(later!.text).not.toContain("OWN-ONE");
     expect(later!.text).not.toContain("REPLY-ONE");
     expect(later!.text).toContain("OWN-TWO");
+  });
+
+  it("says the days of what was said before today where the envelope does, on the clock of whoever the run answers", async () => {
+    const p = port();
+    const owner = await person();
+    const agent = (await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "A careful helper." })) as { id: string; conversationId: string };
+    const own = agent.conversationId;
+    await db.query("insert into accounts (principal_id, time_zone) values ($1, 'Pacific/Kiritimati') on conflict (principal_id) do update set time_zone = excluded.time_zone", [owner.id]);
+    const line = (days: number) => ({ type: "text", text: `（系统记录，以下是${days ? "" : "今天"}${siteDate(new Date(Date.now() - days * 86_400_000), "Pacific/Kiritimati")}的消息${days ? "" : "。前面几天里说的「明天」「后天」，从说的那天算起，不从今天算"}）\n` });
+    const ago = (days: number) => db.query("update messages set created_at = now() - make_interval(days => $2) where conversation_id = $1 and created_at > now() - interval '1 hour'", [own, days]);
+    await say(own, owner, { text: "OWN-ONE 明天出发" });
+    await reply(agent.id, own, "REPLY-ONE 一路顺风");
+    await ago(3);
+    const s2 = await say(own, owner, { text: "OWN-TWO 到了" });
+    await reply(agent.id, own, "REPLY-TWO 玩得开心");
+    await ago(1);
+    const s3 = await say(own, owner, { text: "OWN-THREE 今天第几天" });
+    await makeExternal(agent.id, owner.id);
+    const history = await envelopeHistory(p, { conversation: own, agentId: agent.id, ownerId: owner.id, callerId: owner.id, lane: "own", seqs: [s3] });
+    const page = await p.readMore()(db, { agentId: agent.id, ownerId: owner.id, conversationId: own, place: "own", mark: null, product: "claude_code" } as FencedRun, { after: 0, before: s3 });
+    expect(turnsOf(page!.text)).toEqual([
+      { role: "user", parts: [line(3), { type: "text", text: "OWN-ONE 明天出发" }] },
+      { role: "assistant", parts: [{ type: "text", text: "REPLY-ONE 一路顺风" }] },
+      { role: "user", parts: [line(1), { type: "text", text: "OWN-TWO 到了" }] },
+      { role: "assistant", parts: [{ type: "text", text: "REPLY-TWO 玩得开心" }] },
+    ]);
+    expect(history).toEqual([...turnsOf(page!.text), { role: "user", parts: [line(0), { type: "text", text: "OWN-THREE 今天第几天" }] }]);
+    expect(page!.given!.foreign).toBe(false);
+    // What begins a page says its day whatever stood before it.
+    const part = await p.readMore()(db, { agentId: agent.id, ownerId: owner.id, conversationId: own, place: "own", mark: null, product: "claude_code" } as FencedRun, { after: s2 - 1, before: s3 });
+    expect(turnsOf(part!.text)[0]).toEqual({ role: "user", parts: [line(1), { type: "text", text: "OWN-TWO 到了" }] });
   });
 
   it("a group: labelled with the run's mark as its envelope labels them; nothing at or before the line, nothing from `before` on; a file by its name, never its content", async () => {
