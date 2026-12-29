@@ -191,6 +191,6 @@ describe("复制图片 in a picture's menu", () => {
     await openGroupChat(messages);
     expect(labels(1)).not.toContain("复制图片");
     vi.unstubAllGlobals();
-    expect(labels(1)).toEqual(["回复", "保存图片", "举报"]);
+    expect(labels(1)).toEqual(["回复", "转发", "多选", "保存图片", "举报"]);
   });
 });
