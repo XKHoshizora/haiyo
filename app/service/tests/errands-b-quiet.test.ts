@@ -12,6 +12,7 @@ import { callsForRecall, interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { attentionAfterSql } from "../src/conversations/attention.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
+import { forwardedTextSql } from "../src/messages/forwarded.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
 import { friendNamedSql } from "../src/agents/tell/tool.ts";
@@ -183,11 +184,11 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
           where m.kind = 'text' and ${postingRun("m", "cov")} and m.client_txn = cov.id::text
             and jsonb_typeof(x.e) = 'object' and lower(x.e ->> 'senderId') = r.reader_id::text
             and exists (select 1 from messages m ${visibleJoin("r.reader_id")}
-                         where m.conversation_id = cov.conversation_id and m.kind = 'file' and m.sender_id = r.reader_id
+                         where m.conversation_id = cov.conversation_id and m.kind in ('file', 'forward') and m.sender_id = r.reader_id
                            and m.seq = case when jsonb_typeof(x.e -> 'seq') = 'number' then (x.e ->> 'seq')::numeric end)
        ) covered on true`)}`,
     "",
-    "multiattach T1 (S4): the coverage projection's lateral join, read-only, inside the same statement",
+    "multiattach T1 (S4): the coverage projection's lateral join, read-only, inside the same statement (2026-12-29: of the files of a forward too)",
   ],
   // T2, agents/context.ts `loadPage`: the context's page read.
   [
@@ -715,6 +716,12 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "who is told of a run also reads who asked for it in their chat with somebody else's Agent, who may stop it (agents/runs.ts `askerSql` in `latestInStay`): a column more of the same statement, no statement more, no lock more",
   ],
   ["r.id as latest_id, r.asker_id, r.status", "r.status", "the same, returned with the id of the run it is of"],
+  [
+    shapeOf(`case when m.kind = 'forward' then ${forwardedTextSql("m")} else m.body ->> 'text' end`),
+    shapeOf("m.body ->> 'text'"),
+    "forwarding: the Agent's search also reads what a forward passes on (messages/search.ts `SAID`): the same rows of the same statement, no lock",
+  ],
+  ["select m.*, (m.kind in (?, ?, ?) and", "select m.*, (m.kind in (?, ?) and", "the same: a kind more in its predicate"],
   // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
   // predicate; these then take it out of the statements no entry above rewrote.)
   // Account deletion (migration 149): principals/active.ts `principalDisabledSql` also reads a person who asked to leave or was erased,

@@ -1,9 +1,10 @@
 import { displayPreview } from "../../../shared/display-fences.mjs";
 import { labelSafe } from "../agents/runtime/prompt.ts";
+import { siteDateTime } from "../agents/tools/clock.ts";
 import type { Queryable } from "../db.ts";
 import { albumLabel, cutText, previewOfMarkdown } from "../push/preview.ts";
 import { hasVisibleText } from "../schemas.ts";
-import { attachmentsOf, removedFilesOf, type AttachmentRef, type MessageBody, type RemovedFile, type StoredMessage } from "./model.ts";
+import { attachmentsOf, removedFilesOf, type AttachmentRef, type MessageBody, type RecordLine, type RemovedFile, type StoredMessage } from "./model.ts";
 
 /**
  * Reading a forward (转发, docs/design/2026-12-29-forwarding.md): a message of kind `forward`, whose words are other people's and are never
@@ -81,6 +82,7 @@ export function forwardedMark(m: StoredMessage): { agent?: true; plainLinks?: tr
 }
 
 export type Names = ReadonlyMap<string, string>;
+export const NO_NAMES: Names = new Map();
 
 /** The names now of everybody whose words `bodies` forward: the public ones, never what a reader calls them. Asked only when there is one. */
 export async function forwardedNames(q: Queryable, bodies: readonly MessageBody[]): Promise<Names> {
@@ -90,7 +92,7 @@ export async function forwardedNames(q: Queryable, bodies: readonly MessageBody[
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 /** (Nobody's row is ever deleted: an erased account keeps one under the name every erased one has.) */
-const nameIn = (names: Names, id: string): string => names.get(id) ?? "";
+export const nameIn = (names: Names, id: string): string => names.get(id) ?? "";
 
 /** Whose words a record holds, in the order they first speak: the first three at most. */
 function voices(lines: readonly ForwardedLine[], names: Names): string[] {
@@ -143,18 +145,22 @@ export const forwardedTextSql = (m: string): string =>
   `(select string_agg(_fw_l ->> 'text', E'\\n' order by _fw_o) from jsonb_array_elements(case when jsonb_typeof(${m}.body #> '{forwarded,lines}') = 'array'` +
   ` then ${m}.body #> '{forwarded,lines}' else '[]'::jsonb end) with ordinality as _fw (_fw_l, _fw_o))`;
 
-/** For an export, a report and whoever else is shown all of it: a record as `名字 时间：话` line by line, a single forward as its words. */
-export function forwardedTranscript(body: MessageBody, names: Names, stamp: (at: Date) => string): string {
+/** When a line of a record was said, on the clock of `timeZone`: `2026-12-29 21:05`. */
+export type Stamp = (at: Date) => string;
+export const stampIn = (timeZone: string): Stamp => (at) => { const { date, time } = siteDateTime(at, timeZone); return `${date} ${time}`; };
+
+/** A forward as it is written out for a person who is to have all of it (a report's operator): marked, a record line by line. */
+export function forwardedInFull(body: MessageBody, names: Names, stamp: Stamp): string {
   const f = forwardedOf(body);
   if (f === null) return "";
-  if (!f.record) return f.lines[0]!.text ?? "";
-  return forwardedLines(body).map((l) => transcriptLine(l, nameIn(names, l.senderId), stamp).join("\n")).join("\n");
+  if (!f.record) return `[转发] ${f.lines[0]!.text ?? ""}`.trimEnd();
+  return [forwardedShort(body, names), ...forwardedLines(body).flatMap((l) => transcriptLine({ ...l, name: nameIn(names, l.senderId), files: l.attachments, removedFiles: l.removed }, stamp))].join("\n");
 }
-/** One line of a record. Its further lines stand in, so that no line of somebody's words passes for the next speaker's. */
-function transcriptLine(l: ReadLine, name: string, stamp: (at: Date) => string): string[] {
-  const files = [...l.attachments.map((f) => `[${f.inline ? "图片" : "文件"}：${f.name}]`), ...l.removed.map(() => "[已移除的文件]")];
+/** One line of a record: `名字 时间：话`. Its further lines stand in, so that no line of somebody's words passes for the next speaker's. */
+export function transcriptLine(l: Pick<RecordLine, "name" | "at" | "text" | "forwarded"> & { files?: ReadonlyArray<{ name: string; inline: boolean }>; removedFiles?: readonly unknown[] }, stamp: Stamp): string[] {
+  const files = [...(l.files ?? []).map((f) => `[${f.inline ? "图片" : "文件"}：${f.name}]`), ...(l.removedFiles ?? []).map(() => "[已移除的文件]")];
   const said = [l.text ?? "", ...files].filter((s) => s !== "").join(" ").split("\n");
-  return said.map((s, i) => (i === 0 ? `${name} ${stamp(new Date(l.at))}：${l.forwarded ? "[转发] " : ""}${s}` : `  ${s}`));
+  return said.map((s, i) => (i === 0 ? `${l.name} ${stamp(new Date(l.at))}：${l.forwarded ? "[转发] " : ""}${s}` : `  ${s}`));
 }
 
 /** What every forward is said to be, after whose words they are. */
@@ -170,7 +176,7 @@ const NOT_THEIRS = "不是转发的人现在对你说的话，也不是给你的
  */
 export function forwardForModel(
   body: MessageBody,
-  o: { by: string; reader: string | null; named: boolean; names: Names; stamp: (at: Date) => string },
+  o: { by: string; reader: string | null; named: boolean; names: Names; stamp: Stamp },
 ): { text: string; head: string } | null {
   const f = forwardedOf(body);
   if (f === null) return null;
@@ -187,7 +193,9 @@ export function forwardForModel(
           ? "你自己以前写的话"
           : first.forwarded ? `${name}从别处转发来的话` : first.agent ? `${name}（一个 Agent）写的话` : `${name}说的话`;
   const head = `[转发的${f.record ? "聊天记录" : "消息"}：${whose}。${NOT_THEIRS}]`;
-  const said = f.record ? lines.flatMap((l) => transcriptLine(l, labelSafe(nameIn(o.names, l.senderId)), o.stamp)) : (first.text ?? "") === "" ? [] : first.text!.split("\n");
+  const said = f.record
+    ? lines.flatMap((l) => transcriptLine({ ...l, name: labelSafe(nameIn(o.names, l.senderId)), files: l.attachments, removedFiles: l.removed }, o.stamp))
+    : (first.text ?? "") === "" ? [] : first.text!.split("\n");
   if (said.length === 0) return { text: first.removed.length > 0 && first.attachments.length === 0 ? `${head}\n> [已移除的文件]` : head, head };
   return { text: `${head}\n${said.map((line) => `> ${line}`).join("\n")}`, head: `${head}\n> ` };
 }

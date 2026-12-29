@@ -157,6 +157,8 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
     alsoVisibleTo: scope.ownerId,
     // Never an errand's report: a report is in no Agent search, nor in what one finds elsewhere (errands B3, T9).
     withoutReports: true,
+    // Nor a forward (转发): what is found is told in the group as its sender's words, and these are somebody else's.
+    withoutForwards: true,
     everyWord: true,
     limit: ELSEWHERE_HITS_MAX,
   });

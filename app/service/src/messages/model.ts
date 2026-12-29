@@ -1041,3 +1041,16 @@ export const wireMessageSchema = z.union([wireOneSchema, wireAlbumSchema, wireTa
 export type WireAlbum = Omit<z.infer<typeof wireAlbumSchema>, "attachments"> & { attachments: AlbumFiles };
 /** A message as one reader receives it: one of `wireMessageSchema`'s three variants, an album typed as `WireAlbum`. */
 export type WireMessage = z.infer<typeof wireOneSchema> | WireAlbum | z.infer<typeof wireTapSchema>;
+
+/** One line of a forwarded record as it is opened: whose, by the public name they have now, and what they said. Nobody's id. */
+export const recordLineSchema = z.object({
+  name: z.string(),
+  at: z.string(),
+  text: z.string().optional(),
+  files: z.array(wireAttachmentSchema).optional(),
+  removedFiles: z.array(z.object({ id: z.string(), index: z.number().int().positive(), inline: z.boolean() })).optional(),
+  agent: z.literal(true).optional(),
+  plainLinks: z.literal(true).optional(),
+  forwarded: z.literal(true).optional(),
+});
+export type RecordLine = z.infer<typeof recordLineSchema>;

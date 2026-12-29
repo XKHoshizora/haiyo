@@ -34,6 +34,9 @@ export type ErrorCode =
   | "attachment_unavailable"
   /** The album route while `ATTACHMENTS_PER_MESSAGE` is 1: 409. */
   | "albums_unavailable"
+  /** Forwarding (messages/forward.ts): one of the messages is of a kind that does not go along: 400; more than one request or one record holds: 413. */
+  | "not_forwardable"
+  | "too_much_to_forward"
   | (string & {});
 
 /** Extra fields of an error body: strings (`reason`), or a list of small records (`agents` of `provider_in_use`). */

@@ -245,12 +245,15 @@ const DOORS: Record<string, Row> = {
   "POST /api/conversations/:id/members/:principalId/remove": [200, { id: the.group, principalId: the.seat, keepAgents: false }, { last: true, may: may("it is how a member leaves", "member") }],
   "DELETE /api/conversations/:id/members/:principalId": [200, { id: the.group, principalId: the.seat }, { last: true, may: may("it is how a member leaves", "member") }],
   "GET /api/conversations/:id/messages/:seq": [200, { seq: 1 }],
+  "GET /api/conversations/:id/messages/:seq/record": [200, { seq: now("passedOn") }],
   "GET /api/conversations/:id/sent/:clientTxn": [200, { clientTxn: the.txn }],
   "GET /api/conversations/:id/search": [200, { q: "hush" }, { inTurn: true }],
   "POST /api/conversations/:id/messages": [201, { text: "x", clientTxn: "door-1" }, A_MEMBERS_TOO],
   "POST /api/conversations/:id/messages (a file)": [201, { id: the.group, attachmentId: the.upload, clientTxn: "door-2" }],
   "POST /api/conversations/:id/messages (to an errand)": [201, { id: the.errandChat, text: "x", errandReplyOf: the.personErrand, clientTxn: "door-3" }, { by: "mate" }],
   "POST /api/conversations/:id/albums": [201, { id: the.group, attachmentIds: [the.albumOne, the.albumTwo], clientTxn: "door-4" }],
+  // (`:id` is where it goes. What it is asked to take along is somebody's private chat.)
+  "POST /api/conversations/:id/forwards": [201, { from: the.ownChat, seqs: [now("saidAlone")], clientTxn: "door-7" }],
   "POST /api/conversations/:id/messages/:seq/recall": [200, { seq: now("said") }, { but: { member: [404, "a member reads the message; to take it back it has to be one of their own, or there is none"] } }],
   "POST /api/conversations/:id/messages/:seq/card": [201, { id: the.group, seq: now("asking"), option: 0, clientTxn: "door-5" }, { but: { member: [409, "a member reads the question; only whom the Agent asked may tap an answer"] } }],
   "POST /api/conversations/:id/read": [200, { seq: 1 }, A_MEMBERS_TOO],
@@ -384,7 +387,7 @@ interface World {
   /** The conversations of an asker's own: a group with that Agent in it, and its own chat. */
   chats: Record<Asker, readonly string[]>;
   things: Record<string, readonly Thing[]>;
-  values: { said: number; mateSaid: number; check: string; personaCard: number; asking: number; drawn: number; notDrawn: number; version: number; operation: string };
+  values: { said: number; saidAlone: number; passedOn: number; mateSaid: number; check: string; personaCard: number; asking: number; drawn: number; notDrawn: number; version: number; operation: string };
   operator: Owner;
 }
 
@@ -463,7 +466,8 @@ async function world(): Promise<World> {
     Number((await must(who, "POST", `/api/conversations/${conversation}/messages`, { clientTxn, ...body })).message.seq);
   const txn = randomUUID();
   const said = await say(owner, group, { text: "hush" }, txn);
-  await say(owner, own, { text: "hush" });
+  const saidAlone = await say(owner, own, { text: "hush" });
+  const passedOn = Number((await must(owner, "POST", `/api/conversations/${group}/forwards`, { from: group, seqs: [said], merged: true, clientTxn: randomUUID() })).messages[0].seq);
   const toDraw = await say(owner, drawChat, { text: "hush" });
   await say(owner, silentChat, { text: "hush" });
   const mateSaid = await say(mate, direct, { text: "hush" });
@@ -707,7 +711,7 @@ async function world(): Promise<World> {
       trial: [thing(tried.json.trial.id)],
       siteConnection: [thing(siteConnection)],
     },
-    values: { said, asking, drawn, notDrawn, mateSaid, check: pairingCheck(code, key), personaCard: Number(personaCard.seq), version: 7, operation: randomUUID() },
+    values: { said, saidAlone, passedOn, asking, drawn, notDrawn, mateSaid, check: pairingCheck(code, key), personaCard: Number(personaCard.seq), version: 7, operation: randomUUID() },
     operator,
   };
 }

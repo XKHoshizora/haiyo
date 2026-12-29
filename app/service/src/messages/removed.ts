@@ -5,6 +5,7 @@ import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { forgetAskedFrom } from "../errands/askback.ts";
 import { forgetHeard, type NoticeChanged } from "../memory/heard-notices.ts";
+import { forwardedText } from "./forwarded.ts";
 import { postingRun } from "./read.ts";
 import { attachmentsOf, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "./model.ts";
 
@@ -25,7 +26,8 @@ export async function discardRemovedFiles(deps: { db: Queryable; blobs: BlobStor
 
 /**
  * The files `ids` leave the message `messageId`, which stays with its words and its other files (`message.hide {files}`): the message as it
- * is then. A mark stands in the place of each (model.ts `removedFilesOf`); one with no file left is a message of words. An Agent's own
+ * is then. A mark stands in the place of each (model.ts `removedFilesOf`); one with no file left is a message of words, but a forward
+ * stays one: its words are not its sender's. An Agent's own
  * reply also loses what its tools were given and gave, which may hold the file it wrote, and the summaries of it are made again: they may
  * name the file. What came of its words stands, as they do. `whole`: those files are all there is to it (no words, no question, no draft
  * of a persona), or it is gone already, so the whole message is to go. `unknown`: one of `ids` is no file of it; nothing changed.
@@ -38,7 +40,8 @@ export async function takeOutFiles(t: Tx, messageId: string, ids: readonly strin
   if (ids.some((id) => !files.some((f) => f.id === id))) return "unknown";
   const left = files.filter((f) => !ids.includes(f.id));
   const { attachments: several, card, proposalId } = m.body as { attachments?: unknown; card?: unknown; proposalId?: unknown };
-  if (left.length === 0 && (typeof m.body.text !== "string" || m.body.text.trim() === "") && card === undefined && proposalId === undefined) return "whole";
+  const words = m.kind === "forward" ? forwardedText(m.body) : m.body.text;
+  if (left.length === 0 && (typeof words !== "string" || words.trim() === "") && card === undefined && proposalId === undefined) return "whole";
   for (const f of files.filter((x) => ids.includes(x.id))) {
     const mark = JSON.stringify({ id: f.id, inline: f.inline, removed: true });
     if (Array.isArray(several)) await t.query("update messages set body = jsonb_set(body, array['attachments', $2::int::text], $3::jsonb) where id = $1", [messageId, several.indexOf(f), mark]);

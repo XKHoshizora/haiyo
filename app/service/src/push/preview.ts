@@ -187,18 +187,26 @@ export interface LineInput {
   proposal?: unknown;
   /** An Agent's text reply: the files it wrote and sent with it (`send_file`, design 2026-12-10; the wire's `files`). */
   files?: ReadonlyArray<unknown> | undefined;
+  /** A forward (转发): of a single one whether an Agent wrote what it copies. */
+  forwarded?: { agent?: true | undefined } | object | undefined;
 }
 
 /**
  * The list's line for one message (`lastPreview`'s body, before 「{sender}：」): a picture 「[图片]」, a file 「[文件]」, an album its label
  * and its caption, a text as drawn (an Agent's without its Markdown markers), a reply that is only a proposal 「[新设定]」, a reply
- * with a picture 「[图片] {its words}」, one that is only the files it wrote 「[文件]」. Not cut
+ * with a picture 「[图片] {its words}」, one that is only the files it wrote 「[文件]」; a single forward 「[转发] 」 and the line of what it
+ * copies, drawn as its writer's, a record its own words (messages/forwarded.ts `forwardedShort`). Not cut
  * (the push cuts it: `cutText`); whether it was cut already at the source (an Agent's text longer than the part read) in `cut`.
  * Empty: the message has nothing to show (the caller falls back to the sender's form).
  */
 export function messageLine(m: LineInput, o: { fromAgent: boolean; known: (id: string) => string | null }): { text: string; cut: boolean } {
   if (m.card?.preview) return { text: m.card.preview, cut: false };
   if (m.kind === "tap") return { text: m.tap?.preview ?? "", cut: false };
+  if (m.kind === "forward") return { text: m.text ?? "", cut: false };
+  if (m.forwarded) {
+    const line = messageLine({ ...m, forwarded: undefined }, { ...o, fromAgent: "agent" in m.forwarded && m.forwarded.agent === true });
+    return { ...line, text: `[转发] ${line.text}`.trimEnd() };
+  }
   if (m.attachments && m.attachments.length > 1) {
     const caption = m.caption ? displayPreview(drawnText({ text: m.caption, mentions: m.mentions, ...o })).text : "";
     return { text: `${albumLabel(m.attachments)}${caption}`, cut: false };

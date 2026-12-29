@@ -1,6 +1,6 @@
 // 转发 (docs/design/2026-12-29-forwarding.md): the kind a forward is stored as, and the one file that reads it (messages/forwarded.ts).
 import { expect, it } from "vitest";
-import { asForwarded, forwardedLines, forwardedNames, forwardedNote, forwardedOf, forwardedShort, forwardedText, forwardedTextSql, forwardedTranscript, forwardForModel, recordCard } from "../src/messages/forwarded.ts";
+import { asForwarded, forwardedLines, forwardedNames, forwardedNote, forwardedOf, forwardedShort, forwardedText, forwardedTextSql, forwardedInFull, forwardForModel, recordCard } from "../src/messages/forwarded.ts";
 import { attachmentsSql, MESSAGE_COLUMNS, storedFilesProblem, toStored, type AttachmentRef, type MessageBody, type MessageRow } from "../src/messages/model.ts";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { befriend, signUp } from "./helpers/actors.ts";
@@ -132,7 +132,7 @@ it("a model is told whose words follow and that they are nobody's request; none 
     expect.stringMatching(/^\[转发的聊天记录：小安和主人的聊天记录，共 3 条，每条开头是说话的人和时间。/),
     "> 小安 12-28 01:30：周五见", ">   主人 12-28 01:31：我同意", "> 主人 12-28 01:30：[文件：表.xlsx]", "> 小安 12-28 01:30：[转发] 行",
   ]);
-  expect(forwardedTranscript(one({ text: "好" }) as MessageBody, names, stamp)).toBe("好");
+  expect(forwardedInFull(one({ text: "好" }) as MessageBody, names, stamp)).toBe("[转发] 好");
   expect(forwardedNote(one({ text: "大家讨论一下\n周末去哪" }))).toBe("[转发，以下是别人的话] 大家讨论一下 周末去哪");
   expect(read(one({ files: 1 })).text).toMatch(/^\[转发的消息：小安说的话。[^\n]*\]$/);
 });
