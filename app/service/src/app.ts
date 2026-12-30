@@ -129,6 +129,7 @@ import type { PushEnv } from "./push/devices.ts";
 import { createPushAvatars } from "./push/avatar-link.ts";
 import { createNotifier, type Notifier } from "./push/notify.ts";
 import { registerPushRoutes } from "./push/routes.ts";
+import { createWebPush, vapidPublicKey, type WebPush } from "./push/web.ts";
 import { pushWhispers, registerWhisperRoutes } from "./whispers/routes.ts";
 import { expireWhispers, removeOldWhispers } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
@@ -213,6 +214,11 @@ export interface Deps {
    * `BuildOptions.apnsOrigins`); none ever reaches Apple.
    */
   apns: ApnsClient | null;
+  /**
+   * The sender of notifications to browsers (src/push/web.ts): always there, its key follows from `AUTH_SECRET`. Null: none is sent (the
+   * tests, unless a file gives one pointed at a local fake: tests/helpers/harness.ts).
+   */
+  webPush: WebPush | null;
   /**
    * Errands (托办; src/errands/seams.ts): the cross-lane functions. Step 0's value is `errandsNotBuilt` (every function rejects
    * "errands: not built", but `sweep` and `idle`, which resolve, and `afterCommit`, which does nothing); the errands lanes build it.
@@ -771,6 +777,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
               ...(options.apnsOrigins ? { origins: options.apnsOrigins } : {}),
             })
           : null,
+    webPush: overrides.webPush !== undefined ? overrides.webPush : createWebPush({ secret: config.authSecret, origin: config.appOrigin }),
     errands: overrides.errands ?? errandsNotBuilt,
   };
 
@@ -991,14 +998,14 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // (an upgrade request to any other route is then refused instead of answered over the raw socket).
   await registerSync(app, { heartbeat: options.heartbeat !== false, ...(external ? { otherSocket: { path: CONNECTOR_WS_PATH, maxPayload: MAX_CONNECTOR_FRAME } } : {}) });
 
-  // Pushes to phones (src/push/): every stored message, after commit, as the hub hears of it, and a request newly waiting for
+  // Pushes to phones and browsers (src/push/): every stored message, after commit, as the hub hears of it, and a request newly waiting for
   // someone's answer (the friend-request and Agent-add routes call `app.push.requestWaiting` after their commit); the hub says
-  // whose session has a socket and whether it answers. Closed before the hub and the database (hooks run last-in first-out):
-  // the stop closes the sender first (its retry waits end at once), then waits a bounded time for what is under way.
+  // whose session has a socket, whether it answers and whether its page is in front. Closed before the hub and the database (hooks run last-in first-out):
+  // the stop closes the senders first (their retry waits end at once), then waits a bounded time for what is under way.
   // A named push's avatars are signed links on the site's own origin (push/avatar-link.ts) — only an https one: the app's extension
   // fetches nothing else.
   const avatars = config.appOrigin.startsWith("https://") ? createPushAvatars({ blobs: deps.blobs, origin: config.appOrigin, secret: config.authSecret }) : undefined;
-  const push = createNotifier({ db: deps.db, apns: deps.apns, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled, read: config, ...(avatars ? { avatars } : {}), ...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}), ...(options.pushSetTimer ? { setTimer: options.pushSetTimer } : {}) });
+  const push = createNotifier({ db: deps.db, apns: deps.apns, web: deps.webPush, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled, read: config, ...(avatars ? { avatars } : {}), ...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}), ...(options.pushSetTimer ? { setTimer: options.pushSetTimer } : {}) });
   app.decorate("push", push);
   app.addHook("onClose", () => push.close());
 
@@ -1512,15 +1519,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   );
 
   // What a page needs of the site's setup (README "Site"): whether mail is really delivered, so the pages that would say "we
-  // sent you a mail" tell the truth; whether registration asks for the terms; how many attachments one message may carry. The
-  // same for every caller; nothing else of the setup.
+  // sent you a mail" tell the truth; whether registration asks for the terms; how many attachments one message may carry; the key a
+  // browser subscribes to notifications with. The same for every caller; nothing else of the setup.
+  const webPushKey = vapidPublicKey(config.authSecret);
   api.get(
     "/api/site",
     {
       schema: {
         params: z.object({}),
         querystring: z.object({}),
-        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), attachmentMaxBytes: z.number().int(), minWebBuild: z.number().int().optional() }) },
+        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), attachmentMaxBytes: z.number().int(), webPushKey: z.string(), minWebBuild: z.number().int().optional() }) },
       },
     },
     // `mailDelivered`: whether a mail queued now goes out. Asked for its key at each reading, as the sender does: with none anywhere
@@ -1534,6 +1542,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       termsRequired: config.legal.required,
       attachmentsPerMessage: config.attachmentsPerMessage,
       attachmentMaxBytes: config.attachmentMaxBytes,
+      webPushKey,
       ...(config.chatChoices === "on" ? { minWebBuild: 4 } : ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
     }),
   );

@@ -31,9 +31,20 @@ export const PURPOSES = {
   redraw: "照着图片画图",
   search: "联网搜索",
   push: "发送含消息内容的手机通知",
+  browserPush: "转送浏览器通知（内容加密，对方读不到）",
   mail: "发送账号邮件",
 } as const;
 type Purpose = (typeof PURPOSES)[keyof typeof PURPOSES];
+
+const APPLE: Terms = { company: "苹果", country: "美国", trainsOnApiContent: "unknown", mayServeOthers: "unknown", sources: ["https://developer.apple.com/support/terms/apple-developer-program-license-agreement/"] };
+/** Who carries what is sent to a browser: its maker's push service (push/web.ts `pushAddress`). What they are given is locked, so there is nothing to
+ * train on. (Of Mozilla's and Microsoft's no page was found that says what these services keep.) */
+const BROWSER_MAKERS: Terms[] = [
+  { company: "Google", country: "美国", trainsOnApiContent: "no", mayServeOthers: "unknown", sources: ["https://firebase.google.com/support/privacy"] },
+  { company: "Mozilla", country: "美国", trainsOnApiContent: "no", mayServeOthers: "unknown", sources: [] },
+  { company: "微软", country: "美国", trainsOnApiContent: "no", mayServeOthers: "unknown", sources: [] },
+  { ...APPLE, trainsOnApiContent: "no" },
+];
 
 /** An Agent `a` that somebody besides its owner talks where it is: a group, or a chat with someone else or their Agent. */
 const HEARS_OTHERS = `exists (
@@ -45,7 +56,7 @@ const HEARS_OTHERS = `exists (
  * alone is on the list once other people's words reach it: an Agent of the operator's on it is where they talk, or it tidies the
  * operator's memory, which holds what others said in groups.
  * Read just the distinct ids, never the owners, conversations or provider settings. */
-export async function siteRecipients({ config, db, pictures, webEngine, apns }: Deps) {
+export async function siteRecipients({ config, db, pictures, webEngine, apns, webPush }: Deps) {
   const models = config.siteModels;
   const memory = memoryModel(config);
   const look = lookWriterModel(config);
@@ -121,9 +132,8 @@ export async function siteRecipients({ config, db, pictures, webEngine, apns }: 
       ? { company: "Exa", country: "美国", trainsOnApiContent: "yes", mayServeOthers: "unknown", sources: ["https://exa.ai/privacy-policy"] }
       : vendorTerms.deepseek!, PURPOSES.search);
   }
-  if (apns && apns.hasKey?.() !== false) {
-    add({ company: "苹果", country: "美国", trainsOnApiContent: "unknown", mayServeOthers: "unknown", sources: ["https://developer.apple.com/support/terms/apple-developer-program-license-agreement/"] }, PURPOSES.push);
-  }
+  if (apns && apns.hasKey?.() !== false) add(APPLE, PURPOSES.push);
+  if (webPush) for (const maker of BROWSER_MAKERS) add(maker, PURPOSES.browserPush);
   // Not read: Resend's terms on the use of what it sends, nor where it keeps them (the row says so).
   if (config.mailMode === "resend") add({ company: "Resend", country: null, trainsOnApiContent: "unknown", mayServeOthers: "unknown", sources: [] }, PURPOSES.mail);
   return { recipients: [...rows.values()] };

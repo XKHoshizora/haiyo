@@ -13,15 +13,18 @@ export const MAX_FRAME_BYTES = 4096;
 /** The one route that accepts a WebSocket upgrade. */
 export const WS_PATH = "/api/ws";
 
-const pingMessage = z.strictObject({ type: z.literal("ping") });
+/** The inbound application messages, each a small text frame: a page's ping, and its answer to `Hub.inFront`. */
+const pageMessage = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("ping") }),
+  z.strictObject({ type: z.literal("front"), ref: z.string(), front: z.boolean() }),
+]);
 
-/** The only inbound application message: `{"type":"ping"}` as a small text frame. */
-function isPing(data: unknown): boolean {
-  if (!Buffer.isBuffer(data) || data.length > 64) return false;
+function readMessage(data: unknown): z.infer<typeof pageMessage> | undefined {
+  if (!Buffer.isBuffer(data) || data.length > 64) return undefined;
   try {
-    return pingMessage.safeParse(JSON.parse(data.toString("utf8"))).success;
+    return pageMessage.safeParse(JSON.parse(data.toString("utf8"))).data;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -100,7 +103,9 @@ export async function registerWebSocketRoute(app: FastifyInstance, hub: Hub, tic
           // (With another socket route on this app the plugin's limit is that route's: this one's own is enforced here, as `ws` did.)
           if (other !== undefined && byteLength(data) > MAX_FRAME_BYTES) return hub.drop(conn, CLOSE_CODES.messageTooBig, "message_too_big");
           if (isBinary) return hub.drop(conn, CLOSE_CODES.unsupportedData, "binary_not_accepted");
-          if (isPing(data)) hub.send(conn, { type: "pong" });
+          const said = readMessage(data);
+          if (said?.type === "ping") hub.send(conn, { type: "pong" });
+          if (said?.type === "front") hub.answerFront(conn, said.ref, said.front);
           // Every other inbound message is ignored.
         } catch (err) {
           req.log.error({ err }, "websocket message handling failed");

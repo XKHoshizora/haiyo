@@ -189,7 +189,7 @@ export function createJudge(
     } catch (err) {
       // This attempt's time, or the guard's wait for progress, ran out; or the guard's size cap, or no place among its calls; or anything else.
       if (bound.aborted || (err instanceof GuardGaveUp && err.gaveUp === "stalled")) return "timeout";
-      if (err instanceof GuardGaveUp) return err.gaveUp === "busy" ? "busy" : "oversize";
+      if (err instanceof GuardGaveUp && err.gaveUp !== "redirect") return err.gaveUp === "busy" ? "busy" : "oversize";
       return "network";
     }
   }

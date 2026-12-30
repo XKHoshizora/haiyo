@@ -25,6 +25,7 @@
 // The snapshot refreshes Agent conversations and groups with replies held across a reconnect. A chat opened
 // outside that snapshot gets its own read, as do individual changes while live.
 import { defaultTimers } from "../timers.js";
+import { heardSite } from "../shell/webPush.js";
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
@@ -190,9 +191,11 @@ export function start(
     onAccountChanged = () => {},
     order = createOrder(),
     // What each connection's site answer is handed to besides the limits below: the build floor (src/staleBuild.js) — a tab older than
-    // the service's `minWebBuild` reloads itself, at load and at every reconnect.
+    // the service's `minWebBuild` reloads itself, at load and at every reconnect — and the key this browser's notifications are registered
+    // with, for the same reason: a tab stays open for weeks.
     onSite = (res) => {
       if (buildTooOld(res)) reloadForBuild();
+      heardSite(res);
     },
   },
 ) {

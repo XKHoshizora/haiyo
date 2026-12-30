@@ -63,8 +63,10 @@ export function installBrowser() {
  * @param {object} options.social the live /api/social answer; the fake routes change it, tests may too
  * @param {object} options.api route fakes replacing the defaults
  * @param {object} options.handlers the sync engine's other answers (fakeTransport handlers: agents, agent, run, models…)
+ * @param {() => object} options.site the answer of `GET /api/site` (none: the route is not there)
+ * @param {object} options.session the sign-in gate's other routes (signOut, registerWebPush…)
  */
-export async function openApp({ sync, social = emptySocial(), api = {}, handlers = {} } = {}) {
+export async function openApp({ sync, social = emptySocial(), api = {}, handlers = {}, site, session = {} } = {}) {
   const env = { social, sync: sync ?? (() => syncOf([])) };
   const transport = fakeTransport({
     sync: () => env.sync(),
@@ -76,6 +78,7 @@ export async function openApp({ sync, social = emptySocial(), api = {}, handlers
     },
     ...handlers,
   });
+  if (site) transport.getSite = async () => site();
   const calls = {
     markRead: vi.fn(async (_id, seq) => ({ readSeq: seq })),
     listMessages: vi.fn(async () => ({ messages: [], nextBefore: null })),
@@ -92,7 +95,7 @@ export async function openApp({ sync, social = emptySocial(), api = {}, handlers
   // (The data layer's own timers: a reconnect's backoff runs only when the test advances them.)
   const timers = fakeTimers();
   const layer = createDataLayer({ transport, api: calls, timers, now: () => NOW, random: () => 0.5, uuid: () => `tx-${++n}` });
-  render(<App api={{ getMe: async () => ME }} createLayer={() => layer} />);
+  render(<App api={{ getMe: async () => ME, ...session }} createLayer={() => layer} />);
   await flush();
   return { env, layer, transport, api: calls, timers };
 }

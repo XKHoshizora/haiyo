@@ -1,5 +1,5 @@
 // What the signed-in page does with the iOS shell (bridge.js is the only code that talks to it): push, the socket's pause and resume, a
-// tapped notification. Each hook does nothing in an ordinary browser.
+// tapped notification. In an ordinary browser only the last does anything: a click on a browser's notification (webPush.js) comes the same way.
 import { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { closeViewerEntry } from "../state/appHistory.js";
@@ -72,7 +72,7 @@ export function useOpenWhileSignedOut(signedOut, remember) {
 }
 
 /**
- * The signed-in app: a tapped notification or link (`haiyo:open { path }`, already checked to be a page of the app) opens that address through
+ * The signed-in app: a tapped notification or link (bridge.js `openPath`, already checked to be a page of the app) opens that address through
  * the app's own navigation, as a new entry, and what lay open over the page (a file, a dialog, a picture) closes: it would hide the very
  * message the person tapped. One that came before the app was ready (a cold start) was kept, and is opened as soon as this runs.
  */

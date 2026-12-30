@@ -268,7 +268,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "errands">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "pushSetTimer" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter" | "timersTimer"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "imageEditEngine" | "apns" | "webPush" | "errands">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "pushSetTimer" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter" | "timersTimer"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -376,7 +376,8 @@ export function useApp(
     if (await externalRowsExist(database).catch(() => false)) await truncateAll(database, true);
     const its = smallRole ? { ...config, databaseUrl: smallUrl(config.databaseUrl) } : config;
     appDatabase = smallRole ? createDb(its.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs }) : database;
-    instance = await buildApp({ config: its, db: appDatabase, ...overrides }, options);
+    // Nor is anything sent to a browser's push service, unless the file gives a sender (tests/helpers/web-push.ts).
+    instance = await buildApp({ config: its, db: appDatabase, webPush: null, ...overrides }, options);
     await instance.ready();
   });
 

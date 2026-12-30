@@ -1899,7 +1899,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadMemorySettings: () => attempt(() => api.getMe(), { map: memorySettingsOf, text: commonErrorText }),
     /** value: the setting as sent (the answer does not echo it). */
     setNewNotes: (newNotes) => attempt(() => api.updateNewNotes(newNotes), { map: () => newNotes, text: commonErrorText }),
-    /** value: `"full" | "sender" | "none"`, what a notification on my phones shows (`GET /api/me`). */
+    /** value: `"full" | "sender" | "none"`, what a notification on my devices shows (`GET /api/me`). */
     loadNotificationDetail: () => attempt(() => api.getMe(), { map: notificationDetailOf, text: commonErrorText }),
     /** value: the setting as sent (the answer does not echo it); the service reads it at the next push. */
     setNotificationDetail: (detail) => attempt(() => api.updateNotificationDetail(detail), { map: () => detail, text: commonErrorText }),

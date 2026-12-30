@@ -397,6 +397,8 @@ it; `app.staleRunSweep.run()` sweeps at once either way (see Agents and runs, Re
 (`scriptedJudge()` in `tests/helpers/judge.ts`).
 `Deps.apns` is the APNs sender (`src/push/apns.ts`; null unless the four push variables are set); tests inject one
 pointed at a scripted local HTTP/2 server (`fakeApns()` in `tests/helpers/apns.ts`): no test reaches Apple.
+`Deps.webPush` is the sender to browsers (`src/push/web.ts`; always there); the tests' app has none unless a file injects one
+pointed at a local server (`fakePushService()` in `tests/helpers/web-push.ts`): no test reaches a browser's push service.
 `Deps.proactive` is the proactive scheduler (`src/agents/proactive/scheduler.ts`): after a person's message in a group
 that called no Agent, it waits until nobody has written there for `PROACTIVE.debounceMs` (at most 1.5 seconds for a possible follow-up when enabled), then has the latest message
 judged once and acts on the outcome as on a mention's (notices published, runs announced). A message that called an
@@ -1693,7 +1695,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `GET /api/conversations/:id` | 120 | principal |
 | `POST /api/sync/catchup` | 60 | principal |
 | `POST /api/ws-ticket` | 30 | principal |
-| `POST /api/push/devices` + `DELETE /api/push/devices/current` | 30 together | principal |
+| `POST /api/push/devices` + `POST /api/push/web` + `DELETE /api/push/devices/current` | 30 together | principal |
 | `GET /api/push/avatar/:kind/:id/:exp/:sig` | 60 (a link that does not serve counts too) | client address |
 | `POST /oauth/register`; `GET /oauth/authorize` | 60 each | client address |
 | `POST /api/external/grants` + `…/approve` + `…/deny` | 30 together | principal |
@@ -5059,16 +5061,19 @@ Public, including before consent. The privacy page reads `{recipients: [{company
 One row per company in the running site configuration, with Chinese purposes. Country and terms URL are null when unknown.
 Training is `yes`, `no` (default policy) or `unknown` (including an opt-out whose setting the site cannot see).
 A relay is named by its registrable domain and its model's lab by the catalogue. The list includes withdrawn models
-still used by Agents, site memory choices and jobs, available tools, text-bearing push and the mail service. A private trial
+still used by Agents, site memory choices and jobs, available tools, text-bearing push, the makers of the browsers whose services carry
+a browser's notifications (locked: they cannot read them) and the mail service. A private trial
 is listed once other people's words reach it (its Agent is where they talk, or it tidies the operator's memory); personal
 providers never are. The page says each row in its reader's language (`app/shared/recipient-words.json`). No host paths, credentials, model ids, user ids or counts are returned.
 
 #### `GET /api/site`
 
-*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "attachmentMaxBytes": number, "minWebBuild"?: number}`.
+*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "attachmentMaxBytes": number, "webPushKey": string, "minWebBuild"?: number}`.
 `minWebBuild` is 4 with `CHAT_CHOICES=on`, otherwise 2 with pictures in chat on (`IMAGES.enabled`), otherwise absent.
 A signed-in tab reads `/api/site` on every connection. An older build (`app/web/src/build.js`) reloads at most once in 30 s.
 `attachmentMaxBytes` tells the file picker the maximum in bytes. Until the answer arrives, the server alone checks file size.
+`webPushKey`: the site's public key a browser subscribes to notifications with (`applicationServerKey`: an uncompressed P-256 point,
+base64url, 87 characters). It follows from `AUTH_SECRET` (Push notifications, The sender to browsers).
 `attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `10` (the
 default: albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3) or `1` (one file, sent by `POST …/messages`). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
@@ -6282,12 +6287,13 @@ while the session that asked for it lasts. Limit: 30 per minute.
 `unauthenticated`; another or a missing `Origin` 403 `forbidden`; a plain `GET` without an upgrade 404
 `not_found`. An upgrade request to any other path is 404 `not_found` before that route runs.
 
-### Push devices (the iOS app)
+### Push devices
 
 What the page calls in the iOS app (the web client's shell bridge, docs/design/2026-11-24-store-app-draft.md §2): once
-signed in, `push.register` asks the phone for its APNs token and the page sends it here; on sign-out it unbinds it before
-signing out. When pushes are sent, and what they carry: Push notifications (`src/push/`). Both routes work whether or not
-pushes are configured (a token registered before the key is set takes pushes once it is). Limit: 30 per minute together.
+signed in, `push.register` asks the phone for its APNs token and the page sends it here; and in a browser whose person turned
+notifications on: the page sends its subscription. On sign-out it unbinds either before
+signing out. When pushes are sent, and what they carry: Push notifications (`src/push/`). A phone is registered whether or not
+its pushes are configured (a token registered before the key is set takes pushes once it is). Limit: 30 per minute together.
 
 #### `POST /api/push/devices`
 
@@ -6300,9 +6306,20 @@ the phone, not the person). Registering again is the same 200 (it refreshes `env
 session does: sign-out, a password reset (every session), an expired session is never pushed to, and deleting the person.
 Errors: 400 `invalid_request` (a field missing or malformed), 401 `unauthenticated`.
 
+#### `POST /api/push/web`
+
+*Session: required.* Body `{"endpoint": "<https address>", "keys": {"p256dh": "<base64url>", "auth": "<base64url>"}}`: a browser's
+subscription, as `PushSubscription.toJSON()` gives it (what else that holds is not read), made with `GET /api/site`'s `webPushKey`. →
+200 `{"ok": true}`. It binds the browser to **this session** as a phone's token is bound above: one device a session, one row an address, an address
+registered from another session or account moves here. A page sends it each time it opens: with nothing changed the row stays
+exactly as it is. The address is one of a browser's own push service, on its default port and at most 2 000 bytes —
+`fcm.googleapis.com`, or a host under `push.services.mozilla.com`, `notify.windows.com` or `push.apple.com`: a browser gives no
+other, and the service posts to no other. Errors: 400 `push_service_unknown` (any other address), 400 `invalid_request` (a field missing, or keys
+that are not a P-256 point and 16 bytes), 401 `unauthenticated`.
+
 #### `DELETE /api/push/devices/current`
 
-*Session: required.* Unbinds this session's phone, if it has one. → 200 `{"ok": true}` always. Signing out does the same
+*Session: required.* Unbinds this session's phone or browser, if it has one. → 200 `{"ok": true}` always. Signing out does the same
 by itself (the session's row is deleted, and the device with it); the page calls this first so that nothing is pushed in
 between.
 
@@ -7912,7 +7929,9 @@ about them. Conversations you did not send a position for are not looked at (new
 session that asked for it lasts. Open `wss://<host>/api/ws?ticket=<ticket>` from the app's origin
 (`APP_ORIGIN`). The session cookie alone never opens a socket. Each principal has at most 5 sockets; a 6th
 closes the oldest. The server sends WebSocket pings every 30 s and drops sockets that did not answer the
-previous one. You may send `{"type":"ping"}` (answered with `{"type":"pong"}`); every other inbound message
+previous one. You may send `{"type":"ping"}` (answered with `{"type":"pong"}`), and in a browser that takes notifications you are
+asked `{"type":"front","ref":"…"}` before one is sent: answer at once with `{"type":"front","ref":"<the same>","front":true|false}`, whether
+your page is in front (Push notifications, Present). Every other inbound message, and an answer nobody waits for,
 is ignored. Binary frames, frames over 4 KB and protocol violations close the socket.
 
 Close codes: `4001` session ended (sign-out, password reset, or expiry — checked every 30 s),
@@ -7973,12 +7992,16 @@ background with `GET /api/runs/latest`, using the single read for an open chat o
 
 ## Push notifications (`src/push/`)
 
-Pushes to the iOS app's phones through APNs (Apple's push service), for messages that arrive while the app is not in
-front, and for requests that newly wait for the person's answer (Requests, below). Configured by the Team ID and the
+Pushes to the iOS app's phones through APNs (Apple's push service), and to browsers through their makers' push services
+(docs/design/2026-12-31-browser-notifications.md), for messages that arrive while the app or the page is not in
+front, and for requests that newly wait for the person's answer (Requests, below). Phones' are configured by the Team ID and the
 bundle id (`APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`: the sender is built on them) and a signing key with its Key ID — the pair kept
 on the back office's 外部服务 (slot `push`), else the deployment's `APNS_KEY_ID` + `APNS_KEY_P8` (Configuration); without
-the two ids, or while there is no pair, the notifier looks up no phones and sends nothing.
-Phones are registered with Push devices (the HTTP API above), one row of `push_devices` per signed-in session of the app.
+the two ids, or while there is no pair, no phone is pushed to and none is counted. Browsers' need no setting up.
+Both are registered with Push devices (the HTTP API above), one row of `push_devices` per signed-in session. **Whatever is
+said of a phone below holds for a browser too** — whom a push goes to, when one is no longer wanted, the quiet windows, what is counted —
+but for four things: how it is present (Present), the number (a browser shows none: none is read for it, and no push made
+of it alone), what a push looks like when it arrives (In a browser) and who carries it (The sender to browsers).
 
 **The number.** `GET /api/sync`'s `unreadTotal` and a phone's badge read the same number (`src/sync/unread.ts`) on one
 snapshot. It adds the web's two tab counts (`state/selectors.js`). Chat counts my `speaker` seats except a deleted
@@ -8069,7 +8092,12 @@ opens it again in front (`haiyo:resume`), so:
 - the app suspended before its close got out (or killed, or its network gone): its socket is still open here but cannot
   answer, so the phone is pushed when the probe ends (3 s late, each message re-checked separately); a socket that closes during the probe, at
   once. The heartbeat still drops such a socket on its own (30–60 s, `HEARTBEAT_MS`);
-- the web in a browser registers no phone, so a browser is never pushed to.
+
+A browser's socket answers a ping in the background as well, so its page is asked in words whether it is in front (`Hub.inFront`;
+Sync and realtime, Socket): one page of that session that says yes ends it — no push; every page saying no, or the last one's socket closing,
+ends it too, and the push goes at once; a page that says nothing — frozen, or older than the question — has the same 3 s. Another
+browser of the person's has a session of its own and answers for itself alone.
+
 The probe needs no client change. It costs one ping per probe, and one probe per session runs at a time (a second ask
 while one runs shares its answer); a present phone answers within a round trip, so the next message pings again — about
 one ping per message, or one per round trip in a burst. No answer is cached (a cached "present" could go stale). After a
@@ -8086,9 +8114,9 @@ recipients are read), in this process: the hub and the pushes are one instance (
 `{"aps": {"alert": {"title": "<title>", "body": "<body>"}, "sound": "default", "thread-id": "<conversation id>", "badge"?: <n>}, "c": "<conversation id>"}`
 (`badge`: The number, above).
 `c` is what the app opens (`/chat/<c>`); `thread-id` groups a conversation's pushes on the phone. The alert's two strings are
-**the person's choice** (the owner's rule, 2026-12-07: 设置 → 通知里显示什么, in the iOS app only; `notificationDetail` of `GET`/`PATCH /api/me`,
-`accounts.notification_detail`, migration 088; per account, so it follows the person to every phone; read at each push, so a
-change takes effect at the next). The phone's own "hide previews" setting still applies on top:
+**the person's choice** (the owner's rule, 2026-12-07: 设置 → 通知里显示什么, in the iOS app and in a browser that takes
+notifications; `notificationDetail` of `GET`/`PATCH /api/me`, `accounts.notification_detail`, migration 088; per account, so it
+follows the person to every phone and browser; read at each push, so a change takes effect at the next). The phone's own "hide previews" setting still applies on top:
 - `full` — 谁发的，和消息内容 (**the default**, for every account, as the mainstream messengers have it): title who wrote — the
   sender's name as the reader's conversation list names them — the reader's own 备注名 for them when they gave one, else their
   display name; an Agent's name likewise — or, in a
@@ -8158,6 +8186,14 @@ banner APNs refused (one it never answered for may have it, and is sent the line
 phones those are is kept in memory for `BANNER_KEPT_MS` (3 minutes; a message can be recalled for two), so a restart in between leaves the
 banner. An operator's removal (`message.hide`) replaces no banner. A push not yet sent when the message goes is not sent at all.
 
+**In a browser** the same payload is read once more (`src/push/web.ts` `noticeOf`), so every kind of push, and any added later, reaches it with
+the words a phone has. What the site's service worker is handed: `{"tag", "title", "body", "path", "seq"?, "quiet"?, "icon"?}` —
+the alert's two strings; `tag` the `thread-id` (one notification for each: a later one takes its place), a new one each time for a push
+without; `path` the page a click opens: the payload's own, else `/chat/<c>`, else `/`; `seq` the message it is about, for one in a chat, so that a
+page that shows the chat read up to there can take it away; `quiet: true` for a recalled message's line, which only takes the place of the
+notification it corrects (its `seq` says which); `icon` the sender's `avatar`, only a link of the site's own. At most 3 993 bytes: the
+picture goes first, then the end of the body.
+
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
 (`POST /api/friend-requests` → 201, to its recipient) and an add of an Agent that waits for its owner's decision
 (`POST /api/agent-contacts` → 202 for a request this call made, to the Agent's owner; such a request exists only while
@@ -8226,8 +8262,20 @@ Rotation: create the new key at Apple → 更换 → wait for the row to show a 
   retry opens another.
 - Any other answer: given up (`rejected`).
 
-At most 32 pushes in flight and 5 000 waiting; beyond, `overloaded`. A push never holds up a request or a message: it runs
-after the commit, on its own. **The stop** takes at most `STOP_WAIT_MS` (5 s) in all: it closes the sender first (its retry
+**The sender to browsers** (`src/push/web.ts`). A POST for each push to the address the browser gave, through the guard every call to
+an address somebody else gave goes through (`src/providers/guard.ts`: no address that is not public, no redirect followed), and to a browser's own push service only
+(the list at `POST /api/push/web`, looked at again before each send). The words are locked for that one browser (RFC 8291, with
+the two keys it gave), so whoever carries them cannot read them; the headers say `TTL` a day, `Urgency: high` and, for a push with a
+`tag`, a `Topic` — a hash of the device's row and the tag, so that of what waits for a browser that is off only the latest of a chat is kept, and
+nobody can tell from it which chat; a recalled message's line has none, or it would take the place of what came after it. The site signs
+with a key of its own (RFC 8292; `sub` is `APP_ORIGIN`), derived from `AUTH_SECRET`: nothing to set up or keep, and
+with another `AUTH_SECRET` every browser subscribes anew the next time its page is opened. One signature serves a push service for 6 hours of the 12 it is good for.
+Answers: 2xx: sent. 404 and 410: the address is dead, its row goes (as a phone's). 401 and 403: the site's signature was refused
+(`auth`); the browser is kept, nothing pauses, and one WARN line says what to look at. 429, 5xx, a broken connection and no answer in 10 s: retried as APNs' are,
+what the push says made anew. Anything else, a redirect too: `rejected`.
+
+Of each sender, at most 32 pushes in flight and 5 000 waiting; beyond, `overloaded`. A push never holds up a request or a message: it runs
+after the commit, on its own. **The stop** takes at most `STOP_WAIT_MS` (5 s) in all: it closes both senders first (their retry
 waits end at once, `closed`; every connection it opened — one already closing gracefully too — is closed, and destroyed
 after `CLOSE_GRACE_MS`, 2 s), then waits for what is under way until the deadline, and writes the last counters.
 
@@ -8238,7 +8286,7 @@ from their last use, so a phone whose app was not opened for 90 days gets no mor
 
 **Counters in the log.** Never a token, a conversation's or a request's id, a person or any text. `{"metric": "push",
 "sent", "removed", "present", "coalesced", "stale", "failed": {"<class>": n}}` every 10 minutes when anything was
-counted, and at the stop: pushes APNs took, devices deleted for a dead token, phones skipped as present, pushes not made
+counted, and at the stop, phones' and browsers' together: pushes APNs or a browser's push service took, devices deleted for a dead token, phones skipped as present, pushes not made
 because one was out (or, for requests, the phone's quiet window), pushes withdrawn after a probe or at send time, and pushes given
 up by class (`throttled`, `server`, `network`, `timeout`, `auth`, `key_env`, `topic`, `token_rate`, `rejected`,
 `overloaded`, `closed`, `paused`, `no_key` — the pair cleared while a push was on its way); and, only when it happened, `"unreadDetail": n` — attempts that fell back to a generic preview because what
@@ -8252,13 +8300,14 @@ universal-links file is off too (no valid Team and bundle id). `{"metric": "push
 "malformed": [...]}` (WARN, names only) once at start when the sender is built but the deployment's key pair is half set or
 malformed — it is not used (a pair on 外部服务 is); with neither key variable set and no pair on 外部服务, the start's
 `site_key_missing` line names slot `push` instead. `{"metric": "push_config_refused", "class": "auth" | "key_env" | "topic" | "token_rate", "host":
-"sandbox" | "production"}` (WARN) once per class, host and process, the first time that host refuses the configuration,
+"sandbox" | "production" | "web"}` (WARN) once per class, host and process, the first time that host refuses the configuration,
 with what to check. `{"metric": "push_devices_expired", "removed"}` from the sweep. `push_targets_failed` /
 `push_failed` with a database error's code only, when the recipients could not be read or a dead device not deleted.
 
 **What only a real device shows** (the tests talk to a local stand-in): that Apple accepts the token's signature with the
 real key; the real hosts' TLS and HTTP/2 settings; the sandbox/production pairing of a real build's token; how often the
-real APNs answers 429; and how a suspended WKWebView's socket behaves (the probe covers it either way).
+real APNs answers 429; and how a suspended WKWebView's socket behaves (the probe covers it either way). Of a browser: that each real push
+service takes the signature and the headers, and that the browser opens what comes (the locking itself is held to RFC 8291's own example).
 
 ## Agents and runs (`src/agents/`)
 

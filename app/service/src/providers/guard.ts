@@ -238,7 +238,7 @@ export const providerUnavailable = (): AppError => new AppError(502, "provider_u
 /**
  * `provider_unavailable` for a call the guard itself gave up on, saying why (`gaveUp`): the answer passed
  * `maxResponseBytes`, `timeoutMs` passed without progress, or there was no slot among the calls in flight (`busy`: nothing was
- * sent, and a moment later there may be one). Answered and logged as any `provider_unavailable`; a caller that counts its failures by
+ * sent, and a moment later there may be one), or a redirect, which is never followed (`redirect`). Answered and logged as any `provider_unavailable`; a caller that counts its failures by
  * kind, or tells a moment's refusal from a failure, reads why (the judgement client's `JudgeError.reason`). A caller that waits for a
  * slot (detection, providers/probe.ts) asks `freed()` when the next one is given back.
  */
@@ -246,7 +246,7 @@ export class GuardGaveUp extends AppError {
   readonly #freed: (() => Promise<void>) | undefined;
 
   constructor(
-    readonly gaveUp: "oversize" | "stalled" | "busy",
+    readonly gaveUp: "oversize" | "stalled" | "busy" | "redirect",
     freed?: () => Promise<void>,
   ) {
     super(502, "provider_unavailable");
@@ -471,7 +471,7 @@ export function guardedFetch(opts: GuardOptions): typeof fetch {
       });
       const res = await undiciFetch(url.href, { ...(init as UndiciRequestInit), signal, redirect: "manual", dispatcher: agent });
       if (opts.firstByteMs === undefined) arm(); // the headers are progress: the first body chunk gets a full `timeoutMs`
-      if (res.status >= 300 && res.status < 400) throw providerUnavailable();
+      if (res.status >= 300 && res.status < 400) throw new GuardGaveUp("redirect");
       const declared = res.headers.get("content-length");
       if (declared !== null && Number(declared) > opts.maxResponseBytes) throw new GuardGaveUp("oversize");
       const headers = new Headers(res.headers as unknown as HeadersInit);

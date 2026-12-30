@@ -35,7 +35,7 @@ export const requestPasswordReset = (body) => request("POST", "/api/auth/request
 export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token} → {status, disconnected?}
 /**
  * No session needed. The page learns whether mail is delivered and terms are required, how many attachments a message
- * can carry, and the file size limit in bytes.
+ * can carry, the file size limit in bytes, and the key a browser's notifications are registered with (`webPushKey`).
  */
 export const getSite = (options) => request("GET", "/api/site", undefined, options);
 export const getRecipients = () => request("GET", "/api/site/recipients", undefined, { anyAccount: true });
@@ -150,10 +150,12 @@ export const setUnread = (conversationId, unread) => request("PUT", `/api/conver
 export const setHidden = (conversationId, seq) => request("PUT", `/api/conversations/${seg(conversationId)}/hidden`, { seq });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 
-// ───────── push devices (the iOS app's shell: shell/push.js)
+// ───────── push devices (the iOS app's shell: shell/push.js; a browser: shell/webPush.js)
 /** Binds the phone to this session. `body`: {token, env: "sandbox" | "production", appVersion?} → {ok: true}. */
 export const registerPushDevice = (body) => request("POST", "/api/push/devices", body);
-/** Unbinds this session's phone (always 200) → {ok: true}. */
+/** The same for a browser. `body`: {endpoint, keys: {p256dh, auth}} → {ok: true}; 400 `push_service_unknown`. */
+export const registerWebPush = (body) => request("POST", "/api/push/web", body, { within: ASK_LIMIT_MS });
+/** Unbinds this session's phone or browser (always 200) → {ok: true}. */
 /** `options.signal`: an AbortSignal that cancels it (a sign-out that stopped waiting). */
 export const removePushDevice = (options) => request("DELETE", "/api/push/devices/current", undefined, options);
 

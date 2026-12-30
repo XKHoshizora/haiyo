@@ -1,6 +1,7 @@
 // The page's one client of the iOS shell's bridge (the native app that loads this site in a WKWebView; its README, "Bridge"). Nothing else in the
 // web touches `window.webkit`. In an ordinary browser there is no such handler: every function here is then a no-op that answers null or
-// rejects with "unavailable", nothing is listened to and nothing is left on `window`.
+// rejects with "unavailable", nothing is listened to and nothing is left on `window`. (`openPath` and what follows it also serve a click on a
+// browser's notification, webPush.js.)
 //
 // The page calls `window.webkit.messageHandlers.haiyo.postMessage({ name, args })`, which returns a promise: the reply is correlated by
 // WebKit itself (no ids of ours); a refusal rejects with `forbidden`, `malformed` or `unknown`. What this module adds is a time limit (none for
@@ -387,21 +388,25 @@ export function watchOpen(fn) {
   return () => openWatchers.delete(fn);
 }
 
-function heard(event, detail) {
-  if (event === "open") {
-    // The page listed `open`, so the shell does not load the URL itself: an address of the app goes to its navigation (queued until the app is
-    // there), any other page of this site is loaded as it is, and anything else is dropped.
-    const path = appPathOf(detail?.path);
-    if (path === null) {
-      const href = pageHrefOf(detail?.path);
-      if (href !== null) loader.assign(href);
-      return;
-    }
-    pendingOpen = path;
-    for (const fn of [...openWatchers]) call(fn);
-    for (const fn of [...subscribers.open]) call(fn, { path });
+/**
+ * Opens what a notification points to: an address of the app goes to its navigation (queued until the app is there), any other page of this
+ * site is loaded as it is, and anything else is dropped.
+ */
+export function openPath(raw) {
+  const path = appPathOf(raw);
+  if (path === null) {
+    const href = pageHrefOf(raw);
+    if (href !== null) loader.assign(href);
     return;
   }
+  pendingOpen = path;
+  for (const fn of [...openWatchers]) call(fn);
+  for (const fn of [...subscribers.open]) call(fn, { path });
+}
+
+function heard(event, detail) {
+  // (The page listed `open`, so the shell does not load the URL itself.)
+  if (event === "open") return openPath(detail?.path);
   for (const fn of [...subscribers[event]]) call(fn, detail);
 }
 const call = (fn, detail) => {
