@@ -13,6 +13,7 @@ import { fakeApns, unbadged, type FakeApns } from "./helpers/apns.ts";
 import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
+import { shownByWorker } from "./helpers/service-worker.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { fakePushService, testBrowser, type FakePushService, type TestBrowser } from "./helpers/web-push.ts";
 import { APP_ORIGIN, closeAllSockets, connect, type TestSocket } from "./helpers/ws.ts";
@@ -198,6 +199,73 @@ describe("every kind of push comes to a browser, in the words a phone has", () =
     );
     const note = await brought(there, async () => app.push.waitingLeft({ ownerId: b.id, agentId, noticeId: rows[0]!.id }));
     expect(note).toEqual({ tag: own, title: "web_errand_a", body: "web_errand_a 找你的助手", path: `/chat/${own}` });
+  });
+});
+
+describe("what the site's own service worker shows of it", () => {
+  const line = { title: "Haiyo", body: "一条消息已撤回", silent: true };
+  /** What a push service still has for `b` when it comes back: everything, but of each topic the last alone. */
+  function waiting(b: TestBrowser): BrowserNotice[] {
+    const kept = new Map<string, BrowserNotice>();
+    for (const [i, r] of fake.web!.requests.filter((x) => x.address === b.endpoint).entries()) {
+      const topic = r.headers.topic === undefined ? `none ${i}` : String(r.headers.topic);
+      kept.delete(topic);
+      kept.set(topic, JSON.parse(b.open(r.body)) as BrowserNotice);
+    }
+    return [...kept.values()];
+  }
+  const recall = async (who: Actor, conv: string, m: Said) => {
+    expect((await api(app, who, "POST", `/api/conversations/${conv}/messages/${m.seq}/recall`, {})).status).toBe(200);
+    await app.push.idle();
+  };
+
+  test("a message rings; recalled, its words are gone without a sound", async () => {
+    const { a, b, conv } = await friends("worker");
+    const there = await browser(b);
+    await recall(a, conv, await say(a, conv, "发错人了"));
+    const { showings, standing } = await shownByWorker(shown(there));
+    expect(showings).toEqual([{ title: "web_worker_a", body: "发错人了", silent: false }, line]);
+    expect(standing).toEqual([line]);
+  });
+
+  test("a browser that was off meanwhile never shows the words, only that there were some", async () => {
+    const { a, b, conv } = await friends("off");
+    const there = await browser(b);
+    await recall(a, conv, await say(a, conv, "发错人了"));
+    expect((await shownByWorker(waiting(there))).showings).toEqual([line]);
+  });
+
+  test("... and what came after the recalled message is not lost over it", async () => {
+    const { a, b, conv } = await friends("after");
+    const there = await browser(b);
+    const wrong = await say(a, conv, "发错人了");
+    await say(a, conv, "明天见");
+    await recall(a, conv, wrong);
+    const { showings, standing } = await shownByWorker(waiting(there));
+    expect(showings.map((n) => n.body)).toEqual(["明天见", "明天见"]);
+    expect(showings.map((n) => n.silent)).toEqual([false, true]);
+    expect(standing).toHaveLength(1);
+  });
+
+  test("a page that runs closes the notification itself: in front or not, nothing is pushed for the recall", async () => {
+    const { a, b, conv } = await friends("runs");
+    const there = await browser(b);
+    let front = false;
+    const page = await connect(app, b);
+    page.ws.on("message", (data) => {
+      const e = JSON.parse(String(data)) as { type: string; ref: string };
+      if (e.type === "front") page.send(JSON.stringify({ type: "front", ref: e.ref, front }));
+    });
+    for (const later of [false, true]) {
+      front = false;
+      forget();
+      const m = await say(a, conv, "发错人了");
+      expect(shown(there)).toHaveLength(1);
+      front = later;
+      await recall(a, conv, m);
+      expect(shown(there)).toHaveLength(1);
+      await page.next((e) => e.type === "removed" && e.seq === m.seq);
+    }
   });
 });
 

@@ -413,6 +413,23 @@ describe("one person's words never reach the next on the same browser", () => {
     expect(browser.subscription.endpoint).toBe("https://push.example/2");
   });
 
+  it("... and when the same person has signed in anew since: what the late tab gave up is made again for them", async () => {
+    await start({ permission: "granted" });
+    await arrive(ANN);
+    const left = web;
+    await load();
+    await arrive(ANN);
+    left.webPushSessionEnded();
+    await settle();
+    expect(browser.subscription).toBeNull();
+    window.dispatchEvent(new StorageEvent("storage", { key: web.FOR_KEY, newValue: null }));
+    await settle();
+    expect(browser.subscription.endpoint).toBe("https://push.example/2");
+    expect(browser.order.at(-1)).toBe("POST");
+    expect(stands()).toBe("on");
+    expect(localStorage.getItem(web.FOR_KEY)).toBe(ANN);
+  });
+
   it("a storage that refuses: everything still works in this page, and off stays off", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");

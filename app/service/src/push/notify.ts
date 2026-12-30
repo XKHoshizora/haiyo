@@ -298,12 +298,12 @@ export interface NotifierDeps {
   web?: WebPush | null;
   /**
    * Whether a session has an open socket, whether it answers, and whether its page says it is in front (src/sync/hub.ts `hasSocketFor`,
-   * `probe`, `inFront`; the last absent, in a test's own notifier: none is).
+   * `probe`, `inFront`; the last absent, in a test's own notifier: no page says anything).
    */
   presence: {
     hasSocketFor(sessionId: string): boolean;
     probe(sessionId: string, timeoutMs: number): Promise<boolean>;
-    inFront?(sessionId: string, timeoutMs: number): Promise<boolean>;
+    inFront?(sessionId: string, timeoutMs: number): Promise<boolean | null>;
   };
   conversations: ConversationEvents;
   log: Pick<FastifyBaseLogger, "info" | "warn">;
@@ -847,8 +847,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     log.warn(
       { metric: "push_off", missing: deps.missing, malformed: deps.malformed, links: deps.links ? "on" : "off" },
       deps.links
-        ? "push notifications are off: these Apple variables are missing or malformed (a malformed one is ignored; fix it and restart)"
-        : "push notifications and universal links are off: these Apple variables are missing or malformed (a malformed one is ignored; fix it and restart)",
+        ? "push notifications to phones are off: these Apple variables are missing or malformed (a malformed one is ignored; fix it and restart)"
+        : "push notifications to phones and universal links are off: these Apple variables are missing or malformed (a malformed one is ignored; fix it and restart)",
     );
   } else if (apns !== null && (deps.malformed.length > 0 || deps.missing.length === 1)) {
     // The sender is built on the Team and bundle ids (revision 5): the deployment's key pair is optional — the back office may keep
@@ -1292,10 +1292,16 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     );
   }
 
+  /** Whether `t` is a browser of which a page runs, in front or not. */
+  const seesToItself = async (t: Phone): Promise<boolean> =>
+    t.env === "web" && presence.hasSocketFor(t.sessionId) && ((await presence.inFront?.(t.sessionId, PRESENCE_PROBE_MS)) ?? null) !== null;
+
   /**
    * The line in a recalled message's banner's place (`messageRecalled`), to every phone that may have it (`shown`), each once its own
    * banner's push is over. Unlike an alert this push waits for the number, since it is also what corrects it: one person's reading after
-   * another's (`countOf`), and without one the line goes alone. For somebody whose banner went to browsers alone there is none to read.
+   * another's (`countOf`), and without one the line goes alone. For somebody whose banner went to browsers alone there is none to read. A
+   * browser with a page that runs is sent no line: that page hears of the recall itself and closes the notification (app/web/src/pages/
+   * BrowserNotifications.jsx), and a push would put a banner before somebody who has read the message, or has Haiyo in front of them.
    */
   async function replaceBanner(
     conversationId: string,
@@ -1309,7 +1315,9 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       const icon = went.some(({ phone }) => phone.principalId === person && phone.env !== "web");
       const badge = icon ? await countOf(person)?.catch(() => undefined) : undefined;
       const line = { payload: recalledPayload(conversationId, badge), collapseId: banner.collapseId, seq };
-      for (const { phone, shown } of went) if (phone.principalId === person) sends.push(shown.then((yes) => (yes ? sendQuietly([phone], line) : undefined)));
+      for (const { phone, shown } of went) {
+        if (phone.principalId === person) sends.push(shown.then(async (yes) => (yes && !(await seesToItself(phone)) ? sendQuietly([phone], line) : undefined)));
+      }
     }
     await Promise.all(sends);
   }

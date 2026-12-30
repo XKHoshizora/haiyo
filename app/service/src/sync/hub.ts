@@ -215,9 +215,9 @@ export class Hub {
   private readonly byPrincipal = new Map<string, Connection[]>();
   private readonly bySession = new Map<string, Set<Connection>>();
   /** The probes under way (`probe`), by session: one at a time each. */
-  private readonly probes = new Map<string, Promise<boolean>>();
+  private readonly probes = new Map<string, Promise<boolean | null>>();
   /** The questions whether a page is in front (`inFront`), likewise, and to whom each was put. */
-  private readonly fronts = new Map<string, Promise<boolean>>();
+  private readonly fronts = new Map<string, Promise<boolean | null>>();
   private readonly asked = new Map<Connection, { ref: string; answered: (front: boolean) => void }>();
   private questions = 0;
   private readonly queues = new Map<string, Queue>();
@@ -664,22 +664,23 @@ export class Hub {
    * notify.ts: then the phone is pushed). One probe per session at a time: asking again while one runs shares its answer.
    * The heartbeat is left alone (a socket that does not answer is still dropped only by it).
    */
-  probe(sessionId: string, timeoutMs: number): Promise<boolean> {
-    return this.ask(this.probes, sessionId, timeoutMs, (conn, answered) => {
+  async probe(sessionId: string, timeoutMs: number): Promise<boolean> {
+    const answer = await this.ask(this.probes, sessionId, timeoutMs, (conn, answered) => {
       const onPong = () => answered(true);
       conn.ws.ping();
       conn.ws.on("pong", onPong);
       return () => conn.ws.off("pong", onPong);
     });
+    return answer === true;
   }
 
   /**
    * Whether a page of `sessionId` is in front of its person, as the pages themselves say it (`{"type":"front"}`): true at the first yes;
-   * false once every one has said no or closed, at the timeout, or when there is none. For a browser, where a page in the background still
-   * answers a ping. A page that says nothing (frozen, or loaded before it learned to answer) is not in front. One question per session at
-   * a time, as `probe`.
+   * once every one has said no or closed, or at the timeout, false when one said no (it runs, in the background), and null when none said
+   * anything: there is none, or it is frozen, or loaded before it learned to answer. For a browser, where a page in the background still
+   * answers a ping. One question per session at a time, as `probe`.
    */
-  inFront(sessionId: string, timeoutMs: number): Promise<boolean> {
+  inFront(sessionId: string, timeoutMs: number): Promise<boolean | null> {
     const ref = String((this.questions += 1));
     return this.ask(this.fronts, sessionId, timeoutMs, (conn, answered) => {
       this.asked.set(conn, { ref, answered });
@@ -696,32 +697,39 @@ export class Hub {
 
   /**
    * Puts a question to every open socket of `sessionId` (`put`: puts it to one, and returns what stops listening there), at most one of its
-   * kind at a time (`running`): asked again meanwhile, both have the one answer.
+   * kind at a time (`running`): asked again meanwhile, both have the one answer. True at the first yes, else false when any answered, else null.
    */
-  private ask(running: Map<string, Promise<boolean>>, sessionId: string, timeoutMs: number, put: (conn: Connection, answered: (yes: boolean) => void) => () => void): Promise<boolean> {
+  private ask(running: Map<string, Promise<boolean | null>>, sessionId: string, timeoutMs: number, put: (conn: Connection, answered: (yes: boolean) => void) => () => void): Promise<boolean | null> {
     const already = running.get(sessionId);
     if (already) return already;
     const conns = [...(this.bySession.get(sessionId) ?? [])].filter((c) => c.ws.readyState === c.ws.OPEN);
-    if (conns.length === 0) return Promise.resolve(false);
-    const answer = new Promise<boolean>((resolve) => {
+    if (conns.length === 0) return Promise.resolve(null);
+    const answer = new Promise<boolean | null>((resolve) => {
+      let heard = false;
       const waiting = new Set(conns);
       const listening: Array<() => void> = [];
-      const timer = setTimeout(() => finish(false), timeoutMs);
+      const timer = setTimeout(() => finish(), timeoutMs);
       timer.unref();
-      function finish(yes: boolean): void {
+      function finish(yes = false): void {
         clearTimeout(timer);
         for (const stop of listening) stop();
-        resolve(yes);
+        resolve(yes || (heard ? false : null));
       }
       const no = (conn: Connection) => {
-        if (waiting.delete(conn) && waiting.size === 0) finish(false);
+        if (waiting.delete(conn) && waiting.size === 0) finish();
       };
       for (const conn of conns) {
         const onClose = () => no(conn);
         conn.ws.on("close", onClose);
         listening.push(() => conn.ws.off("close", onClose));
         try {
-          listening.push(put(conn, (yes) => (yes ? finish(true) : no(conn))));
+          listening.push(
+            put(conn, (yes) => {
+              heard = true;
+              if (yes) finish(true);
+              else no(conn);
+            }),
+          );
         } catch {
           no(conn);
         }

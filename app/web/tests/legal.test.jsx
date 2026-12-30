@@ -217,9 +217,9 @@ describe("the texts", () => {
   // Notifications in a browser (the service's src/push/web.ts): what is kept for one and until when, whose service carries it, that they
   // cannot read it and what they do learn; that a recall does not take it back, and that the account's deletion takes the address.
   const IN_BROWSERS = {
-    zh: ["打开“新消息提醒”后", "推送地址和两把密钥", "关掉提醒或退出登录时删除", "Chrome 是 Google，Edge 是微软，Firefox 是 Mozilla，Safari 是苹果", "只有你的浏览器能打开，这些公司读不到", "知道什么时候有通知送给你的浏览器", "已经送到手机上的通知（浏览器里的也一样）", "手机的推送令牌和浏览器的推送地址"],
-    en: ["once you turn on 新消息提醒", "the push address and two keys", "deleted when you turn the alerts off or sign out", "Google for Chrome, Microsoft for Edge, Mozilla for Firefox, Apple for Safari", "only your browser can open it: these companies cannot read it", "they know when a notification is sent to your browser", "a notification already delivered to a phone or a browser", "phone push tokens and browser push addresses"],
-    ja: ["「新消息提醒」（新着メッセージの通知）をオンにした場合", "プッシュ用のアドレスと 2 つの鍵", "オフにするか、ログアウトすると削除します", "Chrome は Google、Edge は Microsoft、Firefox は Mozilla、Safari は Apple", "利用者のブラウザだけが開けます。これらの会社は内容を読めません", "いつ通知が送られたかは分かります", "すでに端末に届いた通知（ブラウザの通知も同じです）", "端末のプッシュトークンとブラウザのプッシュ用アドレス"],
+    zh: ["浏览器允许 Haiyo 发通知后（“新消息提醒”）", "推送地址和两把密钥", "关掉提醒或退出登录时删除", "Chrome 是 Google，Edge 是微软，Firefox 是 Mozilla，Safari 是苹果", "只有你的浏览器能打开，这些公司读不到", "知道什么时候有通知送给你的浏览器", "已经送到手机上的通知（浏览器里的也一样）", "手机的推送令牌和浏览器的推送地址"],
+    en: ["once a browser allows Haiyo to notify (新消息提醒", "the push address and two keys", "deleted when you turn the alerts off or sign out", "Google for Chrome, Microsoft for Edge, Mozilla for Firefox, Apple for Safari", "only your browser can open it: these companies cannot read it", "they know when a notification is sent to your browser", "a notification already delivered to a phone or a browser", "phone push tokens and browser push addresses"],
+    ja: ["（「新消息提醒」、新着メッセージの通知）が許可されている場合", "プッシュ用のアドレスと 2 つの鍵", "オフにするか、ログアウトすると削除します", "Chrome は Google、Edge は Microsoft、Firefox は Mozilla、Safari は Apple", "利用者のブラウザだけが開けます。これらの会社は内容を読めません", "いつ通知が送られたかは分かります", "すでに端末に届いた通知（ブラウザの通知も同じです）", "端末のプッシュトークンとブラウザのプッシュ用アドレス"],
   };
   it.each(LANGS)("the privacy policy (%s) says what a browser's notifications keep, who carries them and that they cannot be read on the way", (lang) => {
     const text = privacyText(lang);

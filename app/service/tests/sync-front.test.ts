@@ -20,7 +20,7 @@ function answers(s: TestSocket, front: boolean | (() => boolean)): void {
     if (e.type === "front") s.send(JSON.stringify({ type: "front", ref: e.ref, front: typeof front === "boolean" ? front : front() }));
   });
 }
-async function timed(ask: Promise<boolean>): Promise<{ front: boolean; ms: number }> {
+async function timed(ask: Promise<boolean | null>): Promise<{ front: boolean | null; ms: number }> {
   const at = Date.now();
   return { front: await ask, ms: Date.now() - at };
 }
@@ -57,10 +57,10 @@ describe("asking a browser whether its page is in front", () => {
     expect(silent.isClosed).toBe(false);
   });
 
-  it("no at once without a page, and as soon as the last one asked has closed", async () => {
+  it("nobody says anything, which is not a no: at once without a page, as soon as the last one asked has closed, and in time when all are silent", async () => {
     const a = await signUp(app, "front_closes");
     const session = await sessionOf(a);
-    expect(await app.realtime.inFront(session, 3000)).toBe(false);
+    expect(await app.realtime.inFront(session, 3000)).toBeNull();
     const [one, two] = [await connect(app, a), await connect(app, a)];
     const asked = timed(app.realtime.inFront(session, 3000));
     await question(one);
@@ -68,8 +68,10 @@ describe("asking a browser whether its page is in front", () => {
     one.close();
     two.close();
     const { front, ms } = await asked;
-    expect(front).toBe(false);
+    expect(front).toBeNull();
     expect(ms).toBeLessThan(1500);
+    await connect(app, a);
+    expect(await app.realtime.inFront(session, 200)).toBeNull();
   });
 
   it("asked again while it waits, the page is asked once and both have its answer; the next question has another ref", async () => {
@@ -95,7 +97,7 @@ describe("asking a browser whether its page is in front", () => {
     const { ref } = await question(mine);
     other.send(JSON.stringify({ type: "front", ref, front: true }));
     mine.send(JSON.stringify({ type: "front", ref: `${ref}0`, front: true }));
-    expect(await asked).toBe(false);
+    expect(await asked).toBeNull();
     expect(other.events.filter((e) => e.type === "front")).toEqual([]);
   });
 
@@ -105,7 +107,7 @@ describe("asking a browser whether its page is in front", () => {
     const asked = app.realtime.inFront(await sessionOf(a), 400);
     const { ref } = await question(s);
     for (const wrong of [{ type: "front", ref }, { type: "front", ref, front: "true" }, { type: "front", ref: 1, front: true }, { type: "front", front: true }, { type: "front", ref, front: true, more: 1 }, { type: "front", ref: "x".repeat(60), front: true }]) s.send(JSON.stringify(wrong));
-    expect(await asked).toBe(false);
+    expect(await asked).toBeNull();
     s.send(JSON.stringify({ type: "front", ref, front: true }));
     s.send(JSON.stringify({ type: "ping" }));
     expect((await s.next((e) => e.type === "pong")).type).toBe("pong");

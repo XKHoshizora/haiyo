@@ -151,17 +151,47 @@ describe("a push to a browser", () => {
     expect(JSON.parse(browser.open(r!.body))).toEqual({ tag: CHAT, title: "小林", body: "晚上吃什么", path: `/chat/${CHAT}`, seq: 7 });
   });
 
-  it("a later one of the same chat takes the place of one still waiting there; the topic names neither the chat nor the device, and a recall's line has none", async () => {
+  it("a later one of the same chat takes the place of one still waiting there; the topic names neither the chat nor the device", async () => {
     const s = sender();
     const [a, b] = [to(), to()];
     const other = payload().replaceAll(CHAT, CHAT.replace(/1$/, "2"));
-    const quiet = JSON.stringify({ aps: { alert: { title: "Haiyo", body: "撤回了一条消息" }, "interruption-level": "passive", "thread-id": CHAT }, c: CHAT });
-    for (const push of [a, a, { ...a, payload: other }, b, { ...a, payload: quiet }]) await s.send(push);
-    const [one, again, elsewhere, another, recalled] = service.requests.map((r) => r.headers.topic);
+    for (const push of [a, a, { ...a, payload: other }, b]) await s.send(push);
+    const [one, again, elsewhere, another] = service.requests.map((r) => r.headers.topic);
     expect(again).toBe(one);
     expect(new Set([one, elsewhere, another]).size).toBe(3);
-    expect(recalled).toBeUndefined();
     expect(String(one)).not.toContain(CHAT.slice(0, 8));
+  });
+
+  it("a recalled message's line takes the place of the words that still wait there, unless something came after them", async () => {
+    const s = sender();
+    const quiet = JSON.stringify({ aps: { alert: { title: "Haiyo", body: "一条消息已撤回" }, "interruption-level": "passive", "thread-id": CHAT }, c: CHAT });
+    const a = to();
+    await s.send({ ...a, seq: 5 });
+    await s.send({ ...a, seq: 5, payload: quiet });
+    await s.send({ ...a, seq: 6 });
+    await s.send({ ...a, seq: 5, payload: quiet });
+    await s.send(a); // (Of the same chat, about no message: a 留言.)
+    await s.send({ ...a, seq: 6, payload: quiet });
+    const topics = service.requests.map((r) => r.headers.topic);
+    expect(topics).toEqual([topics[0], topics[0], topics[0], undefined, topics[0], undefined]);
+    // Not known (the sender is a new one): the line may stand beside the words, never in the place of something else.
+    service.reset();
+    await sender().send({ ...a, seq: 5, payload: quiet });
+    expect(service.requests[0]!.headers.topic).toBeUndefined();
+  });
+
+  it("an older one tried again does not take a later one's place", async () => {
+    const s = sender();
+    const a = to();
+    service.answer({ status: 503 });
+    let made = 0;
+    const older = { ...a, seq: 5, payload: async () => (made++ === 1 && (await s.send({ ...a, seq: 6 })), payload()) };
+    expect(await s.send(older)).toEqual({ outcome: "withdrawn" });
+    expect(service.requests.map((r) => JSON.parse(browser.open(r.body)).seq)).toEqual([5, 6]);
+    // The numbers count, not which was asked for first; and what has none goes by that.
+    expect(await s.send({ ...a, seq: 5 })).toEqual({ outcome: "withdrawn" });
+    expect(await s.send(a)).toEqual({ outcome: "sent" });
+    expect(await s.send({ ...a, seq: 7 })).toEqual({ outcome: "sent" });
   });
 
   it("every 2xx is sent; 404 and 410 say the address is dead; 401 and 403 are the site's own; anything else is refused, and none of those is tried again", async () => {

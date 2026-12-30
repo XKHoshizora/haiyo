@@ -27,7 +27,7 @@ Haiyo is run by one individual developer. Operator: {{Owner to fill in: legal na
 - Model services you connect: the service address and API key. The key is stored encrypted and opened only to call that service.
 - E-mails sent to you: the address and the content.
 - Phone notifications: once you allow notifications in Haiyo's iOS app, the phone's push token and the app's version. The push token belongs to that sign-in and is deleted when you sign out.
-- Browser notifications: once you turn on 新消息提醒 (alerts for new messages) in a browser, the push address and two keys that browser gives for that sign-in (notifications are encrypted with these keys, so that only that browser can open them). They are deleted when you turn the alerts off or sign out.
+- Browser notifications: once a browser allows Haiyo to notify (新消息提醒, alerts for new messages), the push address and two keys that browser gives for each sign-in there (notifications are encrypted with these keys, so that only that browser can open them). They are deleted when you turn the alerts off or sign out.
 - Server logs: each request's method, path, host, port, result and time taken, and your IP address; for errors also the error code and where in the program it happened. The query part of addresses (such as search words or tokens in links) is removed, cookies are not logged, and neither is the text of messages or notes. There are also log lines on how the service is running, with internal numbers and counts only. Your IP address is also used, in memory only, to limit how often requests can be made.
 - In your browser: the sign-in cookie (scripts cannot read it), and a few things only your browser uses, such as whether to show points under replies, never sent to us.
 

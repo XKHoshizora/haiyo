@@ -89,7 +89,7 @@ describe("web client served from WEB_DIST", () => {
   });
 
   test("a missing file is a plain JSON 404 (no-store), never the page: under /assets/ or with an extension", async () => {
-    for (const url of ["/assets/index-OLDHASH1.js", "/assets/x/y.js", "/assets/", "/assets", "/no-such.file", "/a/b/missing.css", "/sw.js", "/favicon.ico"]) {
+    for (const url of ["/assets/index-OLDHASH1.js", "/assets/x/y.js", "/assets/", "/assets", "/no-such.file", "/a/b/missing.css", "/old-worker.js", "/favicon.ico"]) {
       for (const method of ["GET", "HEAD"] as const) {
         const r = await get(url, method);
         expect([url, method, r.statusCode, r.headers["cache-control"], r.headers["content-type"]]).toEqual([
