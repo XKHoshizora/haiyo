@@ -11,11 +11,12 @@ import type { ReadConfig } from "../messages/read.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import { unreadTotal } from "../sync/unread.ts";
 import { acceptedAlert, errandAlert, groupAlert, messageBlocked, namedMessage, requestAlert, waitingAlert, type Alert, type NamedAlert } from "./alert.ts";
-import { CLOSE_GRACE_MS, CONFIGURATION_FAILURES, type ApnsClient, type ApnsFailure } from "./apns.ts";
+import { CLOSE_GRACE_MS, CONFIGURATION_FAILURES, type ApnsClient, type ApnsFailure, type ApnsNotification, type ApnsOutcome } from "./apns.ts";
 import type { AvatarKind } from "./avatar-link.ts";
 import { DEFAULT_NOTIFICATION_DETAIL, getNotificationDetail, type NotificationDetail } from "./detail.ts";
-import { removeDeadDevice, removeExpiredDevices, type PushDevice, type PushEnv } from "./devices.ts";
+import { type DeviceEnv, removeDeadDevice, removeExpiredDevices, type PushDevice } from "./devices.ts";
 import { cutText, jsonBytes, PUSH_PAYLOAD_BYTES } from "./preview.ts";
+import type { WebPush } from "./web.ts";
 
 /**
  * What a message's push says when its person chose 「只提示有新消息」 (`notificationDetail` `none`), or when nothing more can be said of
@@ -47,7 +48,7 @@ export const REQUEST_QUIET_MS = 10 * 60_000;
 /**
  * How long a socket of the phone's own session has to answer a ping before the phone is pushed anyway (`Hub.probe`): a page
  * in front answers within a round trip; a suspended app's socket that never got its close out cannot. So such a "ghost" costs
- * the push this much delay, never the push.
+ * the push this much delay, never the push. A browser's page has as long to say that it is in front (`Hub.inFront`).
  */
 export const PRESENCE_PROBE_MS = 3_000;
 
@@ -85,7 +86,8 @@ export const BADGE_COUNTS_MAX = 2;
 /** What each configuration refusal tells the operator to check (said once per process, class and host). */
 const CONFIGURATION_ADVICE: Readonly<Record<string, (host: string) => string>> = {
   auth: (host) =>
-    `APNs (${host}) refused the provider token or the request: check the push key and its id (外部服务 in the back office, else APNS_KEY_ID and APNS_KEY_P8) and APPLE_TEAM_ID; the pushes it covers (that host, or for a refusal Apple gives no cause for that phone) pause and are tried again later, or at once when the key is changed`,
+    host === "web" ? "a browser's push service refused this site's signature: check the server's clock, and that APP_ORIGIN is the site's https address; after AUTH_SECRET is changed it refuses the browsers registered before, each until its person opens the site again; no browser was deleted"
+    : `APNs (${host}) refused the provider token or the request: check the push key and its id (外部服务 in the back office, else APNS_KEY_ID and APNS_KEY_P8) and APPLE_TEAM_ID; the pushes it covers (that host, or for a refusal Apple gives no cause for that phone) pause and are tried again later, or at once when the key is changed`,
   key_env: (host) =>
     `APNs: this key does not cover the ${host} environment: create the APNs key as "Sandbox & Production" (team-scoped) and set it with its id (外部服务 in the back office, or APNS_KEY_ID and APNS_KEY_P8); pushes to ${host} pause, the other environment is not affected`,
   topic: (host) =>
@@ -195,11 +197,11 @@ export type WaitingRequest = { friendRequestId: string } | { agentId: string; su
 
 /** What has been counted since the last `flush` (README "Push notifications", Counters in the log). */
 export interface PushStats {
-  /** Pushes APNs took. */
+  /** Pushes APNs took, or a browser's push service: here and in every other number a browser counts as a phone does. */
   sent: number;
-  /** Devices deleted because APNs said their token is dead. */
+  /** Devices deleted because APNs, or the browser's push service, said their token is dead. */
   removed: number;
-  /** Phones not pushed to because a socket of their own session answered (`PRESENCE_PROBE_MS`). */
+  /** Phones not pushed to because a socket of their own session answered (`PRESENCE_PROBE_MS`), and browsers whose page is in front. */
   present: number;
   /**
    * Pushes not made because that phone's push for the same message (or about requests) was still out (asked, queued, sent
@@ -246,7 +248,7 @@ export interface Notifier {
   /**
    * Called once the transaction that made `request` has committed, and only when that call made it (not one that was waiting
    * already): it now waits for its person's answer, whose phones are pushed `REQUEST_PUSH_BODY` as a message's are (present,
-   * coalesced, re-checked after a probe, counted). Never throws and never waits: the push runs on its own. Nothing without APNs
+   * coalesced, re-checked after a probe, counted). Never throws and never waits: the push runs on its own. Nothing without a sender
    * or once stopped.
    */
   requestWaiting(request: WaitingRequest): void;
@@ -282,7 +284,7 @@ export interface Notifier {
    */
   messageRecalled(conversationId: string, seq: number): void;
   /**
-   * The stop: stops listening, closes the sender (its retry waits end at once), waits at most `STOP_WAIT_MS` for what is
+   * The stop: stops listening, closes the senders (their retry waits end at once), waits at most `STOP_WAIT_MS` for what is
    * under way, and writes the last counters. Again: nothing more.
    */
   close(): Promise<void>;
@@ -290,10 +292,19 @@ export interface Notifier {
 
 export interface NotifierDeps {
   db: Db;
-  /** Null: push is not configured. The notifier looks up no phones and sends nothing. Closed by `close`. */
+  /** Null: push to phones is not configured, and none is pushed to. Closed by `close`. */
   apns: ApnsClient | null;
-  /** Whether a session has an open socket, and whether it answers (src/sync/hub.ts `hasSocketFor`, `probe`). */
-  presence: { hasSocketFor(sessionId: string): boolean; probe(sessionId: string, timeoutMs: number): Promise<boolean> };
+  /** The sender to browsers (push/web.ts); null or absent (a test's own notifier): none is pushed to. Closed by `close`. */
+  web?: WebPush | null;
+  /**
+   * Whether a session has an open socket, whether it answers, and whether its page says it is in front (src/sync/hub.ts `hasSocketFor`,
+   * `probe`, `inFront`; the last absent, in a test's own notifier: none is).
+   */
+  presence: {
+    hasSocketFor(sessionId: string): boolean;
+    probe(sessionId: string, timeoutMs: number): Promise<boolean>;
+    inFront?(sessionId: string, timeoutMs: number): Promise<boolean>;
+  };
   conversations: ConversationEvents;
   log: Pick<FastifyBaseLogger, "info" | "warn">;
   /** The push variables that are unset when some are set, and those set but malformed (config.ts `AppleConfig`): one WARN line at start names them. */
@@ -364,12 +375,12 @@ async function errandTargets(db: Db, r: { conversationId: string; ownerId: strin
   return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, pushSeq: r.seq, membershipId: p.membership_id, sourceId: p.source_id }));
 }
 
-/** A phone to push, as it was read when its push was decided. */
-type Phone = Pick<PushDevice, "id" | "principalId" | "sessionId" | "token" | "env"> & { seenAt: string };
-type PhoneRow = { id: string; principal_id: string; session_id: string; token: string; env: PushEnv; seen_at: string };
+/** A phone to push, or a browser (`env` `web`), as it was read when its push was decided. */
+type Phone = PushDevice & { seenAt: string };
+type PhoneRow = { id: string; principal_id: string; session_id: string; token: string; env: DeviceEnv; p256dh: string | null; auth: string | null; seen_at: string };
 /** A phone's columns (`push_devices d`), `last_seen_at` as text: to the microsecond, for `removeDeadDevice` and the re-checks. */
-const PHONE_COLUMNS = "d.id, d.principal_id, d.session_id, d.token, d.env, d.last_seen_at::text as seen_at";
-const phoneOf = (r: PhoneRow): Phone => ({ id: r.id, principalId: r.principal_id, sessionId: r.session_id, token: r.token, env: r.env, seenAt: r.seen_at });
+const PHONE_COLUMNS = "d.id, d.principal_id, d.session_id, d.token, d.env, d.p256dh, d.auth, d.last_seen_at::text as seen_at";
+const phoneOf = (r: PhoneRow): Phone => ({ id: r.id, principalId: r.principal_id, sessionId: r.session_id, token: r.token, env: r.env, p256dh: r.p256dh, auth: r.auth, seenAt: r.seen_at });
 /** Only a phone whose session still lasts is pushed (an expired session's row is never pushed to). */
 const LASTING_SESSION = `join "session" s on s.id = d.session_id and s."expiresAt" > now()`;
 
@@ -741,12 +752,12 @@ const WAITING_PUSH: PushKind<WaitingTarget> = {
 
 /**
  * The phones a badge-only push goes to (part 3): the person's, whose session still lasts, but the reading session's (`exclude`) —
- * that phone's app sets its own icon from what it reads.
+ * that phone's app sets its own icon from what it reads. Never a browser: what it shows goes by what was read, not by a number.
  */
 async function badgePhones(db: Db, principalId: string, exclude: string): Promise<Phone[]> {
   const { rows } = await db.query<PhoneRow>(
     `select ${PHONE_COLUMNS} from push_devices d ${LASTING_SESSION}
-      where d.principal_id = $1 and d.session_id is distinct from $2
+      where d.principal_id = $1 and d.session_id is distinct from $2 and d.env <> 'web'
       order by d.id`,
     [principalId, exclude],
   );
@@ -769,7 +780,7 @@ type Prepared<T extends Phone> = { t: T; number: { latest?: Badge; held: number 
  * for those that count (`countsForPush`), pushes each target phone (`messageTargets`) unless its own session is present: it has an
  * open socket at the hub AND that socket answers a ping within `PRESENCE_PROBE_MS` (the page closes its socket when the app
  * goes to the background; a suspended app whose close never got out leaves an open socket that cannot answer — pushed after
- * the probe instead of never). One banner for each message. The repeat announcement of the same message
+ * the probe instead of never). A browser's page answers in the background too, so it is asked whether it is in front (`Hub.inFront`). One banner for each message. The repeat announcement of the same message
  * while its push is out counts once (`coalesced`). The conversation groups the banners on the phone.
  * A request that newly waits for a person's answer (`requestWaiting`, called by its route after the commit) is pushed to that
  * person's phones the same way (`requestTargets`, `REQUEST_PUSH`), one push per phone for all requests at a time, and none
@@ -782,6 +793,7 @@ type Prepared<T extends Phone> = { t: T; number: { latest?: Badge; held: number 
  */
 export function createNotifier(deps: NotifierDeps): Notifier {
   const { db, apns, presence, log } = deps;
+  const web = deps.web ?? null;
   const now = deps.now ?? Date.now;
   const under = new Set<Promise<unknown>>();
   const said = new Set<string>();
@@ -819,7 +831,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     }
     const key = messageKey(t);
     const banner = banners.get(key) ?? { until: at + BANNER_KEPT_MS, collapseId: bannerId(t.messageId), phones: new Map<string, { phone: Phone; shown: Promise<boolean> }>() };
-    const phone = { id: t.id, principalId: t.principalId, sessionId: t.sessionId, token: t.token, env: t.env, seenAt: t.seenAt };
+    const phone = { id: t.id, principalId: t.principalId, sessionId: t.sessionId, token: t.token, env: t.env, p256dh: t.p256dh, auth: t.auth, seenAt: t.seenAt };
     // (Announced again, the message can be pushed twice: the phone has its banner when either push reached it.)
     const before = banner.phones.get(t.id)?.shown;
     banner.phones.set(t.id, { phone, shown: before ? Promise.all([before, shown]).then((either) => either.includes(true)) : shown });
@@ -846,13 +858,31 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       "the deployment's APNs key pair is not used: these variables are missing or malformed (fix them and restart); a pair kept on the back office's 外部服务 is used whatever they say",
     );
   }
-  /** Whether a push is to be made at all: a sender, not stopped, with a pair to sign with now (else nothing is read or sent, as without push). */
-  const ready = (): boolean => apns !== null && !closed && apns.hasKey?.() !== false;
+  /** Whether phones are pushed to: a sender, not stopped, with a pair to sign with now. */
+  const phonesReady = (): boolean => apns !== null && !closed && apns.hasKey?.() !== false;
+  /** Whether a push is to be made at all: to phones or to browsers (else nothing is read or sent, as without push). */
+  const ready = (): boolean => phonesReady() || (web !== null && !closed);
+  /**
+   * Which devices have a sender, as of now (asked when a push is asked for, before its devices are read): one without is left out wherever
+   * devices are read, and counted nowhere.
+   */
+  function withSender(): (t: Phone) => boolean {
+    const phones = phonesReady();
+    return (t) => (t.env === "web" ? web !== null : phones);
+  }
+  /**
+   * One push to a device that has a sender (`withSender`), by the one of its kind: this is the one place that chooses. `seq`: that of the
+   * message it is about, for a browser alone.
+   */
+  function send(t: Phone, { seq, ...push }: Omit<ApnsNotification, "token" | "env"> & { seq?: number | undefined }): Promise<ApnsOutcome> {
+    if (t.env === "web") return web!.send({ id: t.id, token: t.token, p256dh: t.p256dh!, auth: t.auth!, seq, payload: push.payload });
+    return apns!.send({ ...push, token: t.token, env: t.env });
+  }
 
-  const count = (why: ApnsFailure, host: PushEnv) => {
+  const count = (why: ApnsFailure, host: DeviceEnv) => {
     stats.failed[why] = (stats.failed[why] ?? 0) + 1;
     // The configuration's refusal is the key's, the ids' or the topic's fault, not a phone's: said once per class and host,
-    // by its class and the host alone (the host is a name of Apple's, not anything of a person's).
+    // by its class and the host alone (the host is a name of Apple's, or `web` for the browsers', not anything of a person's).
     const key = `${why}:${host}`;
     if (CONFIGURATION_FAILURES.has(why) && !said.has(key)) {
       said.add(key);
@@ -931,7 +961,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     };
   }
   /**
-   * What the push says, decided when it is SENT: called by the APNs client once its place is held, right before each attempt — the
+   * What the push says, decided when it is SENT: called by the sender once its place is held, right before each attempt — the
    * first and every retry (apns.ts `ApnsNotification.payload`) — so nothing read earlier (before a wait for a place, before a retry's
    * wait) is ever sent. Read then, for the phone as it is then: still this phone, this token, the account it was decided for, a session
    * that lasts (else — signed over to another account, signed out — nothing at all: null, since even today's content-free payload
@@ -971,12 +1001,13 @@ export function createNotifier(deps: NotifierDeps): Notifier {
 
   /**
    * One push of `kind` to its phone: skipped as present, dropped as no longer wanted after a probe, or sent and its outcome
-   * counted. Whether APNs took it (`sent`). `badge`: the person's number, read while the push was prepared (`badgesOf`).
+   * counted. Whether APNs took it (`sent`). `badge`: the person's number, read while the push was prepared (`badgesOf`); a browser shows none.
    */
-  async function pushOne<T extends Phone>(client: ApnsClient, kind: PushKind<T>, t: T, prepareBadge: () => Badge): Promise<boolean> {
-    // Present only when a socket of its own session is open and answers; else (none, closing, silent, closed meanwhile) pushed.
+  async function pushOne<T extends Phone>(kind: PushKind<T>, t: T, prepareBadge: () => Badge): Promise<boolean> {
+    // Present only when a socket of its own session is open and answers (a browser's: that its page is in front); else (none, closing,
+    // silent, closed meanwhile) pushed.
     if (presence.hasSocketFor(t.sessionId)) {
-      if (await presence.probe(t.sessionId, PRESENCE_PROBE_MS)) {
+      if (await (t.env === "web" ? presence.inFront?.(t.sessionId, PRESENCE_PROBE_MS) : presence.probe(t.sessionId, PRESENCE_PROBE_MS))) {
         stats.present++;
         return false;
       }
@@ -988,11 +1019,12 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     }
     // The person may have left while the phone was being asked. They still get this alert, with the
     // number of the conversations they belong to now. As before, no place in the sender waits for it.
-    const badge = prepareBadge();
-    // What it says is made by the client when the push goes (after its place is held, again for a retry): `payloadOf`.
+    const badge = t.env === "web" ? NO_BADGE : prepareBadge();
+    // What it says is made by the sender when the push goes (after its place is held, again for a retry): `payloadOf`.
     // Each attempt keeps its own seq and membership. Only the number is shared between banners.
-    const sending = client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, { ...t }, badge) });
-    if ("pushSeq" in t) noteBanner(t as Phone as MessageTarget, sending.then((r) => r.outcome === "sent" || r.unanswered === true, () => true));
+    const about = "pushSeq" in t ? (t as Phone as MessageTarget) : undefined;
+    const sending = send(t, { collapseId: kind.collapseId(t), seq: about?.pushSeq, payload: () => payloadOf(kind, { ...t }, badge) });
+    if (about) noteBanner(about, sending.then((r) => r.outcome === "sent" || r.unanswered === true, () => true));
     const result = await sending;
     if (result.outcome === "sent") stats.sent++;
     else if (result.outcome === "withdrawn") stats.stale++;
@@ -1013,17 +1045,17 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * Each preparation reads each of its people's number once (`badgesOf`): a push made takes its own; one folded into a push out
    * leaves it the newer reading. Each distinct message keeps its own words and marker.
    */
-  function pushesOf<T extends Phone>(kind: PushKind<T>, out = new Map<string, Prepared<T>>()): (client: ApnsClient, read: () => Promise<T[]>) => Promise<void> {
+  function pushesOf<T extends Phone>(kind: PushKind<T>, out = new Map<string, Prepared<T>>()): (read: () => Promise<T[]>) => Promise<void> {
     // A later preparation can finish before the first gets a place. Keep one current number for
     // those outstanding banners, just as before stacking. Drop the reference with the last send;
     // this is never a cache of the number last sent to a phone (the app can change that itself).
     const numbers = new Map<string, Prepared<T>["number"]>();
-    async function pushOnce(client: ApnsClient, t: T, badgeOf: (principalId: string) => Badge): Promise<void> {
+    async function pushOnce(t: T, badgeOf: (principalId: string) => Badge): Promise<void> {
       const key = `${t.id}:${t.principalId}:${kind.key(t)}`;
       const already = out.get(key);
       if (already) {
         kind.absorb(already.t, t);
-        already.number.latest = badgeOf(t.principalId);
+        if (t.env !== "web") already.number.latest = badgeOf(t.principalId);
         stats.coalesced++;
         return;
       }
@@ -1041,17 +1073,18 @@ export function createNotifier(deps: NotifierDeps): Notifier {
           number.latest = badgeOf(t.principalId);
           return { get value() { return number.latest?.value; } };
         };
-        if ((await pushOne(client, kind, t, prepare)) && kind.quietMs !== undefined) quietUntil.set(key, now() + kind.quietMs);
+        if ((await pushOne(kind, t, prepare)) && kind.quietMs !== undefined) quietUntil.set(key, now() + kind.quietMs);
       } finally {
         if (--number.held === 0) numbers.delete(group);
         out.delete(key);
       }
     }
-    return async (client, read) => {
+    return async (read) => {
       let found: T[];
+      const reachable = withSender();
       const badgeOf = badgesOf();
       try {
-        found = await read();
+        found = (await read()).filter(reachable);
       } catch (err) {
         // Nobody is pushed for this; the message or the request reaches its people by every other way as ever.
         log.warn({ metric: "push_targets_failed", code: (err as { code?: string }).code }, "push: who to push to could not be read");
@@ -1059,7 +1092,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       }
       await Promise.all(
         found.map((t) =>
-          pushOnce(client, t, badgeOf).catch((err: unknown) => {
+          pushOnce(t, badgeOf).catch((err: unknown) => {
             log.warn({ metric: "push_failed", code: (err as { code?: string }).code }, "push: a push could not be finished");
           }),
         ),
@@ -1124,10 +1157,11 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * asked before any probe), else pushed as a message's push is (`pushOne`: present, re-checked after a probe — a phone that has read the
    * card meanwhile is not pushed); a push APNs took opens the window. Never rejects.
    */
-  async function pushErrand(client: ApnsClient, r: { conversationId: string; ownerId: string; seq: number }): Promise<void> {
+  async function pushErrand(r: { conversationId: string; ownerId: string; seq: number }): Promise<void> {
     let found: MessageTarget[];
+    const reachable = withSender();
     try {
-      found = await errandTargets(db, r);
+      found = (await errandTargets(db, r)).filter(reachable);
     } catch (err) {
       log.warn({ metric: "push_targets_failed", code: (err as { code?: string }).code }, "push: who to push to could not be read");
       return;
@@ -1151,7 +1185,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
             log.info({ metric: "errand_push", outcome: "coalesced" }, "push: an errand's card was coalesced");
             return;
           }
-          if (await pushOne(client, ERRAND_PUSH, t, () => badgeOf(t.principalId))) {
+          if (await pushOne(ERRAND_PUSH, t, () => badgeOf(t.principalId))) {
             claimed = false;
             quietUntil.set(key, at + errandQuietMs);
             log.info({ metric: "errand_push", outcome: "sent" }, "push: an errand's card was pushed");
@@ -1182,7 +1216,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     });
 
   function askCorrection(principalId: string, sessionId: string): void {
-    if (apns === null || !ready()) return;
+    if (!phonesReady()) return;
     const held = corrections.get(principalId);
     if (held) {
       // A read while one waits joins it; one in the quiet spell is corrected once, at its end. The latest reader's phone is spared.
@@ -1200,13 +1234,13 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   function due(principalId: string): void {
     const held = corrections.get(principalId);
     if (!held) return;
-    if (!held.pending || apns === null || !ready()) {
+    if (!held.pending || !phonesReady()) {
       corrections.delete(principalId);
       return;
     }
     const except = held.except;
     Object.assign(held, { pending: false, timer: setTimer(() => due(principalId), BADGE_QUIET_MS) });
-    start(correct(apns, principalId, except));
+    start(correct(principalId, except));
   }
 
   /**
@@ -1215,7 +1249,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
    * the sender's places are free (`spare`: else `badge_skipped_busy`), and only while the phone is still theirs when it goes
    * (`stillTheirs`, else `stale`). Never rejects.
    */
-  async function correct(client: ApnsClient, principalId: string, except: string): Promise<void> {
+  async function correct(principalId: string, except: string): Promise<void> {
     let phones: Phone[];
     let payload: string;
     try {
@@ -1231,18 +1265,18 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       log.warn({ metric: "push_targets_failed", code: (err as { code?: string }).code }, "push: who to push to could not be read");
       return;
     }
-    await sendQuietly(client, phones, { spare: true, payload });
+    await sendQuietly(phones, { spare: true, payload });
   }
 
   /**
    * A push that rings nobody (a correction, a recalled message's line) to each of `phones`, sent only while the phone is still theirs when
    * it goes (`stillTheirs`, else `stale`). A correction (`spare`) has counters of its own. Never rejects.
    */
-  async function sendQuietly(client: ApnsClient, phones: readonly Phone[], push: { payload: string; collapseId?: string; spare?: true }): Promise<void> {
+  async function sendQuietly(phones: readonly Phone[], push: { payload: string; collapseId?: string; spare?: true; seq?: number }): Promise<void> {
     await Promise.all(
       phones.map(async (t) => {
         try {
-          const result = await client.send({ ...push, token: t.token, env: t.env, payload: async () => ((await stillTheirs(t).catch(() => false)) ? push.payload : null) });
+          const result = await send(t, { ...push, payload: async () => ((await stillTheirs(t).catch(() => false)) ? push.payload : null) });
           if (result.outcome === "sent") {
             if (push.spare) stats.badge_sent = (stats.badge_sent ?? 0) + 1;
             else stats.sent++;
@@ -1261,33 +1295,35 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   /**
    * The line in a recalled message's banner's place (`messageRecalled`), to every phone that may have it (`shown`), each once its own
    * banner's push is over. Unlike an alert this push waits for the number, since it is also what corrects it: one person's reading after
-   * another's (`countOf`), and without one the line goes alone.
+   * another's (`countOf`), and without one the line goes alone. For somebody whose banner went to browsers alone there is none to read.
    */
   async function replaceBanner(
-    client: ApnsClient,
     conversationId: string,
+    seq: number,
     banner: { collapseId: string; phones: ReadonlyMap<string, { phone: Phone; shown: Promise<boolean> }> },
   ): Promise<void> {
-    const went = [...banner.phones.values()];
+    const reachable = withSender();
+    const went = [...banner.phones.values()].filter(({ phone }) => reachable(phone));
     const sends: Promise<void>[] = [];
     for (const person of new Set(went.map(({ phone }) => phone.principalId))) {
-      const badge = await countOf(person)?.catch(() => undefined);
-      const line = { payload: recalledPayload(conversationId, badge), collapseId: banner.collapseId };
-      for (const { phone, shown } of went) if (phone.principalId === person) sends.push(shown.then((yes) => (yes ? sendQuietly(client, [phone], line) : undefined)));
+      const icon = went.some(({ phone }) => phone.principalId === person && phone.env !== "web");
+      const badge = icon ? await countOf(person)?.catch(() => undefined) : undefined;
+      const line = { payload: recalledPayload(conversationId, badge), collapseId: banner.collapseId, seq };
+      for (const { phone, shown } of went) if (phone.principalId === person) sends.push(shown.then((yes) => (yes ? sendQuietly([phone], line) : undefined)));
     }
     await Promise.all(sends);
   }
 
   const off = deps.conversations.onMessages((messages) => {
-    if (apns === null || !ready()) return;
+    if (!ready()) return;
     for (const m of messages) {
       if (m.kind === "system" && (m.body.event === "group_created" || m.body.event === "member_joined" || m.body.event === "member_removed")) {
-        start(pushGroup(apns, () => groupTargets(db, m)));
+        start(pushGroup(() => groupTargets(db, m)));
       }
     }
     const counted = messages.filter(countsForPush);
     if (counted.length === 0) return;
-    start(pushMessages(apns, () => messageTargets(db, counted)));
+    start(pushMessages(() => messageTargets(db, counted)));
   });
 
   function flush(): PushStats {
@@ -1338,11 +1374,11 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     if (timer) clearInterval(timer);
     for (const held of corrections.values()) held.timer.clear();
     corrections.clear();
-    // One deadline for all of it. The sender first: its retry waits end at once and its connections — a closing one too —
-    // are destroyed by its grace, so nothing here can hold the stop for a slow APNs; then what is under way, until the
+    // One deadline for all of it. The senders first: their retry waits end at once and their connections — a closing one too —
+    // are destroyed by their grace, so nothing here can hold the stop for a slow APNs; then what is under way, until the
     // deadline.
     const deadline = Date.now() + STOP_WAIT_MS;
-    await apns?.close(Math.min(CLOSE_GRACE_MS, STOP_WAIT_MS));
+    await Promise.all([apns, web].map((sender) => sender?.close(Math.min(CLOSE_GRACE_MS, STOP_WAIT_MS))));
     let waited: NodeJS.Timeout | undefined;
     await Promise.race([
       (async () => {
@@ -1372,28 +1408,28 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       return quietUntil.size;
     },
     requestWaiting(request) {
-      if (apns === null || !ready()) return;
-      start(pushRequests(apns, () => requestTargets(db, request)));
+      if (!ready()) return;
+      start(pushRequests(() => requestTargets(db, request)));
     },
     requestAccepted(request) {
-      if (apns === null || !ready()) return;
-      start(pushAccepted(apns, () => acceptedTargets(db, request)));
+      if (!ready()) return;
+      start(pushAccepted(() => acceptedTargets(db, request)));
     },
     errandReceived(r) {
-      if (apns === null || !ready() || deps.errandsEnabled === false) return;
-      start(pushErrand(apns, r));
+      if (!ready() || deps.errandsEnabled === false) return;
+      start(pushErrand(r));
     },
     waitingLeft(n) {
-      if (apns === null || !ready()) return;
-      start(pushWaiting(apns, () => waitingTargets(db, n)));
+      if (!ready()) return;
+      start(pushWaiting(() => waitingTargets(db, n)));
     },
     badgeMayHaveChanged: askCorrection,
     messageRecalled(conversationId, seq) {
       const key = messageKey({ conversationId: conversationId.toLowerCase(), pushSeq: seq });
       const banner = banners.get(key);
-      if (banner === undefined || banner.until <= now() || apns === null || !ready()) return;
+      if (banner === undefined || banner.until <= now() || !ready()) return;
       banners.delete(key);
-      start(replaceBanner(apns, conversationId, banner));
+      start(replaceBanner(conversationId, seq, banner));
     },
     close() {
       closing ??= stop();

@@ -7,16 +7,18 @@ import { useApp } from "./helpers/harness.ts";
  * (`MAIL_MODE=resend` and a key to send with), so the page after registering and the forgot-password page say the truth; whether registration asks
  * for the terms (`LEGAL.required`; the harness has it on, tests/terms.test.ts tries it off); and how many attachments one
  * message may carry (`attachmentsPerMessage`: from step 1 of several attachments in one message, the switch
- * `ATTACHMENTS_PER_MESSAGE` — 1 or 10, default 10 — advertised as set; design 2026-12-01 §3, S23) and the per-file limit in bytes.
+ * `ATTACHMENTS_PER_MESSAGE` — 1 or 10, default 10 — advertised as set; design 2026-12-01 §3, S23) and the per-file limit in bytes; the
+ * public key a browser subscribes to notifications with (`webPushKey`: src/push/web.ts).
  * Nothing else about the setup; the same for every caller, signed in or not.
  */
+const webPushKey = expect.stringMatching(/^B[\w-]{86}$/);
 describe("site: mail not delivered (MAIL_MODE=outbox)", () => {
   const { app } = useApp();
 
   test("advertises the default file limit even without a session", async () => {
     const r = await app.inject({ method: "GET", url: "/api/site" });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 10, attachmentMaxBytes: app.deps.config.attachmentMaxBytes });
+    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 10, attachmentMaxBytes: app.deps.config.attachmentMaxBytes, webPushKey });
   });
 });
 
@@ -26,7 +28,7 @@ describe("site: mail delivered (MAIL_MODE=resend)", () => {
   test("mailDelivered true, and no word of the key, the sender or the provider", async () => {
     const r = await app.inject({ method: "GET", url: "/api/site" });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ mailDelivered: true, termsRequired: true, attachmentsPerMessage: 10, attachmentMaxBytes: app.deps.config.attachmentMaxBytes });
+    expect(r.json()).toEqual({ mailDelivered: true, termsRequired: true, attachmentsPerMessage: 10, attachmentMaxBytes: app.deps.config.attachmentMaxBytes, webPushKey });
     expect(r.body).not.toMatch(/re_test|mail\.example|resend/i);
   });
 });
@@ -50,7 +52,7 @@ describe("site: albums switched off (ATTACHMENTS_PER_MESSAGE=1)", () => {
   test("advertises one attachment a message and the configured file size", async () => {
     const r = await app.inject({ method: "GET", url: "/api/site" });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 1, attachmentMaxBytes: 209715200 });
+    expect(r.json()).toEqual({ mailDelivered: false, termsRequired: true, attachmentsPerMessage: 1, attachmentMaxBytes: 209715200, webPushKey });
   });
 });
 

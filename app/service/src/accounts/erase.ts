@@ -195,7 +195,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "principals.owner_id", act: "keep", why: "their Agents' tombstones name theirs" },
   { column: "principals.owner_kind", act: "keep", why: "as above" },
   { column: "providers.owner_id", act: "delete", why: "their provider keys (after their Agents let go of them, step: Agents)" },
-  { column: "push_devices.principal_id", act: "delete", why: "their phones' push tokens" },
+  { column: "push_devices.principal_id", act: "delete", why: "their phones' push tokens and their browsers' push addresses" },
   { column: "reserved_handles.principal_id", act: "delete", why: "the handles they gave up are never free again: kept only as hashes (step: handles), as their own is" },
   { column: "social_pairs.a_id", act: "keep", why: "a chat between a person and an Agent stays readable for the other side" },
   { column: "social_pairs.b_id", act: "keep", why: "as above" },
