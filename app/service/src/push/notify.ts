@@ -1292,16 +1292,24 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     );
   }
 
-  /** Whether `t` is a browser of which a page runs, in front or not. */
-  const seesToItself = async (t: Phone): Promise<boolean> =>
-    t.env === "web" && presence.hasSocketFor(t.sessionId) && ((await presence.inFront?.(t.sessionId, PRESENCE_PROBE_MS)) ?? null) !== null;
+  /**
+   * Whether `t` is a browser that nothing need be sent to for the recall of a message: Haiyo is in front there, or a page of it runs and the
+   * message was read. In both the page closes the notification itself (app/web/src/pages/BrowserNotifications.jsx), and a push would put
+   * a new one before somebody who has nothing left to be told.
+   */
+  async function seesToItself(t: Phone, conversationId: string, seq: number): Promise<boolean> {
+    if (t.env !== "web" || !presence.hasSocketFor(t.sessionId)) return false;
+    const front = (await presence.inFront?.(t.sessionId, PRESENCE_PROBE_MS)) ?? null;
+    if (front !== false) return front === true;
+    const { rowCount } = await db.query("select 1 from memberships where conversation_id = $1 and principal_id = $2 and read_seq >= $3 limit 1", [conversationId, t.principalId, seq]);
+    return (rowCount ?? 0) > 0;
+  }
 
   /**
    * The line in a recalled message's banner's place (`messageRecalled`), to every phone that may have it (`shown`), each once its own
    * banner's push is over. Unlike an alert this push waits for the number, since it is also what corrects it: one person's reading after
-   * another's (`countOf`), and without one the line goes alone. For somebody whose banner went to browsers alone there is none to read. A
-   * browser with a page that runs is sent no line: that page hears of the recall itself and closes the notification (app/web/src/pages/
-   * BrowserNotifications.jsx), and a push would put a banner before somebody who has read the message, or has Haiyo in front of them.
+   * another's (`countOf`), and without one the line goes alone. For somebody whose banner went to browsers alone there is none to read. Not
+   * to a browser that sees to it itself (`seesToItself`; when that cannot be read, the line goes).
    */
   async function replaceBanner(
     conversationId: string,
@@ -1316,7 +1324,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       const badge = icon ? await countOf(person)?.catch(() => undefined) : undefined;
       const line = { payload: recalledPayload(conversationId, badge), collapseId: banner.collapseId, seq };
       for (const { phone, shown } of went) {
-        if (phone.principalId === person) sends.push(shown.then(async (yes) => (yes && !(await seesToItself(phone)) ? sendQuietly([phone], line) : undefined)));
+        if (phone.principalId === person) sends.push(shown.then(async (yes) => (yes && !(await seesToItself(phone, conversationId, seq).catch(() => false)) ? sendQuietly([phone], line) : undefined)));
       }
     }
     await Promise.all(sends);

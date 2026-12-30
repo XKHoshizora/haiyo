@@ -39,7 +39,7 @@ the page says so.)
    own example), RFC 8292 signature with `sub` = the site's origin, `aud` = the address's origin, `exp` 12 h ahead, one signature per
    origin reused for hours. The key pair is derived from `AUTH_SECRET` (HKDF, its own `info`): nothing to set up or keep; if that secret changes, a page's next
    visit sees another key and subscribes again. `TTL` a day, `Urgency: high`, `Topic` = HMAC(device row, chat) cut to 32 base64url characters, so a
-   browser that was off gets the latest of a chat. The sender remembers the latest push of each topic for a while: an older one is not tried again over
+   browser that was off gets the latest of a chat. The sender remembers the latest push of each topic that was taken or not answered: an older one is not tried again over
    it, and a recall's line has the topic only while the recalled message is that latest, so that it takes the place of words still waiting there and of nothing else.
 3. **Answers**: 201 and every 2xx sent; 404 and 410 dead (the row goes, as a dead token's); 401 and 403 our configuration (said once, the
    row stays); 429, 5xx and the network retried on APNs' delays with the payload made afresh; anything else refused, never "dead". No redirect; a timeout.
@@ -55,8 +55,8 @@ the page says so.)
    device's columns, `noteBanner`'s copy and `send`. Every kind works without being touched; a test converts every one.
 7. **Socket**: the hub asks the session's open sockets `{type: "front", ref}`; a page answers `{type: "front", ref, front: true|false}` (the
    second and last inbound message). One `true` ends it; all `false`, all closed or 3 s: not in front. A page too old to know the question does not
-   answer and is pushed. A recall asks too: any answer, yes or no, means that a page runs, and the page closes the
-   notification itself, so no line is sent. The hub's wait ends with the sockets, and `stop` closes both senders.
+   answer and is pushed. A recall asks too, and sends no line where Haiyo is in front, or where a page says no but the message was
+   read: there the page closes the notification itself. Unread in the background the line goes, since it may stand for an earlier unread message as well. The hub's wait ends with the sockets, and `stop` closes both senders.
 8. **Routes**: the public key in `GET /api/site`; `POST /api/push/web {endpoint, keys}` (one that changes nothing leaves the row as it is, so that
    what is on its way still finds it); the existing `DELETE /api/push/devices/current`.
 9. The list of who receives data (`site-recipients.ts`) and the privacy text in three languages name the browsers' push services, and that what
@@ -84,7 +84,7 @@ the page says so.)
 5. **设置 → 通知**, now in browsers too: 「新消息提醒」 [打开]/[关闭] (this browser's), then the existing 「通知里显示什么」 while on. `blocked`:
    「浏览器拦住了提醒。点地址栏旁边的图标，把「通知」改成「允许」。」 `failed`: 「这个浏览器现在收不到提醒。」 [重试]
 6. **Reading clears**: a notification with a `seq` is closed when this person's read mark in that chat has reached it (read here, or elsewhere while the page is
-   open) or its message was recalled; one without, when the person opens what it points to. Not "nothing unread": a 留言, an accepted request or being put into a group never counts as unread.
+   open) or its message was recalled and Haiyo is in front; one without, when the person opens what it points to. Not "nothing unread": a 留言, an accepted request or being put into a group never counts as unread.
 7. The answer to the socket's question is given in `src/api/socket.js`, beside `pong`, before anything can hold it up.
 
 ## What is left out on purpose

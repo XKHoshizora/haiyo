@@ -211,9 +211,9 @@ export function createWebPush(options: WebPushOptions): WebPush {
   const signatures = new Map<string, { value: string; until: number }>();
   const ending = new AbortController();
   /**
-   * The latest push begun of each chat in each browser, by its topic, the one begun longest ago first. What waits at the push service for a
-   * browser that is off is that one alone, so an older one tried again must not take its place, and a recall's line only when it is the
-   * recalled message itself.
+   * The latest push of each chat in each browser that its push service has or may have (it took it, or gave no answer), by its topic, the one
+   * noted longest ago first. That one alone waits there for a browser that is off, so an older one tried again must not take its place, and
+   * a recall's line only when it is the recalled message itself.
    */
   const latest = new Map<string, Turn>();
   let begun = 0;
@@ -233,32 +233,32 @@ export function createWebPush(options: WebPushOptions): WebPush {
     return value;
   }
 
-  /**
-   * The `Topic` this push goes under (of one chat only the last push waits for a browser that is closed; the name tells the push service
-   * nothing); undefined for a recall's line that would take a later push's place; null when a later one stands for this push too.
-   */
-  function topicOf(n: BrowserPush, notice: BrowserNotice, nth: number): string | undefined | null {
-    const topic = createHmac("sha256", topicKey).update(`${n.id}\0${notice.tag}`).digest("base64url").slice(0, 32);
-    const [turn, last] = [{ nth, seq: notice.seq }, latest.get(topic)];
-    if (notice.quiet) return last && last.seq === notice.seq ? topic : undefined;
-    if (last && isAfter(last, turn)) return null;
+  function noteLatest(topic: string, turn: Turn): void {
+    const last = latest.get(topic);
+    if (last && isAfter(last, turn)) return;
     latest.delete(topic);
     latest.set(topic, turn);
     if (latest.size > MAX_LATEST) latest.delete(latest.keys().next().value!);
-    return topic;
   }
 
   async function attempt(n: BrowserPush, nth: number, address: string, payload: string): Promise<Attempt> {
     const notice = noticeOf(payload, origin, n.seq);
-    const topic = topicOf(n, notice, nth);
-    if (topic === null) return { outcome: "withdrawn" };
+    // Of one chat only the last push waits there for a browser that is closed. The name tells the push service nothing.
+    const topic = createHmac("sha256", topicKey).update(`${n.id}\0${notice.tag}`).digest("base64url").slice(0, 32);
+    const turn: Turn = { nth, seq: notice.seq };
+    const last = latest.get(topic);
+    if (!notice.quiet && last && isAfter(last, turn)) return { outcome: "withdrawn" }; // (The later one stands for this one too.)
+    const inPlace = !notice.quiet || (last !== undefined && last.seq === notice.seq);
+    const mayBeThere = () => {
+      if (!notice.quiet) noteLatest(topic, turn);
+    };
     const headers: Record<string, string> = {
       authorization: signature(new URL(address).origin),
       "content-encoding": "aes128gcm",
       "content-type": "application/octet-stream",
       ttl: String(EXPIRY_S),
       urgency: "high",
-      ...(topic === undefined ? {} : { topic }),
+      ...(inPlace ? { topic } : {}),
     };
     let status: number;
     try {
@@ -266,11 +266,15 @@ export function createWebPush(options: WebPushOptions): WebPush {
       status = res.status;
       await res.body?.cancel().catch(() => {});
     } catch (err) {
-      if (err instanceof GuardGaveUp) return err.gaveUp === "stalled" ? { again: "timeout" } : { outcome: "failed", why: "rejected" };
+      if (err instanceof GuardGaveUp && err.gaveUp !== "stalled") return { outcome: "failed", why: "rejected" };
       if (err instanceof AppError && err.code === "address_not_allowed") return { outcome: "failed", why: "rejected" };
-      return { again: "network" };
+      mayBeThere();
+      return { again: err instanceof GuardGaveUp ? "timeout" : "network" };
     }
-    if (status >= 200 && status < 300) return { outcome: "sent" };
+    if (status >= 200 && status < 300) {
+      mayBeThere();
+      return { outcome: "sent" };
+    }
     if (status === 404 || status === 410) return { outcome: "gone" };
     if (status === 401 || status === 403) return { outcome: "failed", why: "auth" };
     if (status === 429) return { again: "throttled" };

@@ -65,8 +65,8 @@ export const NotifySetting = () => <Line as="li" className="rows-setting" words=
 
 /**
  * A notification goes once it has been read: one of a message when my read mark in its chat has reached it (read here, or on another device of
- * mine) or it was recalled (with a page running the service sends no line for that), any other when what it points to is open before me. (Not when
- * nothing is unread: a request or a group I was put into never counts as that.)
+ * mine), or it was recalled and I have the app before me (else the service sends the line that says so, which stays until I am back), any other
+ * when what it points to is open before me. (Not when nothing is unread: a request or a group I was put into never counts as that.)
  */
 export function ReadNotifications() {
   const { state } = useStore();
@@ -76,8 +76,9 @@ export function ReadNotifications() {
   const here = [addressOf(nav), ...(oneColumn ? [] : [addressOf(sectionRoot(nav.section))])].map(({ path }) => path).join();
   useEffect(() => {
     const clear = () => {
-      const open = pageInFront() ? here.split(",") : [];
-      clearShown(({ tag, seq, path }) => (Number.isSafeInteger(seq) ? convs[tag]?.readSeq >= seq || recalls?.[tag]?.has(seq) : open.includes(path)));
+      const front = pageInFront();
+      const open = front ? here.split(",") : [];
+      clearShown(({ tag, seq, path }) => (Number.isSafeInteger(seq) ? convs[tag]?.readSeq >= seq || (front && recalls?.[tag]?.has(seq)) : open.includes(path)));
     };
     clear();
     const off = watchShown(clear);

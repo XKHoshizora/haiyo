@@ -79,13 +79,13 @@ describe("the site's key", () => {
 
 describe("where a push may go", () => {
   it("only to a browser's push service, over https at its usual port", () => {
-    for (const good of ["https://fcm.googleapis.com/fcm/send/a:b", "https://updates.push.services.mozilla.com/wpush/v2/x", "https://wns2-par02p.notify.windows.com/w/?token=x%2b", "https://web.push.apple.com/Qx"]) {
+    for (const good of ["https://fcm.googleapis.com/fcm/send/a:b", "https://jmt17.google.com/fcm/send/a:b", "https://updates.push.services.mozilla.com/wpush/v2/x", "https://wns2-par02p.notify.windows.com/w/?token=x%2b", "https://web.push.apple.com/Qx"]) {
       expect(pushAddress(good), good).toBe(good);
     }
     expect(pushAddress("https://FCM.googleapis.com:443/fcm/send/a#x")).toBe("https://fcm.googleapis.com/fcm/send/a");
     for (const bad of [
       "", "fcm.googleapis.com/fcm/send/a", "http://fcm.googleapis.com/a", "https://fcm.googleapis.com:8443/a", "https://u:p@fcm.googleapis.com/a", "https://u@fcm.googleapis.com/a",
-      "https://googleapis.com/a", "https://storage.googleapis.com/a", "https://x.fcm.googleapis.com/a", "https://fcm.googleapis.com.evil.example/a", "https://fcm.googleapis.com./a",
+      "https://google.com/a", "https://x.jmt17.google.com/a", "https://googleapis.com/a", "https://storage.googleapis.com/a", "https://x.fcm.googleapis.com/a", "https://fcm.googleapis.com.evil.example/a", "https://fcm.googleapis.com./a",
       "https://push.services.mozilla.com/a", "https://evilpush.services.mozilla.com/a", "https://notify.windows.com/a", "https://push.apple.com/a", "https://web.push.apple.com.evil.example/a",
       "https://127.0.0.1/a", "https://localhost/a", "https://example.com/?https://fcm.googleapis.com/", `https://fcm.googleapis.com/${"a".repeat(2000)}`,
     ]) expect(pushAddress(bad), bad.slice(0, 80)).toBeNull();
@@ -188,6 +188,17 @@ describe("a push to a browser", () => {
     const older = { ...a, seq: 5, payload: async () => (made++ === 1 && (await s.send({ ...a, seq: 6 })), payload()) };
     expect(await s.send(older)).toEqual({ outcome: "withdrawn" });
     expect(service.requests.map((r) => JSON.parse(browser.open(r.body)).seq)).toEqual([5, 6]);
+    // One that was refused, or whose words were withdrawn while it waited, stands for nothing: the older one still goes.
+    for (const lost of ["refused", "withdrawn"]) {
+      service.reset();
+      const b = to();
+      service.answer({ status: 503 }, lost === "refused" ? { status: 400 } : { status: 503 });
+      let [tries, later] = [0, Promise.resolve<unknown>(null)];
+      const newer = { ...b, seq: 6, payload: (() => { let asked = 0; return async () => (lost === "withdrawn" && asked++ === 1 ? null : payload()); })() };
+      expect(await s.send({ ...b, seq: 5, payload: async () => (tries++ === 1 && (later = s.send(newer), await service.waitFor(2)), payload()) })).toEqual({ outcome: "sent" });
+      expect(await later).toMatchObject({ outcome: lost === "refused" ? "failed" : "withdrawn" });
+      expect(service.requests.map((r) => JSON.parse(browser.open(r.body)).seq), lost).toEqual([5, 6, 5]);
+    }
     // The numbers count, not which was asked for first; and what has none goes by that.
     expect(await s.send({ ...a, seq: 5 })).toEqual({ outcome: "withdrawn" });
     expect(await s.send(a)).toEqual({ outcome: "sent" });
