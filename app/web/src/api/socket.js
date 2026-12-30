@@ -20,7 +20,7 @@ export class SocketClosedError extends Error {
 
 /**
  * Requests a ticket and opens the socket. Resolves once it is open with `{close()}`; rejects with the
- * ticket request's error or a `SocketClosedError`. After opening, every JSON push except `pong` goes to
+ * ticket request's error or a `SocketClosedError`. After opening, every JSON push except `pong` and `front` goes to
  * `onEvent`, and the first close (its code and reason) goes to `onClose` once — never after `close()` was called.
  *
  * @param {object} o
@@ -106,6 +106,15 @@ export async function openSocket({ requestTicket, urlFor, WebSocketImpl = global
       }
       if (!event || typeof event !== "object" || Array.isArray(event) || typeof event.type !== "string") return;
       if (event.type === "pong") return;
+      if (event.type === "front") {
+        // Whether this page is in front of the person: asked before this browser is sent a push. (A frozen page says nothing, which is a no.)
+        try {
+          ws.send(JSON.stringify({ type: "front", ref: event.ref, front: document.visibilityState === "visible" && document.hasFocus() }));
+        } catch {
+          /* a close event follows */
+        }
+        return;
+      }
       onEvent(event);
     };
     ws.onclose = (e) => finish(e?.code ?? 1006, e?.reason);
