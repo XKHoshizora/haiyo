@@ -8,6 +8,7 @@ import { draftsOf, forgetDrafts } from "../data/drafts.js";
 import { captureResetToken, decide, navigate, parseRoute, rememberReturn, takeReturn, takeVerifiedEmail, useLocation } from "./router.js";
 import { pushSessionEnded, registerPush, unregisterPush } from "../shell/push.js";
 import { startsInBackground, useOpenWhileSignedOut, useShellSession } from "../shell/useShell.js";
+import { unregisterWebPush, webPushSessionEnded, webPushSignedIn } from "../shell/webPush.js";
 
 // The terms, the privacy policy and the contact page (src/legal/): a chunk of their own, loaded only when one is opened.
 const LegalPage = lazy(() => import("../legal/LegalPage.jsx"));
@@ -50,6 +51,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
     bumpSessionEpoch();
     setAccount(null);
     pushSessionEnded(); // (In the iOS shell: the badge goes; a no-op in a browser.)
+    webPushSessionEnded(); // (In a browser: what is shown of this account goes, and the address it is reached at.)
     forgetDrafts(); // (What was typed in a form does not outlive the session: gone at sign-out, not at the next shell.)
     boxRef.current.layer.forgetUnsent?.(); // (Nor do my unsent words outlive it in the browser's storage.)
     setSession((s) => (s.status === "out" ? s : { status: "out", expired: wasExpired && s.status === "in", deletion: s.deletion }));
@@ -69,6 +71,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       accountId.current = me.id;
       // Every request from now on names this account (http.js `setAccount`): the service answers none for another.
       setAccount(me.id);
+      webPushSignedIn(me.id, api);
       draftsOf(me.id);
       if (another || retired) {
         // Nothing of the account before is kept: its layer (retired at once: nothing more of it is applied, it signs nobody out; stopped
@@ -87,7 +90,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       // (`email`: what 修改密码 has in its box, so that nobody types their own address again.)
       setSession({ status: me?.termsAccepted === false && me?.termsRequired !== false ? "terms" : "in", expired: false, email: me?.email ?? "" });
     },
-    [createLayer],
+    [api, createLayer],
   );
   const signedInWith = useCallback(
     (me, said = null) => {
@@ -180,12 +183,16 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
   const signOut = useCallback(async () => {
     signingOut.current = true;
     try {
-      await unregisterPush(api); // (In the iOS shell: the phone is unbound and the badge cleared while the session still exists.)
+      // (While the session still exists. In the iOS shell: the phone is unbound and the badge cleared; in a browser: shell/webPush.js.)
+      await unregisterPush(api);
+      await unregisterWebPush(api);
       await api.signOut();
     } catch (error) {
       if (error?.status !== 401) {
         signingOut.current = false;
-        registerPush(api); // (A sign-out that failed leaves the person signed in: the phone that was unbound for it is bound again.)
+        // (A sign-out that failed leaves the person signed in: the phone or the browser that was unbound for it is bound again.)
+        registerPush(api);
+        webPushSignedIn(accountId.current, api);
         return { ok: false, error };
       }
     }
