@@ -232,7 +232,8 @@ export function startWebPush() {
     if (data?.type === "shown") for (const fn of [...shownWatchers]) fn();
   });
   window.addEventListener("storage", (e) => {
-    if (e.key === OFF_KEY) look();
+    // (Given up in another tab, which may have learned late that an earlier sign-in of this same person is over: made anew for this one.)
+    if (e.key === OFF_KEY || (e.key === FOR_KEY && e.newValue === null)) look();
   });
   navigator.permissions?.query({ name: "notifications" }).then(
     (permission) => permission.addEventListener("change", () => snapshot.working || look()), // (A press of 打开 sees to its own answer.)

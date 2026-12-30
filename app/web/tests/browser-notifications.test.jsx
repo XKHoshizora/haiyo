@@ -202,6 +202,19 @@ describe("reading clears", () => {
     expect(standing()).toEqual([D2]);
   });
 
+  it("one of a recalled message goes, unread as it is, also when it is shown after the recall was heard; the next one's stays", async () => {
+    const app = await open({ permission: "granted" });
+    shown({ tag: D1, seq: 90, path: `/chat/${D1}` });
+    shown({ tag: D2, seq: 91, path: `/chat/${D2}` });
+    await push(app.transport, { type: "removed", conversationId: D1, seq: 90, recalled: true });
+    expect(standing()).toEqual([D2]);
+    shown({ tag: D1, seq: 90, path: `/chat/${D1}` });
+    shown({ tag: D1, seq: 92, path: `/chat/${D1}` });
+    await act(async () => browser.say({ type: "shown" }));
+    await flush();
+    expect(browser.shown.map((n) => n.data.seq)).toEqual([91, 92]);
+  });
+
   it("read before it was even shown: the worker says that it was, and it goes", async () => {
     await open({ permission: "granted" });
     shown({ tag: D2, seq: 9, path: `/chat/${D2}` });

@@ -24,6 +24,8 @@ const SIGNATURE_USED_MS = 6 * 3600_000;
 const MAX_SIGNATURES = 200;
 /** An address is kept when it is no longer than this (migration 192 holds it too). */
 const MAX_ADDRESS_BYTES = 2000;
+/** Chats of browsers whose latest push is remembered (`latest`): it matters for minutes, as long as a push is tried again or a message recalled. */
+const MAX_LATEST = 10_000;
 /** The most an answer may say; none of it is read. */
 const MAX_ANSWER_BYTES = 64 * 1024;
 
@@ -50,8 +52,8 @@ export const vapidPublicKey = (secret: string): string => vapidKey(secret).publi
 
 // --- where and to whom
 
-/** The browsers' push services: Chrome's and what is built on it, Firefox's, Edge's, Safari's. A `*` is one label or more. */
-const PUSH_HOSTS = /^(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)+(?:push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com))$/;
+/** The browsers' push services: Chrome's and what is built on it (its test channels' too), Firefox's, Edge's, Safari's. */
+const PUSH_HOSTS = /^(?:fcm\.googleapis\.com|jmt17\.google\.com|(?:[a-z0-9-]+\.)+(?:push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com))$/;
 
 /** `raw` as an address a push may be posted to, or null: a browser's push service, by https at its usual port, without credentials. */
 export function pushAddress(raw: string): string | null {
@@ -183,6 +185,13 @@ export interface WebPushOptions {
   now?: () => number;
 }
 
+/** Where a push stands among those of its chat: by its message's number, or by when it was asked for where either has none. */
+interface Turn {
+  nth: number;
+  seq: number | undefined;
+}
+const isAfter = (a: Turn, b: Turn): boolean => (a.seq === undefined || b.seq === undefined ? a.nth > b.nth : a.seq > b.seq);
+
 type Attempt = ApnsOutcome | { again: Extract<ApnsFailure, "throttled" | "server" | "network" | "timeout"> };
 
 /**
@@ -201,6 +210,13 @@ export function createWebPush(options: WebPushOptions): WebPush {
   const topicKey = derived(options.secret, "agent-family/web-push-topic/v1", 32);
   const signatures = new Map<string, { value: string; until: number }>();
   const ending = new AbortController();
+  /**
+   * The latest push begun of each chat in each browser, by its topic, the one begun longest ago first. What waits at the push service for a
+   * browser that is off is that one alone, so an older one tried again must not take its place, and a recall's line only when it is the
+   * recalled message itself.
+   */
+  const latest = new Map<string, Turn>();
+  let begun = 0;
   const out = new Set<Promise<Attempt>>();
 
   /** `Authorization` for the push service at `audience`: this site's word that the push is its own. */
@@ -217,17 +233,32 @@ export function createWebPush(options: WebPushOptions): WebPush {
     return value;
   }
 
-  async function attempt(n: BrowserPush, address: string, payload: string): Promise<Attempt> {
+  /**
+   * The `Topic` this push goes under (of one chat only the last push waits for a browser that is closed; the name tells the push service
+   * nothing); undefined for a recall's line that would take a later push's place; null when a later one stands for this push too.
+   */
+  function topicOf(n: BrowserPush, notice: BrowserNotice, nth: number): string | undefined | null {
+    const topic = createHmac("sha256", topicKey).update(`${n.id}\0${notice.tag}`).digest("base64url").slice(0, 32);
+    const [turn, last] = [{ nth, seq: notice.seq }, latest.get(topic)];
+    if (notice.quiet) return last && last.seq === notice.seq ? topic : undefined;
+    if (last && isAfter(last, turn)) return null;
+    latest.delete(topic);
+    latest.set(topic, turn);
+    if (latest.size > MAX_LATEST) latest.delete(latest.keys().next().value!);
+    return topic;
+  }
+
+  async function attempt(n: BrowserPush, nth: number, address: string, payload: string): Promise<Attempt> {
     const notice = noticeOf(payload, origin, n.seq);
+    const topic = topicOf(n, notice, nth);
+    if (topic === null) return { outcome: "withdrawn" };
     const headers: Record<string, string> = {
       authorization: signature(new URL(address).origin),
       "content-encoding": "aes128gcm",
       "content-type": "application/octet-stream",
       ttl: String(EXPIRY_S),
       urgency: "high",
-      // Of one chat only the last push waits there for a browser that is closed. The name tells the push service nothing. A recall's line
-      // never takes the place of a push: that one may be a newer message's.
-      ...(notice.quiet ? {} : { topic: createHmac("sha256", topicKey).update(`${n.id}\0${notice.tag}`).digest("base64url").slice(0, 32) }),
+      ...(topic === undefined ? {} : { topic }),
     };
     let status: number;
     try {
@@ -247,14 +278,14 @@ export function createWebPush(options: WebPushOptions): WebPush {
   }
 
   /** One push, attempt after attempt, as a phone's: its words are made right before each. `noAnswer`: told of each attempt that got none. */
-  async function deliver(n: BrowserPush, address: string, waitOutside: (ms: number) => Promise<Waited>, noAnswer: () => void): Promise<ApnsOutcome> {
+  async function deliver(n: BrowserPush, nth: number, address: string, waitOutside: (ms: number) => Promise<Waited>, noAnswer: () => void): Promise<ApnsOutcome> {
     for (let tries = 0; ; tries++) {
       if (places.closed) return { outcome: "failed", why: "closed" };
       try {
         const payload = typeof n.payload === "string" ? n.payload : await n.payload();
         if (payload === null) return { outcome: "withdrawn" };
         if (places.closed) return { outcome: "failed", why: "closed" };
-        const sending = attempt(n, address, payload);
+        const sending = attempt(n, nth, address, payload);
         out.add(sending);
         const result = await sending.finally(() => out.delete(sending));
         if ("outcome" in result) return result;
@@ -274,8 +305,9 @@ export function createWebPush(options: WebPushOptions): WebPush {
       if (places.closed) return { outcome: "failed", why: "closed" };
       const address = pushAddress(n.token);
       if (address === null) return { outcome: "failed", why: "rejected" };
+      const nth = (begun += 1);
       let unanswered = false;
-      const result = await places.hold((waitOutside) => deliver(n, address, waitOutside, () => void (unanswered = true)));
+      const result = await places.hold((waitOutside) => deliver(n, nth, address, waitOutside, () => void (unanswered = true)));
       if (result === "overloaded") return { outcome: "failed", why: result };
       return unanswered && result.outcome !== "sent" ? { ...result, unanswered } : result;
     },

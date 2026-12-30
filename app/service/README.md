@@ -1447,7 +1447,7 @@ fails naming `WEB_DIST` if the directory has no `index.html`), the service serve
   `/some/deep/path`, …. The connector the web build puts beside the page (`haiyo-connect.mjs`) is a file the site
   hands out only while `EXTERNAL` has `enabled` and `download` on; otherwise it is the 404 below, as if it were not there.
   A path that matches no file and is under `/assets/` or whose last segment has an
-  extension (`/assets/old-chunk.js`, `/sw.js`) is `404 {"error":"not_found"}` with `Cache-Control: no-store`,
+  extension (`/assets/old-chunk.js`, `/old-worker.js`) is `404 {"error":"not_found"}` with `Cache-Control: no-store`,
   never the page (a stale tab's `import()` of a removed chunk must fail plainly, and no proxy may keep HTML
   under a `.js` URL). Paths under `/api/` never fall back either. Other methods outside `/api/` are that JSON
   404 too. No directory listings, no dotfiles (`/.env`), nothing outside the directory (`..` in any
@@ -8190,8 +8190,9 @@ banner. An operator's removal (`message.hide`) replaces no banner. A push not ye
 the words a phone has. What the site's service worker is handed: `{"tag", "title", "body", "path", "seq"?, "quiet"?, "icon"?}` —
 the alert's two strings; `tag` the `thread-id` (one notification for each: a later one takes its place), a new one each time for a push
 without; `path` the page a click opens: the payload's own, else `/chat/<c>`, else `/`; `seq` the message it is about, for one in a chat, so that a
-page that shows the chat read up to there can take it away; `quiet: true` for a recalled message's line, which only takes the place of the
-notification it corrects (its `seq` says which); `icon` the sender's `avatar`, only a link of the site's own. At most 3 993 bytes: the
+page that shows the chat read up to there can take it away; `quiet: true` for a recalled message's line, which takes the place of the
+notification it corrects (its `seq` says which) and makes no sound. A browser with a page that runs is sent no such line: the page closes
+the notification itself. The rest: `icon` the sender's `avatar`, only a link of the site's own. At most 3 993 bytes: the
 picture goes first, then the end of the body.
 
 **Requests.** A request that newly waits for a person's answer is pushed to that person's phones: a friend request
@@ -8267,7 +8268,8 @@ an address somebody else gave goes through (`src/providers/guard.ts`: no address
 (the list at `POST /api/push/web`, looked at again before each send). The words are locked for that one browser (RFC 8291, with
 the two keys it gave), so whoever carries them cannot read them; the headers say `TTL` a day, `Urgency: high` and, for a push with a
 `tag`, a `Topic` — a hash of the device's row and the tag, so that of what waits for a browser that is off only the latest of a chat is kept, and
-nobody can tell from it which chat; a recalled message's line has none, or it would take the place of what came after it. The site signs
+nobody can tell from it which chat. The sender remembers the latest push of each (`MAX_LATEST`): an older one is not tried again over it, and
+a recalled message's line takes the topic, and so the place of words that still wait there, only when nothing came after them. The site signs
 with a key of its own (RFC 8292; `sub` is `APP_ORIGIN`), derived from `AUTH_SECRET`: nothing to set up or keep, and
 with another `AUTH_SECRET` every browser subscribes anew the next time its page is opened. One signature serves a push service for 6 hours of the 12 it is good for.
 Answers: 2xx: sent. 404 and 410: the address is dead, its row goes (as a phone's). 401 and 403: the site's signature was refused

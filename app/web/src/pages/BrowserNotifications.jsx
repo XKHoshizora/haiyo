@@ -65,18 +65,19 @@ export const NotifySetting = () => <Line as="li" className="rows-setting" words=
 
 /**
  * A notification goes once it has been read: one of a message when my read mark in its chat has reached it (read here, or on another device of
- * mine), any other when what it points to is open before me. (Not when nothing is unread: a request or a group I was put into never counts as that.)
+ * mine) or it was recalled (with a page running the service sends no line for that), any other when what it points to is open before me. (Not when
+ * nothing is unread: a request or a group I was put into never counts as that.)
  */
 export function ReadNotifications() {
   const { state } = useStore();
   const oneColumn = useOneColumn();
-  const { convs, nav } = state;
+  const { convs, nav, recalls } = state;
   const marks = Object.values(convs).map((c) => c.readSeq).join();
   const here = [addressOf(nav), ...(oneColumn ? [] : [addressOf(sectionRoot(nav.section))])].map(({ path }) => path).join();
   useEffect(() => {
     const clear = () => {
       const open = pageInFront() ? here.split(",") : [];
-      clearShown(({ tag, seq, path }) => (Number.isSafeInteger(seq) ? convs[tag]?.readSeq >= seq : open.includes(path)));
+      clearShown(({ tag, seq, path }) => (Number.isSafeInteger(seq) ? convs[tag]?.readSeq >= seq || recalls?.[tag]?.has(seq) : open.includes(path)));
     };
     clear();
     const off = watchShown(clear);
@@ -87,6 +88,6 @@ export function ReadNotifications() {
       window.removeEventListener("focus", clear);
       document.removeEventListener("visibilitychange", clear);
     };
-  }, [marks, here]);
+  }, [marks, here, recalls]);
   return null;
 }
