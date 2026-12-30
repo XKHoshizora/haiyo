@@ -2,6 +2,7 @@ import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import http2 from "node:http2";
 import type { ApnsCredential } from "./credential.ts";
 import type { PushEnv } from "./devices.ts";
+import { createPlaces, type Waited } from "./places.ts";
 
 /**
  * Apple's push servers (developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns): a
@@ -80,9 +81,13 @@ export const CONFIGURATION_PAUSE_MS = 15 * 60_000;
 /** At most this many tokens are remembered as paused (`DeviceTokenNotForTopic`); the oldest are forgotten first. */
 const MAX_PAUSED_TOKENS = 10_000;
 /** A push older than this is no news: APNs keeps it for a phone that is off at most this long (`apns-expiration`). */
-const EXPIRY_S = 24 * 3600;
+export const EXPIRY_S = 24 * 3600;
 /** A connection idle this long is closed; the next push opens another ("Reuse a connection as long as possible"). */
 const IDLE_CLOSE_MS = 60 * 60_000;
+/** The waits before each retry (`ApnsOptions.retryDelaysMs`), and how many pushes go at once and wait for a place, unless a client is told otherwise. */
+export const RETRY_DELAYS_MS: readonly number[] = [2_000, 30_000];
+export const MAX_IN_FLIGHT = 32;
+export const MAX_QUEUED = 5_000;
 /** An error answer's body is a small JSON object; more than this is not read. */
 const MAX_ANSWER_BYTES = 4096;
 
@@ -273,15 +278,13 @@ interface Held {
  */
 export function createApnsClient(options: ApnsOptions): ApnsClient {
   const origins = options.origins ?? APNS_ORIGINS;
-  const retryDelays = options.retryDelaysMs ?? [2_000, 30_000];
+  const retryDelays = options.retryDelaysMs ?? RETRY_DELAYS_MS;
   const requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
   const now = options.now ?? Date.now;
-  const maxInFlight = options.maxInFlight ?? 32;
-  const maxQueued = options.maxQueued ?? 5_000;
+  const places = createPlaces(options.maxInFlight ?? MAX_IN_FLIGHT, options.maxQueued ?? MAX_QUEUED);
   const fixed: ApnsCredential | null = options.keyId !== undefined && options.keyPem !== undefined ? { keyId: options.keyId, keyPem: options.keyPem } : null;
   const readPair = options.credential ?? (() => fixed);
 
-  let closed = false;
   /** The pair in effect as last read, and the number the next change takes (0: none ever held). */
   let held: Held | null = null;
   let number = 0;
@@ -292,9 +295,6 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
   const sessions = new Map<PushEnv, http2.ClientHttp2Session>();
   /** Every connection opened and not yet closed — the current ones and those closing gracefully — for `close`. */
   const live = new Set<http2.ClientHttp2Session>();
-  const waits = new Set<{ timer: NodeJS.Timeout; resolve: () => void }>();
-  let inFlight = 0;
-  const queue: Array<() => void> = [];
   /** Until when each host's pushes are paused (a refusal of the key or the topic there: THE RULE OF A PAUSE); 0: none. */
   const hostPausedUntil: Record<PushEnv, number> = { sandbox: 0, production: 0 };
   /** Tokens paused after `DeviceTokenNotForTopic`, until when (insertion order: the oldest first). */
@@ -462,47 +462,6 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
     });
   }
 
-  /** Waits `ms` unless the client is closed meanwhile: false then. */
-  function pause(ms: number): Promise<boolean> {
-    return new Promise((resolve) => {
-      if (closed) return resolve(false);
-      const w = {
-        timer: setTimeout(() => {
-          waits.delete(w);
-          resolve(!closed);
-        }, ms),
-        resolve: () => resolve(false),
-      };
-      w.timer.unref();
-      waits.add(w);
-    });
-  }
-
-  /**
-   * A place: at once while one is free, else in the queue. A `spare` push: only while at least half of the places are free (a place
-   * handed over from the queue is in use), never in the queue.
-   */
-  async function slot(spare = false): Promise<boolean> {
-    if (spare) {
-      if ((maxInFlight - inFlight) * 2 < maxInFlight) return false;
-      inFlight++;
-      return true;
-    }
-    if (inFlight < maxInFlight) {
-      inFlight++;
-      return true;
-    }
-    if (queue.length >= maxQueued) return false;
-    await new Promise<void>((resolve) => queue.push(resolve));
-    return true; // the place is handed over by `release`
-  }
-
-  function release(): void {
-    const next = queue.shift();
-    if (next) next();
-    else inFlight--;
-  }
-
   /**
    * A refusal of the configuration by the pair `cred`: the host's (or the token's) pushes paused for `CONFIGURATION_PAUSE_MS`, and a
    * refusal of the key on a host is what Apple last said there (`answers`); nothing gone. The caller checked that `cred` is still the
@@ -518,11 +477,11 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
    * One push, attempt after attempt, holding a place only while an attempt is under way: during a retry's wait the place
    * is given back (`waitOutside`), so one slow push never holds up the others. `noAnswer`: told of each attempt that got none.
    */
-  async function deliver(n: ApnsNotification, waitOutside: (ms: number) => Promise<"ok" | "closed" | "overloaded">, noAnswer: () => void): Promise<ApnsOutcome> {
+  async function deliver(n: ApnsNotification, waitOutside: (ms: number) => Promise<Waited>, noAnswer: () => void): Promise<ApnsOutcome> {
     let renewed = false;
     let restaled = false;
     for (let tries = 0; ; tries++) {
-      if (closed) return { outcome: "failed", why: "closed" };
+      if (places.closed) return { outcome: "failed", why: "closed" };
       // The pair first: a change clears the pauses it is the cause of.
       if (inEffect() === null) return { outcome: "failed", why: "no_key" };
       if (paused(n)) return { outcome: "failed", why: "paused" };
@@ -534,7 +493,7 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
         return { outcome: "failed", why: "rejected" };
       }
       if (payload === null) return { outcome: "withdrawn" };
-      if (closed) return { outcome: "failed", why: "closed" };
+      if (places.closed) return { outcome: "failed", why: "closed" };
       // Read again (the payload may have been a while): the pair this attempt is signed with, and its number.
       const cred = inEffect();
       if (cred === null) return { outcome: "failed", why: "no_key" };
@@ -605,44 +564,22 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
 
   return {
     async send(n) {
-      if (closed) return { outcome: "failed", why: "closed" };
+      if (places.closed) return { outcome: "failed", why: "closed" };
       // The pair in effect before the pause check (a pause of the pair before it is cleared by the change).
       if (inEffect() === null) return { outcome: "failed", why: "no_key" };
       if (paused(n)) return { outcome: "failed", why: "paused" };
-      if (!(await slot(n.spare))) return { outcome: "failed", why: "overloaded" };
-      let holding = true;
-      const waitOutside = async (ms: number): Promise<"ok" | "closed" | "overloaded"> => {
-        release();
-        holding = false;
-        if (!(await pause(ms))) return "closed";
-        if (!(await slot(n.spare))) return "overloaded";
-        holding = true;
-        return closed ? "closed" : "ok";
-      };
       let unanswered = false;
-      try {
-        const result = await deliver(n, waitOutside, () => void (unanswered = true));
-        return unanswered && result.outcome !== "sent" ? { ...result, unanswered } : result;
-      } finally {
-        if (holding) release();
-      }
+      const result = await places.hold((waitOutside) => deliver(n, waitOutside, () => void (unanswered = true)), n.spare);
+      if (result === "overloaded") return { outcome: "failed", why: result };
+      return unanswered && result.outcome !== "sent" ? { ...result, unanswered } : result;
     },
-    hasKey: () => !closed && inEffect() !== null,
+    hasKey: () => !places.closed && inEffect() !== null,
     lastAnswers() {
-      if (!closed) inEffect();
+      if (!places.closed) inEffect();
       return { production: answers.production, sandbox: answers.sandbox };
     },
     async close(graceMs = CLOSE_GRACE_MS) {
-      closed = true;
-      for (const w of waits) {
-        clearTimeout(w.timer);
-        w.resolve();
-      }
-      waits.clear();
-      // Each push waiting for a place is handed one, finds the client closed, and gives it back.
-      const waiting = queue.splice(0);
-      inFlight += waiting.length;
-      for (const resolve of waiting) resolve();
+      places.close();
       sessions.clear();
       // Every connection ever opened that is not closed yet — a current one, and one already closing gracefully whose last
       // stream would otherwise keep it (and the process) alive until that stream's own timeout.
