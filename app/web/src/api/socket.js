@@ -1,5 +1,6 @@
 // The push socket: a one-time ticket, then a WebSocket on the page's own origin (app/service/README.md, "Socket").
 import { parseAnswer } from "../../../shared/answers.mjs";
+import { pageInFront } from "../inFront.js";
 import { defaultTimers } from "../timers.js";
 
 /** We send `{"type":"ping"}` this often; the service answers `{"type":"pong"}`. */
@@ -109,7 +110,7 @@ export async function openSocket({ requestTicket, urlFor, WebSocketImpl = global
       if (event.type === "front") {
         // Whether this page is in front of the person: asked before this browser is sent a push. (A frozen page says nothing, which is a no.)
         try {
-          ws.send(JSON.stringify({ type: "front", ref: event.ref, front: document.visibilityState === "visible" && document.hasFocus() }));
+          ws.send(JSON.stringify({ type: "front", ref: event.ref, front: pageInFront() }));
         } catch {
           /* a close event follows */
         }

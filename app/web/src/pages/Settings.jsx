@@ -14,6 +14,7 @@ import { displayName as displayNameProblem, handle as handleProblem } from "../a
 import { entity, hasUnsent, nameOf } from "../state/selectors.js";
 import { Avatar, Btn, Field, KV, Modal, Reason, Switch, Tag } from "../ui/primitives.jsx";
 import { ListHeader } from "./ChatList.jsx";
+import { NotifySetting, useWebPush } from "./BrowserNotifications.jsx";
 import { BlockModal } from "./BlockModal.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { ProvidersPage } from "./Providers.jsx";
@@ -84,9 +85,9 @@ export const NOTIFICATION_OPTIONS = [
 ];
 
 /**
- * 通知 in the settings list of the iOS app: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
+ * Under 通知, where this device is notified: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
  * account's own, `PATCH /api/me` on a choice; nothing is toasted, a refusal is said under it and the choice stays as the service holds
- * it). The service reads it at the next push, on every phone of the account.
+ * it). The service reads it at the next push, on every phone and browser of the account.
  *
  * What the page shows is what the account has (NOTIF fix round 1, G): `GET /api/me` is read when the list is opened, and again whenever
  * the app learns the account anew — the sync's `me` (`state.account`, data/model.js `applySync`), replaced by every full sync, which
@@ -164,6 +165,7 @@ export function SettingsList() {
   // When the system's notifications are off for the app: one quiet line, no banner, no question.
   const notificationsOff = usePushPermission() === "denied";
   const registration = useSyncExternalStore(watchRegistration, pushRegistration);
+  const { state: browser } = useWebPush();
   return (
     <>
       <ListHeader title="设置" />
@@ -184,7 +186,14 @@ export function SettingsList() {
         {page("memory", "记住的关于你的事，可以在这里整理")}
         {page("blocks", "你拉黑的人和 Agent，可在这里解除")}
         {LEGAL_DOCS.includes("help") && <SettingsRow name={LEGAL_LINK_NAMES.help} note="难受的时候，可以打电话找人说说话" href={LEGAL_PATHS.help} />}
-        {/* (Only the app notifies: a browser has nothing to show, so it is asked nothing.) */}
+        {/* (The app and a browser that can: one that cannot is asked nothing.) */}
+        {browser !== "unsupported" && (
+          <>
+            <li className="rows-label">通知</li>
+            <NotifySetting />
+            {browser === "on" && <NotificationSetting />}
+          </>
+        )}
         {inShell() && (
           <>
             <li className="rows-label">通知</li>

@@ -178,6 +178,7 @@ export function heardSite(site) {
 
 /** 打开 and 重试. The browser's question comes first: some browsers show it only straight after a press. */
 export async function turnOnWebPush() {
+  if (snapshot.working) return;
   const who = person;
   try {
     await window.Notification.requestPermission();

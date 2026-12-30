@@ -10,7 +10,8 @@ import { installShell } from "./shell-fake.js";
 /**
  * 设置 → 通知 → 通知里显示什么 (the owner's rule, 2026-12-07): one question, three answers saying what the notification shows, saved at
  * once (no save button: the account's settings beside it have none), the account's own (`GET`/`PATCH /api/me` `notificationDetail`),
- * read again when the list is drawn — so a reload keeps it. In the iOS app only: in a browser the site shows no notifications.
+ * read again when the list is drawn — so a reload keeps it. In the iOS app; in a browser that notifies, under its own line
+ * (tests/browser-notifications.test.jsx).
  */
 let shell;
 beforeEach(() => {
@@ -58,7 +59,7 @@ describe("通知里显示什么", () => {
     expect(within(group().closest("li")).queryByRole("button")).toBeNull();
   });
 
-  it("in a browser there is neither the question nor the heading 通知", async () => {
+  it("in a browser that cannot notify there is neither the question nor the heading 通知", async () => {
     shell.remove();
     await openApp({ sync: baseSync, api: service("full") });
     await goSettings();
