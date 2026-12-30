@@ -247,7 +247,7 @@ describe("what the site's own service worker shows of it", () => {
     expect(standing).toHaveLength(1);
   });
 
-  test("a page that runs closes the notification itself: in front or not, nothing is pushed for the recall", async () => {
+  test("a page in front, or one that runs where the message was read, closes the notification itself: nothing is pushed. Unread in the background, the line says so", async () => {
     const { a, b, conv } = await friends("runs");
     const there = await browser(b);
     let front = false;
@@ -256,14 +256,14 @@ describe("what the site's own service worker shows of it", () => {
       const e = JSON.parse(String(data)) as { type: string; ref: string };
       if (e.type === "front") page.send(JSON.stringify({ type: "front", ref: e.ref, front }));
     });
-    for (const later of [false, true]) {
+    for (const [then, words] of [["in front", ["发错人了"]], ["read", ["发错人了"]], ["unread", ["发错人了", line.body]]] as const) {
       front = false;
       forget();
       const m = await say(a, conv, "发错人了");
-      expect(shown(there)).toHaveLength(1);
-      front = later;
+      front = then === "in front";
+      if (then === "read") expect((await api(app, b, "POST", `/api/conversations/${conv}/read`, { seq: m.seq })).status).toBe(200);
       await recall(a, conv, m);
-      expect(shown(there)).toHaveLength(1);
+      expect(shown(there).map((n) => n.body), then).toEqual(words);
       await page.next((e) => e.type === "removed" && e.seq === m.seq);
     }
   });

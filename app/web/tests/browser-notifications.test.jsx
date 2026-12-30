@@ -215,6 +215,20 @@ describe("reading clears", () => {
     expect(browser.shown.map((n) => n.data.seq)).toEqual([91, 92]);
   });
 
+  it("recalled while the page lies behind other windows: what stands there says so and stays, until the person is back", async () => {
+    const app = await open({ permission: "granted" });
+    document.hasFocus.mockReturnValue(false);
+    await push(app.transport, { type: "removed", conversationId: D1, seq: 90, recalled: true });
+    shown({ tag: D1, seq: 90, body: "一条消息已撤回", path: `/chat/${D1}` });
+    await act(async () => browser.say({ type: "shown" }));
+    await flush();
+    expect(standing()).toEqual([D1]);
+    document.hasFocus.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await flush();
+    expect(standing()).toEqual([]);
+  });
+
   it("read before it was even shown: the worker says that it was, and it goes", async () => {
     await open({ permission: "granted" });
     shown({ tag: D2, seq: 9, path: `/chat/${D2}` });
