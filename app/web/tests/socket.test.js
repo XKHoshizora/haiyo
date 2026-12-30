@@ -73,6 +73,34 @@ describe("openSocket", () => {
     expect(onEvent.mock.calls).toEqual([[{ type: "social" }], [{ type: "remark", remark: "（这段内容打不开了）" }]]);
   });
 
+  it("the service asks whether this page is in front of the person: answered at once, and passed on to nobody", async () => {
+    const { opening, onEvent } = setup();
+    await settle();
+    const ws = FakeWebSocket.instances[0];
+    ws.serverOpen();
+    await opening;
+    const page = { visibilityState: "visible", focus: true, hasFocus: () => page.focus };
+    vi.stubGlobal("document", page);
+    const ask = (ref) => {
+      ws.serverSend(JSON.stringify({ type: "front", ref }));
+      return JSON.parse(ws.sent.at(-1));
+    };
+    try {
+      expect(ask("a")).toEqual({ type: "front", ref: "a", front: true });
+      page.focus = false;
+      expect(ask("b")).toEqual({ type: "front", ref: "b", front: false });
+      page.focus = true;
+      page.visibilityState = "hidden";
+      expect(ask("c")).toEqual({ type: "front", ref: "c", front: false });
+      ws.send = () => {
+        throw new Error("closing");
+      };
+      expect(() => ws.serverSend(JSON.stringify({ type: "front", ref: "d" }))).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(onEvent).not.toHaveBeenCalled();
+  });
   it("pings every 25 s and gives up on a socket that stayed silent for a whole interval", async () => {
     const { opening, timers, onClose } = setup();
     await settle();

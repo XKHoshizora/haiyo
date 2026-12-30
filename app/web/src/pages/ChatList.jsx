@@ -17,6 +17,7 @@ import { AccountLine, ChatHitsRow, hitsByChat, SearchFooter } from "./SearchHits
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
 import { searchHitView } from "../data/viewmodel.js";
+import { NotifyBar } from "./BrowserNotifications.jsx";
 import { StartHere } from "./StartHere.jsx";
 import { TakenOutLines } from "./TakenOut.jsx";
 
@@ -227,6 +228,7 @@ export function ChatList({ shown = true }) {
       />
       <SearchBox value={query} onChange={setQuery} placeholder="搜索联系人、群聊、聊天记录" />
       <Pills options={FILTERS} value={filter} onChange={setFilter} label="会话筛选" />
+      <NotifyBar shown={shown} />
       <ul className="rows">
         {!q && <TakenOutLines />}
         {rows.map((c) => (

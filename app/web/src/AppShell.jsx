@@ -20,6 +20,7 @@ import { addressOf, keyOf, parentOf } from "./state/location.js";
 import { alive, lastPageOf, sectionRoot, useAppHistory, useUp } from "./state/appHistory.js";
 import { useShellOpen } from "./shell/useShell.js";
 import { MessageCircle, Users, Bot, Settings, ChevronLeft } from "./icons.js";
+import { ReadNotifications } from "./pages/BrowserNotifications.jsx";
 import { ChatList } from "./pages/ChatList.jsx";
 import { ChatView } from "./pages/ChatView.jsx";
 import { VisitChat } from "./pages/VisitChat.jsx";
@@ -283,7 +284,7 @@ export default function Shell() {
   useCloseWhenRemoved(state, dispatch);
   useOpenWhenPresent(state, dispatch);
   useDropStrayWindows(state, actions);
-  useShellOpen(); // (A tapped notification of the iOS app: nothing in a browser.)
+  useShellOpen(); // (A tapped notification: the iOS app's, or a browser's.)
   // What the sign-in that opened this app has to say (a deletion taken back): once, at the top.
   const session = useSession();
   useEffect(() => {
@@ -410,6 +411,7 @@ export default function Shell() {
       <SharedAgent />
       <RefetchLapsed />
       <IconNumber />
+      <ReadNotifications />
       <AddFriendHost />
     </div>
   );

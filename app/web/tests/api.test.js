@@ -126,6 +126,7 @@ const table = [
   ["setUnread", () => routes.setUnread(ID, true), "PUT", `/api/conversations/${ID}/unread`, { unread: true }],
   ["setHidden", () => routes.setHidden(ID, 12), "PUT", `/api/conversations/${ID}/hidden`, { seq: 12 }],
   ["setHidden (back)", () => routes.setHidden(ID, null), "PUT", `/api/conversations/${ID}/hidden`, { seq: null }],
+  ["registerWebPush", () => routes.registerWebPush({ endpoint: "https://push.example/1", keys: { p256dh: "p", auth: "a" } }), "POST", "/api/push/web", { endpoint: "https://push.example/1", keys: { p256dh: "p", auth: "a" } }],
   ["getSync", () => routes.getSync(), "GET", "/api/sync?held=", undefined],
   ["getSync (held)", () => routes.getSync([ID, ID2]), "GET", `/api/sync?held=${ID}%2C${ID2}`, undefined],
   ["getSync (more held than can be named)", () => routes.getSync(null), "GET", "/api/sync", undefined],

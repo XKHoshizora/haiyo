@@ -453,9 +453,12 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 .rows-label { padding: 8px 20px 4px; font-size: 12px; color: var(--ink-3); }
 .rows-note { padding: 10px 20px; font-size: 13px; line-height: 1.5; color: var(--ink-3); }
 /* 「你被移出了…」 (pages/TakenOut.jsx): one quiet line over the chats, its 知道了 at the end of it. */
-.taken-out { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 4px; color: var(--ink-2); }
-.taken-out span { min-width: 0; overflow-wrap: anywhere; }
-.taken-out .btn { flex: none; }
+:is(.taken-out, .notify-line) { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 4px; color: var(--ink-2); }
+:is(.taken-out, .notify-line) span { min-width: 0; overflow-wrap: anywhere; }
+:is(.taken-out, .notify-line) .btn { flex: none; }
+/* 「有新消息时提醒我」 (pages/BrowserNotifications.jsx): over the chats, tinted as the notices in a chat are; its words take what the presses leave. */
+.notify-bar { flex: none; gap: 4px; margin: 0 20px 8px; padding: 4px 4px 4px 14px; border-radius: 10px; background: rgba(var(--banner-rgb), 0.5); font-size: 14px; line-height: 1.5; }
+.notify-bar span { flex: 1; }
 /* A setting asked in the list itself (通知里显示什么): its answers each a 44 px target, wrapping at 360 px. */
 .rows-setting { padding: 2px 20px 10px; }
 .rows-setting .checks { margin: 0; gap: 0; }
@@ -541,11 +544,11 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 :where(a).btn { color: inherit; text-decoration: none; }
 @media (hover: hover) { .btn:hover:not(:disabled) { background: var(--surface-solid); } }
 .btn-sm { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 8px; }
-/* On a touch screen a button, the two quiet triggers of a chat and the × that ends a line (a chat's search, 表情, a line of 关于你) keep their size and
+/* On a touch screen a button, the two quiet triggers of a chat and the × that ends a line (a chat's search, 表情, a line of 关于你, the bar over the chats) keep their size and
    take a finger's 44px each way: an invisible reach round what is drawn smaller, as far as it is short of that, and none round what is not. */
 @media (pointer: coarse), (max-width: 480px) {
-  .btn, .memory-chip, .ams-trigger, :is(.chat-search, .emoji-heading, .proposal-about-row) > .icon-btn { position: relative; }
-  .btn::after, .memory-chip::after, .ams-trigger::after, :is(.chat-search, .emoji-heading, .proposal-about-row) > .icon-btn::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  .btn, .memory-chip, .ams-trigger, :is(.chat-search, .emoji-heading, .proposal-about-row, .notify-bar) > .icon-btn { position: relative; }
+  .btn::after, .memory-chip::after, .ams-trigger::after, :is(.chat-search, .emoji-heading, .proposal-about-row, .notify-bar) > .icon-btn::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   .btn:not(.btn-sm) { min-height: 40px; }
   /* (Entries touching one another have no room for a reach round them: each is a finger tall itself.) */
   .menu button { min-height: 44px; }
@@ -2155,7 +2158,7 @@ button.viewer-original-btn { background: none; }
 .group-picture .avatar-fallback img { border-radius: 50%; }
 
 /* A touch screen or a narrow one: the buttons of a dialog's foot, of a panel's action stack, of a notice, of the persona card and of the blocks page's rows, and a dialog form's own button (the add dialog's 查找), are 44px targets (shared; first asked by Agent social's screens). */
-@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .taken-out .btn, .modal-body form > .btn, .persona-card .card-actions .btn, :is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn { min-height: 44px; } }
+@media (pointer: coarse), (max-width: 480px) { .modal-foot .btn, .stack-actions .btn, .notice .btn, .taken-out .btn, .notify-line .btn, .modal-body form > .btn, .persona-card .card-actions .btn, :is(.blocks-rows, .people-rows, .rel-rows) .member-actions .btn { min-height: 44px; } }
 
 /* On a short screen the profile and tabs alone may already fill the viewport. */
 @media (max-height: 480px) {

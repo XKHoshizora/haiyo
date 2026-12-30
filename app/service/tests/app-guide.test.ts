@@ -60,7 +60,7 @@ describe("the guide's text", () => {
 
   it("says what a chat's row offers, and who can stop an Agent", () => {
     const text = guideText(ON);
-    for (const words of ["「标为未读」「不显示该聊天」（有新消息会再出现", "主人或单独聊天里问你的人能点「停止生成」", "谁都能点「让 Agent 停下」", "内容在 App 的「通知里显示什么」里选；网页没有"]) expect(text).toContain(words);
+    for (const words of ["「标为未读」「不显示该聊天」（有新消息会再出现", "主人或单独聊天里问你的人能点「停止生成」", "谁都能点「让 Agent 停下」", "电脑和安卓浏览器在「通知」下点「打开」"]) expect(text).toContain(words);
     expect(text).not.toContain("没有群头像");
   });
 

@@ -12,7 +12,7 @@
 // (`DELETE /api/push/devices/current`), then the badge is cleared, and both happen before the session is gone, within a few seconds in all.
 import { hello, inShell, refreshHello, request } from "./bridge.js";
 
-/** Of the few seconds a sign-out may wait in all: for the service to unbind the phone (ms); the request is aborted after it. */
+/** Of the few seconds a sign-out may wait in all: for the service to unbind the device (ms); the request is aborted after it. */
 export const UNBIND_MS = 3_000;
 /** ... and for the shell to clear the badge (ms). */
 export const BADGE_MS = 1_000;
@@ -177,6 +177,28 @@ async function clearBadge() {
   }
 }
 
+/** Tells the service to let this session's device go (the phone, or the browser: webPush.js). Never throws, never waits longer than `UNBIND_MS`. */
+export async function unbindDevice(api) {
+  const control = new AbortController();
+  let timer;
+  try {
+    await Promise.race([
+      api.removePushDevice({ signal: control.signal }),
+      new Promise((resolve) => {
+        timer = window.setTimeout(() => {
+          // (A DELETE that is still on its way must not land later and unbind a device that is bound again by then.)
+          control.abort();
+          resolve();
+        }, UNBIND_MS);
+      }),
+    ]);
+  } catch {
+    /* the session's end removes the device anyway */
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 /** Before a deliberate sign-out: unbinds the phone, then clears the badge, whatever the first answered; never waits more than a few seconds in all. */
 export async function unregisterPush(api) {
   if (!inShell()) return;
@@ -186,24 +208,7 @@ export async function unregisterPush(api) {
   publish("idle");
   inflight = null;
   asked = false;
-  const control = new AbortController();
-  let timer;
-  try {
-    await Promise.race([
-      api.removePushDevice({ signal: control.signal }),
-      new Promise((resolve) => {
-        timer = window.setTimeout(() => {
-          // (A DELETE that is still on its way must not land later and unbind a phone that is bound again by then.)
-          control.abort();
-          resolve();
-        }, UNBIND_MS);
-      }),
-    ]);
-  } catch {
-    /* the session's end removes the phone anyway */
-  } finally {
-    window.clearTimeout(timer);
-  }
+  await unbindDevice(api);
   await clearBadge();
 }
 

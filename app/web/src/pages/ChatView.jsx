@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
+import { pageInFront } from "../inFront.js";
 import { ME } from "../data/identities.js";
 import { agentPaused, convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { FriendChatBar, WatcherBar } from "./AgentFriends.jsx";
@@ -95,7 +96,7 @@ const hushed = (error) => ["stale", "stopped", "superseded"].includes(error?.cod
 
 const newestSeqOf = (messages) => messages.reduce((max, m) => (Number.isSafeInteger(m.seq) && m.seq > max ? m.seq : max), 0);
 /** The person can see the page: the tab is visible, the window has focus, and nothing is open over it (a file, a picture, a dialog). */
-const inView = () => document.visibilityState === "visible" && document.hasFocus() && !pageCovered();
+const inView = () => pageInFront() && !pageCovered();
 /** The element is laid out: not inside a `display: none` pane (the phone layout hides the chat while the list shows). */
 const onScreen = (element) => Boolean(element) && element.getClientRects().length > 0;
 /** The newest message `from` sent (not a notice), or null. */
