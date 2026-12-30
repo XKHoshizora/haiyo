@@ -105,8 +105,8 @@ describe("what a finger presses on a touch screen or a narrow page", () => {
   });
 
   it("reaches the × that ends a line at 44px, as far as it is drawn smaller: the row keeps its height", () => {
-    for (const row of [".chat-search", ".emoji-heading", ".proposal-about-row"]) expect(at(`${row} .icon-btn`, TOUCH), row).toEqual({});
-    const close = ":is(.chat-search, .emoji-heading, .proposal-about-row) > .icon-btn";
+    for (const row of [".chat-search", ".emoji-heading", ".proposal-about-row", ".notify-bar"]) expect(at(`${row} .icon-btn`, TOUCH), row).toEqual({});
+    const close = ":is(.chat-search, .emoji-heading, .proposal-about-row, .notify-bar) > .icon-btn";
     expect(at(close, TOUCH).position).toBe("relative");
     expect(at(`${close}::after`, TOUCH)).toMatchObject({ content: '""', position: "absolute", inset: "min(0px, calc(50% - 22px))" });
   });
