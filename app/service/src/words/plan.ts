@@ -181,7 +181,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "providers", columns: ["name", "base_url", "models", "listing", "key_origins"], act: "whole", lock: MODEL, why: "their own model providers" },
   { table: "providers", columns: ["key_cipher", "key_last4"], act: "whole", lock: "stays, because it is locked already, with a key of its own (providers/crypto.ts), but for four letters to know it by", why: "their key" },
   { table: "accounts", columns: ["tier", "memory_model", "memory_language", "time_zone"], act: "whole", lock: "stays, because it is a setting", why: "their account" },
-  { table: "push_devices", columns: ["session_id", "token", "app_version"], act: "whole", lock: CODES, why: "their phones" },
+  { table: "push_devices", columns: ["session_id", "token", "app_version", "p256dh", "auth"], act: "whole", lock: CODES, why: "their phones and browsers" },
   { table: "operator_link_requests", columns: ["token_hash"], act: "whole", lock: HASH, why: "an operator's link to their account" },
   { table: "pending_invites", columns: ["code_hash"], act: "whole", lock: HASH, why: "the invitation they signed up with" },
   { table: "reserved_handles", columns: ["handle"], act: "whole", lock: NAMES, why: "the handles they gave up" },
