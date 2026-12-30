@@ -35,7 +35,7 @@ it("every purpose, country and company the list can say in Chinese has its Engli
   const spoken = {
     purposes: Object.values(PURPOSES) as string[],
     countries: ["美国", ...terms.map((v) => v.country).filter(chinese)],
-    companies: ["苹果", hostTerms("https://127.0.0.1").company, ...terms.map((v) => v.company).filter(chinese)],
+    companies: ["苹果", "微软", hostTerms("https://127.0.0.1").company, ...terms.map((v) => v.company).filter(chinese)],
   };
   for (const kind of ["purposes", "countries", "companies"] as const) {
     expect([kind, [...new Set(spoken[kind])].sort()]).toEqual([kind, Object.keys(words[kind]).sort()]);
@@ -198,7 +198,7 @@ describe("GET /api/site/recipients", () => {
   it("only includes listening, drawing, search and notifications while the site can send them", async () => {
     const { config } = app.deps;
     const saved = { siteModels: config.siteModels, siteJobs: config.siteJobs, tools: config.tools, images: config.images };
-    const engines = { apns: app.deps.apns, pictures: app.deps.pictures, webEngine: app.deps.webEngine };
+    const engines = { apns: app.deps.apns, webPush: app.deps.webPush, pictures: app.deps.pictures, webEngine: app.deps.webEngine };
     try {
       const hears = pick("takes audio", (e) => e.audioIn === true && e.tools === true);
       config.siteModels = [{ ...config.siteModels[0]!, model: hears.id }];
@@ -225,7 +225,15 @@ describe("GET /api/site/recipients", () => {
       config.tools = { ...config.tools, enabled: false };
       Object.assign(app.deps, { apns: { hasKey: () => false } });
       expect(await notice()).toEqual([]);
-    } finally {
+      // Whichever browser a person uses, its maker carries what is sent to it, locked. Of Apple a phone's notifications too, which it can read.
+      const carried = "转送浏览器通知（内容加密，对方读不到）";
+      Object.assign(app.deps, { webPush: {} });
+      expect((await notice()).map((r: { company: string }) => r.company)).toEqual(["Google", "Mozilla", "微软", "苹果"]);
+      for (const row of await notice()) expect(row).toMatchObject({ country: "美国", purposes: [carried], trainsOnApiContent: "no" });
+      Object.assign(app.deps, { apns: { hasKey: () => true } });
+      expect((await notice()).filter((r: { company: string }) => r.company === "苹果")).toEqual([
+        expect.objectContaining({ purposes: ["发送含消息内容的手机通知", carried], trainsOnApiContent: "unknown" }),
+      ]);    } finally {
       Object.assign(config, saved);
       Object.assign(app.deps, engines);
     }

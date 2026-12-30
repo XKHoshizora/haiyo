@@ -9,6 +9,7 @@
     "照着图片画图": { "en": "drawing from pictures", "ja": "画像をもとにした画像の生成" },
     "联网搜索": { "en": "web search", "ja": "ウェブ検索" },
     "发送含消息内容的手机通知": { "en": "phone notifications that carry the message", "ja": "メッセージの内容を含むスマートフォンの通知" },
+    "转送浏览器通知（内容加密，对方读不到）": { "en": "passing on browser notifications (encrypted, so they cannot read them)", "ja": "ブラウザーの通知の中継（内容は暗号化され、中継する側は読めません）" },
     "发送账号邮件": { "en": "account e-mails", "ja": "アカウントに関するメール" }
   },
   "countries": {
@@ -19,6 +20,7 @@
   },
   "companies": {
     "苹果": { "en": "Apple", "ja": "Apple" },
+    "微软": { "en": "Microsoft", "ja": "Microsoft" },
     "DeepSeek（深度求索）": { "en": "DeepSeek", "ja": "DeepSeek" },
     "阿里云": { "en": "Alibaba Cloud", "ja": "Alibaba Cloud" },
     "Moonshot AI（月之暗面）": { "en": "Moonshot AI", "ja": "Moonshot AI" },
