@@ -203,15 +203,27 @@ describe("the texts", () => {
     for (const term of NEW_FACTS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
-  // 通知里显示什么 (Settings.jsx: in the iOS app alone), and what 只显示是谁发的 leaves in a notification (the service's push/alert.ts, `sender`).
+  // 通知里显示什么 (Settings.jsx: in the iOS app, and in a browser that takes notifications), and what 只显示是谁发的 leaves in a notification (the service's push/alert.ts, `sender`).
   const NOTIFICATIONS = {
-    zh: ["可以在 iOS 应用设置的“通知里显示什么”里改成只显示是谁发的", "群里的消息还会显示群名", "Agent 替主人来问你事情时，会显示 Agent 和主人的名字", "都不显示说了什么"],
-    en: ["in the iOS app's Settings, under 通知里显示什么", "you can have it say only who wrote", "for a message in a group, the group's name as well", "for its owner, the names of the Agent and the owner", "never what was said"],
-    ja: ["iOS アプリの設定の「通知里显示什么」", "送信者だけ", "グループのメッセージではグループ名も", "オーナーに代わって尋ねに来たときは Agent とオーナーの名前を表示します", "いずれも内容は表示しません"],
+    zh: ["可以在设置的“通知里显示什么”里改成只显示是谁发的", "群里的消息还会显示群名", "Agent 替主人来问你事情时，会显示 Agent 和主人的名字", "都不显示说了什么"],
+    en: ["in Settings, under 通知里显示什么", "you can have it say only who wrote", "for a message in a group, the group's name as well", "for its owner, the names of the Agent and the owner", "never what was said"],
+    ja: ["設定の「通知里显示什么」", "送信者だけ", "グループのメッセージではグループ名も", "オーナーに代わって尋ねに来たときは Agent とオーナーの名前を表示します", "いずれも内容は表示しません"],
   };
   it.each(LANGS)("the privacy policy (%s) says where the setting of notifications is, and what one that says only who wrote still shows", (lang) => {
     const line = privacyText(lang).split("\n").find((l) => l.includes("通知里显示什么"));
     for (const term of NOTIFICATIONS[lang]) expect([lang, term, line.includes(term)]).toEqual([lang, term, true]);
+  });
+
+  // Notifications in a browser (the service's src/push/web.ts): what is kept for one and until when, whose service carries it, that they
+  // cannot read it and what they do learn; that a recall does not take it back, and that the account's deletion takes the address.
+  const IN_BROWSERS = {
+    zh: ["打开“新消息提醒”后", "推送地址和两把密钥", "关掉提醒或退出登录时删除", "Chrome 是 Google，Edge 是微软，Firefox 是 Mozilla，Safari 是苹果", "只有你的浏览器能打开，这些公司读不到", "知道什么时候有通知送给你的浏览器", "已经送到手机上的通知（浏览器里的也一样）", "手机的推送令牌和浏览器的推送地址"],
+    en: ["once you turn on 新消息提醒", "the push address and two keys", "deleted when you turn the alerts off or sign out", "Google for Chrome, Microsoft for Edge, Mozilla for Firefox, Apple for Safari", "only your browser can open it: these companies cannot read it", "they know when a notification is sent to your browser", "a notification already delivered to a phone or a browser", "phone push tokens and browser push addresses"],
+    ja: ["「新消息提醒」（新着メッセージの通知）をオンにした場合", "プッシュ用のアドレスと 2 つの鍵", "オフにするか、ログアウトすると削除します", "Chrome は Google、Edge は Microsoft、Firefox は Mozilla、Safari は Apple", "利用者のブラウザだけが開けます。これらの会社は内容を読めません", "いつ通知が送られたかは分かります", "すでに端末に届いた通知（ブラウザの通知も同じです）", "端末のプッシュトークンとブラウザのプッシュ用アドレス"],
+  };
+  it.each(LANGS)("the privacy policy (%s) says what a browser's notifications keep, who carries them and that they cannot be read on the way", (lang) => {
+    const text = privacyText(lang);
+    for (const term of IN_BROWSERS[lang]) expect([lang, term, text.includes(term)]).toEqual([lang, term, true]);
   });
 
   // The facts of 2026-12-23: a message can be recalled for two minutes, and what a recall cannot take back; previews made by our own server
