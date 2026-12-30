@@ -53,7 +53,7 @@ let key = null;
 
 /**
  * What stands: `unsupported` | `ask` (never answered) | `blocked` (refused in the browser) | `on` | `off` (turned off here) | `failed` (allowed,
- * but this browser cannot be reached). `working`: a press of 打开 is being carried out.
+ * but this browser cannot be reached). `working`: a press of 打开 is being carried out, from the browser's question on.
  */
 let snapshot = { state: "unsupported", working: false };
 const watchers = new Set();
@@ -181,13 +181,14 @@ export async function turnOnWebPush() {
   if (snapshot.working) return;
   const who = person;
   try {
-    await window.Notification.requestPermission();
+    const asked = window.Notification.requestPermission();
+    publish(snapshot.state, true);
+    await asked;
   } catch {
     // (What stands says it.)
   }
   if (who === null || who !== person) return;
   keep(OFF_KEY, null);
-  if (window.Notification.permission === "granted") publish(snapshot.state, true);
   await look();
 }
 
@@ -234,7 +235,7 @@ export function startWebPush() {
     if (e.key === OFF_KEY) look();
   });
   navigator.permissions?.query({ name: "notifications" }).then(
-    (permission) => permission.addEventListener("change", look),
+    (permission) => permission.addEventListener("change", () => snapshot.working || look()), // (A press of 打开 sees to its own answer.)
     () => {},
   );
 }

@@ -97,7 +97,8 @@ export function installBrowserPush({ permission = "default", answer = "granted",
     permission,
     requestPermission: vi.fn(async () => {
       fake.order.push("ask");
-      if (window.Notification.permission === "default") window.Notification.permission = fake.answer;
+      await Promise.resolve();
+      if (window.Notification.permission === "default" && fake.answer !== "default") fake.allow(fake.answer); // (Told as a change before it is answered.)
       return window.Notification.permission;
     }),
   };

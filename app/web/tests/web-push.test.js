@@ -151,6 +151,17 @@ describe("打开", () => {
     expect(web.webPush()).toEqual({ state: "on", working: false });
   });
 
+  it("the browser tells of the permission before it answers the question: still not on until it is", async () => {
+    await start({ reach: async () => Promise.reject(new Error("push service error")) });
+    await arrive();
+    const seen = [];
+    web.watchWebPush(() => seen.push(web.webPush().state));
+    await web.turnOnWebPush();
+    await settle();
+    expect(seen).not.toContain("on");
+    expect(web.webPush()).toEqual({ state: "failed", working: false });
+  });
+
   it.each([
     ["the person refuses", "denied", "blocked"],
     ["the question is waved away", "default", "ask"],
