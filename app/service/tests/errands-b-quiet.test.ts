@@ -145,10 +145,12 @@ const BEFORE_SHAPES: Record<string, string> = {
   // and one TEXT changed in each of these but `pause` and `socialOff`, which make no request. Locks unchanged.
   // 2026-12-24 (a search of locked words, messages/search.ts): `ownTool`'s search reads one batch of messages where it asked for those that
   // match: one statement for one, so the counts are unchanged; no lock. (Found something, it would read that in one statement more.)
+  // 2026-12-31 (a chat is searched by kind and sender too): only that batch's TEXT changed, for it asks whether a message may be found
+  // once and passes over those taken back (`findable`). Counts and locks unchanged.
   // 2026-12-25 (a reply being written is remembered, the counts above): the two reads of the hub are new in each of these five; without
   // them each set is the one before (f51bb7579a7e328e, fe73883a44111cd8, 0ff4f16a398effbe, 0a6b4d8d5466652e).
   own: "4ea95c2ced941630",
-  ownTool: "9ad6ca19500cf14c",
+  ownTool: "f0afac51c8c074cd",
   ownAsk: "4ea95c2ced941630",
   group: "3236681b900052fb",
   // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two

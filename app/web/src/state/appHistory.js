@@ -71,7 +71,7 @@ window.addEventListener("popstate", (event) => {
     // Only the popstate that reaches the entry the layers were going to is theirs; any other is the person's, and the address it
     // reached is what is drawn (what waited for the layers' step is not done: the person moved on from it).
     if (at === leaving.expected) {
-      ownTraversals.add(event);
+      ownTraversals.set(event, leaving.after.length > 0);
       arrive();
     } else stopLeaving();
   }
@@ -84,8 +84,8 @@ const layerList = [];
 const staying = new Set();
 /** A step the layers take themselves (off their own entries) is under way: the index it goes to, and what waits for its end. */
 let leaving = null;
-/** The popstate events of those steps: nobody redraws on them (the page under the layers is the page drawn). */
-const ownTraversals = new WeakSet();
+/** The popstate events of those steps, each with whether a move waited for its end: nobody redraws on one that did (the page it leads to is drawn). */
+const ownTraversals = new WeakMap();
 /** How many signed-in shells keep the history (useAppHistory): the layers write entries only while one does (the history is the app's). */
 let shells = 0;
 /** Long enough for any browser to finish a same-document traversal (ms); the layers look again after each such wait. */
@@ -499,10 +499,11 @@ export function useAppHistory({ nav, dispatch, resolves = null }) {
   // Back and Forward (the browser's own): draw the entry reached. Nothing else — but an entry the app superseded (a page replaced from
   // a dialog) is stepped over in the direction the person went, before anything of it is drawn; and an entry of layers none of which is
   // open is stepped off, back to the page's own entry (the same page: it is drawn now). A step the layers took themselves reaches the
-  // page that is drawn already — or, off such an entry reached with Forward, the page that has replaced it since: that one is drawn.
+  // page that is drawn already, or that a move waiting for it has left (the move goes on from there: nothing is drawn in between) — or, off
+  // such an entry reached with Forward, the page that has replaced it since: that one is drawn.
   useEffect(() => {
     const onPop = (event) => {
-      if (isLayerTraversal(event) && sameAddress(hereNow(), addressOf(live.current))) return;
+      if (isLayerTraversal(event) && (ownTraversals.get(event) || sameAddress(hereNow(), addressOf(live.current)))) return;
       const st = read();
       const from = departed;
       // Superseded: marked once stepped over; or left from the entry that superseded it (one step); or not what this session last wrote
