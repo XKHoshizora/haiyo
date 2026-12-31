@@ -42,8 +42,9 @@ const pageHidden = () => document.visibilityState === "hidden";
  * SEARCH_PAGE more — asked to go on, also a row that was not there: a press that changes nothing on the screen would be none — or has come
  * to the beginning. Only while the person is there: not while `shown` is false (another page covers it on a
  * phone, or a hit of it was opened) or the tab is hidden, nor once it is closed — the request under way is ended. Back again, it goes on from where it was.
- * @returns {{status: "idle"|"loading"|"ready"|"error", q: string, hits: object[], links: object, more: boolean, looking: boolean, lookedTo: string|null,
- *   error: object|null, goOn: () => void}} `looking`: it goes on by itself; `lookedTo`: how far back it has looked, when it has not come to
+ * @returns {{status: "idle"|"loading"|"ready"|"error", q: string, hits: object[], links: object, more: boolean, looking: boolean, waits: boolean,
+ *   lookedTo: string|null, error: object|null, goOn: () => void}} `looking`: it goes on by itself; `waits`: there is more, and what comes near its
+ *   end may ask for it (not after an error, which only a press follows); `lookedTo`: how far back it has looked, when it has not come to
  *   the beginning; `goOn`: the next ones, or the request that failed once more
  */
 export function useMessageSearch(query, search, { scope = "", rowOf = keyOf, recalls, shown = true, filter = "" } = {}) {
@@ -90,13 +91,15 @@ export function useMessageSearch(query, search, { scope = "", rowOf = keyOf, rec
     );
   }, [rowOf]);
 
+  const more = state.nextBefore !== null;
   return {
     status: state.status,
     q: state.q,
     hits: recalls ? state.hits.filter(m => !recalls[m.conversationId]?.has(m.seq)) : state.hits,
     links: state.links,
-    more: state.nextBefore !== null,
+    more,
     looking: state.status === "ready" && state.asking,
+    waits: state.status === "ready" && more && !state.asking && !state.error,
     lookedTo: state.lookedTo,
     error: state.error,
     goOn,

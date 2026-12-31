@@ -32,6 +32,8 @@ const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_PX = 30;
 /** A press that travels less than this (px) is a tap, not a drag. */
 const TAP_SLOP = 6;
+/** With fewer pictures than this before the one shown, older ones are asked for. */
+const NEAR_OLDEST = 5;
 
 const sizeOf = (stage, img) => ({ stage: { w: stage?.clientWidth ?? 0, h: stage?.clientHeight ?? 0 }, image: { w: img?.offsetWidth ?? 0, h: img?.offsetHeight ?? 0 } });
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -96,19 +98,22 @@ export function ImageViewerProvider({ messages, children }) {
 /**
  * The same for the pictures (`images`, as `viewerImages` has them) of a list that is not the conversation's (an opened record, pages/Forwarded.jsx;
  * the pictures found in a chat, pages/FindInChat.jsx): the viewer is a layer with its own history entry. `extra(image)`: what its bar carries
- * for the picture shown. It stays on that picture as others come before it, and closes when it is no longer among them.
+ * for the picture shown. It stays on that picture as others come before it, and closes when it is no longer among them. `older`: the search they
+ * are found by (pages/useMessageSearch.js), which goes on as the oldest one found comes near; while there is more, the bar gives no total.
  */
-export function LayerViewerProvider({ images, extra = null, children }) {
+export function LayerViewerProvider({ images, extra = null, older = null, children }) {
   const [opened, setOpened] = useState(null);
   const api = useMemo(() => ({ open: (id, opener) => setOpened({ id, opener, shown: id }) }), []);
   const index = opened ? images.findIndex((m) => m.id === opened.shown) : -1;
   useEffect(() => {
     if (opened && index < 0) setOpened(null);
   }, [opened, index]);
+  const goOn = older?.waits && index >= 0 && index < NEAR_OLDEST ? older.goOn : null;
+  useEffect(() => goOn?.(), [goOn]);
   return (
     <ViewerContext.Provider value={api}>
       {children}
-      {index >= 0 && createPortal(<Viewer images={images} index={index} opener={opened.opener} openedId={opened.id} onShow={(i) => setOpened({ ...opened, shown: images[i].id })} onClose={() => setOpened(null)} layer extra={extra?.(images[index])} />, document.body)}
+      {index >= 0 && createPortal(<Viewer images={images} index={index} opener={opened.opener} openedId={opened.id} onShow={(i) => setOpened({ ...opened, shown: images[i].id })} onClose={() => setOpened(null)} layer counted={!older?.more} extra={extra?.(images[index])} />, document.body)}
     </ViewerContext.Provider>
   );
 }
@@ -125,7 +130,7 @@ export function SingleImageViewer({ image, opener = null, extra = null, onClose 
   return createPortal(<Viewer images={[image]} index={0} opener={opener} openedId={image.id} onShow={() => {}} onClose={onClose} single extra={extra} />, document.body);
 }
 
-function Viewer({ images, index, opener, openedId, onShow, onClose, single = false, layer = single, extra = null }) {
+function Viewer({ images, index, opener, openedId, onShow, onClose, single = false, layer = single, counted = true, extra = null }) {
   const { state, dispatch } = useStore();
   const msg = images[index];
   const saving = usePhotoSaves();
@@ -305,7 +310,7 @@ function Viewer({ images, index, opener, openedId, onShow, onClose, single = fal
             {msg.text}
           </span>
         </div>
-        {images.length > 1 && (
+        {counted && images.length > 1 && (
           <span className="viewer-count" aria-live="polite">
             {index + 1} / {images.length}
           </span>

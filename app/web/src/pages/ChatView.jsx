@@ -634,9 +634,9 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const [announcement, setAnnouncement] = useState("");
   const announced = useRef({ convId: null, seq: 0 });
 
-  // (The chat's panel lying over it ends it as well: Back is the panel's then.)
+  // (The chat's panel lying over it ends it as well; a search is there again after the panel.)
   const selecting = useSelecting(conv, shown && !covered, listRef);
-  useBackEntry(searching && shown && !covered, leaveSearch);
+  useBackEntry(searching && shown, leaveSearch);
 
   // Left on a phone (its list is shown again): a search put aside is over.
   useEffect(() => {

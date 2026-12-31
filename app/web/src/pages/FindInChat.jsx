@@ -15,6 +15,7 @@ import { withoutBidiControls } from "../ui/markdownRules.js";
 import { useTouchScreen } from "../ui/pointer.js";
 import { Avatar, Btn, IdentityLine, Modal, Tag } from "../ui/primitives.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
+import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { WideTable } from "../ui/WideTable.jsx";
 import { ChatCalendar } from "./ChatCalendar.jsx";
 import { ForwardedTag } from "./Forwarded.jsx";
@@ -158,15 +159,18 @@ function byMonth(images) {
   return [...months];
 }
 
-/** One picture found, small (`small`, by the service): a tile that opens the viewer at it. One that cannot be made small is a tile with an icon, and opens the same. */
+/**
+ * One picture found, small (`small`, by the service): a tile that opens the viewer at it. One that did not come, or cannot be made small, is a tile
+ * with an icon, and opens the same. (Whether it is there at all is asked of the picture itself: the small one answers no HEAD.)
+ */
 function Tile({ image, small }) {
   const { state } = useStore();
-  const [failed, setFailed] = useState(false);
+  const load = usePictureLoad(image.src);
   const viewer = useImageViewer();
   const tap = useTapToOpen((node) => viewer.open(image.id, node));
   return (
     <button type="button" className="find-tile" aria-haspopup="dialog" aria-label={`${senderName(state, image.from)}，${image.at}`} data-image={image.id} {...tap}>
-      {failed ? <Image size={26} aria-hidden="true" /> : <img src={small} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} />}
+      {load.fault ? <Image size={26} aria-hidden="true" /> : <img src={small} alt="" loading="lazy" draggable={false} onError={load.onError} />}
     </button>
   );
 }
@@ -210,13 +214,13 @@ export function FoundInChat({ kind, found, search, top, onPick, onKeyDown }) {
     if (field?.matches("input") && !e.currentTarget.contains(field)) field.blur();
   };
   const list = { ref: place, "aria-label": "搜索结果", onKeyDown, onTouchMove, onScroll: (e) => (top.current = e.currentTarget.scrollTop) };
-  const nothing = KINDS.find((k) => k.kind === kind)?.label;
-  const foot = <SearchFooter search={{ ...search, hits: found }} emptyText={nothing ? `没有找到${nothing}` : "没有找到相关消息，请换个关键词"} atEnd />;
+  const nothing = KINDS.find((k) => k.kind === kind)?.label ?? (search.q ? "相关消息，请换个关键词" : "消息");
+  const foot = <SearchFooter search={{ ...search, hits: found }} emptyText={`没有找到${nothing}`} atEnd />;
   /** (The viewer steps in the order of the chat.) */
   const images = useMemo(() => (kind === "picture" ? [...found].reverse() : []), [kind, found]);
   if (kind === "picture") {
     return (
-      <LayerViewerProvider images={images} extra={(image) => <button type="button" className="viewer-text-btn" onClick={() => onPick(image)}>在聊天中查看</button>}>
+      <LayerViewerProvider images={images} older={search} extra={(image) => <button type="button" className="viewer-text-btn" onClick={() => onPick(image)}>在聊天中查看</button>}>
         <div className="rows search-hits" role="region" {...list}>
           {byMonth(found).map(([label, tiles]) => (
             <section key={label}>

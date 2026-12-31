@@ -101,7 +101,9 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   messages; `src/pages/ChatCalendar.jsx` is 日期, on the clock the service cuts the days by (`X-Time-Zone`); `src/styles/find.css` is their look. A
   message found is drawn from the chat's own view of it (`found` of a conversation, `src/data/viewmodel.js`), without what was recalled or taken out
   since, so it goes from the list, and a viewer open on it closes, the moment it goes from the chat. The next ones are asked for when the end of the
-  list is in sight (`src/pages/SearchHits.jsx` `SearchFooter`), after an error only by 重试. The search over all chats has none of the presses.
+  list is in sight (`src/pages/SearchHits.jsx` `SearchFooter`) or the viewer comes near the oldest picture found, after an error only by 重试. What is
+  opened over the search (群资料, a picture of the chat) goes with Back first, and the search is there after it. The search over all chats has none of
+  the presses.
 - A file opened inside the app (docs/design/2026-12-22-file-viewer.md): `src/ui/FileViewer.jsx`, a layer over the whole screen. A workbook,
   a Word file, slides and a text are what the service's reader says of them (`GET /api/attachment-text/:id`, drawn from
   `src/data/fileText.js`); a Word file comes as Markdown (`?view=markdown`) and is drawn as an Agent's text is; one whose Markdown cannot be drawn

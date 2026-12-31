@@ -25,7 +25,8 @@ export function useSelecting(conv, shown, list) {
     opener.current = document.activeElement;
     setHeld(new Map([[msg.seq, msg]]));
   }, []);
-  useBackEntry(on, end);
+  // (Covered, it ends with that commit: the entry of what covers it is written in the place of this one, not over it.)
+  useBackEntry(on && shown, end);
   useEffect(() => {
     if (!shown) end();
   }, [shown]);

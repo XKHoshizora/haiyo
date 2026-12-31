@@ -3,7 +3,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { ANN, BO, G1, apiError, deferred, group, range, syncOf } from "./fixtures.js";
-import { button, click, dialog, flush, installBrowser, openApp } from "./harness.jsx";
+import { button, click, dialog, elapse, flush, installBrowser, openApp } from "./harness.jsx";
 
 beforeAll(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
@@ -75,12 +75,39 @@ describe("the month", () => {
     const { conversationDays } = await openCalendar();
     expect([can("上个月"), can("下个月")]).toEqual([true, false]);
     await click(arrow("上个月"));
+    await elapse(200);
     await click(arrow("上个月"));
+    await elapse(200);
     expect([title(), pressable(), can("上个月"), can("下个月")]).toEqual(["2026年9月", ["28"], false, true]);
     await click(arrow("上个月"));
     expect(title()).toBe("2026年9月");
     await click(arrow("下个月"));
+    await elapse(200);
+    expect([title(), pressable()]).toEqual(["2026年10月", ["5", "31"]]);
     expect([title(), conversationDays.mock.calls.map((c) => c[1])]).toEqual(["2026年10月", ["2026-11", "2026-10", "2026-09"]]);
+  });
+
+  it("only the month turning stops at is asked for", async () => {
+    const { conversationDays } = await openCalendar(async (_id, month) => ({ ...daysOf(month), first: "2024-01" }));
+    for (let i = 0; i < 6; i += 1) await key("PageUp");
+    await click(arrow("上个月"));
+    await elapse(199);
+    expect([title(), conversationDays.mock.calls.length]).toEqual(["2026年4月", 1]);
+    await elapse(1);
+    expect(conversationDays.mock.calls.map((c) => c[1])).toEqual(["2026-11", "2026-04"]);
+  });
+
+  it("a month left while it is read, and come back to, is not asked for twice", async () => {
+    const answers = { "2026-10": deferred() };
+    const { conversationDays } = await openCalendar((_id, month) => answers[month]?.promise ?? Promise.resolve(daysOf(month)));
+    await click(arrow("上个月"));
+    await elapse(200);
+    await click(arrow("下个月"));
+    await click(arrow("上个月"));
+    await elapse(200);
+    answers["2026-10"].resolve(daysOf("2026-10"));
+    await flush();
+    expect([pressable(), conversationDays.mock.calls.length]).toEqual([["5", "31"], 2]);
   });
 
   it("a chat with nothing in it has no month before this one", async () => {
@@ -99,6 +126,37 @@ describe("the month", () => {
     await click(within(dialog()).getByRole("button", { name: "重试" }));
     expect([pressable(), within(dialog()).queryByRole("button", { name: "重试" })]).toEqual([["2", "16"], null]);
   });
+
+  it("read again, it is a month being read: the failure is gone at once, and the focus is on its day", async () => {
+    const answers = [Promise.reject(apiError(500, "internal")), deferred()];
+    answers[0].catch(() => {});
+    let asked = 0;
+    await openCalendar(() => answers[asked++].promise ?? answers[0]);
+    expect(table().hasAttribute("aria-busy")).toBe(false);
+    await click(within(dialog()).getByRole("button", { name: "重试" }));
+    expect([dialog().querySelector(".notice"), table().getAttribute("aria-busy"), on()]).toEqual([null, "true", "2026年11月16日 星期一"]);
+    answers[1].resolve(daysOf("2026-11"));
+    await flush();
+    expect([pressable(), table().hasAttribute("aria-busy")]).toEqual([["2", "16"], false]);
+  });
+
+  it("a month that could not be read is read anew when it is come back to", async () => {
+    let broken = true;
+    await openCalendar(async (_id, month) => {
+      if (broken && month === "2026-10") throw apiError(500, "internal");
+      return daysOf(month);
+    });
+    await click(arrow("上个月"));
+    await elapse(200);
+    expect(dialog().querySelector(".notice")).toBeTruthy();
+    await click(arrow("下个月"));
+    expect([title(), dialog().querySelector(".notice")]).toEqual(["2026年11月", null]);
+    broken = false;
+    await click(arrow("上个月"));
+    expect(dialog().querySelector(".notice")).toBeNull();
+    await elapse(200);
+    expect(pressable()).toEqual(["5", "31"]);
+  });
 });
 
 describe("with the keyboard", () => {
@@ -114,6 +172,7 @@ describe("with the keyboard", () => {
     await key("ArrowUp");
     await key("ArrowUp");
     await key("ArrowLeft");
+    await elapse(200);
     expect([title(), on(), pressable()]).toEqual(["2026年10月", "2026年10月31日 星期六", ["5", "31"]]);
     await key("PageUp");
     expect(on()).toBe("2026年9月30日 星期三");

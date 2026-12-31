@@ -9,6 +9,8 @@ import { ReadFailure } from "./ReadFailure.jsx";
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 /** Six rows, whatever the month: nothing under a finger moves from one to the next. */
 const CELLS = 42;
+/** How long a month turned to stands before it is read (ms): those passed on the way (‹ pressed fast, PageUp held) are not. */
+const TURNED_MS = 200;
 
 const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
@@ -33,7 +35,7 @@ function keyTarget(key, d) {
 
 /**
  * 日期 of 搜索本会话: a month of days, on which only those with messages here can be pressed. `onPick(seq)`: the first message of the day pressed.
- * The frame is there at once; a month's days are read as it is first shown. Every day can be come to with the arrows, so that
+ * The frame is there at once; the days of the month it opens on are read at once, another's when it has stood a moment. Every day can be come to with the arrows, so that
  * a screen reader says which have nothing.
  */
 export function ChatCalendar({ conv, onPick, onClose }) {
@@ -41,7 +43,7 @@ export function ChatCalendar({ conv, onPick, onClose }) {
   const [today] = useState(() => daysAfter(new Date(), 0));
   /** The day the arrows stand on; its month is the one shown. */
   const [at, setAt] = useState(today);
-  /** month → {seqs, first} once read, false when it could not be. */
+  /** month → null while it is asked for, {seqs, first} once read, false when it could not be. */
   const [read, setRead] = useState({});
   const mounted = useMounted();
   const month = monthKey(at);
@@ -51,19 +53,34 @@ export function ChatCalendar({ conv, onPick, onClose }) {
   const last = monthKey(today);
 
   const load = async () => {
+    const put = (value) => mounted.current && setRead((held) => ({ ...held, [month]: value }));
+    put(null);
     const res = await actions.conversationDays(conv.id, month);
-    if (mounted.current) setRead((held) => ({ ...held, [month]: (res.ok && res.value) || false }));
+    put((res.ok && res.value) || false);
   };
   useEffect(() => {
-    if (!answer) load();
+    if (answer !== undefined) return undefined;
+    if (month === last) {
+      load();
+      return undefined;
+    }
+    const timer = window.setTimeout(load, TURNED_MS);
+    return () => window.clearTimeout(timer);
   }, [month]);
+  const goTo = (to) => {
+    setAt(to);
+    // (A month that could not be read is read anew when it is come back to.)
+    const next = monthKey(to);
+    if (next !== month) setRead((held) => (held[next] === false ? { ...held, [next]: undefined } : held));
+  };
 
   const reachable = (d) => monthKey(d) === month || (monthKey(d) <= last && first !== null && monthKey(d) >= first);
   const grid = useRef(null);
+  const focusDay = () => grid.current.querySelector('[tabindex="0"]')?.focus();
   /** The arrows took the focus to another day: it goes there with them, into another month too. */
   const follow = useRef(false);
   useLayoutEffect(() => {
-    if (follow.current) grid.current.querySelector('[tabindex="0"]')?.focus();
+    if (follow.current) focusDay();
     follow.current = false;
   }, [at]);
   const onKeyDown = (e) => {
@@ -73,7 +90,13 @@ export function ChatCalendar({ conv, onPick, onClose }) {
     e.preventDefault();
     if (!reachable(to)) return;
     follow.current = true;
-    setAt(to);
+    goTo(to);
+  };
+
+  /** (重试 goes with the failure as it is pressed: the focus goes from it to the day.) */
+  const again = () => {
+    focusDay();
+    return load();
   };
 
   const title = `${at.getFullYear()}年${at.getMonth() + 1}月`;
@@ -83,7 +106,7 @@ export function ChatCalendar({ conv, onPick, onClose }) {
   const step = (label, n, Icon) => {
     const to = monthsAfter(at, n);
     const can = reachable(to);
-    return <IconBtn label={label} aria-disabled={can ? undefined : true} onClick={() => can && setAt(to)}><Icon size={20} aria-hidden="true" /></IconBtn>;
+    return <IconBtn label={label} aria-disabled={can ? undefined : true} onClick={() => can && goTo(to)}><Icon size={20} aria-hidden="true" /></IconBtn>;
   };
   const day = (d) => {
     const seq = seqs[dayKey(d)];
@@ -111,7 +134,7 @@ export function ChatCalendar({ conv, onPick, onClose }) {
           <strong aria-live="polite">{title}</strong>
           {step("下个月", 1, ChevronRight)}
         </div>
-        <table role="grid" aria-label={title} aria-busy={answer === undefined || undefined} ref={grid} onKeyDown={onKeyDown}>
+        <table role="grid" aria-label={title} aria-busy={answer === undefined || answer === null || undefined} ref={grid} onKeyDown={onKeyDown}>
           <thead>
             <tr>{WEEK.map((w) => <th key={w} scope="col" abbr={`星期${w}`}>{w}</th>)}</tr>
           </thead>
@@ -123,7 +146,7 @@ export function ChatCalendar({ conv, onPick, onClose }) {
             ))}
           </tbody>
         </table>
-        {answer === false && <div className="find-cal-failed"><ReadFailure retry={load} /></div>}
+        {answer === false && <div className="find-cal-failed"><ReadFailure retry={again} /></div>}
       </div>
     </Modal>
   );

@@ -288,3 +288,59 @@ describe.each(LAYOUTS)("a wider random walk keeps the same promises, and the dra
     drawnIsTheAddress();
   });
 });
+
+// (By width: where the panel stands beside the chat, and where it lies over it.)
+describe.each([["wide", 1280], ["one column", 800], ["a phone", 390]])("搜索本会话 over random walks: it is open where its entry is on or under the page, and only a press adds an entry: %s", (_layout, width) => {
+  beforeEach(() => {
+    window.matchMedia = (query) => ({ matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} });
+  });
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  it.each([31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42])("seed %i", async (seed) => {
+    let x = seed * 104729;
+    const rand = (n) => {
+      x = (x * 1664525 + 1013904223) % 4294967296;
+      return Math.floor((x / 4294967296) * n);
+    };
+    installBrowser();
+    await openApp({ sync: world2(new Set([D1, G1, G2])), social: emptySocial(), handlers: { agents: () => ({ agents: [agentOf(AG1)] }) } });
+    const button = (name) => screen.queryAllByRole("button", { name, hidden: true })[0];
+    const press = async (el) => {
+      if (!el) return;
+      fireEvent.click(el);
+      await flush();
+      await step(() => {});
+    };
+    const wrote = vi.spyOn(window.history, "pushState");
+    const quietly = async (move) => {
+      const before = wrote.mock.calls.length;
+      await move();
+      await step(() => {});
+      expect(wrote.mock.calls.length - before, "Back and Forward add no entry").toBe(0);
+    };
+    const trail = [];
+    for (let i = 0; i < 20; i += 1) {
+      const pick = rand(10);
+      trail.push(`${pick}@${path()}#${index()}`);
+      if (pick === 0) await press(screen.queryByText(["周末小组", "第二群"][rand(2)], { selector: ".list-col .row-name" }));
+      else if (pick <= 2) await press(button("搜索本会话"));
+      else if (pick <= 4) await press(button("群资料"));
+      else if (pick === 5) await press(document.querySelector(".chat-col button[data-image], .main-col button[data-image]"));
+      else if (pick === 6) await press(button("关闭会话搜索") ?? button(/^返回列表$/));
+      else if (pick === 7) await press(document.querySelector("[role=dialog] button[aria-label=关闭]"));
+      else if (pick === 8) await quietly(forward);
+      else await quietly(back);
+      const said = `after ${trail.join(" ")}`;
+      const { layers = [], kept = [] } = window.history.state;
+      const open = screen.queryByLabelText("在本会话中搜索") !== null;
+      expect(layers.length <= 1, said).toBe(true);
+      if (layers.length > 0) expect(open, `the entry is the search's, ${said}`).toBe(true);
+      if (open) expect(layers.length + kept.length, `the search has its entry, ${said}`).toBeGreaterThan(0);
+      expect(document.querySelector(".app").dataset.pane, said).toBe(navOfAddress({ path: path(), overlay: null }).pane);
+      expect(document.querySelector(".side-col") !== null, `the panel is the address's, ${said}`).toBe(path().endsWith("/info"));
+    }
+    await backToTheStart();
+  });
+});

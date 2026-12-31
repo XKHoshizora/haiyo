@@ -120,15 +120,16 @@ let listening = false;
 /**
  * The one history entry of what is open as `own`, from now until the returned function is called (it closed). The person's own Back off that
  * entry — not a step the layers take themselves, over their own entries — closes it (`close()`), unless it is `held()`, and is caught again.
+ * `stays`: it lies over nothing, and what is opened from the page goes with Back before it.
  */
-function keepEntry(own, { held, close }) {
+function keepEntry(own, { held, close, stays = false }) {
   const onPop = (event) => {
     if (isLayerTraversal(event) || layerOnEntry(own)) return;
     const keep = held();
     layerLeftByBack(own, keep);
     if (!keep) close();
   };
-  openLayerEntry(own);
+  openLayerEntry(own, stays);
   window.addEventListener("popstate", onPop);
   return () => {
     window.removeEventListener("popstate", onPop);
@@ -136,11 +137,14 @@ function keepEntry(own, { held, close }) {
   };
 }
 
-/** Something a page does for a while that Back ends before it leaves the page (多选, pages/Selecting.jsx): `onBack()` while `active`. It lies over nothing. */
+/**
+ * Something a page does for a while that Back ends before it leaves the page (多选, pages/Selecting.jsx; 搜索本会话): `onBack()` while `active`. It lies
+ * over nothing: a page or a picture opened meanwhile goes with Back first, and it is there after.
+ */
 export function useBackEntry(active, onBack) {
   const latest = useRef(onBack);
   latest.current = onBack;
-  useLayoutEffect(() => (active ? keepEntry(`layer-${LOAD}-${nextId++}`, { held: () => false, close: () => latest.current() }) : undefined), [active]);
+  useLayoutEffect(() => (active ? keepEntry(`layer-${LOAD}-${nextId++}`, { held: () => false, close: () => latest.current(), stays: true }) : undefined), [active]);
 }
 
 /**

@@ -230,6 +230,35 @@ describe("图片", () => {
     expect(viewer().querySelector(".viewer-img").getAttribute("src")).toContain(storedPng(1).id);
   });
 
+  it("one that did not come is asked for again when the connection is back, once each time; one that is gone is not", async () => {
+    const asks = vi.fn(async (_path, { method } = {}) => ({ ok: true, status: 200, method }));
+    vi.stubGlobal("fetch", asks);
+    const { transport, timers } = await openFind(found());
+    await press("图片");
+    const icon = (n) => tiles()[n].querySelector("img") === null;
+    const fails = async (n) => {
+      fireEvent.error(tiles()[n].querySelector("img"));
+      await flush();
+    };
+    const reconnect = async () => {
+      await act(async () => transport.socket.drop(1006));
+      await act(async () => timers.advance(60_000));
+      await flush();
+    };
+    await fails(0);
+    // (Whether it is there at all is asked of the picture itself: the small one answers no HEAD.)
+    expect(asks.mock.calls.map(([path, { method }]) => [path, method])).toEqual([[`/api/attachments/${storedPng(1).id}`, "HEAD"]]);
+    asks.mockResolvedValue({ ok: false, status: 404 });
+    await fails(1);
+    expect([icon(0), icon(1), icon(2)]).toEqual([true, true, false]);
+    await reconnect();
+    expect([icon(0), icon(1), tiles()[0].querySelector("img")?.getAttribute("src")]).toEqual([false, true, small(1)]);
+    asks.mockResolvedValue({ ok: true, status: 200 });
+    await fails(0);
+    await elapse(60_000);
+    expect([icon(0), asks.mock.calls.length]).toEqual([true, 3]);
+  });
+
   it("recalled while it is open, the viewer closes and the tile goes; one before it going leaves the viewer on its picture", async () => {
     const { transport } = await openFind(found());
     await press("图片");
@@ -321,6 +350,9 @@ describe("成员", () => {
     await press("成员");
     await click(within(dialog()).getByText("你"));
     expect(lastAsked(searchConversation).from).toBe(ME_ID);
+    expect(results().textContent).toBe("没有找到消息");
+    type("周六");
+    await elapse(300);
     expect(results().textContent).toBe("没有找到相关消息，请换个关键词");
   });
 
@@ -387,6 +419,45 @@ describe("the end of the list in sight", () => {
   });
 });
 
+describe("the viewer near the oldest picture found so far", () => {
+  const many = (from, n = 20) => Array.from({ length: n }, (_, i) => picture(from - i, from - i, day(11, 10)));
+  const shown = () => viewer().querySelector(".viewer-img").getAttribute("src");
+  const count = () => viewer().querySelector(".viewer-count")?.textContent ?? null;
+  const older = () => within(viewer()).queryByRole("button", { name: "上一张" });
+
+  it("brings older ones, once an answer, and stays on its picture; a total is said once there are no more", async () => {
+    watchSight();
+    const next = deferred();
+    const { searchConversation } = await openFind(async (_id, { before }) => (before ? next.promise : page(many(200), { nextBefore: 181, lookedTo: day(11, 2) })));
+    await press("图片");
+    await click(tiles()[0]);
+    expect([searchConversation.mock.calls.length, count()]).toEqual([1, null]);
+    for (let i = 0; i < 19; i += 1) fireEvent.keyDown(viewer(), { key: "ArrowLeft" });
+    await flush();
+    expect([shown().includes(storedPng(181).id), older(), searchConversation.mock.calls.length, lastAsked(searchConversation).before]).toEqual([true, null, 2, 181]);
+    next.resolve(page(many(150, 3)));
+    await flush();
+    expect([shown().includes(storedPng(181).id), count(), searchConversation.mock.calls.length]).toEqual([true, "4 / 23", 2]);
+    await click(older());
+    expect(shown()).toContain(storedPng(148 + 2).id);
+  });
+
+  it("asks nothing after an error", async () => {
+    watchSight();
+    const { searchConversation } = await openFind(async (_id, { before }) => {
+      if (before) throw apiError(500, "internal");
+      return page(many(200), { nextBefore: 181, lookedTo: day(11, 2) });
+    });
+    await press("图片");
+    await click(tiles()[19]);
+    expect(searchConversation).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(viewer(), { key: "ArrowRight" });
+    fireEvent.keyDown(viewer(), { key: "ArrowLeft" });
+    await elapse(60_000);
+    expect([searchConversation.mock.calls.length, count()]).toEqual([2, null]);
+  });
+});
+
 describe("Back", () => {
   const back = () =>
     act(async () => {
@@ -405,5 +476,68 @@ describe("Back", () => {
     await back();
     expect([results(), screen.queryByLabelText("在本会话中搜索"), window.location.pathname]).toEqual([null, null, chat]);
     expect(chatShown()).toBe(true);
+  });
+
+  const forward = () =>
+    act(async () => {
+      window.history.forward();
+      await new Promise((done) => setTimeout(done, 80));
+    });
+  const searchOpen = () => screen.queryByLabelText("在本会话中搜索") !== null;
+
+  it.each([["a phone", 390], ["a wide window", 1280]])("on %s 群资料 opened over the search goes with Back, and comes with Forward: the search is there after it, on the entry it had", async (_name, width) => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }));
+    await openFind(page([picture(190, 1, day(11, 15))]));
+    await press("图片");
+    vi.useRealTimers();
+    const had = window.history.state;
+    expect(had.layers).toHaveLength(1);
+    const panel = () => document.querySelector(".side-col") !== null;
+    fireEvent.click(button("群资料"));
+    await forward();
+    expect([window.location.pathname, window.history.state.index, panel()]).toEqual([`/chat/${G1}/info`, had.index + 1, true]);
+    const wrote = vi.spyOn(window.history, "pushState");
+    await back();
+    expect([panel(), searchOpen(), tiles().length, window.history.state.index, window.history.state.layers]).toEqual([false, true, 1, had.index, had.layers]);
+    await forward();
+    expect([panel(), searchOpen()]).toEqual([true, true]);
+    await back();
+    await back();
+    expect([panel(), searchOpen(), window.location.pathname]).toEqual([false, false, `/chat/${G1}`]);
+    expect(wrote).not.toHaveBeenCalled();
+  });
+
+  it("the panel's own way out leads back onto the search too, and a search closed beside the panel leaves nothing to press Back for", async () => {
+    await openFind(page([picture(190, 1, day(11, 15))]));
+    vi.useRealTimers();
+    const had = window.history.state;
+    const press1 = async (name) => {
+      fireEvent.click(button(name));
+      await forward();
+    };
+    await press1("群资料");
+    await press1("群资料");
+    expect([window.location.pathname, searchOpen(), window.history.state.index]).toEqual([`/chat/${G1}`, true, had.index]);
+    await press1("群资料");
+    await press1("关闭会话搜索");
+    expect([window.location.pathname, searchOpen()]).toEqual([`/chat/${G1}/info`, false]);
+    await back();
+    expect([window.location.pathname, window.history.state.index, window.history.state.layers]).toEqual([`/chat/${G1}`, had.index - 1, []]);
+  });
+
+  it("a picture of the chat pressed with nothing typed: Back and Forward close and open it, and the search stays", async () => {
+    const sync = () => syncOf([group(G1, { lastSeq: 200, readSeq: 200 })], [...range(G1, 171, 199, SENDERS), picture(200, 1, day(11, 15))]);
+    await openFind(page([]), { sync });
+    vi.useRealTimers();
+    fireEvent.click(document.querySelector(".image-open"));
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    expect([viewer() !== null, searchOpen()]).toEqual([true, true]);
+    await back();
+    expect([viewer(), searchOpen()]).toEqual([null, true]);
+    await forward();
+    expect([viewer() !== null, searchOpen()]).toEqual([true, true]);
+    await back();
+    await back();
+    expect([viewer(), searchOpen(), window.location.pathname]).toEqual([null, false, `/chat/${G1}`]);
   });
 });
