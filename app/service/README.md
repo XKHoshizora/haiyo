@@ -1681,7 +1681,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/conversations/:id/join`, creation with Agents alone and the four Agent group routes | 20 together | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `POST /api/conversations/:id/leave`, `POST /api/conversations/:id/members/:principalId/remove`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
 | `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` + `POST /api/conversations/:id/forwards` + `POST /api/connector/chat/send` (the plugin page's send, for the binding's owner) | 120 together (an album is one send, whatever its number of files, and so is a forward, whatever its number of messages) | principal |
-| `GET /api/conversations/:id/messages` (the message list) + `POST /api/connector/chat/read` (the plugin page's reads, for the binding's owner) | 120 together (a budget of its own) | principal |
+| `GET /api/conversations/:id/messages` (the message list) + `GET /api/conversations/:id/days` (the calendar) + `POST /api/connector/chat/read` (the plugin page's reads, for the binding's owner) | 120 together (a budget of its own) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
 | Calls on other people's Agents (a mention in a group that would start a reply of an Agent whose owner is someone else, made by a person or by an Agent's message they are behind: their own Agent's, or one relaying their call) | 5 together per person (`AGENT_CALLER_RUNS_PER_MINUTE`), counted under the caller's account lock, so exactly, and not scaled by `RATE_LIMIT_SCALE`: the replies they called for started in the last minute, and their calls that wait for a reply under way, each as it was accepted; calls on the caller's own Agents never count. It is met by EVERY such call as it is made — one that would start a reply, one that would be folded into a reply not begun yet (which is not counted), and one that would wait. Over it the mention starts nothing — no run, no `rate_limited` run, no notice to the group or to the Agent's owner (the message is sent as any), only one log line (Metrics in the log) and a line for the person the call is for on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`): the sender of a person's message, or the person behind an Agent's relay (on the Agent's message; a relay nobody is behind records nothing). It is checked after the owner's number for others' use (Agents and runs, The owner's number for others' use) and before the owner's replies a minute | caller |
 | `GET /api/agents`, `GET /api/agents/:id`, `GET /api/providers`, `GET /api/runs/latest`, `GET /api/conversations/:id/run`, `GET /api/conversations/:id/runs` | 120 together | principal |
@@ -6168,10 +6168,19 @@ The rules (matching, order, limits, timing) are under Search below.
 
 #### `GET /api/conversations/:id/search`
 
-*Session: required.* Query: `q` (1–100 characters, one line; see Search), `before` (optional positive integer),
+*Session: required.* Query: `q` (1–100 characters, one line; see Search), `kind` (`picture`, `file` or `link`), `from` (a principal's id): at
+least one of the three (a blank `q` is none; 400 without any); `before` (optional positive integer),
 `limit` (1–50, default 20). → 200 `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": { "<id>": Principal }}`,
-newest first (`principals` as under message history); `nextBefore` goes on behind the last message looked at, which was sent at `lookedTo`,
+newest first (`principals` as under message history), and with `kind=link` also `"links": {"<seq>": "https://…"}`, the first address of each hit
+as it is written; `nextBefore` goes on behind the last message looked at, which was sent at `lookedTo`,
 and a page may be empty and not the last. 404 `not_found` unless you are a current member; 429 / 503 `busy` as under Search.
+
+#### `GET /api/conversations/:id/days`
+
+*Session: required.* Query: `month` (`YYYY-MM`; anything else is 400). → 200 `{"days": [{"day": "YYYY-MM-DD", "seq": number}], "first": "YYYY-MM" | null}`:
+the days of that month with a message on them you could find, ascending, each with the number of the first, and the month of the first such
+message of the whole chat (null: there is none). Days are those of the zone in `X-Time-Zone`, else of your account's (The account's time
+zone); nothing is kept of it. 404 `not_found` unless you are a current member; 429, with the message list; 503 `busy` as under Search.
 
 #### `GET /api/search`
 
@@ -6251,6 +6260,14 @@ filename*=UTF-8''%E5%9B%BE%E7%89%87%E5%8E%9F%E5%9B%BE.png` (图片原图 with th
 #### `HEAD /api/pictures/:id/original`
 
 *Session: required.* The same decision and headers as the `GET` (`Content-Length` included), no body; the file is not read.
+
+#### `GET /api/pictures/:id/small`
+
+*Session: required.* A picture of a message small enough for a grid: a WebP of at most 320 pixels on its long side, upright, the first frame of a
+moving one. `:id` is the picture's attachment id, and who may fetch it is decided by the same one statement as `GET /api/attachments/:id`,
+each time: everyone else, and for what is no picture or in no message, gets the same 404 `not_found`. `Cache-Control: private, no-cache` and
+an `ETag`: with it in `If-None-Match` the answer is 304, once it is decided that you may and before anything is read. One that cannot be made
+small is 422 `damaged` or 413 `too_big` (over 40 megapixels or 32 MiB). No rate limit of its own (Small pictures under Attachments), and no `HEAD`.
 
 ### Sync and realtime routes
 
@@ -7605,7 +7622,8 @@ service made and re-encoded — beside its `text` (which may be `""`: a picture 
 message as ever. Every reader gives the same projection (`messages/read.ts` `filesOf`): the list, one message, sync and the socket
 carry `attachment`; a quote of it carries `attachmentName` with `"kind": "text"` and its words; both searches return it; the
 conversation list's line and a push at `full` say `[图片] {words}` (`[图片]` for a picture alone), at `sender` 发来一条消息; its
-bytes are served by `GET /api/attachments/:id` to whoever can read the reply. To the Agent's OWNER alone such a reply's `via` adds
+bytes are served by `GET /api/attachments/:id` to whoever can read the reply, and small, as any picture's, by `GET /api/pictures/:id/small`.
+To the Agent's OWNER alone such a reply's `via` adds
 `"picture": {"points": "6"}` — the picture's own charge, not in `via.points` — and a reply whose picture was NOT made carries
 `"pictureNote"`: `{"status": "vault" | "unavailable" | "not_made"}`, `{"status": "refused", "category"?}` or
 `{"status": "no_points", "quote", "freeLeft", "balance", "resetsAt"}` (the fact, for one quiet line under the reply). A reader from
@@ -10576,7 +10594,7 @@ for everyone wherever they are). On the wire every amount is a decimal string of
 an instant (`resetsAt`), which the web writes in the viewer's own clock.
 
 **The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 090; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
-The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GET /api/sync` keep it on the account
+The client says its IANA zone in the `X-Time-Zone` header (a chat's calendar is made on it: `GET /api/conversations/:id/days`); `GET /api/me` and `GET /api/sync` keep it on the account
 (`accounts.time_zone`) — validated (a real IANA name, canonical form; anything else is ignored), written only when it changed,
 never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line and the weeks around it (`weeksAround`; in every text an
 Agent talks from, not in a report to its owner, nor where an errand's words are of an earlier day: `tests/weeks-around.test.ts`),
@@ -11254,6 +11272,13 @@ ASCII `filename` (the name with unsafe characters replaced; `file` and the real 
 `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`. No ranges.
 `HEAD /api/attachments/:id` answers the same status and headers without a body, and without reading the file.
 
+**Small pictures** (`src/attachments/small.ts`; `tests/small-pictures.test.ts`). `GET /api/pictures/:id/small` is made when it is asked for, by the
+one re-encode (`reencode.ts`), and never stored: the browser keeps it and asks each time whether it is still its reader's to see. Two are made
+at once for the whole service, by turns between people as the searches' batches are, in a line of their own (`src/turns.ts`): a page that asks
+for a hundred holds nobody up who asks for one, so there is no rate limit but the ceiling of every address (Rate limits). Whether the caller
+may see the picture is asked again when their turn has come. A caller who left is passed over, and a read under way for them is given up. One
+that could not be decoded is remembered by its file (2,000 of them, until the service starts again) and refused without being read again.
+
 **Memory changes** (`memory_changes`) are cleaned by a periodic run of their own (`src/memory/sweep.ts`, `CHANGE_KEEP_DAYS` = 30; every `MEMORY.changesSweepMs`, an hour by default, `0` for no timer; it does not depend on the attachment sweep or `SWEEP_INTERVAL_MINUTES`, and `attachments:sweep` runs it by hand too): a change that is over (applied, undone, discarded) is deleted 30 days after it was resolved (made, for one applied at once), so an undo of it answers 404; a pending one 30 days old is discarded (asked again in the update itself: one confirmed while the sweep waited for it stays applied). Bounded: batches of 500 rows, at most 20 batches of each kind a run (the rest on the next run), found by the index `(status, resolved_at)` (migration `041_memory_changes_sweep_index.sql`). The notice of a change that is gone stays in the conversation: see `status: "expired"` under the memory notice.
 
 **Unsent uploads** are deleted by the sweep once they are older than 60 minutes. The server runs it inside
@@ -11287,7 +11312,7 @@ rule: an upload interrupted by a crash can leave an incomplete multipart upload 
 
 ## Search (`src/messages/search.ts`, `walk.ts`)
 
-`GET /api/conversations/:id/search?q=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": {…}}`:
+`GET /api/conversations/:id/search?q=&kind=&from=&before=&limit=` → `{"messages": WireMessage[], "nextBefore": number | null, "lookedTo": ISO | null, "principals": {…}, "links"?: {…}}`:
 hits in one conversation you are currently in, newest first. Any conversation you are not in now is 404 `not_found`.
 `GET /api/search?q=&before=&limit=` → the same with `"nextBefore": string | null`: hits in every conversation you are currently in;
 `before` is the opaque cursor of the previous page (anything else is 400). Each hit carries `conversationId` and `seq`, the place to jump to.
@@ -11295,14 +11320,23 @@ hits in one conversation you are currently in, newest first. Any conversation yo
 `q` is 1–100 characters after trimming, one line, matched as a substring (`%`, `_` and `\` are ordinary
 characters) of a message's text (captions included), of what a forward passes on, or of any of a file message's names (an album's every file:
 `message_file_names`, migration 081), or of what a question with buttons, or a tap on one, says (read from the
-question itself). Only an Agent's search falls back on parts of the words (Agents and runs, The three tools). Both routes match the same: the list of chats says how many there are in one, and that chat's own search shows them. System notices never match, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
+question itself). Only an Agent's search falls back on parts of the words (Agents and runs, The three tools). Both routes match the same: the list of chats says how many there are in one, and that chat's own search shows them. System notices never match, nor does a message that was recalled or removed, and an Agent's reasoning is never looked at (whoever may read it), so a word only in it
 finds nothing. Bidi overrides and isolates and noncharacters are removed from `q` as they are from stored text, so a term copied with
 them still matches (a term of nothing else is 400).
 You only get messages you could read anyway (the same visibility rule), quotes resolved for you. `limit`
 1–50, default 20.
 
+**By kind and by sender** (one chat alone). `kind` and `from` narrow the words, or stand without any (`q` left out or blank). `picture`: the message
+holds a picture that is shown as one; `file`: any other file, a sound and a video too; an Agent's drawn picture and written file count, one an
+operator took out does not. `link`: a web address is written in it, by the rule links are made by (`messages/links.ts`), and `links` has
+the first of each hit. A message passed on alone counts for the three; a record of several does not, though its words are found. `from`:
+whoever sent it, of a forward its forwarder; an id nobody has finds nothing. Whatever is asked for, a message that says nothing at all is
+not found. All of it is one rule for what may be found (`personRange`), which the calendar (`GET …/days`) reads too: a day with system
+notices alone is none.
+
 **How it looks.** What people write lies locked (Words are locked where they lie), so no statement can look into it. The service reads
-your messages newest first, a batch of at most 500 at a time, and looks at what it has opened. Each chat is read by itself on the index
+your messages newest first, a batch of at most 500 at a time, and looks at what it has opened. Where only a picture, a file or a sender is
+asked for, the database knows without the words, and none is opened on the way. Each chat is read by itself on the index
 of its messages by time (migration 178), and the chats are put together: the first batch asks each for a few, later ones only those whose
 read part ends soonest. A request looks for 2 s and always at least one batch; a person's new search (no `before`) for half a second, so
 that the page soon says how far back it has come, and going on for the 2 s. It stops when `limit` are found, at the beginning, or when
