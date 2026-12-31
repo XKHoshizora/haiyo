@@ -18,6 +18,7 @@ import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm
 import type { WriteLock } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { accountEligible, requirePrincipal } from "../session.ts";
+import { whileConnected } from "../while-connected.ts";
 import { FORWARD_MAX, storeForwards } from "./forward.ts";
 import { ALBUM_MIN, ATTACHMENTS_MAX, recordLineSchema, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
@@ -493,15 +494,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
   const search = async <T>(req: FastifyRequest, goesOn: boolean, run: (deps: SearchDeps, me: string) => Promise<T>): Promise<T> => {
     const me = await requirePrincipal(req);
     if (!goesOn) await searchRate(req, me.id);
-    const gone = new AbortController();
-    const leave = () => gone.abort(new AppError(400, "invalid_request"));
-    const { socket } = req.raw;
-    socket?.once("close", leave);
-    try {
-      return await run({ db, searches, config, signal: gone.signal }, me.id);
-    } finally {
-      socket?.off("close", leave);
-    }
+    return whileConnected(req, (signal) => run({ db, searches, config, signal }, me.id));
   };
   /** What both routes say of how far they looked (search.ts `Reached`). */
   const lookedTo = z.string().nullable();
