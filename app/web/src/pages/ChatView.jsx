@@ -652,7 +652,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => {
     if (find?.convId !== conv.id) return;
     closeSearch();
-    selecting.end();
+    if (find.q !== "") selecting.end();
     setSearching(find.q !== "");
     setQuery(find.q);
     dispatch({ type: "nav", patch: { find: null } });

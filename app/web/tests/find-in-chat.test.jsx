@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, group, principal, range, syncOf, wire } from "./fixtures.js";
 import { button, click, dialog, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { album, storedPdf, storedPng } from "./albums.js";
+import { openPath } from "../src/shell/bridge.js";
 
 beforeAll(() => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
@@ -561,6 +562,23 @@ describe("Back", () => {
     expect([picking(), searchOpen(), window.location.pathname, window.history.state.index, window.history.state.layers]).toEqual([false, false, `/chat/${G1}`, base, []]);
     fireEvent.click(button("搜索本会话"));
     expect(searchOpen()).toBe(true);
+  });
+
+  it("a hit of the list's search in this chat ends 多选, for it opens the chat's own; a tapped notification of this chat opens none and leaves what was ticked", async () => {
+    const searchAll = async () => ({ messages: [wire(G1, 180, ANN, "周六去爬山"), wire(G1, 175, BO, "爬山吗")], nextBefore: null, lookedTo: null, principals: {} });
+    await openFind(page([]), { api: { searchAll } });
+    fireEvent.change(screen.getByLabelText("搜索联系人、群聊、聊天记录"), { target: { value: "爬山" } });
+    await elapse(300);
+    await flush();
+    vi.useRealTimers();
+    await pickFrom(200);
+    const wait = () => act(async () => new Promise((done) => setTimeout(done, 80)));
+    openPath(`/chat/${G1}`);
+    await wait();
+    expect([picking(), searchOpen(), document.querySelectorAll(".msg-pick input:checked").length]).toEqual([true, false, 1]);
+    fireEvent.click(document.querySelector(".list-col mark").closest("button"));
+    await wait();
+    expect([picking(), searchOpen(), window.history.state.layers.length]).toEqual([false, true, 1]);
   });
 
   it("the panel's own way out while 多选 is on beside it, begun with the search open: the panel is gone, and stays gone", async () => {
