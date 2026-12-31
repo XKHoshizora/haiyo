@@ -11,6 +11,8 @@
 // supersedes, and Back steps over that one), so the app takes no history step of its own that a person's Back could race. A replace
 // of the app's first entry is not written in place (there is nothing below to step over to): the layer's entry is left first and the
 // page's own entry replaced. A navigation written after the close has settled (a later render) takes the step-then-write path too.
+// What a page does for a while (搜索本会话, 多选: ui/layers.js `useBackEntry`) owns such an entry too, but lies over nothing and stays as something
+// is opened from the page: that is pushed on top of it, on an entry that says what stays open under it (`kept`), and Back comes to its entry again.
 // Nothing is added to the history outside a gesture: a dialog held open by Back returns forward onto its own entry.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../data/store.jsx";
@@ -25,10 +27,10 @@ const notify = () => window.dispatchEvent(new Event(CHANGED));
 /**
  * An entry's state: `index` counts the app's own entries (0 for a cold start), `prev` is the key of the entry below; `layers`, the
  * modal layers open over the page (their ids, bottom to top: [] on a page's own entry); on a layer's entry, `under` is the page's own
- * {index, prev}; `supersedes`, on an entry written in place of a layer's for a replace, the key of the page entry it replaced in
- * effect; `superseded`, on that page entry once stepped over.
+ * {index, prev}; `kept`, the layers that stay open under this entry, their own being below it; `supersedes`, on an entry written in place
+ * of a layer's for a replace, the key of the page entry it replaced in effect; `superseded`, on that page entry once stepped over.
  */
-const entry = ({ index, prev, address, nav, viewer = null, layers = [] }) => ({
+const entry = ({ index, prev, address, nav, viewer = null, layers = [], kept = [] }) => ({
   af: 1,
   index,
   prev,
@@ -36,6 +38,7 @@ const entry = ({ index, prev, address, nav, viewer = null, layers = [] }) => ({
   overlay: address.overlay,
   viewer,
   layers,
+  kept,
   nav: nav ? Object.fromEntries(SOFT_KEYS.map((key) => [key, nav[key] ?? null])) : {},
 });
 const softOf = (nav) => entry({ index: 0, prev: null, address: { path: "", overlay: null }, nav }).nav;
@@ -77,6 +80,8 @@ window.addEventListener("popstate", (event) => {
 // ───────── modal layers: one entry each, at the address of the page under them
 /** The ids of the layers that own an entry, in the order they opened. */
 const layerList = [];
+/** Those of them that lie over nothing: open still after a move, they stay under what it opened. */
+const staying = new Set();
 /** A step the layers take themselves (off their own entries) is under way: the index it goes to, and what waits for its end. */
 let leaving = null;
 /** The popstate events of those steps: nobody redraws on them (the page under the layers is the page drawn). */
@@ -89,10 +94,13 @@ const LEAVE_WAIT_MS = 2000;
 const LEAVE_TRIES = 3;
 
 const layersOf = (st) => st?.layers ?? [];
+const keptOn = (st) => st?.kept ?? [];
+/** What stays open under an entry pushed over `st`. (Asked once the move is drawn: what went with it is not in the list any more.) */
+const keptOver = (st) => [...keptOn(st), ...layersOf(st)].filter((id) => staying.has(id) && layerList.includes(id));
 /** Whether this popstate is a step the layers took (off their own entries), not the person's Back or Forward. */
 export const isLayerTraversal = (event) => ownTraversals.has(event);
-/** Whether the entry the browser is at has the layer `id` on it (Back has not left it). */
-export const layerOnEntry = (id) => layersOf(read()).includes(id);
+/** Whether the entry the browser is at has the layer `id` on it, or under it (Back has not left it). */
+export const layerOnEntry = (id) => [...keptOn(read()), ...layersOf(read())].includes(id);
 
 function arrive() {
   const done = leaving;
@@ -130,13 +138,12 @@ function stepOwn(steps, after) {
 }
 /** Steps back over `steps` entries of layers, to the page's own; `after` runs once there. */
 const leave = (steps, after) => stepOwn(-steps, after);
-/** `run` once no entry of a layer is on top: now, or after those entries have been left. */
-function afterLayers(run, key = null) {
+/** `run` once the `on` entries of layers on top have been left (all of them, or all but those that stay): now when there are none. */
+function afterLayers(run, key = null, on = layersOf(read()).length) {
   if (leaving) {
     if (!key || !leaving.after.some((f) => f.key === key)) leaving.after.push(Object.assign(run, { key }));
     return;
   }
-  const on = layersOf(read()).length;
   if (on === 0) run();
   else leave(on, Object.assign(run, { key }));
 }
@@ -146,7 +153,7 @@ function afterLayers(run, key = null) {
  */
 function settleLayers() {
   if (leaving || shells === 0) return;
-  const want = [...layerList];
+  const want = layerList.filter((id) => !keptOn(read()).includes(id));
   const have = layersOf(read());
   let common = 0;
   while (common < have.length && common < want.length && have[common] === want[common]) common += 1;
@@ -189,15 +196,17 @@ const settleAfterPopstate = () => {
   }, 0);
 };
 
-/** A layer opened (ui/layers.js): it gets an entry on top of the page's. */
-export function openLayerEntry(id) {
+/** A layer opened (ui/layers.js): it gets an entry on top of the page's. `stays`: it lies over nothing, and stays under what the page opens. */
+export function openLayerEntry(id, stays = false) {
   if (!layerList.includes(id)) layerList.push(id);
+  if (stays) staying.add(id);
   settleSoon();
 }
 /** A layer closed: its entry is left (unless a navigation wrote over it first). */
 export function closeLayerEntry(id) {
   const at = layerList.indexOf(id);
   if (at >= 0) layerList.splice(at, 1);
+  staying.delete(id);
   settleSoon();
 }
 /**
@@ -262,7 +271,7 @@ const ownParentBelow = (st, parent) => st && st.index > 0 && st.prev === keyOf(p
  * In place of the one layer entry on top (`st`), the entry of `address`: for a push, where a push from the page under it would go;
  * for a replace, at the page's own index, superseding the page's entry (Back steps over it).
  */
-function writeOverLayer(st, address, nav, replace) {
+function writeOverLayer(st, address, nav, replace, kept = []) {
   const under = st.under ?? { index: Math.max(0, st.index - 1), prev: null };
   // The app's first entry (a deep link, a cold start): nothing of the app is below it to step over to, so it is not superseded but
   // replaced itself — the layer's entry is left first. The address and the screen then agree, and Back does what it does there.
@@ -280,7 +289,7 @@ function writeOverLayer(st, address, nav, replace) {
     seen.set(under.index, keyOf(address));
     supersededAt.add(under.index);
   } else {
-    replaceEntry(entry({ index: st.index, prev: st.prev, address, nav }), address.path);
+    replaceEntry(entry({ index: st.index, prev: st.prev, address, nav, kept }), address.path);
     seen.set(st.index, keyOf(address));
   }
   notify();
@@ -364,7 +373,7 @@ export function openViewerEntry(id) {
   viewerClosing = false;
   const st = read();
   const here = hereNow();
-  pushEntry(entry({ index: (st?.index ?? 0) + 1, prev: keyOf(here), address: here, nav: st?.nav, viewer: id }), here.path);
+  pushEntry(entry({ index: (st?.index ?? 0) + 1, prev: keyOf(here), address: here, nav: st?.nav, viewer: id, kept: keptOver(st) }), here.path);
   notify();
 }
 export function stepViewerEntry(id) {
@@ -453,23 +462,26 @@ export function useAppHistory({ nav, dispatch, resolves = null }) {
     if (move.navIntent === "none") return;
     // A click into a page that is not there (a search hit or a jump to a conversation that is not mine) writes no entry: the shell shows the notice and stays.
     if (move.navIntent === "push" && resolvesNow.current && !resolvesNow.current(move)) return;
-    const on = layersOf(st).length;
+    const replace = move.navIntent === "replace";
+    /** What stays open under the page opened: its entry is pushed over theirs. */
+    const kept = replace ? keptOn(st) : keptOver(st);
+    const on = layersOf(st).filter((id) => replace || !kept.includes(id)).length;
     // A move made over one layer's entry (a dialog that ends in a page) is written in its place, push or replace as it says.
     if (!leaving && on === 1) {
-      writeOverLayer(st, next, move, move.navIntent === "replace");
+      writeOverLayer(st, next, move, replace, kept);
       return;
     }
     // (Over more than one, or while the layers' own step is under way: written from the page under them once they are left.)
     if (leaving || on > 1) {
-      afterLayers(() => write(live.current), "nav");
+      afterLayers(() => write(live.current), "nav", on);
       return;
     }
     const index = st?.index ?? 0;
     // The intent is on the move (state/reducer.js): a page that is gone, or a form that ended in what it made, replaces the entry it leaves.
-    if (move.navIntent === "replace") {
-      replaceEntry(entry({ index, prev: st?.prev ?? null, address: next, nav: move }), next.path);
+    if (replace) {
+      replaceEntry(entry({ index, prev: st?.prev ?? null, address: next, nav: move, kept }), next.path);
     } else {
-      pushEntry(entry({ index: index + 1, prev: keyOf(here), address: next, nav: move }), next.path);
+      pushEntry(entry({ index: index + 1, prev: keyOf(here), address: next, nav: move, kept }), next.path);
     }
     seen.set(read()?.index ?? 0, keyOf(next));
     notify();
@@ -487,10 +499,10 @@ export function useAppHistory({ nav, dispatch, resolves = null }) {
   // Back and Forward (the browser's own): draw the entry reached. Nothing else — but an entry the app superseded (a page replaced from
   // a dialog) is stepped over in the direction the person went, before anything of it is drawn; and an entry of layers none of which is
   // open is stepped off, back to the page's own entry (the same page: it is drawn now). A step the layers took themselves reaches the
-  // page that is drawn already.
+  // page that is drawn already — or, off such an entry reached with Forward, the page that has replaced it since: that one is drawn.
   useEffect(() => {
     const onPop = (event) => {
-      if (isLayerTraversal(event)) return;
+      if (isLayerTraversal(event) && sameAddress(hereNow(), addressOf(live.current))) return;
       const st = read();
       const from = departed;
       // Superseded: marked once stepped over; or left from the entry that superseded it (one step); or not what this session last wrote
