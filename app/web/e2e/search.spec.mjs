@@ -6,7 +6,6 @@ import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs"
 import { storeOneFile, uploadApi } from "./support/albums.mjs";
 import { canControlService } from "./support/control.mjs";
 import { png, randomFile } from "./support/files.mjs";
-import { findRoutes } from "./support/find-routes.mjs";
 import { withDatabase } from "./support/words.mjs";
 import { chatPane, expectStored, hitFor, messageList, messagesWith, openChat, scrollState, searchEverywhere, sendText } from "./support/app.mjs";
 
@@ -172,11 +171,10 @@ test.describe("finding things in a chat", () => {
     const bo = await people.member("Bo", { open: false });
     const conversationId = await befriend(ann, bo);
     await fill(ann, bo, conversationId);
-    await findRoutes(ann, conversationId);
     const page = await people.openApp(ann);
     const chat = await openChat(page, bo.displayName);
     await chat.getByRole("button", { name: "搜索本会话" }).click();
-    return { ann, bo, page, chat, press: (name) => chat.getByRole("group", { name: "筛选" }).getByRole("button", { name, exact: true }).click() };
+    return { ann, bo, conversationId, page, chat, press: (name) => chat.getByRole("group", { name: "筛选" }).getByRole("button", { name, exact: true }).click() };
   }
   const box = (chat) => chat.getByRole("textbox", { name: "在本会话中搜索" });
 
@@ -189,7 +187,12 @@ test.describe("finding things in a chat", () => {
     await expect(tiles).toHaveCount(3);
     await expect(grid.getByRole("heading")).toHaveText(["本月", lastMonthsName]);
     await expect(messageList(chat)).toBeHidden();
-    await expect.poll(() => tiles.first().getByRole("presentation").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+    // (The small ones, which the service makes of 500×500, 400×640 and 640×400.)
+    for (const [i, size] of [[320, 320], [200, 320], [320, 200]].entries()) {
+      const small = tiles.nth(i).getByRole("presentation");
+      await expect(small).toHaveAttribute("src", /\/api\/pictures\/[^/]+\/small$/);
+      await expect.poll(() => small.evaluate((img) => [img.naturalWidth, img.naturalHeight])).toEqual(size);
+    }
 
     await tiles.nth(1).click();
     await expect(viewer).toContainText("海.png");
@@ -214,6 +217,25 @@ test.describe("finding things in a chat", () => {
     await expect(box(chat)).toHaveCount(0);
     await expect(messageList(chat)).toBeVisible();
     expect(page.url()).toBe(address);
+  });
+
+  test("a picture its sender recalls leaves the grid that is open, and closes the viewer that shows it", async ({ people }) => {
+    const { bo, conversationId, page, chat, press } = await filledChat(people);
+    const recall = async (seq) => expect((await bo.request.post(`/api/conversations/${conversationId}/messages/${seq}/recall`, { data: {} })).ok()).toBe(true);
+    const [rain, wind] = [await file(bo, conversationId, "雨.png", "image/png", png(300, 200)), await file(bo, conversationId, "风.png", "image/png", png(200, 300))];
+    const tiles = chat.getByRole("region", { name: "搜索结果" }).getByRole("button");
+    const viewer = page.getByRole("dialog");
+    await press("图片");
+    await expect(tiles).toHaveCount(5);
+    const address = await tiles.nth(1).getByRole("presentation").getAttribute("src");
+    await recall(rain);
+    await expect(tiles).toHaveCount(4);
+    expect((await bo.request.get(address)).status()).toBe(404);
+    await tiles.first().click();
+    await expect(viewer).toContainText("风.png");
+    await recall(wind);
+    await expect(viewer).toHaveCount(0);
+    await expect(tiles).toHaveCount(3);
   });
 
   test("files are the chat's cards, a link is its address, and words narrow them", async ({ people }) => {
@@ -264,7 +286,6 @@ test.describe("finding things in a chat", () => {
     await sendApi(bo, conversationId, "周六见");
     await sendApi(cy, conversationId, "周六我晚点到");
     await sendApi(bo, conversationId, "好的");
-    await findRoutes(ann, conversationId);
     const page = await people.openApp(ann);
     const chat = await openChat(page, title);
     await chat.getByRole("button", { name: "搜索本会话" }).click();
