@@ -4,8 +4,11 @@
 
 /** The keys of the navigation that are pages (an address and its overlay say all of them). */
 export const PAGE_KEYS = ["section", "pane", "convId", "view", "contactId", "agentId", "agentView", "settingsPage", "providerId", "detailsOpen"];
-/** Keys that are the state of a page, not a page: kept in the entry for Forward, never a new entry. */
-export const SOFT_KEYS = ["agentTab", "contactsKind"];
+/** Keys that are the state of a page, not a page, each with the section it is of: kept in that section's entries for Back and Forward, never a new entry. */
+const SOFT_IN = { agentTab: "agents", contactsKind: "contacts" };
+export const SOFT_KEYS = Object.keys(SOFT_IN);
+/** Those the entry at `path` keeps: Back to a chat says nothing of what 通讯录 was showing when that chat was opened. */
+export const softKeysAt = (path) => SOFT_KEYS.filter((key) => SOFT_IN[key] === sectionOfPath(path));
 /** Keys that are neither: a one-off request or note that is not a place (a message to scroll to, words to look for in the chat, a count of the chats opened to be written in, a conversation waited for, a form's field to focus...). */
 export const TRANSIENT_KEYS = ["addFriend", "opening", "focus", "find", "agentFocus", "agentNote", "providerCreated", "navIntent", "agentCard", "visit", "toWrite"];
 /**
@@ -81,7 +84,7 @@ export function navOfAddress({ path, overlay = null }) {
  */
 export function readEntry() {
   const st = window.history.state;
-  return st?.af ? { ...st, nav: Object.fromEntries(Object.entries(st.nav ?? {}).filter(([key]) => SOFT_KEYS.includes(key))) } : null;
+  return st?.af ? { ...st, nav: Object.fromEntries(Object.entries(st.nav ?? {}).filter(([key]) => softKeysAt(st.path ?? "").includes(key))) } : null;
 }
 /** The address the browser is at: the path and the overlay of our entry. */
 export const hereNow = () => ({ path: window.location.pathname, overlay: readEntry()?.overlay ?? null });

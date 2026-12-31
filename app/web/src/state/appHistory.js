@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../data/store.jsx";
 import { entity, isMyAgent } from "./selectors.js";
 import { isGroupConv } from "./social.js";
-import { SOFT_KEYS, addressOf, hereNow, keyOf, navOfAddress, parentOf, readEntry, sameAddress, sectionOfPath } from "./location.js";
+import { SOFT_KEYS, addressOf, hereNow, keyOf, navOfAddress, parentOf, readEntry, sameAddress, sectionOfPath, softKeysAt } from "./location.js";
 
 const CHANGED = "af-history";
 const read = readEntry;
@@ -39,9 +39,9 @@ const entry = ({ index, prev, address, nav, viewer = null, layers = [], kept = [
   viewer,
   layers,
   kept,
-  nav: nav ? Object.fromEntries(SOFT_KEYS.map((key) => [key, nav[key] ?? null])) : {},
+  nav: nav ? Object.fromEntries(softKeysAt(address.path).map((key) => [key, nav[key] ?? null])) : {},
 });
-const softOf = (nav) => entry({ index: 0, prev: null, address: { path: "", overlay: null }, nav }).nav;
+const softOf = (nav) => entry({ index: 0, prev: null, address: addressOf(nav), nav }).nav;
 const softSame = (a = {}, b = {}) => SOFT_KEYS.every((key) => (a[key] ?? null) === (b[key] ?? null));
 
 /** The entry the browser was on before the latest popstate, and the one it is on now (as this module last wrote or reached it). */

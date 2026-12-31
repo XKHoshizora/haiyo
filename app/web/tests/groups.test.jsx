@@ -763,6 +763,23 @@ describe("Agents in a group (batch 2C)", () => {
     expect(within(pickRow("小安")).getByRole("checkbox").checked).toBe(true);
   });
 
+  it("where nobody of the kind pressed can be chosen, the reason said is the true one: none at all is not all of them in the group, nor somebody blocked nobody", async () => {
+    await openApp({ sync: baseSync, social: social() });
+    await openProfile();
+    await click(button("添加成员"));
+    const press = (name) => click(within(dialog()).getByRole("tab", { name }));
+    await press("Agent");
+    expect(dialog().textContent).toContain("没有可以添加的 Agent：你还没有 Agent。");
+    cleanup();
+    const only = social();
+    const [friend] = only.friends;
+    await openApp({ sync: withAgents(CREATED), social: { ...only, friends: [friend], blocked: [friend] }, handlers });
+    await openMenuItem("发起群聊");
+    await press("好友");
+    expect(dialog().textContent).toContain("没有可以选择的好友。");
+    expect(dialog().textContent).not.toContain("还没有好友");
+  });
+
   it("friends and my Agents stand in 通讯录's order to be picked from, by name: not by account name, nor as they were made", async () => {
     const mine = [agentOf(AG1, { createdAt: at(1) }), agentOf(AG2, { handle: "cook", name: "厨师", conversationId: A2, createdAt: at(2) })];
     const known = [...PRINCIPALS, { ...agentPrincipal(AG1), ownerId: ME_ID }, { ...agentPrincipal(AG2, "cook", "厨师"), ownerId: ME_ID }];
@@ -805,7 +822,7 @@ describe("Agents in a group (batch 2C)", () => {
     expect(addMember).toHaveBeenCalledWith(G1, AG1);
     expect(within(dialog()).queryByRole("heading", { name: "我的 Agent" })).toBeNull();
     expect(within(dialog()).queryByRole("list", { name: "可添加的 Agent" })).toBeNull();
-    expect(dialog().textContent).toContain("没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。");
+    expect(dialog().textContent).toContain("没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了；你的 Agent 都已在群里。");
   });
 
   it("an Agent's row carries the Agent tag, its owner, and its intro · field; 共 N 位成员 counts everyone, the chat header people and Agents", async () => {

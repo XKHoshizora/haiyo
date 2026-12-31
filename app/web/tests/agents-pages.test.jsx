@@ -2704,6 +2704,42 @@ describe("contacts: 我的 Agent", () => {
     expect(rowNames()).toEqual(["小助手"]);
   });
 
+  it("Back to another page leaves what I pressed last: that page's entry says nothing of 通讯录", async () => {
+    await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })], social: { ...emptySocial(), friends: [PEOPLE[ANN]] } });
+    await goContacts();
+    await press("Agent");
+    await click(rail(/^消息/));
+    expect(window.history.state.nav).toEqual({});
+    await click(rail(/^通讯录/));
+    expect(pressed()).toBe("Agent");
+    await press("全部");
+    window.history.back();
+    await elapse(60);
+    expect(sectionShown()).toContain("消息");
+    await click(rail(/^通讯录/));
+    expect(pressed()).toBe("全部");
+  });
+
+  it("beside an open page the list's place is followed too: Back does not put an older one into the list pressed since", async () => {
+    await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })], social: { ...emptySocial(), friends: [PEOPLE[ANN], PEOPLE[BO]] } });
+    await goContacts();
+    const list = document.querySelector(".list-col .rows");
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 600 });
+    list.scrollTop = 500;
+    fireEvent.scroll(list);
+    await click(rowOf("小安"));
+    await press("Agent");
+    fireEvent.scroll(list);
+    await press("全部");
+    fireEvent.scroll(list);
+    expect(list.scrollTop).toBe(0);
+    window.history.back();
+    await elapse(60);
+    expect(window.location.pathname).toBe("/contacts");
+    expect(document.querySelector(".list-col .rows")).toBe(list);
+    expect(list.scrollTop).toBe(0);
+  });
+
   it("nobody of the kind pressed: says so; nobody at all: the two next steps, whatever is pressed", async () => {
     await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })], social: emptySocial() });
     await goContacts();

@@ -7,7 +7,7 @@ import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { accountOf, convTitle, entity, isAgent, myAgents, nameOf, ownNameOf, ownerNameOf, ownerOf, shownNameOf } from "../state/selectors.js";
 import { rowsByName } from "../state/nameOrder.js";
-import { CONTACT_KINDS, eligibleFriends, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
+import { CONTACT_KINDS, eligibleFriends, friendIds, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
 import { Pills } from "../ui/Pills.jsx";
@@ -145,7 +145,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
           {/* (Before my friends have come, and my Agents' friends too, not everybody is known yet: reading, not nobody.) */}
           {failed && <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>}
           {!failed && !shown.length && (friendsRead(state) && heldKnown
-            ? <p className="muted">{options.size === 0 ? "请先添加好友或创建 Agent。" : ofKind.length === 0 ? (kind === "friend" ? "还没有好友。" : "还没有 Agent。") : "换个名字或账号试试。"}</p>
+            ? <p className="muted">{options.size === 0 ? "请先添加好友或创建 Agent。" : ofKind.length === 0 ? (kind === "agent" ? "还没有 Agent。" : friendIds(state).length === 0 ? "还没有好友。" : "没有可以选择的好友。") : "换个名字或账号试试。"}</p>
             : <p className="muted" role="status">正在读取…</p>)}
           {shown.map((p) => (
             <label key={p.id}>
@@ -160,12 +160,14 @@ export function NewGroupModal({ initialAgent, onClose }) {
   );
 }
 
-/** What 添加成员 says where it has nobody to offer (first), or nobody the search names, by the kind pressed. */
-const NOBODY = {
-  all: ["没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。", "没有找到匹配的好友或 Agent。"],
-  friend: ["没有可以添加的好友：你的好友都已在群里，或被你拉黑了。", "没有找到匹配的好友。"],
-  agent: ["没有可以添加的 Agent：你的 Agent 都已在群里。", "没有找到匹配的 Agent。"],
-};
+/** Whom 添加成员 looks among, by the kind pressed. */
+const AMONG = { all: "好友或 Agent", friend: "好友", agent: " Agent" };
+/** Why it has nobody of that kind to offer. */
+function nobodyToAdd(kind, hasFriends, hasAgents) {
+  const friends = hasFriends ? "你的好友都已在群里，或被你拉黑了" : "你还没有好友";
+  const agents = hasAgents ? "你的 Agent 都已在群里" : "你还没有 Agent";
+  return `没有可以添加的${AMONG[kind]}：${kind === "friend" ? friends : kind === "agent" ? agents : `${friends}；${agents}`}。`;
+}
 
 /** "添加成员": my friends, then my own Agents that are not deleted and not in it yet. A friend watching through an Agent
  * already reads here but has no speaking seat, so is offered as well. In a group started with Agents it offers friends
@@ -179,7 +181,8 @@ export function AddMemberModal({ conv, onClose }) {
   const [kind, setKind] = useState(friendsOnly ? "friend" : "all");
   const offered = kind === "agent" ? [] : eligibleFriends(state, conv.members);
   const shown = offered.filter((id) => matchesPerson(state.people[id], query));
-  const agents = kind === "friend" ? [] : rowsByName(myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id)));
+  const mine = myAgents(state).filter((a) => !a.deleted);
+  const agents = kind === "friend" ? [] : rowsByName(mine.filter((a) => !conv.members.includes(a.id)));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
   // (The service refuses the 501st without a reason. The page sees it coming: the last place may have been taken while this list was open.)
   const full = groupFull(conv.members.length);
@@ -205,7 +208,7 @@ export function AddMemberModal({ conv, onClose }) {
       {full && <p className="muted" role="status">{groupErrorText("add", { code: "group_full" })}</p>}
       {shown.length + shownAgents.length === 0 && (kind !== "agent" && !friendsRead(state)
         ? <p className="muted" role="status">正在读取…</p>
-        : <p className="muted">{NOBODY[kind][offered.length + agents.length === 0 ? 0 : 1]}</p>)}
+        : <p className="muted">{offered.length + agents.length === 0 ? nobodyToAdd(kind, friendIds(state).length > 0, mine.length > 0) : `没有找到匹配的${AMONG[kind]}。`}</p>)}
       <ul className="member-rows people-rows" aria-label="可添加的好友">
         {shown.map((id) => (
           <li key={id}>

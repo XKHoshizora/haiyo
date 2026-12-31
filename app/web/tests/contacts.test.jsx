@@ -92,7 +92,9 @@ describe("contacts list", () => {
     await openRow("小安");
     for (const part of [".list-col", ".main-col"]) {
       const node = document.querySelector(part);
-      expect((node.textContent + (node.querySelector("input")?.placeholder ?? "")).replace(PRODUCT_NAME, "")).not.toMatch(/Agent|主人|以谁的身份|扩展|恢复/);
+      // (But for the row that chooses among the contacts.)
+      const presses = node.querySelector("[role=tablist]")?.textContent ?? "";
+      expect((node.textContent.replace(presses, "") + (node.querySelector("input")?.placeholder ?? "")).replace(PRODUCT_NAME, "")).not.toMatch(/Agent|主人|以谁的身份|扩展|恢复/);
     }
     expect(document.querySelector(".main-col select")).toBeNull();
   });
@@ -508,6 +510,12 @@ describe("an address book whose only contacts are other people's Agents", () => 
     expect(list.textContent).toContain("没能读取你添加的 Agent。");
     expect(list.textContent).not.toContain("还没有联系人");
     expect(document.querySelector(".main-col .start-here")).toBeNull();
+    // Under 好友 as well: the requests on my Agents, on top of every kind, come with that read.
+    await click(screen.getByRole("tab", { name: "好友" }));
+    expect(list.textContent).toContain("没能读取你添加的 Agent。");
+    expect(list.textContent).toContain("还没有好友");
+    await click(screen.getByRole("tab", { name: "Agent" }));
+    expect(list.textContent).not.toContain("还没有 Agent");
     fail = false;
     await click(within(list).getByRole("button", { name: "重试" }));
     await flush();

@@ -141,7 +141,8 @@ export function ContactsList() {
   const ofAgents = agentContactRowsFor(state, query);
   const none = requests.length === 0 && friends.length === 0 && agents.length === 0 && (withAgents ? ofAgents.count : ofAgents.incoming.length) === 0;
   const what = kind === "all" ? "联系人" : kind === "friend" ? "好友" : " Agent";
-  const failedNote = withAgents && state.agentContactsFailed && (
+  // (Under every kind: the requests on my Agents come with that read, and those stand on top of each.)
+  const failedNote = state.agentContactsFailed && (
     <li className="rows-note" role="status">
       没能读取你添加的 Agent。 <Btn small onClick={() => actions.refreshSocial()}>重试</Btn>
     </li>
@@ -230,8 +231,8 @@ export function ContactsList() {
         {none &&
           (query.trim()
             ? (read ? <li className="rows-empty">没有找到匹配的{what}</li> : <LoadingRow />)
-            : nothing && !state.agentContactsFailed ? <StartHere line="还没有联系人" inList />
-              : kind !== "all" && !failedNote && <li className="rows-empty">还没有{what}</li>)}
+            : nothing && !failedNote ? <StartHere line="还没有联系人" inList />
+              : kind !== "all" && !(withAgents && failedNote) && <li className="rows-empty">还没有{what}</li>)}
         </>
         )}
       </ul>

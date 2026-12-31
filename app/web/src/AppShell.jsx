@@ -242,13 +242,13 @@ function useDropStrayWindows(state, actions) {
 
 /**
  * The list a page was pushed over keeps its place: where one column shows the list or the page, the list is `display: none`
- * while a page is open, and a browser forgets the scroll of what it hid. The place is noted as the list is scrolled and put
- * back when the list shows again (Back from a conversation).
+ * while a page is open, and a browser forgets the scroll of what it hid. The place is noted as the list is scrolled — beside an open
+ * page too, where it is in sight — and put back when the list shows again (Back from a conversation).
  */
 function useKeepListScroll(pane, section) {
   const saved = useRef({ section: null, top: 0 });
   const note = (e) => {
-    if (pane === "list" && e.target.classList?.contains("rows")) saved.current = { section, top: e.target.scrollTop };
+    if (e.target.classList?.contains("rows") && (pane === "list" || e.target.clientHeight > 0)) saved.current = { section, top: e.target.scrollTop };
   };
   useLayoutEffect(() => {
     if (pane !== "list" || saved.current.section !== section) return;
