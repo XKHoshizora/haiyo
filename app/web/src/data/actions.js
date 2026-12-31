@@ -1334,8 +1334,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /**
    * One search request: the people it names join the model (so hits show names and avatars); the hits themselves are
-   * not kept here (they may lie far from the loaded messages). Resolves {ok, hits, nextBefore, lookedTo} or {ok: false, error}:
+   * not kept here (they may lie far from the loaded messages). Resolves {ok, hits, links, nextBefore, lookedTo} or {ok: false, error}:
    * `nextBefore` goes on from where it stopped, `lookedTo` is when the last message it looked at was sent; both null at the beginning.
+   * `links`: seq → the address in it, of a search for links.
    */
   async function runSearch(run, conversationId = null) {
     const token = epoch();
@@ -1344,7 +1345,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const page = await run();
       if (token !== epoch()) return { ok: false, error: dropped("stopped") };
       setModel(named(applyPrincipals(getModel(), page.principals), page.principals, ticket));
-      return { ok: true, hits: page.messages ?? [], nextBefore: page.nextBefore ?? null, lookedTo: page.lookedTo ?? null };
+      return { ok: true, hits: page.messages ?? [], links: page.links ?? {}, nextBefore: page.nextBefore ?? null, lookedTo: page.lookedTo ?? null };
     } catch (err) {
       const error = errorOf(err);
       if (token === epoch()) {
@@ -2270,9 +2271,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     unreadBelow: (conversationId, seen) => unreadBelow(getModel(), conversationId, seen),
     foundMessage,
     closeWindow: closeWindowOf,
-    /** `before`: the previous page's `nextBefore` (a seq here). */
-    searchConversation: (conversationId, { q, before, signal } = {}) =>
-      runSearch(() => api.searchConversation(conversationId, { q, before, limit: SEARCH_PAGE, signal }), conversationId),
+    /** `before`: the previous page's `nextBefore` (a seq here); `kind`, `from`: api/routes.js. */
+    searchConversation: (conversationId, { q, kind, from, before, signal } = {}) =>
+      runSearch(() => api.searchConversation(conversationId, { q, kind, from, before, limit: SEARCH_PAGE, signal }), conversationId),
+    /** The days of a month ("2026-11") something was said on → `{ok, value: {seqs: {day: seq}, first}}` (api/routes.js), or `{ok: false}`. */
+    conversationDays: (conversationId, month) =>
+      attempt(() => api.conversationDays(conversationId, month), {
+        map: ({ days, first }) => ({ seqs: Object.fromEntries(days.map(({ day, seq }) => [day, seq])), first: first ?? null }),
+        text: commonErrorText,
+      }),
     /** `before`: the previous page's `nextBefore` (an opaque cursor). */
     searchAll: ({ q, before, signal } = {}) => runSearch(() => api.searchAll({ q, before, limit: SEARCH_PAGE, signal })),
     setDraft: saveDraft,
