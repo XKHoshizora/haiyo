@@ -200,8 +200,8 @@ test.describe("finding things in a chat", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(viewer).toContainText("山.png");
     await viewer.getByRole("button", { name: "在聊天中查看" }).click();
+    // (「正在查看较早的消息」 may be there or not: so few messages later, what it brings may have joined the newest ones already.)
     await expect(messagesWith(chat, "山.png")).toBeInViewport();
-    await expect(chat.getByText("正在查看较早的消息")).toBeVisible();
     await expect(box(chat)).toHaveCount(0);
 
     await chat.getByRole("button", { name: "搜索本会话" }).click();
