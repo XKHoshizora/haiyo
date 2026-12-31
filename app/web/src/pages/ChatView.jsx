@@ -14,7 +14,7 @@ import { composerQuestion, writingHeld } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
-import { composing, isEscape } from "../ui/keys.js";
+import { isEnter, isEscape } from "../ui/keys.js";
 import { onUncovered, pageCovered, useBackEntry } from "../ui/layers.js";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
 import { GistDivider, useGistFold } from "./GistDivider.jsx";
@@ -305,7 +305,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const typedOnScreen = useOnScreenKeyboard();
   /** The keyboard's 搜索: what is typed is asked for already, so the key puts the keyboard away from over what was found. */
   const onBoxKey = (e) => {
-    if (typedOnScreen && e.key === "Enter" && !composing(e)) e.currentTarget.blur();
+    if (typedOnScreen && isEnter(e)) e.currentTarget.blur();
     else onSearchKey(e);
   };
   /** (Taken, so that it ends nothing else: 多选.) */

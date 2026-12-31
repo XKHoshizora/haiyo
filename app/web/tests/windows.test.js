@@ -347,10 +347,10 @@ describe("the searches", () => {
       searchAll: vi.fn(async () => ({ messages: [], nextBefore: null, lookedTo: null, principals: {} })),
     });
     const { layer } = await start(api);
-    expect(await layer.actions.searchConversation(G1, { q: "聚", before: 80 })).toEqual({ ok: true, hits, nextBefore: 50, lookedTo: "2026-11-03T08:00:00.000Z" });
+    expect(await layer.actions.searchConversation(G1, { q: "聚", before: 80 })).toEqual({ ok: true, hits, links: {}, nextBefore: 50, lookedTo: "2026-11-03T08:00:00.000Z" });
     expect(api.searchConversation).toHaveBeenCalledWith(G1, { q: "聚", before: 80, limit: 20 });
     expect(layer.getSnapshot().model.principals.p1.displayName).toBe("已离开");
-    expect(await layer.actions.searchAll({ q: "聚" })).toEqual({ ok: true, hits: [], nextBefore: null, lookedTo: null });
+    expect(await layer.actions.searchAll({ q: "聚" })).toEqual({ ok: true, hits: [], links: {}, nextBefore: null, lookedTo: null });
     expect(api.searchAll).toHaveBeenCalledWith({ q: "聚", before: undefined, limit: 20 });
   });
 

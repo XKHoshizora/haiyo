@@ -16,7 +16,7 @@ function chat() {
   state.siteModels = [];
   state.providers = {};
   state.agents.a = { reasoning: "none", model: null, id: "a", name: "A", mine: true, ownerId: "me" };
-  const conv = { id: "c", type: "agent", agentId: "a", members: ["me", "a"], messages: [], run: { id: "r", status: "running" } };
+  const conv = { id: "c", type: "agent", agentId: "a", members: ["me", "a"], messages: [], found: () => [], run: { id: "r", status: "running" } };
   state.convs.c = conv;
   return { state, conv };
 }
