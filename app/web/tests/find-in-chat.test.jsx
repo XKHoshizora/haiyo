@@ -484,6 +484,7 @@ describe("Back", () => {
       await new Promise((done) => setTimeout(done, 80));
     });
   const searchOpen = () => screen.queryByLabelText("在本会话中搜索") !== null;
+  const panel = () => document.querySelector(".side-col") !== null;
 
   it.each([["a phone", 390], ["a wide window", 1280]])("on %s 群资料 opened over the search goes with Back, and comes with Forward: the search is there after it, on the entry it had", async (_name, width) => {
     vi.stubGlobal("matchMedia", (query) => ({ matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }));
@@ -492,7 +493,6 @@ describe("Back", () => {
     vi.useRealTimers();
     const had = window.history.state;
     expect(had.layers).toHaveLength(1);
-    const panel = () => document.querySelector(".side-col") !== null;
     fireEvent.click(button("群资料"));
     await forward();
     expect([window.location.pathname, window.history.state.index, panel()]).toEqual([`/chat/${G1}/info`, had.index + 1, true]);
@@ -539,5 +539,40 @@ describe("Back", () => {
     await back();
     await back();
     expect([viewer(), searchOpen(), window.location.pathname]).toEqual([null, false, `/chat/${G1}`]);
+  });
+
+  /** Begins 多选 on a message of the chat, by its menu; then waits for the history to be in step. */
+  const pickFrom = async (seq) => {
+    fireEvent.contextMenu(document.querySelector(`li[data-msg="m${seq}"] .bubble`));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "多选" }));
+    await act(async () => new Promise((done) => setTimeout(done, 40)));
+  };
+  const picking = () => screen.queryByRole("toolbar", { name: "多选" }) !== null;
+
+  it.each([["a phone", 390], ["a wide window", 1280]])("on %s 多选 puts the search aside and is the one thing open: Back ends it, then leaves; the search is brought back as it was", async (_name, width) => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }));
+    await openFind(page([]));
+    vi.useRealTimers();
+    const base = window.history.state.index - 1;
+    await pickFrom(200);
+    expect([picking(), searchOpen(), window.history.state.index, window.history.state.layers.length]).toEqual([true, false, base + 1, 1]);
+    expect(screen.queryByRole("button", { name: "搜索本会话" }), "no second thing is opened over it").toBeNull();
+    await back();
+    expect([picking(), searchOpen(), window.location.pathname, window.history.state.index, window.history.state.layers]).toEqual([false, false, `/chat/${G1}`, base, []]);
+    fireEvent.click(button("搜索本会话"));
+    expect(searchOpen()).toBe(true);
+  });
+
+  it("the panel's own way out while 多选 is on beside it, begun with the search open: the panel is gone, and stays gone", async () => {
+    await openFind(page([]));
+    vi.useRealTimers();
+    fireEvent.click(button("群资料"));
+    await forward();
+    await pickFrom(200);
+    fireEvent.click(button("群资料"));
+    await forward();
+    expect([panel(), window.location.pathname]).toEqual([false, `/chat/${G1}`]);
+    await back();
+    expect([panel(), picking(), searchOpen(), window.location.pathname]).toEqual([false, false, false, `/chat/${G1}`]);
   });
 });

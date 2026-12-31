@@ -403,14 +403,13 @@ describe("多选", () => {
     expect(bar()).toBeNull();
   });
 
-  it("Escape in the chat's own search closes the search alone; what was ticked stays", async () => {
+  it("the chat's own search is not there while it is on, and is again after it", async () => {
     await open(MIXED);
+    const search = () => screen.queryByRole("button", { name: "搜索本会话" });
     await choose(1, "多选");
-    await click(screen.getByRole("button", { name: "搜索本会话" }));
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "在本会话中搜索" }), { key: "Escape" });
-    await flush();
-    expect(screen.queryByRole("textbox", { name: "在本会话中搜索" })).toBeNull();
-    expect(bar()).not.toBeNull();
+    expect(search()).toBeNull();
+    await click(within(bar()).getByRole("button", { name: "取消" }));
+    expect(search()).not.toBeNull();
   });
 
   it("on a phone the group's panel opened over the chat ends it: Back closes the panel at once", async () => {

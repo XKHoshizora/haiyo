@@ -12,7 +12,7 @@ not listed), tick up to 9, a line showing what is being sent, an optional 「留
 stays where one was. A chat it did not reach stays ticked in the sheet with the reason, and 「重试」 sends to those alone.
 
 **Several.** 「多选」 in the same menu: a box beside every message that can be forwarded, the composer's place taken by 「逐条转发」 「合并转发」 and
-「取消」. Then the same sheet. Up to 100 messages; 「逐条转发」 up to 20 (above that it is off and says 「超过 20 条，请用合并转发」).
+「取消」. Then the same sheet. (Since 2026-12-31 the chat's own search is put aside as 「多选」 begins and is not offered while it is on: one of them at a time.) Up to 100 messages; 「逐条转发」 up to 20 (above that it is off and says 「超过 20 条，请用合并转发」).
 
 **In the other chat.** A message of the forwarder's, looking like what was forwarded, with a small 「转发」 by its time — 「转发自 Agent」 when an
 Agent wrote it, for nobody should take that for a person's writing. Nothing says who wrote it or where. 合并转发 is one card: 「甲和乙的聊天记录」

@@ -308,7 +308,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
     if (typedOnScreen && isEnter(e)) e.currentTarget.blur();
     else onSearchKey(e);
   };
-  /** (Taken, so that it ends nothing else: 多选.) */
+  /** (Taken, so that it ends nothing else.) */
   const onSearchKey = (e) => {
     // (What lies over the page — a file opened from the results — takes it first.)
     if (pageCovered() || e.defaultPrevented || !isEscape(e)) return;
@@ -637,6 +637,11 @@ export function ChatView({ conv, covered = false, shown = true }) {
   // (The chat's panel lying over it ends it as well; a search is there again after the panel.)
   const selecting = useSelecting(conv, shown && !covered, listRef);
   useBackEntry(searching && shown, leaveSearch);
+  /** 多选 or the search, never both (each is what Back ends first): begun, it puts the search aside, and 搜索本会话 is not there while it is on. */
+  const pickSeveral = (msg) => {
+    setSearching(false);
+    selecting.start(msg);
+  };
 
   // Left on a phone (its list is shown again): a search put aside is over.
   useEffect(() => {
@@ -647,6 +652,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useEffect(() => {
     if (find?.convId !== conv.id) return;
     closeSearch();
+    selecting.end();
     setSearching(find.q !== "");
     setQuery(find.q);
     dispatch({ type: "nav", patch: { find: null } });
@@ -1144,7 +1150,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         <div className="chat-head-actions">
           {/* (With 会话资料 open beside the chat it is the first thing there, and the head has less room.) */}
           {!oneColumn && !about.open && <NewTopic conv={conv} inHead />}
-          <IconBtn ref={searchButton} label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (searching ? closeSearch() : setSearching(true))}><Search size={22} /></IconBtn>
+          {!selecting.on && <IconBtn ref={searchButton} label="搜索本会话" className="boxed" aria-pressed={searching} onClick={() => (searching ? closeSearch() : setSearching(true))}><Search size={22} /></IconBtn>}
           <IconBtn label={about.label} className="boxed" aria-pressed={about.open} onClick={() => (about.open ? up() : dispatch({ type: "nav", patch: about.patch }))}><Menu size={22} /></IconBtn>
         </div>
       </header>
@@ -1233,7 +1239,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
               ) : [
                 news && msg.seq !== null && msg.seq === newLine && newLine >= firstNew.current.seq ? <li key="first-new" className="msg-divider">以下是新消息</li> : null,
                 timeLine(`t:${msg.id}`, timeLines.get(msg.id)),
-                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? null : quote} onSelect={selecting.start} pick={selecting.pickOf(msg)} onJump={jumpTo} onOpenMember={setMemberOpen} />,
+                <MessageItem key={msg.id} fresh={fresh(msg)} remote={remote} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? null : quote} onSelect={pickSeveral} pick={selecting.pickOf(msg)} onJump={jumpTo} onOpenMember={setMemberOpen} />,
                 gistAfterId !== null && msg.id === gistAfterId ? <GistDivider key={`gist:${gistAt}`} state="done" agentName={agent?.name ?? convTitle(state, conv)} /> : null,
               ],
             )}
