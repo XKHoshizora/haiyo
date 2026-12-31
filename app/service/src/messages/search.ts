@@ -3,6 +3,7 @@ import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { forwardedTextSql } from "./forwarded.ts";
+import { firstAddress } from "./links.ts";
 import { attachmentsSql, MESSAGE_COLUMNS, notDesk, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 import { cardText } from "./choices.ts";
@@ -224,8 +225,8 @@ interface Words {
 const textsOf = (w: Words): Array<string | null> => [w.said, w.files, w.card];
 const anyOf = (matches: (text: string | null) => boolean) => (w: Words): boolean => textsOf(w).some(matches);
 
-/** The kinds a search finds: never a system notice; a tap only where what it says is looked at. */
-const kinds = (cards: boolean): string => (cards ? "m.kind in ('text', 'file', 'forward', 'tap')" : "m.kind in ('text', 'file', 'forward')");
+/** What any search may find: never a system notice, nor a message that was taken back or removed; a tap only where what it says is looked at. */
+const findable = (cards: boolean): string => `m.removed_at is null and m.kind in ('text', 'file', 'forward'${cards ? ", 'tap'" : ""})`;
 
 const PICKED = "question.body->'card'->'options'->>(m.body->>'option')::int";
 const CARD_WORDS = `case when m.kind='tap' then '${cardText("")}' || (${PICKED})
@@ -263,23 +264,30 @@ interface Range {
   within: string;
   /** Whether a message may be found. One that may not is passed over, and its words are not read. */
   may: string;
+  /** Whether words are looked at. Where not, whatever may be found is found, and the words of a batch stay locked. */
+  words: boolean;
   /** `cardJoin`, or nothing. */
   cards: string;
   /** An Agent's: the condition `cards` was made with; absent where no card is read. */
   cardsAlso?: string;
 }
 
-/** One batch: the next few messages of each chat asked, newest first, with the words of those that may be found. */
-async function readBatch(deps: SearchDeps, r: Range, bySeq: boolean, asks: Ask[]): Promise<Array<Place & Words>> {
+/**
+ * One batch: the next few messages of each chat asked, newest first, with the words of those that may be found. (`may` stands behind the
+ * table's name: a server that lists what it runs shows the first kilobyte of a statement.)
+ */
+async function readBatch(deps: SearchDeps, r: Range, bySeq: boolean, asks: Ask[]): Promise<Array<Place & Words & { may: boolean }>> {
   const n = r.values.length;
+  const opened = r.words ? "m.may" : "false";
   const { rows } = await inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, (t) =>
-    t.query<Omit<Place, "seq"> & Words & { seq: string }>(
-      `${r.first}select m.conversation_id as "conversationId", m.seq::text as seq, ${CREATED_AT_TEXT} as "createdAt",
-              case when m.may then ${SAID} end as said, case when m.may then ${FILE_NAMES} end as files, case when m.may then m.words end as card
+    t.query<Omit<Place, "seq"> & Words & { seq: string; may: boolean }>(
+      `${r.first}select m.conversation_id as "conversationId", m.seq::text as seq, ${CREATED_AT_TEXT} as "createdAt", m.may,
+              case when ${opened} then ${SAID} end as said, case when ${opened} then ${FILE_NAMES} end as files, case when ${opened} then m.words end as card
          from unnest($${n + 1}::uuid[], $${n + 2}::timestamptz[], $${n + 3}::bigint[], $${n + 4}::int[]) as chat (id, at, seq, few)
         cross join lateral (
-          select m.*, (${r.may}) as may, ${r.cards === "" ? "null::text" : "choice.words"} as words
+          select m.*, found.may, ${r.cards === "" ? "null::text" : "choice.words"} as words
             from messages m ${VISIBLE_JOIN}${r.joined}${r.cards}
+           cross join lateral (select (${r.may}) as may) found
            where m.conversation_id = chat.id and ${bySeq ? "m.seq < chat.seq" : "(m.created_at, m.seq) < (chat.at, chat.seq)"}${r.within}
            order by ${bySeq ? "m.seq desc" : "m.created_at desc, m.seq desc"}
            limit chat.few
@@ -290,7 +298,7 @@ async function readBatch(deps: SearchDeps, r: Range, bySeq: boolean, asks: Ask[]
   return rows.map((row) => ({ ...row, seq: Number(row.seq) }));
 }
 
-/** Goes back through `chats` as `r` says, for the messages that `hit` knows by their words; `near`: and on the same way for those that hold parts of them. */
+/** Goes back through `chats` as `r` says, for the messages that may be found and that `hit` knows by their words; `near`: and on the same way for those that hold parts of them. */
 const look = (
   deps: SearchDeps,
   r: Range,
@@ -301,9 +309,9 @@ const look = (
     ...o,
     who: r.values[0] as string,
     read: async (asks) =>
-      (await readBatch(deps, r, o.bySeq === true, asks)).map(({ conversationId, seq, createdAt, ...words }) => {
-        const looked = { conversationId, seq, createdAt, hit: hit(words) };
-        return near && !looked.hit ? { ...looked, ...near(words) } : looked;
+      (await readBatch(deps, r, o.bySeq === true, asks)).map(({ conversationId, seq, createdAt, may, ...words }) => {
+        const looked = { conversationId, seq, createdAt, hit: may && hit(words) };
+        return near && may && !looked.hit ? { ...looked, ...near(words) } : looked;
       }),
     ...(deps.signal ? { signal: deps.signal } : {}),
   });
@@ -333,10 +341,35 @@ export interface SearchPage<Before> extends Reached<Before> {
   principals: Record<string, SyncPrincipal>;
 }
 
-/** What a person may find, in one chat and in all alike: text and file messages and forwards, and where buttons are shown what those say. */
-function personRange(readerId: string, config: ReadConfig): Range {
+/** What a message can be looked for as in one chat. `file`: any that is not shown as a picture, a sound and a video too. */
+export const FOUND_AS = ["picture", "file", "link"] as const;
+/** What a message must be, besides holding the words. */
+export interface Narrowed {
+  /** `link`: a web address is written in it, which only its words tell (`searchConversation`). */
+  kind?: (typeof FOUND_AS)[number];
+  /** The id of whoever sent it: of a forward its forwarder, not whose words they are. */
+  from?: string;
+}
+
+/** What a record holds (合并转发) does not lie in the chat: only its words are found. */
+const NO_RECORD = "(m.body #> '{forwarded,record}') is distinct from 'true'::jsonb";
+/** (By `attachmentsSql`'s rule, so none that an operator took out.) */
+const holdsFile = (inline: boolean): string => `${attachmentsSql("m")} @> '[{"inline": ${inline}}]'::jsonb`;
+
+/**
+ * What a person may find, in one chat and in all alike: text and file messages and forwards, and where buttons are shown what those say;
+ * each only as long as there is anything of it to see (an operator may have taken its one file out; a tap says nothing to whoever may not
+ * read its question). Words that are locked are no white space, and white space is never locked (words/lock.ts).
+ */
+function personRange(readerId: string, config: ReadConfig, { kind, from }: Narrowed = {}): Range {
   const cards = config.chatChoices === "on";
-  return { values: [readerId], first: "", joined: "", within: "", may: kinds(cards), cards: cards ? cardJoin() : "" };
+  const values: unknown[] = [readerId];
+  const may = [findable(cards)];
+  if (from !== undefined) may.push(`m.sender_id = $${values.push(from)}::uuid`);
+  if (kind !== undefined) may.push(NO_RECORD);
+  if (kind === "picture" || kind === "file") may.push(holdsFile(kind === "picture"));
+  else may.push(`(${SAID} ~ '[^ \\t\\r\\n]' or ${attachmentsSql("m")} <> '[]'::jsonb${cards ? " or choice.words is not null" : ""})`);
+  return { values, first: "", joined: "", within: "", may: may.join(" and "), words: true, cards: cards ? cardJoin() : "" };
 }
 
 const reached = <Before>(next: Place | null, before: (place: Place) => Before): Reached<Before> => ({
@@ -346,37 +379,44 @@ const reached = <Before>(next: Place | null, before: (place: Place) => Before): 
 });
 
 /**
- * Hits in one conversation, newest first, behind number `before`. Null when the reader is not currently in it (never, left, removed, no
- * such conversation). What was found is read again under VISIBLE_JOIN, and rendering re-checks visibility per reader, so quotes of
- * messages they cannot see stay hidden.
+ * Hits in one conversation, newest first, behind number `before`: the messages that hold the words, where any are given, and are what
+ * `kind` and `from` say. Null when the reader is not currently in it (never, left, removed, no such conversation). What was found is read
+ * again under VISIBLE_JOIN, and rendering re-checks visibility per reader, so quotes of messages they cannot see stay hidden. `links`:
+ * with `kind` `link`, the first address of each hit as it is written, by its number.
  */
 export async function searchConversation(
   deps: SearchDeps,
   readerId: string,
   conversationId: string,
-  { q: term, before, limit }: SearchOptions & { before?: number },
+  { q: term, kind, from: sender, before, limit }: Partial<SearchOptions> & Narrowed & { before?: number; limit: number },
   config: ReadConfig,
-): Promise<SearchPage<number> | null> {
-  const r = personRange(readerId, config);
-  const hit = anyOf(holds(term));
+): Promise<(SearchPage<number> & { links?: Record<string, string> }) | null> {
+  const link = kind === "link" ? ({ said }: Words): string | null => (said === null ? null : firstAddress(said)) : null;
+  const r = { ...personRange(readerId, config, { kind, from: sender }), words: term !== undefined || link !== null };
+  const held = term === undefined ? () => true : anyOf(holds(term));
+  const hit = (w: Words): boolean => held(w) && (link === null || link(w) !== null);
   const from = before === undefined ? null : { createdAt: "infinity", conversationId, seq: before };
   const { hits, next } = await look(deps, r, hit, { chats: [conversationId], from, bySeq: true, limit, brief: from === null });
+  const n = r.values.length;
   return inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
     const { rows } = await t.query<(MessageRow & Words) | { [K in keyof MessageRow]: null }>(
       `select ${MESSAGE_COLUMNS}, m.said, m.files, m.card
          from memberships me
          left join lateral (
            select m.*, ${FOUND_WORDS(r)} from messages m ${VISIBLE_JOIN}${r.cards}
-            where m.conversation_id = me.conversation_id and m.seq = any($3::bigint[]) and ${r.may}
+            where m.conversation_id = me.conversation_id and m.seq = any($${n + 2}::bigint[]) and ${r.may}
          ) m on true
-        where me.conversation_id = $2 and me.principal_id = $1 and me.left_seq is null
+        where me.conversation_id = $${n + 1} and me.principal_id = $1 and me.left_seq is null
         order by m.seq desc`,
-      [readerId, conversationId, hits.map((h) => h.seq)],
+      [...r.values, conversationId, hits.map((h) => h.seq)],
     );
     if (rows.length === 0) return null; // not a current member
     const found = rows.filter((row): row is MessageRow & Words => row.id !== null && hit(row as MessageRow & Words));
     const messages = await toWireFor(t, readerId, found.map(toStored), config);
-    return { messages, ...reached(next, (place) => place.seq), principals: await principalsOf(t, messages, { id: readerId, config }) };
+    return {
+      messages, ...reached(next, (place) => place.seq), principals: await principalsOf(t, messages, { id: readerId, config }),
+      ...(link === null ? {} : { links: Object.fromEntries(found.map((row) => [row.seq, link(row)!])) }),
+    };
   });
 }
 
@@ -512,7 +552,7 @@ export interface SearchRow {
   seq: string;
   created_at: Date;
   sender_id: string;
-  /** `text`, `file` or `forward`, and with `choices` also `tap` (`kinds`). */
+  /** `text`, `file` or `forward`, and with `choices` also `tap` (`findable`). */
   kind: "text" | "file" | "forward" | "tap";
   /** What it says; with `choices` also what its buttons or its tap say. Of a `forward` these are NOT its sender's words. */
   text: string | null;
@@ -635,7 +675,7 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
   const window = o.window && { id: `${given(o.window.conversationId)}::uuid`, after: `${given(o.window.after)}::bigint`, upTo: `${given(o.window.upTo)}::bigint` };
   if (window) within += `\n        and (m.conversation_id <> ${window.id} or (m.seq > ${window.after} and m.seq <= ${window.upTo}))`;
 
-  const may = [kinds(!!o.choices), "(m.body -> 'fixed') is distinct from 'true'::jsonb"];
+  const may = [findable(!!o.choices), "(m.body -> 'fixed') is distinct from 'true'::jsonb"];
   if (o.from !== null) may.push(o.fromAccount ? `lower(${handleOf("sp")}) = lower(${given(o.from)}::text)` : senderNamed("sp", "m", `${given(o.from)}::text`));
   if (o.alsoVisibleTo) {
     may.push(`exists (select 1 from memberships ov
@@ -667,6 +707,7 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
     joined: " join principals sp on sp.id = m.sender_id",
     within,
     may: may.join("\n        and "),
+    words: true,
     ...(cardsAlso === undefined ? { cards: "" } : { cards: cardJoin(cardsAlso), cardsAlso }),
   };
 }

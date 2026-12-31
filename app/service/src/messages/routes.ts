@@ -24,7 +24,7 @@ import { ReadMarkers } from "./read-markers.ts";
 import { getMessage, getSentByTxn, listMessages, recordLinesOf, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
 import { discardRemovedFiles } from "./removed.ts";
-import { decodeSearchCursor, searchAll, searchConversation, type SearchDeps } from "./search.ts";
+import { decodeSearchCursor, FOUND_AS, searchAll, searchConversation, type SearchDeps } from "./search.ts";
 import { MESSAGE_TEXT_MAX, sendMessage, type SendInput } from "./send.ts";
 
 const empty = z.object({});
@@ -99,6 +99,16 @@ const forwardResult = z.object({ messages: z.array(wireMessageSchema), duplicate
 
 // Search terms (schemas.ts `searchTerm`): `%`, `_` and `\` are ordinary characters (see search.ts).
 const searchLimit = positiveIntString(50);
+/** What one chat is searched for: words (an empty box is none), what a message is, who sent it; at least one of the three. */
+const chatSearch = z
+  .object({
+    q: z.string().optional().transform((q) => (q?.trim() === "" ? undefined : q)).pipe(searchTerm.optional()),
+    kind: z.enum(FOUND_AS).optional(),
+    from: uuidParam.optional(),
+    before: positiveIntString().optional(),
+    limit: searchLimit.optional(),
+  })
+  .refine(({ q, kind, from }) => q !== undefined || kind !== undefined || from !== undefined, "nothing to look for");
 const searchCursor = z
   .string()
   .transform((s, ctx) => {
@@ -498,13 +508,18 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     {
       schema: {
         params: idParams,
-        querystring: z.object({ q: searchTerm, before: positiveIntString().optional(), limit: searchLimit.optional() }),
-        response: { 200: z.object({ messages: z.array(wireMessageSchema), nextBefore: z.number().nullable(), lookedTo, principals: principalMapSchema }) },
+        querystring: chatSearch,
+        response: {
+          200: z.object({
+            messages: z.array(wireMessageSchema), nextBefore: z.number().nullable(), lookedTo, principals: principalMapSchema,
+            links: z.record(z.string(), z.string()).optional(),
+          }),
+        },
       },
     },
     async (req) => {
-      const { q, before, limit = 20 } = req.query;
-      const page = await search(req, before !== undefined, (deps, me) => searchConversation(deps, me, req.params.id, { q, before, limit }, config));
+      const { limit = 20, ...query } = req.query;
+      const page = await search(req, query.before !== undefined, (deps, me) => searchConversation(deps, me, req.params.id, { ...query, limit }, config));
       if (!page) throw notFound();
       return page;
     },
