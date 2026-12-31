@@ -276,7 +276,7 @@ test.describe("finding things in a chat", () => {
     await expect(messagesWith(chat, "第55条")).toBeInViewport();
   });
 
-  test("in a group a member's words are found alone and with others; a phone 320 px wide holds all the presses and three pictures in a row", async ({ people }) => {
+  test("in a group a member's words are found alone and with others; a phone 320 px wide holds all the presses and three pictures in a row, and Back keeps the search under what was opened over it", async ({ people }) => {
     const ann = await people.member("Ann", { open: false, contextOptions: { viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true } });
     const [bo, cy] = [await people.member("Bo", { open: false }), await people.member("Cy", { open: false })];
     for (const friend of [bo, cy]) await befriend(ann, friend);
@@ -298,7 +298,31 @@ test.describe("finding things in a chat", () => {
     const tops = await tiles.evaluateAll((all) => all.map((tile) => Math.round(tile.getBoundingClientRect().top)));
     expect(tops.filter((top) => top === tops[0])).toHaveLength(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+    // 群资料 lies over it all: Back and Forward close and open it, and the search is where it was.
+    await chat.getByRole("button", { name: "群资料" }).click();
+    await expect(page).toHaveURL(/\/info$/);
+    const entries = await page.evaluate(() => window.history.length);
+    await page.goBack();
+    await expect(tiles).toHaveCount(4);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/info$/);
+    await page.goBack();
+    await expect(tiles).toHaveCount(4);
+    await expect(page).not.toHaveURL(/\/info$/);
+    expect(await page.evaluate(() => window.history.length)).toBe(entries);
     await presses.getByRole("button", { name: "图片" }).click();
+
+    // With nothing typed the messages are there: so too over a picture of theirs.
+    const viewer = page.getByRole("dialog");
+    await messageList(chat).locator("[data-image]").last().click();
+    await expect(viewer).toBeVisible();
+    await page.goBack();
+    await expect(viewer).toHaveCount(0);
+    await page.goForward();
+    await expect(viewer).toBeVisible();
+    await page.goBack();
+    await expect(box(chat)).toBeVisible();
 
     await presses.getByRole("button", { name: "成员" }).click();
     await page.getByRole("dialog", { name: "成员" }).getByRole("button", { name: bo.displayName }).click();
