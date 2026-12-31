@@ -146,6 +146,25 @@ describe("the presses under the box", () => {
     expect(document.activeElement).toBe(within(presses()).getByRole("button", { name: "图片" }));
   });
 
+  it("the search key of a phone's keyboard, or a finger on the results, puts that keyboard away; Enter on a computer leaves the box", async () => {
+    await openFind(page([wire(G1, 190, ANN, "周六见")]));
+    type("周六");
+    await elapse(300);
+    box().focus();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(document.activeElement).toBe(box());
+    fireEvent.touchMove(results());
+    expect(document.activeElement).toBe(document.body);
+    cleanup();
+    vi.stubGlobal("matchMedia", (query) => ({ matches: query === "(pointer: coarse)", media: query, addEventListener() {}, removeEventListener() {} }));
+    await openFind(page([]));
+    box().focus();
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    expect(document.activeElement).toBe(box());
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("closed, the search forgets what was pressed", async () => {
     const { searchConversation } = await openFind(page([]));
     await press("图片");

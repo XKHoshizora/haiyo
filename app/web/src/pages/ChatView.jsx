@@ -14,7 +14,7 @@ import { composerQuestion, writingHeld } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
-import { isEscape } from "../ui/keys.js";
+import { composing, isEscape } from "../ui/keys.js";
 import { onUncovered, pageCovered, useBackEntry } from "../ui/layers.js";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
 import { GistDivider, useGistFold } from "./GistDivider.jsx";
@@ -54,7 +54,7 @@ import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, ChevronsDown, ChevronsUp, X } from "../icons.js";
 import { NetLine } from "../ui/NetLine.jsx";
-import { useOneColumn } from "../ui/pointer.js";
+import { useOneColumn, useOnScreenKeyboard } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
 import { PICTURE_FAILED_LINE } from "../ui/pictureTiming.js";
 
@@ -301,6 +301,12 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const leaveSearch = () => {
     closeSearch();
     searchButton.current?.focus();
+  };
+  const typedOnScreen = useOnScreenKeyboard();
+  /** The keyboard's 搜索: what is typed is asked for already, so the key puts the keyboard away from over what was found. */
+  const onBoxKey = (e) => {
+    if (typedOnScreen && e.key === "Enter" && !composing(e)) e.currentTarget.blur();
+    else onSearchKey(e);
   };
   /** (Taken, so that it ends nothing else: 多选.) */
   const onSearchKey = (e) => {
@@ -1156,7 +1162,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
           {/* (Opened with something found there is something to look at: no keyboard comes up over it.) */}
-          <input autoFocus={query === "" && !narrowed} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
+          <input autoFocus={query === "" && !narrowed} enterKeyHint="search" value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={onBoxKey} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
           <span className="muted">{showHits && !filter.kind && search.status === "ready" && (found.length > 0 || !search.more) ? `${found.length}${search.more ? "+" : ""} 条结果` : ""}</span>
           <IconBtn label="关闭会话搜索" onClick={leaveSearch}><X size={16}/></IconBtn>
         </div>

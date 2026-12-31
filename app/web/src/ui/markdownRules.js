@@ -149,7 +149,7 @@ export const APP_CLASSES = new Set(
   picture-wait picture-frame picture-loader picture-stage picture-sources typing-status typing-host typing-indicator typing-wave ati-root typing-after ail ail-frame ail-fail ail-retry
   timers-row timers-page timers-new timers-empty timer-cards timer-card timer-card-body timer-card-foot timer-words timer-when timer-when-fields timer-wrong timer-place timer-form timer-picks
   timer-lines timer-line timer-what timer-ended timer-acts timer-change
-  find-presses find-name find-month find-grid find-tile find-foot find-files find-cal find-cal-head find-cal-failed search-hits record-line
+  find-presses find-name find-month find-grid find-tile find-foot find-files find-file-head find-cal find-cal-head find-cal-failed search-hits
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
   diagram diagram-file diagram-open diagram-tools diagram-name diagram-note diagram-stage
   record-card record-title record-count record-lines record-line record-head forward-what forward-note forward-missed msg-pick picking select-bar select-said composer-place

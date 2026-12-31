@@ -179,17 +179,19 @@ function FileLine({ hit: { view, files }, onGo }) {
   const from = useMemo(() => ({ who, at: view.at, atTitle: view.atTitle, createdAt: view.createdAt }), [who, view]);
   return (
     <li className="record-line">
-      <p className="record-head" id={head}>
-        <strong>{who}</strong>
-        {view.forwarded ? <ForwardedTag agent={view.forwarded.agent} /> : isAgent(state, view.from) && <Tag>Agent</Tag>}
-        <time dateTime={view.createdAt} title={view.atTitle}>{view.at}</time>
-      </p>
+      <div className="find-file-head">
+        <p className="record-head" id={head}>
+          <strong>{who}</strong>
+          {view.forwarded ? <ForwardedTag agent={view.forwarded.agent} /> : isAgent(state, view.from) && <Tag>Agent</Tag>}
+          <time dateTime={view.createdAt} title={view.atTitle}>{view.at}</time>
+        </p>
+        <Btn small variant="text" aria-describedby={head} onClick={onGo}>在聊天中查看</Btn>
+      </div>
       <DiagramFrom.Provider value={from}>
         <ul className="album-files">
           {files.map(({ item, msg }) => <li key={item.id}><SentFile item={item} msg={msg} /></li>)}
         </ul>
       </DiagramFrom.Provider>
-      <Btn small aria-describedby={head} onClick={onGo}>在聊天中查看</Btn>
     </li>
   );
 }
@@ -202,7 +204,12 @@ export function FoundInChat({ kind, found, search, top, onPick, onKeyDown }) {
   const place = useCallback((list) => {
     if (list) list.scrollTop = top.current;
   }, []);
-  const list = { ref: place, "aria-label": "搜索结果", onKeyDown, onScroll: (e) => (top.current = e.currentTarget.scrollTop) };
+  /** A finger that moves the list is done typing: the keyboard goes from over it. (A player's slider in the list keeps the focus.) */
+  const onTouchMove = (e) => {
+    const field = document.activeElement;
+    if (field?.matches("input") && !e.currentTarget.contains(field)) field.blur();
+  };
+  const list = { ref: place, "aria-label": "搜索结果", onKeyDown, onTouchMove, onScroll: (e) => (top.current = e.currentTarget.scrollTop) };
   const nothing = KINDS.find((k) => k.kind === kind)?.label;
   const foot = <SearchFooter search={{ ...search, hits: found }} emptyText={nothing ? `没有找到${nothing}` : "没有找到相关消息，请换个关键词"} atEnd />;
   /** (The viewer steps in the order of the chat.) */
