@@ -23,7 +23,7 @@ import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.
 import { readPage, type Page, type PageFailure } from "./reading/page.ts";
 import { PREVIEW_CHARS, previewFromText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
-import { createSmallPictures, SMALL_SIDE } from "./small.ts";
+import { createSmallPictures, SMALL_PER_ADDRESS_PER_MINUTE, SMALL_PER_PERSON_PER_MINUTE, SMALL_SIDE } from "./small.ts";
 import { assertAttachmentSpace, findDownloadable, findUnsent, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
 
@@ -599,12 +599,15 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
 
   /**
    * The picture small (small.ts), for whoever may see it. The caller keeps it and asks each time whether it is still theirs to see: 304,
-   * and nothing is read. No rate limit, as for its neighbours: two are made at a time, whoever asks for however many. No HEAD: it would
-   * make the picture to send nothing.
+   * and nothing is read. A grid asks once a tile, so its limits are its own, apart from the ceiling of the address (app.ts): scrolling
+   * through a large chat takes nothing from reading and sending. No HEAD: it would make the picture to send nothing.
    */
   const smallPicture = createSmallPictures(blobs);
-  app.withTypeProvider<ZodTypeProvider>().get("/api/pictures/:id/small", { schema: downloadSchema, exposeHeadRoute: false }, async (req, reply) => {
+  const smallLimit = perPrincipalLimit(app, SMALL_PER_PERSON_PER_MINUTE);
+  const smallPerAddress = { max: Math.max(1, Math.round(SMALL_PER_ADDRESS_PER_MINUTE * app.deps.config.rateLimitScale)), timeWindow: "1 minute" };
+  app.withTypeProvider<ZodTypeProvider>().get("/api/pictures/:id/small", { schema: downloadSchema, exposeHeadRoute: false, config: { rateLimit: smallPerAddress } }, async (req, reply) => {
     const me = await requirePrincipal(req);
+    await smallLimit(req, me.id);
     const allowed = async () => {
       const found = await findDownloadable(db, me.id, req.params.id);
       return found?.inline ? found : null;

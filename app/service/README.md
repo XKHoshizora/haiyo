@@ -1659,7 +1659,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 
 | What | Limit | Counted per |
 |---|---|---|
-| Every route together, but `GET /api/ws`, the connector's socket, `POST /api/conversations/:id/attachments`, the web client's files, and the routes below counted per client address instead (registration, the pairing routes, the push avatar link) | 1 200 (`GLOBAL_PER_ADDRESS_PER_MINUTE`, `src/app.ts`: ten times the largest budget of one person, so several people behind one address are never held; it keeps one client looping on a cheap route such as `GET /api/health` from holding the database pool). Counted first, before the shape, the session and the route's own limits (an onRequest hook) | client address (an IPv6 client's /64) |
+| Every route together, but `GET /api/ws`, the connector's socket, `POST /api/conversations/:id/attachments`, the web client's files, and the routes below counted per client address instead (registration, the pairing routes, the push avatar link, the small pictures) | 1 200 (`GLOBAL_PER_ADDRESS_PER_MINUTE`, `src/app.ts`: ten times the largest budget of one person on a route it counts, so several people behind one address are never held; it keeps one client looping on a cheap route such as `GET /api/health` from holding the database pool). Counted first, before the shape, the session and the route's own limits (an onRequest hook) | client address (an IPv6 client's /64) |
 | `POST /api/register` | 10 | client address |
 | `POST /api/auth/sign-in/email` | 10 per client address + e-mail, and 60 per client address; and 10 failed attempts (401) per e-mail in 10 minutes from any address (429 `sign_in_locked` `{"availableAt"}`; see the route) | address (+ e-mail, trimmed and lower-cased); e-mail |
 | `POST /api/auth/request-password-reset` | 10 per client address + e-mail, and 60 per client address (counters of its own) | address (+ e-mail) |
@@ -1691,6 +1691,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/whispers/:id/accept` + `POST /api/whispers/:id/decline` | 30 together | principal |
 | `GET /api/conversations/:id/search` + `GET /api/search` | 30 together; going on (`before`) is not counted | principal |
 | `POST /api/conversations/:id/attachments` | 200 per hour; at most 3 in progress, shared by all of your tabs (a 4th: 429 `{"error":"rate_limited","reason":"busy"}`). The slot is taken first and only an upload that holds one is counted toward the hour, so a `busy` refusal costs nothing of it; one refused later (too large, quota) is counted | principal |
+| `GET /api/pictures/:id/small` | 1 200, and 6 000 per client address (`src/attachments/small.ts`): a grid asks once a tile, for those the browser has too (304), and takes nothing from the first row's ceiling | principal; client address |
 | `GET /api/sync` | 60 | principal |
 | `GET /api/conversations/:id` | 120 | principal |
 | `POST /api/sync/catchup` | 60 | principal |
@@ -6267,7 +6268,8 @@ filename*=UTF-8''%E5%9B%BE%E7%89%87%E5%8E%9F%E5%9B%BE.png` (图片原图 with th
 moving one. `:id` is the picture's attachment id, and who may fetch it is decided by the same one statement as `GET /api/attachments/:id`,
 each time: everyone else, and for what is no picture or in no message, gets the same 404 `not_found`. `Cache-Control: private, no-cache` and
 an `ETag`: with it in `If-None-Match` the answer is 304, once it is decided that you may and before anything is read. One that cannot be made
-small is 422 `damaged` or 413 `too_big` (over 40 megapixels or 32 MiB). No rate limit of its own (Small pictures under Attachments), and no `HEAD`.
+small is 422 `damaged` or 413 `too_big` (over 32 MiB or 40 megapixels, a JPEG photo over 120: Small pictures under Attachments). 429 over limits of
+its own (Rate limits). No `HEAD`.
 
 ### Sync and realtime routes
 
@@ -11275,9 +11277,11 @@ ASCII `filename` (the name with unsafe characters replaced; `file` and the real 
 **Small pictures** (`src/attachments/small.ts`; `tests/small-pictures.test.ts`). `GET /api/pictures/:id/small` is made when it is asked for, by the
 one re-encode (`reencode.ts`), and never stored: the browser keeps it and asks each time whether it is still its reader's to see. Two are made
 at once for the whole service, by turns between people as the searches' batches are, in a line of their own (`src/turns.ts`): a page that asks
-for a hundred holds nobody up who asks for one, so there is no rate limit but the ceiling of every address (Rate limits). Whether the caller
-may see the picture is asked again when their turn has come. A caller who left is passed over, and a read under way for them is given up. One
-that could not be decoded is remembered by its file (2,000 of them, until the service starts again) and refused without being read again.
+for a hundred holds nobody up who asks for one. Whether the caller may see the picture is asked again when their turn has come. A caller who
+left is passed over, and a read under way for them is given up. One that could not be decoded is remembered by its file (2,000 of them, until
+the service starts again) and refused without being read again. A JPEG may have 120 megapixels, for it is decoded at an eighth of its size
+as it is read (two of them at once: some 35 MB beside their files, turned or not). One a decoder has to hold whole keeps the 40 of every other picture: a
+progressive one, one whose colours lie one after the other, and one with a gain map (its header does not tell; an upload loses it).
 
 **Memory changes** (`memory_changes`) are cleaned by a periodic run of their own (`src/memory/sweep.ts`, `CHANGE_KEEP_DAYS` = 30; every `MEMORY.changesSweepMs`, an hour by default, `0` for no timer; it does not depend on the attachment sweep or `SWEEP_INTERVAL_MINUTES`, and `attachments:sweep` runs it by hand too): a change that is over (applied, undone, discarded) is deleted 30 days after it was resolved (made, for one applied at once), so an undo of it answers 404; a pending one 30 days old is discarded (asked again in the update itself: one confirmed while the sweep waited for it stays applied). Bounded: batches of 500 rows, at most 20 batches of each kind a run (the rest on the next run), found by the index `(status, resolved_at)` (migration `041_memory_changes_sweep_index.sql`). The notice of a change that is gone stays in the conversation: see `status: "expired"` under the memory notice.
 

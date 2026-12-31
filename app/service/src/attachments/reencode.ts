@@ -1,12 +1,12 @@
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 
 /**
  * THE decode → re-encode step for a picture the service will store and show (the Agent's look, design 2026-12-07 §4 "One clean image
  * first"; image generation in chat uses the same one). It turns whatever bytes were given into one clean still image:
  *  - only PNG, JPEG, WebP and GIF are decoded at all (read from the bytes' header, never from a declared type); anything else — SVG,
  *    TIFF, HEIF, text, a cut-off file — is refused before a pixel is decoded (`undecodable`);
- *  - the input may have at most `REENCODE_MAX_INPUT_PIXELS` pixels (its header's width × height): more is refused before decoding
- *    (`too_many_pixels`);
+ *  - the input may have at most `REENCODE_MAX_INPUT_PIXELS` pixels (its header's width × height), or what `maxInputPixels` makes of its
+ *    header: more is refused before decoding (`too_many_pixels`);
  *  - only the first frame of an animated image is read;
  *  - the EXIF orientation is applied, so the result is upright;
  *  - nothing of the input's metadata is written: no EXIF (GPS included), no XMP, no IPTC, no ICC profile (colours are converted to
@@ -53,9 +53,9 @@ const inputOptions = (maxInputPixels: number) => ({ limitInputPixels: maxInputPi
 
 export async function reencodeImage(
   input: Buffer,
-  o: { longSide: number; format: ReencodeFormat; maxInputPixels?: number; quality?: number; square?: boolean },
+  o: { longSide: number; format: ReencodeFormat; maxInputPixels?: (header: Metadata) => number; quality?: number; square?: boolean },
 ): Promise<Reencoded> {
-  const max = o.maxInputPixels ?? REENCODE_MAX_INPUT_PIXELS;
+  let max = REENCODE_MAX_INPUT_PIXELS;
   let format: string | undefined;
   let width = 0;
   let height = 0;
@@ -65,6 +65,7 @@ export async function reencodeImage(
     format = meta.format;
     width = meta.width ?? 0;
     height = meta.height ?? 0;
+    if (o.maxInputPixels) max = o.maxInputPixels(meta);
   } catch {
     throw new ReencodeRefused("undecodable");
   }
