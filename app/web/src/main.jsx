@@ -13,6 +13,7 @@ import "./styles/display-cards.css";
 import "./styles/chart.css";
 import "./styles/file-viewer.css";
 import "./styles/forward.css";
+import "./styles/find.css";
 import { installStaleChunkReload } from "./staleChunk.js";
 import { startShell } from "./shell/bridge.js";
 import { startWebPush } from "./shell/webPush.js";

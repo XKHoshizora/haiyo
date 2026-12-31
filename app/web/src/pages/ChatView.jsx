@@ -15,7 +15,7 @@ import { useExpiryTick } from "./ErrandQuestion.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { ConvAvatar, Btn, HeadCounts, IconBtn, Notice, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
-import { onUncovered, pageCovered } from "../ui/layers.js";
+import { onUncovered, pageCovered, useBackEntry } from "../ui/layers.js";
 import { AgentModelSwitch } from "./ModelPicker.jsx";
 import { GistDivider, useGistFold } from "./GistDivider.jsx";
 import { MarkdownView, NEWEST_NEAR } from "../ui/markdownView.jsx";
@@ -46,10 +46,10 @@ import {
   useDecision,
 } from "./AgentChatBits.jsx";
 import { forgetSourcesChoices } from "./WebSources.jsx";
-import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
+import { FindPresses, FoundInChat, NO_FILTER, filterKey, useFound } from "./FindInChat.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
-import { externalRunLine, isReplying, placeWhispers, searchHitView, whispersBeside } from "../data/viewmodel.js";
+import { externalRunLine, isReplying, placeWhispers, whispersBeside } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, ChevronsDown, ChevronsUp, X } from "../icons.js";
@@ -280,19 +280,21 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const oneColumn = useOneColumn();
   const up = useUp();
   /**
-   * 搜索本会话 is open, and what is looked for. A hit that is opened puts the search aside with its words, what it found and where I was in it
-   * (`hitsTop`): 搜索本会话 brings all of it back, until it is closed (`closeSearch`) or the chat is left.
+   * 搜索本会话 is open, and what is looked for: the words, and the presses under them (`filter`). A hit that is opened puts the search aside with
+   * both, what it found and where I was in it (`hitsTop`): 搜索本会话 brings all of it back, until it is closed (`closeSearch`) or the chat is left.
    */
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState(NO_FILTER);
   const hitsTop = useRef(0);
-  const hitsList = useCallback((list) => {
-    if (list) list.scrollTop = hitsTop.current;
-  }, []);
+  const narrow = (patch) => {
+    setFilter((held) => ({ ...held, ...patch }));
+    hitsTop.current = 0;
+  };
   const closeSearch = () => {
     setSearching(false);
     setQuery("");
-    hitsTop.current = 0;
+    narrow(NO_FILTER);
   };
   /** Closed from inside its row, which goes: the focus goes back to what opened it. */
   const searchButton = useRef(null);
@@ -302,7 +304,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   };
   /** (Taken, so that it ends nothing else: 多选.) */
   const onSearchKey = (e) => {
-    if (!isEscape(e)) return;
+    // (What lies over the page — a file opened from the results — takes it first.)
+    if (pageCovered() || e.defaultPrevented || !isEscape(e)) return;
     e.preventDefault();
     leaveSearch();
   };
@@ -364,7 +367,8 @@ export function ChatView({ conv, covered = false, shown = true }) {
   const firstRead = conv.tail && !detached;
   const firstId = messages[0]?.id ?? null;
   const topSeq = messages[0]?.seq ?? null;
-  const showHits = searching && q !== "";
+  const narrowed = filterKey(filter);
+  const showHits = searching && (q !== "" || narrowed !== "");
   const wasShowingHits = useRef(false);
   // (Here, while the list is drawn as it was. At its newest message there is no place to keep: it stays there. Under the results nothing is drawn:
   // the place is the one it had as they came, kept until they go.)
@@ -383,8 +387,13 @@ export function ChatView({ conv, covered = false, shown = true }) {
   useLayoutEffect(() => {
     previous.current = { id: conv.id, seq: conv.lastSeq, sending: last?.seq === null };
   }, [conv.id, conv.lastSeq, last?.seq]);
-  const search = useMessageSearch(query, (term, before, signal) => actions.searchConversation(conv.id, { q: term, before, signal }), { scope: conv.id, recalls: state.recalls, shown: shown && searching });
-  const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
+  const search = useMessageSearch(
+    query,
+    (term, before, signal) =>
+      actions.searchConversation(conv.id, { q: term || undefined, kind: filter.kind ?? undefined, from: (filter.from === ME ? state.account?.id : filter.from) ?? undefined, before, signal }),
+    { scope: conv.id, shown: shown && searching, filter: narrowed },
+  );
+  const found = useFound(conv, search, filter.kind);
   const jumpTo = useJumpTo();
   const focus = state.nav.focus;
   // Where the unread begins (docs/design/2026-12-24-chat-list.md): taken once as the chat comes on screen with its lines (nothing new can be
@@ -621,6 +630,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
 
   // (The chat's panel lying over it ends it as well: Back is the panel's then.)
   const selecting = useSelecting(conv, shown && !covered, listRef);
+  useBackEntry(searching && shown && !covered, leaveSearch);
 
   // Left on a phone (its list is shown again): a search put aside is over.
   useEffect(() => {
@@ -1145,12 +1155,13 @@ export function ChatView({ conv, covered = false, shown = true }) {
       {searching && (
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />
-          {/* (Opened with words in it there is something to read: no keyboard comes up over it.) */}
-          <input autoFocus={query === ""} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
-          <span className="muted">{showHits && search.status === "ready" && (hits.length > 0 || !search.more) ? `${hits.length}${search.more ? "+" : ""} 条结果` : ""}</span>
+          {/* (Opened with something found there is something to look at: no keyboard comes up over it.) */}
+          <input autoFocus={query === "" && !narrowed} value={query} maxLength={100} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} placeholder="在本会话中搜索" aria-label="在本会话中搜索" />
+          <span className="muted">{showHits && !filter.kind && search.status === "ready" && (found.length > 0 || !search.more) ? `${found.length}${search.more ? "+" : ""} 条结果` : ""}</span>
           <IconBtn label="关闭会话搜索" onClick={leaveSearch}><X size={16}/></IconBtn>
         </div>
       )}
+      {searching && <FindPresses conv={conv} filter={filter} onFilter={narrow} onDay={(seq) => pickHit({ seq })} onKeyDown={onSearchKey} />}
       {/* (While P's question card is open in a conversation closed to ordinary messages, nothing says a rule: the chip is simply the way.) */}
       {block && !block.saidThere && (
         <Notice
@@ -1179,14 +1190,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
           {conv.unread > 0 ? `，有 ${conv.unread} 条新消息` : ""}
         </Notice>
       )}
-      {showHits && (
-        <ul className="rows search-hits" aria-label="搜索结果" ref={hitsList} onScroll={(e) => (hitsTop.current = e.currentTarget.scrollTop)}>
-          {hits.map((hit) => (
-            <ChatHitRow key={hit.key} hit={hit} q={search.q} onPick={pickHit} />
-          ))}
-          <SearchFooter search={search} emptyText="没有找到相关消息，请换个关键词" />
-        </ul>
-      )}
+      {showHits && <FoundInChat key={narrowed} kind={filter.kind} found={found} search={search} top={hitsTop} onPick={pickHit} onKeyDown={onSearchKey} />}
       {news && !reached && !detached && !showHits && (
         <NewPill count={news.count} onClick={toFirstNew} />
       )}

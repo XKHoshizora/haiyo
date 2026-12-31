@@ -100,7 +100,7 @@ export const KATEX_CLASS = /^[A-Za-z][\w-]{0,40}$/;
 export const isKatexRootClass = (name) => name === "katex" || name === "katex-display" || name === "katex-error";
 
 /**
- * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css, styles/chart.css, styles/timers.css, styles/forward.css) style: one in KaTeX's output would take the app's look (KaTeX's
+ * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css, styles/display-cards.css, styles/chart.css, styles/timers.css, styles/forward.css, styles/find.css) style: one in KaTeX's output would take the app's look (KaTeX's
  * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
@@ -149,6 +149,7 @@ export const APP_CLASSES = new Set(
   picture-wait picture-frame picture-loader picture-stage picture-sources typing-status typing-host typing-indicator typing-wave ati-root typing-after ail ail-frame ail-fail ail-retry
   timers-row timers-page timers-new timers-empty timer-cards timer-card timer-card-body timer-card-foot timer-words timer-when timer-when-fields timer-wrong timer-place timer-form timer-picks
   timer-lines timer-line timer-what timer-ended timer-acts timer-change
+  find-presses find-name find-month find-grid find-tile find-foot find-files find-cal find-cal-head find-cal-failed search-hits record-line
   staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
   diagram diagram-file diagram-open diagram-tools diagram-name diagram-note diagram-stage
   record-card record-title record-count record-lines record-line record-head forward-what forward-note forward-missed msg-pick picking select-bar select-said composer-place

@@ -93,14 +93,22 @@ export function ImageViewerProvider({ messages, children }) {
   );
 }
 
-/** The same for the pictures (`images`, as `viewerImages` has them) of a list that is a layer itself (an opened record, pages/Forwarded.jsx): the viewer is one more over it, with its own history entry. */
-export function LayerViewerProvider({ images, children }) {
+/**
+ * The same for the pictures (`images`, as `viewerImages` has them) of a list that is not the conversation's (an opened record, pages/Forwarded.jsx;
+ * the pictures found in a chat, pages/FindInChat.jsx): the viewer is a layer with its own history entry. `extra(image)`: what its bar carries
+ * for the picture shown. It stays on that picture as others come before it, and closes when it is no longer among them.
+ */
+export function LayerViewerProvider({ images, extra = null, children }) {
   const [opened, setOpened] = useState(null);
-  const api = useMemo(() => ({ open: (id, opener) => setOpened({ id, opener, index: images.findIndex((m) => m.id === id) }) }), [images]);
+  const api = useMemo(() => ({ open: (id, opener) => setOpened({ id, opener, shown: id }) }), []);
+  const index = opened ? images.findIndex((m) => m.id === opened.shown) : -1;
+  useEffect(() => {
+    if (opened && index < 0) setOpened(null);
+  }, [opened, index]);
   return (
     <ViewerContext.Provider value={api}>
       {children}
-      {opened && opened.index >= 0 && createPortal(<Viewer images={images} index={opened.index} opener={opened.opener} openedId={opened.id} onShow={(index) => setOpened({ ...opened, index })} onClose={() => setOpened(null)} layer />, document.body)}
+      {index >= 0 && createPortal(<Viewer images={images} index={index} opener={opened.opener} openedId={opened.id} onShow={(i) => setOpened({ ...opened, shown: images[i].id })} onClose={() => setOpened(null)} layer extra={extra?.(images[index])} />, document.body)}
     </ViewerContext.Provider>
   );
 }
