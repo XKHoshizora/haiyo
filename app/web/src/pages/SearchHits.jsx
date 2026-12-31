@@ -78,16 +78,16 @@ export function Highlight({ text, q }) {
  * (after every answer it is looked at anew, by an observer of its own) — but not after an error, which only 重试 follows.
  */
 export function SearchFooter({ search, emptyText, atEnd = false }) {
-  const { status, hits, more, looking, lookedTo, error, goOn } = search;
+  const { status, hits, more, looking, waits, lookedTo, error, goOn } = search;
   const line = useRef(null);
   const watched = atEnd && typeof IntersectionObserver === "function";
-  const waits = watched && status === "ready" && more && !looking && !error;
+  const watching = watched && waits;
   useEffect(() => {
-    if (!waits) return undefined;
+    if (!watching) return undefined;
     const watcher = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && goOn(), { root: line.current.closest(".rows"), rootMargin: "0px 0px 400px" });
     watcher.observe(line.current);
     return () => watcher.disconnect();
-  }, [waits, goOn]);
+  }, [watching, goOn]);
   const note = (text, action = null) => (
     <li className="rows-empty" role="status">
       {text}
