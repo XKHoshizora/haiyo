@@ -734,6 +734,35 @@ describe("Agents in a group (batch 2C)", () => {
     expect(toastText()).toBe("已添加小助手");
   });
 
+  it("both dialogs have 通讯录's 全部, 好友 and Agent: an Agent is one press away, whoever is ticked stays ticked, and the dialog keeps its height", async () => {
+    await openApp({ sync: withAgents(CREATED), social: social(), handlers });
+    await openProfile();
+    await click(button("添加成员"));
+    const press = (name) => click(within(dialog()).getByRole("tab", { name }));
+    expect(dialog().className).toContain("modal-steady");
+    await press("Agent");
+    expect(namesIn("可添加的好友")).toEqual([]);
+    expect(namesIn("可添加的 Agent")).toEqual(["小助手"]);
+    await press("好友");
+    expect(namesIn("可添加的好友")).toEqual(["朵拉"]);
+    expect(within(dialog()).queryByRole("list", { name: "可添加的 Agent" })).toBeNull();
+    fireEvent.change(within(dialog()).getByLabelText("搜索好友或我的 Agent"), { target: { value: "小助手" } });
+    expect(dialog().textContent).toContain("没有找到匹配的好友。");
+    await click(dialogButton("完成"));
+
+    await openMenuItem("发起群聊");
+    const names = () => [...dialog().querySelectorAll("fieldset label small")].map((x) => x.textContent);
+    fireEvent.click(within(pickRow("小安")).getByRole("checkbox"));
+    await press("Agent");
+    expect(names()).toEqual(["@scribe", "@helper"]);
+    expect(dialog().textContent).toContain("已选 1 位");
+    fireEvent.click(within(pickRow("小助手")).getByRole("checkbox"));
+    expect(dialog().textContent).toContain("已选 2 位");
+    await press("好友");
+    expect(names()).toEqual(["@bo", "@dora", "@ann"]);
+    expect(within(pickRow("小安")).getByRole("checkbox").checked).toBe(true);
+  });
+
   it("friends and my Agents stand in 通讯录's order to be picked from, by name: not by account name, nor as they were made", async () => {
     const mine = [agentOf(AG1, { createdAt: at(1) }), agentOf(AG2, { handle: "cook", name: "厨师", conversationId: A2, createdAt: at(2) })];
     const known = [...PRINCIPALS, { ...agentPrincipal(AG1), ownerId: ME_ID }, { ...agentPrincipal(AG2, "cook", "厨师"), ownerId: ME_ID }];

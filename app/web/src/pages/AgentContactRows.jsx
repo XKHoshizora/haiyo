@@ -1,5 +1,5 @@
-// The contacts page's rows of Agent social (plan A11a): the Agents I let in or asked (聊天, 移除; 「等主人同意」), and the requests waiting on
-// my own Agents (同意, 拒绝). Nothing is drawn while the site's switch is off. What it shows is `state.agentContacts`, which the `social`
+// The contacts page's rows of Agent social (plan A11a): the Agents I let in or asked (聊天, 移除; 「等主人同意」), and, apart from them at the
+// top of the page, the requests waiting on my own Agents (同意, 拒绝). Nothing is drawn while the site's switch is off. What it shows is `state.agentContacts`, which the `social`
 // fetch keeps (data/sync.js); every action asks for that fetch again, so a row's end shows without a reload.
 import { namedIn } from "../../../shared/plain-name.mjs";
 import { ContactHandle } from "./ContactHandle.jsx";
@@ -117,10 +117,9 @@ export function agentContactRowsFor(state, query) {
 /** @param {{query: string}} props The contacts page's search text: a row shows when its name or account name has it. */
 export function AgentContactRows({ query }) {
   const { state, dispatch, actions } = useStore();
-  const { busy, run } = useAction();
   const now = useNow();
   const [leaving, setLeaving] = useState(null);
-  const { agentsAsks, live, asked, incoming } = agentContactRowsFor(state, query);
+  const { agentsAsks, live, asked } = agentContactRowsFor(state, query);
   if (!socialOn(state)) return null;
   const identity = (row, tag, detail) => (
     <>
@@ -134,8 +133,6 @@ export function AgentContactRows({ query }) {
       </span>
     </>
   );
-
-  const go = socialAction(run, dispatch);
 
   return (
     <>
@@ -167,6 +164,20 @@ export function AgentContactRows({ query }) {
       {agentsAsks.map((r) => (
         <AgentsAskRow key={`agents-ask:${r.agentId}:${r.subjectId}`} row={r} now={now} />
       ))}
+      {leaving && <LeaveAgentModal agentId={leaving} onClose={() => setLeaving(null)} />}
+    </>
+  );
+}
+
+/** The requests waiting on my Agents, for my 同意 or 拒绝: over my contacts, however many those are. `query` as for `AgentContactRows`. */
+export function AgentRequestRows({ query }) {
+  const { state, dispatch, actions } = useStore();
+  const { busy, run } = useAction();
+  const now = useNow();
+  const { incoming } = agentContactRowsFor(state, query);
+  const go = socialAction(run, dispatch);
+  return (
+    <>
       {incoming.length > 0 && <li className="rows-label">别人想添加我的 Agent</li>}
       {/* Before I let anyone in (ring 1b): what each of those Agents may use of my notes when it talks with them, once per Agent. */}
       {[...new Set(incoming.map((w) => w.agentId))].map((agentId) => (
@@ -201,7 +212,6 @@ export function AgentContactRows({ query }) {
           )}
         </li>
       ))}
-      {leaving && <LeaveAgentModal agentId={leaving} onClose={() => setLeaving(null)} />}
     </>
   );
 }

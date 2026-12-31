@@ -1573,6 +1573,8 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
 /* On a phone the three of my own Agent's page fill one row, 360px wide as well; where they do not fit, no row is left ragged. */
 @media (max-width: 480px) { .agent-detail .head-actions .btn { flex: 1 1 auto; padding-inline: 10px; } }
 .page .pills { padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+/* (In a dialog, whose body has its own margin at the sides.) */
+.modal-body .pills { padding-inline: 0; }
 /* On a touch screen or a narrow page a pill (the list's filters, a page's tabs) keeps its drawn 34px and reaches 44px: a 5px ring above and
    below it, inside the row's own padding — the row scrolls sideways, so a ring outside it would be cut and would make it scroll. The row
    gains 5px of padding above and gives it back as a negative margin: nothing moves. */

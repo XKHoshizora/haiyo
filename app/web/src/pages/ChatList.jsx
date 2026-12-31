@@ -10,6 +10,7 @@ import { useOneColumn } from "../ui/pointer.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { NetLine } from "../ui/NetLine.jsx";
 import { Pills } from "../ui/Pills.jsx";
+import { useTopWhenChosen } from "../ui/listTop.js";
 import { Bell, BellOff, CheckCheck, EyeOff, MessageSquareDot, Pin, PinOff, Plus, Search, UserPlus, Users } from "../icons.js";
 import { NewGroupModal } from "./GroupModals.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
@@ -201,6 +202,7 @@ export function ChatList({ shown = true }) {
     .filter((c) => matchesConv(state, c, q, drafts[c.id]));
   // (Only among what a search found: that is where one of several is looked for by a name.)
   const accounts = q ? accountNames(state) : {};
+  const list = useTopWhenChosen(`${filter} ${q}`);
 
   return (
     <>
@@ -229,7 +231,7 @@ export function ChatList({ shown = true }) {
       <SearchBox value={query} onChange={setQuery} placeholder="搜索联系人、群聊、聊天记录" />
       <Pills options={FILTERS} value={filter} onChange={setFilter} label="会话筛选" />
       <NotifyBar shown={shown} />
-      <ul className="rows">
+      <ul className="rows" ref={list}>
         {!q && <TakenOutLines />}
         {rows.map((c) => (
           <ChatRow key={c.id} c={c} draft={draftOn(c)} account={accounts[c.id]} />

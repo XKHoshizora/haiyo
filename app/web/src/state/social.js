@@ -126,6 +126,12 @@ export const myAgentsAsks = (state) => agentContactsOf(state).mine.filter((r) =>
  * named, with the marks that tell something (Agent, whose Agent it is); no time either.
  */
 export const isPairChat = (conv) => conv.type === "human" || conv.type === "agent";
+/** The kinds a list of contacts can be narrowed to (ui/Pills.jsx): 通讯录, and the dialogs that choose from the same people and Agents. */
+export const CONTACT_KINDS = [
+  ["all", "全部"],
+  ["friend", "好友"],
+  ["agent", "Agent"],
+];
 /** A group, however it began (with people, or with Agents) and whatever my place in it: it has 群资料, any other chat 会话资料. */
 export const isGroupConv = (conv) => conv?.type === "group" || conv?.social?.kind === "group";
 /** A conversation of the social kind (an Agent and one other person, or two Agents), whoever is looking. */

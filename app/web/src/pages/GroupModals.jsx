@@ -7,9 +7,10 @@ import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { accountOf, convTitle, entity, isAgent, myAgents, nameOf, ownNameOf, ownerNameOf, ownerOf, shownNameOf } from "../state/selectors.js";
 import { rowsByName } from "../state/nameOrder.js";
-import { eligibleFriends, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
+import { CONTACT_KINDS, eligibleFriends, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
+import { Pills } from "../ui/Pills.jsx";
 import { openAgentChat } from "./AgentForm.jsx";
 import { openPersonChat } from "./PersonProfile.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
@@ -24,6 +25,9 @@ export function SearchField({ value, onChange, label = "搜索好友", focused =
     </Field>
   );
 }
+
+/** Under the search of a dialog that chooses among friends and Agents: 通讯录's own row, for the one or the other. */
+const KindField = ({ value, onChange }) => <Pills options={CONTACT_KINDS} value={value} onChange={onChange} label="好友或 Agent" />;
 
 /** The Agents mine are friends with (`held`: useFriends), to choose from: called as they are now, named as I name them, in 通讯录's order. */
 export const othersByName = (state, held) =>
@@ -42,6 +46,7 @@ export function NewGroupModal({ initialAgent, onClose }) {
   const [held, reload, heldKnown, failed] = useFriends(null, groups);
   const [title, setTitle] = useState(null);
   const [query, setQuery] = useState("");
+  const [kind, setKind] = useState("all");
   const [picked, setPicked] = useState(initialAgent ? [initialAgent] : []);
   const [error, setError] = useState("");
   const options = new Map();
@@ -53,7 +58,8 @@ export function NewGroupModal({ initialAgent, onClose }) {
     if (options.has(friend.id) || iBlocked(state, friend.id) || iBlocked(state, friend.ownerId)) continue;
     options.set(friend.id, { ...friend, agent: true });
   }
-  const shown = [...options.values()].filter((p) => matchesPerson(p, query));
+  const ofKind = [...options.values()].filter((p) => kind === "all" || (kind === "agent") === Boolean(p.agent));
+  const shown = ofKind.filter((p) => matchesPerson(p, query));
   const chosen = picked.map((id) => options.get(id)).filter(Boolean);
   const single = chosen.length === 1;
   const people = chosen.filter((p) => !p.agent);
@@ -133,12 +139,13 @@ export function NewGroupModal({ initialAgent, onClose }) {
           <input value={title ?? suggested} onChange={(e) => { setTitle(e.target.value); setError(""); }} placeholder="可不填" autoComplete="off" />
         </Field>
         <SearchField value={query} onChange={setQuery} label="搜索好友或 Agent" />
+        <KindField value={kind} onChange={setKind} />
         <fieldset className="checks" disabled={busy !== null}>
           <legend>已选 {chosen.length} 位</legend>
           {/* (Before my friends have come, and my Agents' friends too, not everybody is known yet: reading, not nobody.) */}
           {failed && <ReadFailure retry={reload}>Agent 好友暂时无法读取。</ReadFailure>}
           {!failed && !shown.length && (friendsRead(state) && heldKnown
-            ? <p className="muted">{options.size === 0 ? "请先添加好友或创建 Agent。" : "换个名字或账号试试。"}</p>
+            ? <p className="muted">{options.size === 0 ? "请先添加好友或创建 Agent。" : ofKind.length === 0 ? (kind === "friend" ? "还没有好友。" : "还没有 Agent。") : "换个名字或账号试试。"}</p>
             : <p className="muted" role="status">正在读取…</p>)}
           {shown.map((p) => (
             <label key={p.id}>
@@ -153,6 +160,13 @@ export function NewGroupModal({ initialAgent, onClose }) {
   );
 }
 
+/** What 添加成员 says where it has nobody to offer (first), or nobody the search names, by the kind pressed. */
+const NOBODY = {
+  all: ["没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。", "没有找到匹配的好友或 Agent。"],
+  friend: ["没有可以添加的好友：你的好友都已在群里，或被你拉黑了。", "没有找到匹配的好友。"],
+  agent: ["没有可以添加的 Agent：你的 Agent 都已在群里。", "没有找到匹配的 Agent。"],
+};
+
 /** "添加成员": my friends, then my own Agents that are not deleted and not in it yet. A friend watching through an Agent
  * already reads here but has no speaking seat, so is offered as well. In a group started with Agents it offers friends
  * alone: bringing in Agents there belongs to its own picker, with its own friendship and block checks. */
@@ -162,9 +176,10 @@ export function AddMemberModal({ conv, onClose }) {
   const [query, setQuery] = useState("");
   const [added, setAdded] = useState([]);
   const friendsOnly = conv.social?.kind === "group";
-  const offered = eligibleFriends(state, conv.members);
+  const [kind, setKind] = useState(friendsOnly ? "friend" : "all");
+  const offered = kind === "agent" ? [] : eligibleFriends(state, conv.members);
   const shown = offered.filter((id) => matchesPerson(state.people[id], query));
-  const agents = friendsOnly ? [] : rowsByName(myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id)));
+  const agents = kind === "friend" ? [] : rowsByName(myAgents(state).filter((a) => !a.deleted && !conv.members.includes(a.id)));
   const shownAgents = agents.filter((a) => matchesPerson(a, query));
   // (The service refuses the 501st without a reason. The page sees it coming: the last place may have been taken while this list was open.)
   const full = groupFull(conv.members.length);
@@ -184,14 +199,13 @@ export function AddMemberModal({ conv, onClose }) {
     </div>
   );
   return (
-    <Modal title="添加成员" onClose={onClose} footer={<Btn onClick={onClose}>完成</Btn>}>
+    <Modal title="添加成员" onClose={onClose} steady={!friendsOnly} footer={<Btn onClick={onClose}>完成</Btn>}>
       <SearchField value={query} onChange={setQuery} label={friendsOnly ? "搜索好友" : "搜索好友或我的 Agent"} />
+      {!friendsOnly && <KindField value={kind} onChange={setKind} />}
       {full && <p className="muted" role="status">{groupErrorText("add", { code: "group_full" })}</p>}
-      {shown.length + shownAgents.length === 0 && (!friendsRead(state)
+      {shown.length + shownAgents.length === 0 && (kind !== "agent" && !friendsRead(state)
         ? <p className="muted" role="status">正在读取…</p>
-        : offered.length + agents.length === 0
-          ? <p className="muted">{friendsOnly ? "没有可以添加的好友：你的好友都已在群里，或被你拉黑了。" : "没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了，你的 Agent 也都已在群里。"}</p>
-          : <p className="muted">{friendsOnly ? "没有找到匹配的好友。" : "没有找到匹配的好友或 Agent。"}</p>)}
+        : <p className="muted">{NOBODY[kind][offered.length + agents.length === 0 ? 0 : 1]}</p>)}
       <ul className="member-rows people-rows" aria-label="可添加的好友">
         {shown.map((id) => (
           <li key={id}>

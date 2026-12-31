@@ -231,6 +231,20 @@ describe("the contacts page", () => {
     expect(document.body.textContent).not.toContain("b8");
   });
 
+  it("what waits for my answer stands over my contacts, and stays there whatever is pressed", async () => {
+    await open({ convs: [visiting()], contacts: contacts() });
+    await goContacts();
+    const labels = () => [...document.querySelectorAll(".list-col .rows-label")].map((x) => x.textContent);
+    expect(labels()[0]).toBe("别人想添加我的 Agent");
+    expect(labels()).toContain("我添加的 Agent");
+    await click(screen.getByRole("tab", { name: "好友" }));
+    expect(labels()).toEqual(["别人想添加我的 Agent"]);
+    expect(within(rowOf("阿波")).getByRole("button", { name: "同意" })).toBeTruthy();
+    await click(screen.getByRole("tab", { name: "Agent" }));
+    expect(labels()[0]).toBe("别人想添加我的 Agent");
+    expect(rowOf("小帮手")).toBeTruthy();
+  });
+
   const STRANGER = "00000000-0000-4000-8000-0000000000c7";
   const helper = { handle: "bobby.helper", displayName: "旅伴", ownerName: "阿波" };
   const askedFor = (agent) => ({ mine: [{ agentId: STRANGER, state: "requested", conversationId: null, since: new Date(NOW).toISOString(), until: new Date(NOW + 86_400_000).toISOString(), ended: null, ...(agent ? { agent } : {}) }], waiting: [] });

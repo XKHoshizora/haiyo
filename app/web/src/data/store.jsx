@@ -42,6 +42,8 @@ export function emptyState(me = null) {
       agentId: null,
       agentView: "detail",
       agentTab: "profile",
+      /** Which of my contacts 通讯录 shows (state/social.js CONTACT_KINDS): Back from an Agent's chat comes to the same ones. */
+      contactsKind: "all",
       pane: "list",
       /** The Agent whose card a share link asked for (`/a/<id>`: state/location.js `navAtStart`), or null. */
       agentCard: null,

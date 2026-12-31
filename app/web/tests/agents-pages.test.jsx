@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // The Agent pages (list, create, edit, detail, pause, delete) and the "我的 Agent" group of the contacts, over the real
 // data layer with the fake transport and fake routes.
-import { PRODUCT_NAME } from "../src/brand.js";
 import "./markdown-ready.js";
 import { readFileSync } from "node:fs";
 import React from "react";
@@ -35,7 +34,7 @@ import {
   usageOf,
   wire,
 } from "./fixtures.js";
-import { PEOPLE, click, dialog, flush, goContacts, inMain, installBrowser, mainText, openApp, push, rowNames, toastText } from "./harness.jsx";
+import { PEOPLE, click, dialog, elapse, flush, goContacts, inMain, installBrowser, mainText, openApp, push, rowNames, toastText } from "./harness.jsx";
 import { pickerButton, pickerRow } from "./model-select-helpers.js";
 import { optionsOf, pickOption } from "./select-helpers.js";
 import { parseCss, read, rulesFor, specificity } from "./css-rules.js";
@@ -2652,9 +2651,7 @@ describe("contacts: 我的 Agent", () => {
     const row = rowOf("小助手");
     expect(row.querySelector(".tag").textContent).toBe("Agent");
     expect(row.querySelector(".row-preview").textContent).toBe("@helper");
-    expect(document.querySelector(".list-col [role=tablist]")).toBeNull();
     expect(inList().getByRole("button", { name: "添加好友" })).toBeTruthy();
-    expect(document.querySelector(".list-col").textContent.replace(PRODUCT_NAME, "").match(/Agent/g)).toHaveLength(2);
     await click(row);
     expect(sectionShown()).toContain("消息");
     expect(chatTitle()).toBe("小助手");
@@ -2668,6 +2665,61 @@ describe("contacts: 我的 Agent", () => {
     expect(rowNames()).toEqual(["小助手"]);
     fireEvent.change(box, { target: { value: "小安" } });
     expect(rowNames()).toEqual(["小安"]);
+  });
+
+  const press = (name) => click(inList().getByRole("tab", { name }));
+  const pressed = () => inList().getByRole("tab", { selected: true }).textContent;
+  const said = () => document.querySelector(".list-col .rows-empty")?.textContent;
+
+  it("全部, 好友 and Agent stand under the search: my Agents are one press away however many friends I have, and each list shows from its top", async () => {
+    await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })], social: { ...emptySocial(), friends: [PEOPLE[ANN], PEOPLE[BO]] } });
+    await goContacts();
+    expect(inList().getAllByRole("tab").map((x) => x.textContent)).toEqual(["全部", "好友", "Agent"]);
+    expect(pressed()).toBe("全部");
+    expect(rowNames()).toEqual(["阿波", "小安", "小助手"]);
+    document.querySelector(".list-col .rows").scrollTop = 900;
+    await press("Agent");
+    expect(rowNames()).toEqual(["小助手"]);
+    expect(document.querySelector(".list-col .rows").scrollTop).toBe(0);
+    await press("好友");
+    expect(rowNames()).toEqual(["阿波", "小安"]);
+    // The search looks among those pressed, and says which it looked among.
+    const box = screen.getByLabelText("搜索联系人的名字或账号");
+    fireEvent.change(box, { target: { value: "小助手" } });
+    expect(said()).toBe("没有找到匹配的好友");
+    await press("全部");
+    expect(rowNames()).toEqual(["小助手"]);
+  });
+
+  it("Back from an Agent's chat comes to the Agents again, not to the top of everybody", async () => {
+    await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })], social: { ...emptySocial(), friends: [PEOPLE[ANN]] } });
+    await goContacts();
+    await press("Agent");
+    await click(rowOf("小助手"));
+    expect(chatTitle()).toBe("小助手");
+    window.history.back();
+    await elapse(60);
+    expect(sectionShown()).toContain("通讯录");
+    expect(pressed()).toBe("Agent");
+    expect(rowNames()).toEqual(["小助手"]);
+  });
+
+  it("nobody of the kind pressed: says so; nobody at all: the two next steps, whatever is pressed", async () => {
+    await openAgents({ agents: [agentOf(AG1, { model: SITE_MODEL })], social: emptySocial() });
+    await goContacts();
+    await press("好友");
+    expect(said()).toBe("还没有好友");
+    cleanup();
+    await openAgents({ agents: [], social: { ...emptySocial(), friends: [PEOPLE[ANN]] } });
+    await goContacts();
+    await press("Agent");
+    expect(said()).toBe("还没有 Agent");
+    cleanup();
+    await openAgents({ agents: [], social: emptySocial() });
+    await goContacts();
+    await press("Agent");
+    expect(said()).toBeUndefined();
+    expect(inList().getByText("还没有联系人")).toBeTruthy();
   });
 });
 

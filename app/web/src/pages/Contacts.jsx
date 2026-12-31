@@ -9,6 +9,7 @@ import { ME } from "../data/identities.js";
 import { entity, isAgent, myAgents, nameOf } from "../state/selectors.js";
 import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import {
+  CONTACT_KINDS,
   accountLine,
   agentContactsOf,
   directConvWith,
@@ -25,6 +26,8 @@ import {
   socialOn,
 } from "../state/social.js";
 import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Reason, KV } from "../ui/primitives.jsx";
+import { Pills } from "../ui/Pills.jsx";
+import { useTopWhenChosen } from "../ui/listTop.js";
 import { byShownName } from "../state/nameOrder.js";
 import { StartHere } from "./StartHere.jsx";
 import { ListHeader, SearchBox } from "./ChatList.jsx";
@@ -34,7 +37,7 @@ import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { FaceButton } from "./FaceButton.jsx";
 import { FriendshipRequests } from "./AgentFriends.jsx";
-import { AgentContactRows, agentContactRowsFor } from "./AgentContactRows.jsx";
+import { AgentContactRows, AgentRequestRows, agentContactRowsFor } from "./AgentContactRows.jsx";
 import { DealingsSection } from "./AgentDealings.jsx";
 import { PersonAgents, openPersonChat } from "./PersonProfile.jsx";
 import { ChevronLeft, MessageCircle, UserPlus } from "../icons.js";
@@ -93,6 +96,10 @@ export function FriendAgain({ id }) {
   return <Btn small variant="primary" onClick={() => dispatch({ type: "nav", patch: { section: "contacts", contactId: id, pane: "main" } })}>查看好友申请</Btn>;
 }
 
+/**
+ * What waits for my answer stands on top whatever is pressed (the number on 通讯录 is of those); 好友 and Agent choose among the contacts under it,
+ * so that my Agents are one press away however many friends I have.
+ */
 export function ContactsList() {
   const { state, dispatch, actions } = useStore();
   const [query, setQuery] = useState("");
@@ -100,21 +107,24 @@ export function ContactsList() {
   const now = useNow();
   const open = (id) => dispatch({ type: "nav", patch: { contactId: id, pane: "main" } });
   const visible = (id) => id !== ME && state.people[id] && matchesPerson(state.people[id], query);
+  const kind = state.nav.contactsKind ?? "all";
+  const [withFriends, withAgents] = [kind !== "agent", kind !== "friend"];
+  const list = useTopWhenChosen(`${kind} ${query.trim()}`);
 
   const incoming = incomingRequests(state);
   const outgoing = outgoingRequests(state);
   // (Those that can still be answered first; the lapsed after them.)
   const lapsed = (r) => isPast(r.expiresAt, now);
   const requests = [...incoming.map((r) => ({ ...r, kind: "incoming" })), ...outgoing.map((r) => ({ ...r, kind: "outgoing" }))]
-    .filter((r) => visible(r.id))
+    .filter((r) => visible(r.id) && (withFriends || (r.kind === "incoming" && !lapsed(r))))
     .sort((a, b) => Number(lapsed(a)) - Number(lapsed(b)));
   // (Friends and my Agents by the name I am shown, as a person reads them — state/nameOrder.js —, never in the service's order by account name.)
   const allFriends = byShownName(state, friendIds(state));
-  const friends = allFriends.filter(visible);
-  // My own Agents (never someone else's from a group), below my friends as in the prototype; a deleted one is not a contact.
+  const friends = withFriends ? allFriends.filter(visible) : [];
+  // My own Agents (never someone else's from a group); a deleted one is not a contact.
   const mineById = new Map(myAgents(state).filter((a) => !a.deleted).map((a) => [a.id, a]));
   const allAgents = byShownName(state, [...mineById.keys()]).map((id) => mineById.get(id));
-  const agents = allAgents.filter((a) => matchesPerson(a, query));
+  const agents = withAgents ? allAgents.filter((a) => matchesPerson(a, query)) : [];
   // Agent social: the Agents I let in or asked, and the requests waiting on my own Agents (nothing while the site's switch is off).
   // (My Agents' requests, 托办, are rows of their own: 「我的 Agent 发出的申请」; their other rows are not drawn here.)
   const on = socialOn(state);
@@ -127,9 +137,11 @@ export function ContactsList() {
   // somebody is not there.
   const read = addressBookRead(state);
   const settling = !read && !query.trim();
-  // What the rows of Agent social show for the search (the whole list may show nothing: then it says so).
-  const socialShown = agentContactRowsFor(state, query).count;
-  const failedNote = state.agentContactsFailed && (
+  // Whether anything is there for the search and the kind pressed (what waits on my Agents is, under every kind).
+  const ofAgents = agentContactRowsFor(state, query);
+  const none = requests.length === 0 && friends.length === 0 && agents.length === 0 && (withAgents ? ofAgents.count : ofAgents.incoming.length) === 0;
+  const what = kind === "all" ? "联系人" : kind === "friend" ? "好友" : " Agent";
+  const failedNote = withAgents && state.agentContactsFailed && (
     <li className="rows-note" role="status">
       没能读取你添加的 Agent。 <Btn small onClick={() => actions.refreshSocial()}>重试</Btn>
     </li>
@@ -146,7 +158,8 @@ export function ContactsList() {
         }
       />
       <SearchBox value={query} onChange={setQuery} placeholder="搜索联系人的名字或账号" />
-      <ul className="rows">
+      <Pills options={CONTACT_KINDS} value={kind} onChange={(contactsKind) => dispatch({ type: "nav", patch: { contactsKind } })} label="联系人筛选" />
+      <ul className="rows" ref={list}>
         {settling && (state.connectionFailed ? <LoadingRow /> : <ListSkeleton />)}
         {!settling && (
         <>
@@ -171,6 +184,7 @@ export function ContactsList() {
           </li>
         ))}
         {on && allAgents.length > 0 && <FriendshipRequests query={query} />}
+        <AgentRequestRows query={query} />
         {friends.length > 0 && <li className="rows-label">好友</li>}
         {friends.map((id) => (
           <li key={id}>
@@ -210,13 +224,14 @@ export function ContactsList() {
             </button>
           </li>
         ))}
-        <AgentContactRows query={query} />
+        {withAgents && <AgentContactRows query={query} />}
         {failedNote}
-        {/* (Nobody at all, and all of it read: the two next steps, StartHere. A search with nothing found, the Agents' rows included: says so.) */}
-        {requests.length === 0 && friends.length === 0 && agents.length === 0 &&
+        {/* (Nobody at all, and all of it read: the two next steps, StartHere. Nobody of the kind pressed, or a search with nothing found: says so.) */}
+        {none &&
           (query.trim()
-            ? socialShown === 0 && (read ? <li className="rows-empty">没有找到匹配的联系人</li> : <LoadingRow />)
-            : socialRows === 0 && nothing && !state.agentContactsFailed && <StartHere line="还没有联系人" inList />)}
+            ? (read ? <li className="rows-empty">没有找到匹配的{what}</li> : <LoadingRow />)
+            : nothing && !state.agentContactsFailed ? <StartHere line="还没有联系人" inList />
+              : kind !== "all" && !failedNote && <li className="rows-empty">还没有{what}</li>)}
         </>
         )}
       </ul>
