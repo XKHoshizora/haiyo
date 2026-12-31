@@ -33,7 +33,7 @@ const agentControls = (state, conv) => begunWithAgents(conv) && groupTakesChange
 
 /** With more members than FOLD_OVER the list shows the first FOLD_TO and my own Agents (they have controls here), and one button shows everybody,
  * and folds them again: what stands under the list stays within reach. */
-const FOLD_OVER = 12;
+export const FOLD_OVER = 12;
 const FOLD_TO = 10;
 
 /** What I may do to a member, at the end of the row. In a group begun with Agents each Agent's owner stops it and takes it out in one tap, and

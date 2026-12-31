@@ -16,10 +16,11 @@ import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
 import { useAction } from "./useAction.js";
 
-function SearchField({ value, onChange, label = "搜索好友" }) {
+/** `focused`: whether the dialog opens with the focus in it. */
+export function SearchField({ value, onChange, label = "搜索好友", focused = true }) {
   return (
     <Field label={label}>
-      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder="名字或账号" autoComplete="off" data-autofocus />
+      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder="名字或账号" autoComplete="off" data-autofocus={focused ? "" : undefined} />
     </Field>
   );
 }

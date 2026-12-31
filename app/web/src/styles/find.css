@@ -1,0 +1,47 @@
+/* Finding pictures, files, links, a day or a person's words in a chat (docs/design/2026-12-31-find-in-chat.md; pages/FindInChat.jsx, pages/ChatCalendar.jsx). */
+
+/* The presses under the search's box, in line with it: all five stand on a phone 320 px wide. */
+.find-presses { padding: 0 22px 10px; }
+.find-presses button { display: inline-flex; align-items: center; gap: 5px; padding: 0 16px; }
+.find-presses svg { flex: none; }
+.find-name { overflow: hidden; max-width: 8em; text-overflow: ellipsis; }
+
+/* The pictures by month: square tiles as wide as their column, so a picture that arrives moves nothing. */
+.find-month { margin: 14px 22px 8px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.search-hits > section:first-child > .find-month { margin-top: 4px; }
+.find-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 3px; margin: 0; padding: 0 22px; list-style: none; }
+.find-tile { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: rgba(var(--gray-rgb), 0.16); color: var(--ink-3); cursor: zoom-in; }
+.find-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.find-tile:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) { .find-tile { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+.find-foot { margin: 0; padding: 0; list-style: none; }
+
+/* The files, each under who sent it and when, with the way to its message at the end of that line. */
+.find-files > .record-line { align-items: stretch; margin: 0 22px; padding: 10px 0 14px; border-bottom: 1px solid var(--line); }
+.find-file-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; }
+.find-file-head > .record-head { min-width: 0; }
+.find-file-head > .btn { flex: none; margin: 0 -11px 0 auto; }
+
+/* One month of days. The table is as high whatever the month, and a failure lies over it: nothing under a finger moves. */
+.find-cal { position: relative; max-width: 392px; margin: 0 auto; }
+.find-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.find-cal-head > .icon-btn { width: 44px; height: 44px; }
+.find-cal-head > [aria-disabled] { opacity: 0.35; cursor: default; }
+.find-cal table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.find-cal th { height: 28px; padding: 0; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+.find-cal td { height: 44px; padding: 0; text-align: center; }
+.find-cal td > button { position: relative; width: 100%; max-width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.find-cal td > [aria-disabled] { color: var(--ink-3); font-weight: 400; cursor: default; }
+/* (A ring of its own: on the narrowest phones a column is less wide than a day is high.) */
+.find-cal td > [aria-current]::before { content: ""; position: absolute; inset: 0; width: 36px; height: 36px; margin: auto; border: 1.5px solid var(--purple); border-radius: 50%; }
+@media (hover: hover) { .find-cal td > button:not([aria-disabled]):hover { background: var(--purple-soft); color: var(--purple-dark); } }
+.find-cal-failed { position: absolute; inset: 48px 0 0; display: grid; place-items: center; background: var(--surface-solid); }
+
+@media (max-width: 480px) {
+  .find-presses { padding-left: 12px; padding-right: 12px; }
+  .find-presses button { padding: 0 12px; }
+  .find-month { margin-left: 12px; margin-right: 12px; }
+  .find-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); padding: 0 12px; }
+  .find-files > .record-line { margin: 0 12px; }
+  .find-cal { margin: 0 -12px; }
+}

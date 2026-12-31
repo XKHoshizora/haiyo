@@ -12,7 +12,7 @@ import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
 import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
-import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, freePlaces, isOffList, isTail, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil } from "./model.js";
+import { ERRAND_UNREAD, albumOffers, applyRemoved, composerEmpty, freePlaces, isOffList, isTail, isTwin, messageOffers, ownsAgent, waitsForNetwork, waitsUntil, withoutRemoved } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { blockedLine } from "./blockCopy.js";
 import { ONE_FILE_ONLY_TEXT, albumRefusalText, asOfNow, chipFailureText, failedChipsText, failureText, isTurnedAway, textFailureText, uploadingText } from "./uploadErrors.js";
@@ -2120,6 +2120,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       rowMessage: last,
       at: formatAt(activity || null, now),
       messages,
+      /** What a search found here (`wires`, wherever they lie in the chat) as the chat draws it now: [{wire, view}], without what is gone. */
+      found: (wires) => withoutRemoved(model, wires).filter((m) => !m.removed).map((wire) => ({ wire, view: viewOf(wire) })),
     };
   }
   // The files staged for each conversation's next message, and what it replies to (§5), for its composer.

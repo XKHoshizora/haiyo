@@ -245,7 +245,7 @@ function AlbumCell({ msg, item, place, of }) {
  * A single file keeps its media player or upload card. Every file card shows its preview in the same place, and one that can be read here
  * opens in the app (ui/FileViewer.jsx) once it is sent.
  */
-function SentFile({ item, msg }) {
+export function SentFile({ item, msg }) {
   const { name, size, mime, url, preview } = item;
   const [opener, setOpener] = useState(null);
   if (isSvgName(name)) return <SvgFile name={name} size={size} mime={mime} url={url} upload={msg?.upload} />;

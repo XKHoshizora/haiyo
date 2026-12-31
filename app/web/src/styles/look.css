@@ -46,6 +46,12 @@
   flex: none; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--viewer-ink-2); font: inherit; font-size: 13px; cursor: pointer;
 }
 @media (hover: hover) { .viewer .viewer-text-btn:hover { background: var(--viewer-hover); color: var(--viewer-ink); } }
+/* (On the narrowest phones such a bar has no room for who and when beside its buttons: they stand over them.) */
+@media (max-width: 360px) {
+  .viewer-bar:has(.viewer-text-btn) { flex-wrap: wrap; }
+  .viewer-bar:has(.viewer-text-btn) > .viewer-meta { flex-basis: 100%; }
+  .viewer-bar:has(.viewer-text-btn) > .viewer-actions { margin-left: auto; }
+}
 
 /* ───────── the form's 形象 field and its description box (card 「Agent 档案」, under 头像). */
 .look-field { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }

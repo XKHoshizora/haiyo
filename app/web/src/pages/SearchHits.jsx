@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { searchErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
 import { convTitle, drawnTextOf, saidByAgent, senderName } from "../state/selectors.js";
@@ -74,10 +74,20 @@ export function Highlight({ text, q }) {
 /**
  * The one line under a list of hits (a `<li>`; `search` is `useMessageSearch`'s result): searching, how far back it has looked while it
  * goes on, the button for the next ones, why it stopped, or that there is nothing. Hits come in above it, so nothing they push away can be
- * under a finger: there is a button only once nothing more comes by itself.
+ * under a finger: there is a button only once nothing more comes by itself. `atEnd`: the line in sight, or nearly, is that button pressed
+ * (after every answer it is looked at anew, by an observer of its own) — but not after an error, which only 重试 follows.
  */
-export function SearchFooter({ search, emptyText }) {
+export function SearchFooter({ search, emptyText, atEnd = false }) {
   const { status, hits, more, looking, lookedTo, error, goOn } = search;
+  const line = useRef(null);
+  const watched = atEnd && typeof IntersectionObserver === "function";
+  const waits = watched && status === "ready" && more && !looking && !error;
+  useEffect(() => {
+    if (!waits) return undefined;
+    const watcher = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && goOn(), { root: line.current.closest(".rows"), rootMargin: "0px 0px 400px" });
+    watcher.observe(line.current);
+    return () => watcher.disconnect();
+  }, [waits, goOn]);
   const note = (text, action = null) => (
     <li className="rows-empty" role="status">
       {text}
@@ -87,7 +97,7 @@ export function SearchFooter({ search, emptyText }) {
   if (status === "loading") return note("正在搜索…");
   if (error) return note(searchErrorText(error), <>{" "}<Btn small onClick={goOn}>重试</Btn></>);
   // (Not a `status`: read aloud, a line that changes every other second would talk over everything.)
-  if (looking) return <li className="rows-empty">正在往前找，已找到 {formatDay(Date.parse(lookedTo), Date.now())}</li>;
+  if (looking || (more && watched)) return <li ref={line} className="rows-empty">正在往前找，已找到 {formatDay(Date.parse(lookedTo), Date.now())}</li>;
   if (more) return <li className="rows-empty"><Btn small onClick={goOn}>继续向更早的记录搜索</Btn></li>;
   return status === "ready" && hits.length === 0 ? note(emptyText) : null;
 }
@@ -123,8 +133,8 @@ export function AccountLine({ name }) {
   return name ? <span className="row-sub"><span className="row-account">{name}</span></span> : null;
 }
 
-/** `sender`: who said it, before the line (cut short when it is long); null where the row's own name says so. */
-function HitBody({ state, hit, q, title, account = null, count = null, sender = null }) {
+/** `sender`: who said it, before the line (cut short when it is long); null where the row's own name says so. `line`: what stands there in place of the hit's own words. */
+function HitBody({ state, hit, q, title, account = null, count = null, sender = null, line = null }) {
   return (
     <span className="row-body">
       <span className="row-top">
@@ -136,7 +146,7 @@ function HitBody({ state, hit, q, title, account = null, count = null, sender = 
       <span className="row-sub">
         <span className="row-preview">
           {sender !== null && <><span className="hit-sender">{sender}</span>：</>}
-          <Highlight text={fromMatch(excerpt(hitLine(state, hit, q), q), q, sender ?? "")} q={q} />
+          <Highlight text={fromMatch(excerpt(line ?? hitLine(state, hit, q), q), q, sender ?? "")} q={q} />
         </span>
       </span>
     </span>
@@ -175,14 +185,14 @@ export function ChatHitsRow({ hits, account, all, q, onMessage, onChat }) {
   );
 }
 
-/** A hit of the search inside one conversation. */
-export function ChatHitRow({ hit, q, onPick }) {
+/** A hit of the search inside one conversation. `line`: the address found in it, where addresses are looked for. */
+export function ChatHitRow({ hit, q, line = null, onPick }) {
   const { state } = useStore();
   return (
     <li>
       <button type="button" className="row slim" onClick={() => onPick(hit)}>
         <Avatar id={hit.from} size={40} />
-        <HitBody state={state} hit={hit} q={q} title={senderName(state, hit.from)} />
+        <HitBody state={state} hit={hit} q={q} title={senderName(state, hit.from)} line={line} />
       </button>
     </li>
   );

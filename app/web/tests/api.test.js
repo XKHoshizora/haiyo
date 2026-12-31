@@ -134,6 +134,9 @@ const table = [
   ["requestWsTicket", () => routes.requestWsTicket(), "POST", "/api/ws-ticket", undefined],
   ["searchConversation", () => routes.searchConversation(ID, { q: "100% 报告" }), "GET", `/api/conversations/${ID}/search?q=100%25+%E6%8A%A5%E5%91%8A`, undefined],
   ["searchConversation (page)", () => routes.searchConversation(ID, { q: "a", before: 9, limit: 20 }), "GET", `/api/conversations/${ID}/search?q=a&before=9&limit=20`, undefined],
+  ["searchConversation (narrowed)", () => routes.searchConversation(ID, { q: "a", kind: "file", from: ID }), "GET", `/api/conversations/${ID}/search?q=a&kind=file&from=${ID}`, undefined],
+  ["searchConversation (no words)", () => routes.searchConversation(ID, { kind: "picture", before: null }), "GET", `/api/conversations/${ID}/search?kind=picture`, undefined],
+  ["conversationDays", () => routes.conversationDays(ID, "2026-11"), "GET", `/api/conversations/${ID}/days?month=2026-11`, undefined],
   ["searchAll", () => routes.searchAll({ q: "a" }), "GET", "/api/search?q=a", undefined],
   ["searchAll (ended early)", () => routes.searchAll({ q: "a", signal: new AbortController().signal }), "GET", "/api/search?q=a", undefined],
   ["searchAll (cursor)", () => routes.searchAll({ q: "a", before: "cur+sor/=", limit: 5 }), "GET", "/api/search?q=a&before=cur%2Bsor%2F%3D&limit=5", undefined],
@@ -296,6 +299,7 @@ describe("URL builders", () => {
   it("builds attachment and avatar URLs", () => {
     expect(routes.attachmentUploadUrl(ID)).toBe(`/api/conversations/${ID}/attachments`);
     expect(routes.attachmentUrl(ID)).toBe(`/api/attachments/${ID}`);
+    expect(routes.pictureSmallUrl(ID)).toBe(`/api/pictures/${ID}/small`);
     expect(routes.avatarUrl(ID)).toBe(`/api/principals/${ID}/avatar`);
     expect(routes.avatarUrl(ID, 0)).toBe(`/api/principals/${ID}/avatar`);
     expect(routes.avatarUrl(ID, 3)).toBe(`/api/principals/${ID}/avatar?v=3`);

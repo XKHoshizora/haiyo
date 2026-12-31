@@ -490,8 +490,11 @@ export const disconnectExternal = (agentId) => request("POST", `/api/agents/${se
 
 // ───────── search
 // (`signal` ends a search nobody is waiting for any more, here and at the service.)
-export const searchConversation = (conversationId, { q, before, limit, signal }) =>
-  request("GET", withQuery(`/api/conversations/${seg(conversationId)}/search`, { q, before, limit }), undefined, signal ? { signal } : undefined);
+/** `kind`: `picture`, `file` or `link` (the answer then has `links`: seq → the address written in it); `from`: who wrote it, by id. Without `q` one of the two is given. */
+export const searchConversation = (conversationId, { q, kind, from, before, limit, signal }) =>
+  request("GET", withQuery(`/api/conversations/${seg(conversationId)}/search`, { q, kind, from, before, limit }), undefined, signal ? { signal } : undefined);
+/** The days of `month` ("2026-11", on my clock) with messages → {days: [{day: "2026-11-16", seq}], first}: `seq` the day's first message, `first` the month the chat begins in for me (null: nothing in it). */
+export const conversationDays = (conversationId, month) => request("GET", withQuery(`/api/conversations/${seg(conversationId)}/days`, { month }));
 export const searchAll = ({ q, before, limit, signal }) => request("GET", withQuery("/api/search", { q, before, limit }), undefined, signal ? { signal } : undefined);
 
 // ───────── attachment and avatar URLs (uploads and image/file bytes are not JSON, so no request() here)
@@ -517,6 +520,8 @@ export const attachmentText = (attachmentId, { signal, markdown = false } = {}) 
   request("GET", `/api/attachment-text/${seg(attachmentId)}${markdown ? "?view=markdown" : ""}`, undefined, signal ? { signal } : undefined);
 /** An Agent's picture as the vendor made it (round 6: `attachment.original`): downloaded as an attachment (Content-Disposition). */
 export const pictureOriginalUrl = (attachmentId) => `/api/pictures/${seg(attachmentId)}/original`;
+/** A picture of a chat made small, for a tile (at most 320 px, a WebP); an error where none can be made of it. */
+export const pictureSmallUrl = (attachmentId) => `/api/pictures/${seg(attachmentId)}/small`;
 /**
  * A principal's avatar. `version` is its `avatarVersion` (or, for my own avatar just after I changed it, a newer
  * cache-buster): a changed avatar is a new URL, fetched again at once. The service ignores it.
