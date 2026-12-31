@@ -6268,7 +6268,7 @@ filename*=UTF-8''%E5%9B%BE%E7%89%87%E5%8E%9F%E5%9B%BE.png` (图片原图 with th
 moving one. `:id` is the picture's attachment id, and who may fetch it is decided by the same one statement as `GET /api/attachments/:id`,
 each time: everyone else, and for what is no picture or in no message, gets the same 404 `not_found`. `Cache-Control: private, no-cache` and
 an `ETag`: with it in `If-None-Match` the answer is 304, once it is decided that you may and before anything is read. One that cannot be made
-small is 422 `damaged` or 413 `too_big` (over 40 megapixels or 32 MiB; Small pictures under Attachments). 429 over limits of
+small is 422 `damaged` or 413 `too_big` (over 32 MiB or 40 megapixels, a JPEG photo over 120: Small pictures under Attachments). 429 over limits of
 its own (Rate limits). No `HEAD`.
 
 ### Sync and realtime routes
@@ -11279,7 +11279,9 @@ one re-encode (`reencode.ts`), and never stored: the browser keeps it and asks e
 at once for the whole service, by turns between people as the searches' batches are, in a line of their own (`src/turns.ts`): a page that asks
 for a hundred holds nobody up who asks for one. Whether the caller may see the picture is asked again when their turn has come. A caller who
 left is passed over, and a read under way for them is given up. One that could not be decoded is remembered by its file (2,000 of them, until
-the service starts again) and refused without being read again.
+the service starts again) and refused without being read again. A JPEG may have 120 megapixels, for it is decoded at an eighth of its size
+as it is read (two of them at once: some 35 MB beside their files, turned or not). One a decoder has to hold whole keeps the 40 of every other picture: a
+progressive one, one whose colours lie one after the other, and one with a gain map (its header does not tell; an upload loses it).
 
 **Memory changes** (`memory_changes`) are cleaned by a periodic run of their own (`src/memory/sweep.ts`, `CHANGE_KEEP_DAYS` = 30; every `MEMORY.changesSweepMs`, an hour by default, `0` for no timer; it does not depend on the attachment sweep or `SWEEP_INTERVAL_MINUTES`, and `attachments:sweep` runs it by hand too): a change that is over (applied, undone, discarded) is deleted 30 days after it was resolved (made, for one applied at once), so an undo of it answers 404; a pending one 30 days old is discarded (asked again in the update itself: one confirmed while the sweep waited for it stays applied). Bounded: batches of 500 rows, at most 20 batches of each kind a run (the rest on the next run), found by the index `(status, resolved_at)` (migration `041_memory_changes_sweep_index.sql`). The notice of a change that is gone stays in the conversation: see `status: "expired"` under the memory notice.
 

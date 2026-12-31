@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import http from "node:http";
-import sharp from "sharp";
+import sharp, { type JpegOptions } from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { SMALL_MAX_BYTES } from "../src/attachments/small.ts";
 import { removeAttachments, takeOutFiles } from "../src/messages/removed.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
-import { GPS_MARK, jpegWithGps, plainPng, pngClaiming, twoFrameGif } from "./helpers/images.ts";
+import { GPS_MARK, jpegWithGainMap, jpegWithGps, plainPng, pngClaiming, twoFrameGif } from "./helpers/images.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { listen } from "./helpers/ws.ts";
 
@@ -146,6 +146,40 @@ describe("who may", () => {
     for (const [i, { id }] of [first, second].entries()) {
       for (const who of [alice, bob]) expect([(await small(who, id)).status, (await small(who, id, { "if-none-match": etags[i]! })).status]).toEqual([404, 404]);
     }
+  });
+});
+
+describe("a photo of more pixels than a picture may have elsewhere", () => {
+  /** A photo of one colour as a phone writes it, held upright (EXIF orientation 6). */
+  const photo = (width: number, height: number, how: JpegOptions = {}) =>
+    sharp({ create: { width, height, channels: 3, background: "#ff0000" } }).withMetadata({ orientation: 6 }).jpeg(how).toBuffer();
+
+  it("a JPEG has one, turned upright, up to 120 megapixels", async () => {
+    const { alice, bob, dm } = await pair();
+    for (const [width, height] of [[8064, 6048], [12_000, 9000]] as const) {
+      const got = await small(bob, (await send(alice, dm, await photo(width, height), "a.jpg")).id);
+      expect(got.status).toBe(200);
+      const meta = await sharp(got.bytes).metadata();
+      expect([meta.format, meta.width, meta.height]).toEqual(["webp", 240, 320]);
+    }
+    expect((await small(bob, (await send(alice, dm, await photo(12_100, 10_000), "a.jpg")).id)).status).toBe(413);
+  });
+
+  it("not one that has to be held whole to be decoded: of another format, progressive, or with a gain map, for its header does not tell", async () => {
+    const { alice, bob, dm } = await pair();
+    const heavy = [await plainPng(8064, 6048), await photo(8064, 6048, { progressive: true })];
+    for (const data of heavy) expect((await small(bob, (await send(alice, dm, data)).id)).status).toBe(413);
+    // (An upload loses its gain map with the rest of what follows the picture, unless its structure could not be read.)
+    const mapped = await jpegWithGainMap(await photo(8064, 6048, { progressive: true }));
+    const meta = await sharp(mapped, { limitInputPixels: false }).metadata();
+    expect([meta.gainMap !== undefined, meta.isProgressive]).toEqual([true, false]);
+    const { id } = await send(alice, dm, await plainPng(40, 40));
+    await app.deps.blobs.put(await keyOf(id), mapped);
+    expect((await small(bob, id)).status).toBe(413);
+    // Of a size every picture may have, each has one.
+    const usual = await send(alice, dm, await plainPng(40, 40));
+    await app.deps.blobs.put(await keyOf(usual.id), await jpegWithGainMap(await photo(4000, 3000, { progressive: true })));
+    expect((await small(bob, usual.id)).status).toBe(200);
   });
 });
 

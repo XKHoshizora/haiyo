@@ -1,7 +1,8 @@
+import type { Metadata } from "sharp";
 import { readPrefix } from "../agents/context.ts";
 import { createTurns } from "../turns.ts";
 import type { BlobStore } from "./blob.ts";
-import { ReencodeRefused, reencodeImage } from "./reencode.ts";
+import { REENCODE_MAX_INPUT_PIXELS, ReencodeRefused, reencodeImage } from "./reencode.ts";
 import type { Downloadable } from "./store.ts";
 
 /**
@@ -13,6 +14,15 @@ import type { Downloadable } from "./store.ts";
 export const SMALL_SIDE = 320;
 /** The largest file one is made of: it is read whole, and two at once. */
 export const SMALL_MAX_BYTES = 32 * 1024 * 1024;
+/**
+ * The most pixels a photo may have: a phone's of 108 megapixels fits. A JPEG is decoded at an eighth of its size as it is read, turned or
+ * not: two of 120 megapixels at once take some 35 MB beside their files. One that has to be held whole for that (progressive, or its
+ * colours one after the other) takes twenty times as much and more, and keeps the limit of every other picture; so does one with a gain
+ * map, whose header does not say which it is.
+ */
+const PHOTO_MAX_PIXELS = 120_000_000;
+const maxPixels = ({ format, isProgressive, gainMap }: Metadata): number =>
+  format === "jpeg" && isProgressive === false && gainMap === undefined ? PHOTO_MAX_PIXELS : REENCODE_MAX_INPUT_PIXELS;
 /** How many one person may ask for a minute, those they have already among them: a thousand tiles scrolled past, with room to spare. */
 export const SMALL_PER_PERSON_PER_MINUTE = 1200;
 /** And one client address: five people who scroll like that at once. */
@@ -49,7 +59,7 @@ export function createSmallPictures(blobs: BlobStore): (who: string, allowed: ()
       const got = await readPrefix(blobs, blobKey, SMALL_MAX_BYTES, { signal });
       if (got === null) return "missing";
       try {
-        return (await reencodeImage(got.data, { longSide: SMALL_SIDE, format: "webp" })).data;
+        return (await reencodeImage(got.data, { longSide: SMALL_SIDE, format: "webp", maxInputPixels: maxPixels })).data;
       } catch (err) {
         if (!(err instanceof ReencodeRefused)) throw err;
         return refuse(blobKey, err.code === "too_many_pixels" ? "too_big" : "damaged");

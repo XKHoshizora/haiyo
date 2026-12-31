@@ -50,6 +50,39 @@ export async function jpegWithGps(width = 40, height = 20): Promise<Buffer> {
   return Buffer.concat([plain.subarray(0, 2), app1, payload, plain.subarray(2)]);
 }
 
+/** `jpeg` with a second picture behind it that tells a screen how much brighter to show each part (a phone's HDR photo), and what names it. */
+export async function jpegWithGainMap(jpeg: Buffer): Promise<Buffer> {
+  const segment = (marker: number, payload: Buffer) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt16BE(0xff00 | marker, 0);
+    head.writeUInt16BE(payload.length + 2, 2);
+    return Buffer.concat([head, payload]);
+  };
+  const xmp = (description: string) =>
+    segment(0xe1, Buffer.from(`http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" ${description}</rdf:Description></rdf:RDF></x:xmpmeta>`, "latin1"));
+  const grey = await sharp({ create: { width: 64, height: 48, channels: 3, background: "#404040" } }).greyscale().jpeg().toBuffer();
+  const map = Buffer.concat([grey.subarray(0, 2), xmp('hdrgm:GainMapMax="2" hdrgm:HDRCapacityMax="2">'), grey.subarray(2)]);
+  const item = (what: string) => `<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" ${what}/></rdf:li>`;
+  const listed = xmp(
+    'xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/"><Container:Directory><rdf:Seq>' +
+      `${item('Item:Semantic="Primary"')}${item(`Item:Semantic="GainMap" Item:Length="${map.length}"`)}</rdf:Seq></Container:Directory>`,
+  );
+  // The multi-picture index: a TIFF block of three entries (version, how many, where the list of both pictures is), then that list.
+  const index = Buffer.alloc(4 + 82);
+  index.write("MPF\0MM\0*", 0, "latin1");
+  index.writeUInt32BE(8, 8);
+  index.writeUInt16BE(3, 12);
+  [[0xb000, 7, 4, 0x30313030], [0xb001, 4, 1, 2], [0xb002, 7, 32, 50]].forEach(([tag, type, count, value], i) => {
+    index.writeUInt16BE(tag!, 14 + i * 12);
+    index.writeUInt16BE(type!, 16 + i * 12);
+    index.writeUInt32BE(count!, 18 + i * 12);
+    index.writeUInt32BE(value!, 22 + i * 12);
+  });
+  const first = jpeg.length + listed.length + index.length + 4;
+  [0x030000, first, 0, 0, 0, map.length, first - (2 + listed.length + 8), 0].forEach((n, i) => index.writeUInt32BE(n, 54 + i * 4));
+  return Buffer.concat([jpeg.subarray(0, 2), listed, segment(0xe2, index), jpeg.subarray(2), map]);
+}
+
 /** A PNG whose header says `width` × `height` (its pixel data is a stub: a decoder that honours the limit never gets there). */
 export function pngClaiming(width: number, height: number): Buffer {
   const chunk = (type: string, data: Buffer) => {
