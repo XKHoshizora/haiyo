@@ -89,6 +89,12 @@ export async function personZone(q: Queryable, id: string): Promise<string> {
   return (await personZones(q, [id])).get(id) ?? UNKNOWN_ZONE;
 }
 
+/** The zone the caller's client says it is in, when it says a real one. */
+export function saidZone(req: FastifyRequest): string | null {
+  const said = req.headers[TIME_ZONE_HEADER];
+  return ianaZone(Array.isArray(said) ? said[0] : said);
+}
+
 /**
  * Keeps the zone the caller's client said (`X-Time-Zone`), when it is a real name and not what is stored: one statement — an update where
  * it differs, else an insert where there is no settings row yet (made as the other settings make it). The same zone again (every start)
@@ -99,8 +105,7 @@ export async function personZone(q: Queryable, id: string): Promise<string> {
  * not logged: nothing of it may name the zone). A caller that has read what is stored gives it (`stored`): the same again asks nothing.
  */
 export async function noteTimeZone(q: Queryable, req: FastifyRequest, principalId: string, stored: string | null = null): Promise<void> {
-  const said = req.headers[TIME_ZONE_HEADER];
-  const zone = ianaZone(Array.isArray(said) ? said[0] : said);
+  const zone = saidZone(req);
   if (zone === null || zone === stored) return;
   try {
     await q.query(

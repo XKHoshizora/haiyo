@@ -111,6 +111,8 @@ describe("enumeration: an existing id that is not yours is answered like a rando
       ["history page", (id) => json("GET", `/api/conversations/${id}/messages?before=3&limit=2`)],
       ["one message", (id) => json("GET", `/api/conversations/${id}/messages/1`)],
       ["search", (id) => json("GET", `/api/conversations/${id}/search?q=secret`)],
+      ["search by kind", (id) => json("GET", `/api/conversations/${id}/search?kind=file`)],
+      ["days", (id) => json("GET", `/api/conversations/${id}/days?month=2026-12`)],
       ["read marker", (id) => json("POST", `/api/conversations/${id}/read`, { seq: 1 })],
       // A group's replies and its brakes on Agents (batch 2C).
       ["group replies", (id) => json("GET", `/api/conversations/${id}/runs`)],

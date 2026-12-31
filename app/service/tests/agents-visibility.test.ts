@@ -64,6 +64,8 @@ describe("an Agent is invisible to everyone but its owner", () => {
       ["POST", "/api/conversations/:id/read", { seq: 1 }],
       ["GET", "/api/conversations/:id/members"],
       ["GET", "/api/conversations/:id/search?q=hello"],
+      ["GET", "/api/conversations/:id/search?kind=link"],
+      ["GET", "/api/conversations/:id/days?month=2026-12"],
       ["POST", "/api/conversations/:id/members", { principalId: stranger.id }],
       ["DELETE", `/api/conversations/:id/members/${owner.id}`],
       ["PATCH", "/api/conversations/:id", { title: "renamed" }],

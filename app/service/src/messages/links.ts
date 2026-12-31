@@ -21,6 +21,12 @@ export function addressesIn(text: string): Array<{ at: number; length: number; h
   return [...targets, ...writtenAddresses(text).filter((a) => !told.has(a.at))];
 }
 
+/** The first web address of `text`, as it is written there; null when there is none. */
+export function firstAddress(text: string): string | null {
+  const first = addressesIn(text).reduce<{ at: number; length: number } | null>((a, b) => (a !== null && a.at <= b.at ? a : b), null);
+  return first && text.slice(first.at, first.at + first.length);
+}
+
 /** What a post asks of what its run was given: whether it had somebody else's text in sight, and whether it was given this address. */
 export interface GivenLinks {
   readonly foreign: boolean;

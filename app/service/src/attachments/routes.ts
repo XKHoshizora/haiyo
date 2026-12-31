@@ -11,6 +11,7 @@ import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
+import { whileConnected } from "../while-connected.ts";
 import { isMissingBlob, newBlobKey, type BlobStore, type ByteRange } from "./blob.ts";
 import { sanitizeFileName, withoutText } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
@@ -22,6 +23,7 @@ import { takePreviewSlot, type Launcher, type ReadKind } from "./reading/launch.
 import { readPage, type Page, type PageFailure } from "./reading/page.ts";
 import { PREVIEW_CHARS, previewFromText } from "./reading/preview.ts";
 import type { UploadSlots } from "./slots.ts";
+import { createSmallPictures, SMALL_SIDE } from "./small.ts";
 import { assertAttachmentSpace, findDownloadable, findUnsent, insertAttachment, type Downloadable } from "./store.ts";
 import { withoutMetadata } from "./strip.ts";
 
@@ -63,9 +65,14 @@ export function parseRange(header: string | undefined, size: number): ByteRange 
   return { start: Number(start), end: Number(end) };
 }
 
-const DOWNLOAD_HEADERS = {
+/** Whatever a file holds, a browser takes it for what it is sent as and runs nothing of it. */
+const INERT = {
   "x-content-type-options": "nosniff",
   "content-security-policy": "sandbox; default-src 'none'",
+} as const;
+
+const DOWNLOAD_HEADERS = {
+  ...INERT,
   "cache-control": "private, no-store",
   // A browser plays and seeks a video or an audio file only through byte ranges.
   "accept-ranges": "bytes",
@@ -354,7 +361,7 @@ async function uploadPreview(req: FastifyRequest, blobs: BlobStore, file: Downlo
 
 const fileTextView = z.object({ kind: z.enum(["xlsx", "docx", "pptx", "text", "markdown"]), text: z.string(), end: z.boolean(), pictures: z.literal(true).optional() });
 
-/** What a view that cannot be given is answered with, by the reader's code: the file itself cannot be read (413, 422), or not now (503). */
+/** What a view or a small picture that cannot be given is answered with, by the reader's code: the file itself cannot be read (413, 422), or not now (503). */
 const VIEW_REFUSED: Readonly<Record<PageFailure, number>> = {
   missing: 404,
   not_seen: 404,
@@ -540,6 +547,12 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
     return made;
   });
 
+  /** The answer where the row of a sent file is there and its bytes are not. */
+  function missing(req: FastifyRequest<{ Params: { id: string } }>): AppError {
+    req.log.error({ attachmentId: req.params.id }, "the blob of a sent attachment is missing");
+    return notFound();
+  }
+
   /** The file `found` (its whole bytes, or the one range asked), with the download headers. */
   async function serve(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, found: Downloadable) {
     // A range is honoured only when the request carries no validator it would have to match (`If-Range`: this server keeps none).
@@ -555,8 +568,7 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
       body = await blobs.get(found.blobKey, asked ?? undefined);
     } catch (err) {
       if (!isMissingBlob(err)) throw err;
-      req.log.error({ attachmentId: req.params.id }, "the blob of a sent attachment is missing");
-      throw notFound();
+      throw missing(req);
     }
     if (asked) {
       return reply
@@ -584,6 +596,30 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
   const originalUrl = "/api/pictures/:id/original";
   app.withTypeProvider<ZodTypeProvider>().head(originalUrl, { schema: downloadSchema }, async (req, reply) => reply.headers(downloadHeaders(await originalOf(req))).send());
   app.withTypeProvider<ZodTypeProvider>().get(originalUrl, { schema: downloadSchema }, async (req, reply) => serve(req, reply, await originalOf(req)));
+
+  /**
+   * The picture small (small.ts), for whoever may see it. The caller keeps it and asks each time whether it is still theirs to see: 304,
+   * and nothing is read. No rate limit, as for its neighbours: two are made at a time, whoever asks for however many. No HEAD: it would
+   * make the picture to send nothing.
+   */
+  const smallPicture = createSmallPictures(blobs);
+  app.withTypeProvider<ZodTypeProvider>().get("/api/pictures/:id/small", { schema: downloadSchema, exposeHeadRoute: false }, async (req, reply) => {
+    const me = await requirePrincipal(req);
+    const allowed = async () => {
+      const found = await findDownloadable(db, me.id, req.params.id);
+      return found?.inline ? found : null;
+    };
+    if ((await allowed()) === null) throw notFound();
+    const etag = `"${req.params.id}-${SMALL_SIDE}"`;
+    const headers = { ...INERT, "cache-control": "private, no-cache", etag };
+    const kept = (req.headers["if-none-match"] ?? "").split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag);
+    if (kept) return reply.code(304).headers(headers).send();
+    const made = await whileConnected(req, (signal) => smallPicture(me.id, allowed, signal));
+    if (made === "missing") throw missing(req);
+    if (made === "not_seen") throw notFound();
+    if (typeof made === "string") throw new AppError(VIEW_REFUSED[made], made);
+    return reply.headers({ ...headers, "content-type": "image/webp", "content-length": String(made.length) }).send(made);
+  });
 }
 
 /** A picture's original's download name, before its extension. */

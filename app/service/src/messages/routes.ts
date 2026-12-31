@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { personZone, saidZone } from "../accounts/zone.ts";
 import { plainDeskInput, queueDesk } from "../agents/external/desk.ts";
 import type { HubControl } from "../agents/external/contracts.ts";
 import { endWaitingWhere } from "../agents/external/waiting.ts";
@@ -17,6 +18,7 @@ import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm
 import type { WriteLock } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { accountEligible, requirePrincipal } from "../session.ts";
+import { whileConnected } from "../while-connected.ts";
 import { FORWARD_MAX, storeForwards } from "./forward.ts";
 import { ALBUM_MIN, ATTACHMENTS_MAX, recordLineSchema, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
@@ -24,7 +26,7 @@ import { ReadMarkers } from "./read-markers.ts";
 import { getMessage, getSentByTxn, listMessages, recordLinesOf, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
 import { discardRemovedFiles } from "./removed.ts";
-import { decodeSearchCursor, searchAll, searchConversation, type SearchDeps } from "./search.ts";
+import { chatDays, decodeSearchCursor, FOUND_AS, searchAll, searchConversation, type SearchDeps } from "./search.ts";
 import { MESSAGE_TEXT_MAX, sendMessage, type SendInput } from "./send.ts";
 
 const empty = z.object({});
@@ -99,6 +101,18 @@ const forwardResult = z.object({ messages: z.array(wireMessageSchema), duplicate
 
 // Search terms (schemas.ts `searchTerm`): `%`, `_` and `\` are ordinary characters (see search.ts).
 const searchLimit = positiveIntString(50);
+/** A month of the calendar, `YYYY-MM`. */
+const calendarMonth = z.string().regex(/^[12][0-9]{3}-(?:0[1-9]|1[0-2])$/);
+/** What one chat is searched for: words (an empty box is none), what a message is, who sent it; at least one of the three. */
+const chatSearch = z
+  .object({
+    q: z.string().optional().transform((q) => (q?.trim() === "" ? undefined : q)).pipe(searchTerm.optional()),
+    kind: z.enum(FOUND_AS).optional(),
+    from: uuidParam.optional(),
+    before: positiveIntString().optional(),
+    limit: searchLimit.optional(),
+  })
+  .refine(({ q, kind, from }) => q !== undefined || kind !== undefined || from !== undefined, "nothing to look for");
 const searchCursor = z
   .string()
   .transform((s, ctx) => {
@@ -480,15 +494,7 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
   const search = async <T>(req: FastifyRequest, goesOn: boolean, run: (deps: SearchDeps, me: string) => Promise<T>): Promise<T> => {
     const me = await requirePrincipal(req);
     if (!goesOn) await searchRate(req, me.id);
-    const gone = new AbortController();
-    const leave = () => gone.abort(new AppError(400, "invalid_request"));
-    const { socket } = req.raw;
-    socket?.once("close", leave);
-    try {
-      return await run({ db, searches, config, signal: gone.signal }, me.id);
-    } finally {
-      socket?.off("close", leave);
-    }
+    return whileConnected(req, (signal) => run({ db, searches, config, signal }, me.id));
   };
   /** What both routes say of how far they looked (search.ts `Reached`). */
   const lookedTo = z.string().nullable();
@@ -498,15 +504,40 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
     {
       schema: {
         params: idParams,
-        querystring: z.object({ q: searchTerm, before: positiveIntString().optional(), limit: searchLimit.optional() }),
-        response: { 200: z.object({ messages: z.array(wireMessageSchema), nextBefore: z.number().nullable(), lookedTo, principals: principalMapSchema }) },
+        querystring: chatSearch,
+        response: {
+          200: z.object({
+            messages: z.array(wireMessageSchema), nextBefore: z.number().nullable(), lookedTo, principals: principalMapSchema,
+            links: z.record(z.string(), z.string()).optional(),
+          }),
+        },
       },
     },
     async (req) => {
-      const { q, before, limit = 20 } = req.query;
-      const page = await search(req, before !== undefined, (deps, me) => searchConversation(deps, me, req.params.id, { q, before, limit }, config));
+      const { limit = 20, ...query } = req.query;
+      const page = await search(req, query.before !== undefined, (deps, me) => searchConversation(deps, me, req.params.id, { ...query, limit }, config));
       if (!page) throw notFound();
       return page;
+    },
+  );
+
+  // The calendar beside the search: read a month at a time as somebody turns it, so it counts with the lists.
+  api.get(
+    "/api/conversations/:id/days",
+    {
+      schema: {
+        params: idParams,
+        querystring: z.object({ month: calendarMonth }),
+        response: { 200: z.object({ days: z.array(z.object({ day: z.string(), seq: z.number() })), first: z.string().nullable() }) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await listLimit(req, me.id);
+      const zone = saidZone(req) ?? (await personZone(db, me.id));
+      const found = await chatDays({ db, config }, me.id, req.params.id, { month: req.query.month, zone }, config);
+      if (!found) throw notFound();
+      return found;
     },
   );
 

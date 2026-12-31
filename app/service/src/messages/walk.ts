@@ -1,4 +1,5 @@
 import { isBusy } from "../errors.ts";
+import { createTurns, type Turns } from "../turns.ts";
 
 /**
  * Looking for words in messages (docs/design/2026-12-23-sealed-at-rest.md, Search). They lie locked, so no statement can look into them:
@@ -45,61 +46,23 @@ export interface Ask {
 
 // ───────── turns
 
-/** How long searches may look, and whose batch is next. One for the process (`Deps.searches`). */
-export interface Searches {
+/** How long searches may look, and whose batch is next (one for the process: `Deps.searches`): a batch holds one of the pool's connections while it runs. */
+export interface Searches extends Turns {
   /** How long one search looks before it says how far it came. */
   readonly lookMs: number;
   /** The same for a brief look (`Walk.brief`); never more than `lookMs`. */
   readonly firstLookMs: number;
   /** At most this many messages a batch. */
   readonly batch: number;
-  /** Runs one batch for `who` when it is its turn. Nobody is refused: whoever has to wait waits. */
-  turn<T>(who: string, work: () => Promise<T>): Promise<T>;
 }
 
-/**
- * The batches of all searches take turns, `atOnce` at a time (each holds one of the pool's connections while it runs). Whoever has none
- * running comes first, and of those whoever has waited longest since their last: somebody with fifty searches gets no more than somebody
- * with one.
- */
-export function createSearches({ atOnce = 2, lookMs = 2_000, firstLookMs = 500, batch = 500 }: { atOnce?: number; lookMs?: number; firstLookMs?: number; batch?: number } = {}): Searches {
-  const running = new Map<string, number>();
-  const waiting = new Map<string, Array<() => void>>();
-  let total = 0;
-  const next = () => {
-    while (total < atOnce && waiting.size > 0) {
-      const names = [...waiting.keys()];
-      const who = names.find((name) => !running.has(name)) ?? names[0]!;
-      const [go, ...rest] = waiting.get(who)!;
-      // (Taken out and put back: the last to have had a turn stands last.)
-      waiting.delete(who);
-      if (rest.length > 0) waiting.set(who, rest);
-      running.set(who, (running.get(who) ?? 0) + 1);
-      total++;
-      go!();
-    }
-  };
-  return {
-    lookMs,
-    firstLookMs: Math.min(firstLookMs, lookMs),
-    batch,
-    async turn(who, work) {
-      await new Promise<void>((go) => {
-        waiting.set(who, [...(waiting.get(who) ?? []), go]);
-        next();
-      });
-      try {
-        return await work();
-      } finally {
-        total--;
-        const left = running.get(who)! - 1;
-        if (left > 0) running.set(who, left);
-        else running.delete(who);
-        next();
-      }
-    },
-  };
-}
+/** The batches of all searches take turns (turns.ts), `atOnce` at a time. */
+export const createSearches = ({ atOnce = 2, lookMs = 2_000, firstLookMs = 500, batch = 500 }: { atOnce?: number; lookMs?: number; firstLookMs?: number; batch?: number } = {}): Searches => ({
+  ...createTurns(atOnce),
+  lookMs,
+  firstLookMs: Math.min(firstLookMs, lookMs),
+  batch,
+});
 
 // ───────── the way back
 
