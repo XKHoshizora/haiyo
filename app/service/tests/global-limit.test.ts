@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { GLOBAL_PER_ADDRESS_PER_MINUTE } from "../src/app.ts";
+import { SMALL_PER_ADDRESS_PER_MINUTE, SMALL_PER_PERSON_PER_MINUTE } from "../src/attachments/small.ts";
+import { signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -51,6 +53,23 @@ describe("one ceiling per client address over every route", () => {
       expect(upload.statusCode).not.toBe(429);
     }
     expect((await get("/api/health", "10.9.0.3")).statusCode).toBe(200);
+  });
+
+  it("does not count a grid's small pictures: a person's have a limit of their own, wherever they ask from, and so have an address's", async () => {
+    expect(SMALL_PER_PERSON_PER_MINUTE).toBeGreaterThan(1000);
+    const [mine, everybodys] = [SMALL_PER_PERSON_PER_MINUTE, SMALL_PER_ADDRESS_PER_MINUTE].map((n) => Math.round(n * 0.01)) as [number, number];
+    const { cookie } = await signUp(app, "scroller");
+    const url = "/api/pictures/00000000-0000-4000-8000-000000000001/small";
+    const tile = async (remoteAddress: string, headers = {}) => (await app.inject({ method: "GET", url, remoteAddress, headers })).statusCode;
+    const seen: number[] = [];
+    for (let i = 0; i < mine; i++) seen.push(await tile("10.9.0.7", { cookie }));
+    expect(new Set(seen)).toEqual(new Set([404]));
+    expect([await tile("10.9.0.7", { cookie }), await tile("10.9.0.8", { cookie })]).toEqual([429, 429]);
+    expect((await get("/api/health", "10.9.0.7")).statusCode).toBe(200);
+    // Whoever else is behind that address has theirs; a machine there comes to an end too.
+    for (let i = seen.length + 1; i < everybodys; i++) expect(await tile("10.9.0.7")).toBe(401);
+    expect(await tile("10.9.0.7")).toBe(429);
+    expect((await get("/api/health", "10.9.0.7")).statusCode).toBe(200);
   });
 
   it("review H2: does not count the web client's files (no database behind them), so the app always loads and can say its own line", async () => {

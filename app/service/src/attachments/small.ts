@@ -13,6 +13,10 @@ import type { Downloadable } from "./store.ts";
 export const SMALL_SIDE = 320;
 /** The largest file one is made of: it is read whole, and two at once. */
 export const SMALL_MAX_BYTES = 32 * 1024 * 1024;
+/** How many one person may ask for a minute, those they have already among them: a thousand tiles scrolled past, with room to spare. */
+export const SMALL_PER_PERSON_PER_MINUTE = 1200;
+/** And one client address: five people who scroll like that at once. */
+export const SMALL_PER_ADDRESS_PER_MINUTE = 6000;
 /** How many of the pictures that cannot be made small are remembered. */
 const REFUSED_KEPT = 2000;
 

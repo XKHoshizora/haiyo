@@ -578,12 +578,13 @@ export function imageEngineOf(
 /**
  * The ceiling on requests one client address (an IPv6 client's /64) may make a minute over all routes together, times `RATE_LIMIT_SCALE`
  * (security review S1-3): so that no single client looping on a cheap route — `GET /api/health` runs a statement, anonymously — can hold
- * the pool's connections (db.ts). 1 200 is ten times the largest budget one person has on any route (120 a minute: sends, the message
- * list, one-message reads, the own reads), while one client is held to 20 requests a second.
+ * the pool's connections (db.ts). 1 200 is ten times the largest budget one person has on any route it counts (120 a minute: sends, the
+ * message list, one-message reads, the own reads), while one client is held to 20 requests a second.
  * What it counts: the API — data calls, and one request per avatar and per picture shown (they are API routes and read the database).
- * Not the web client's files (page, bundles, fonts: `config.webClient`, no database), so the app itself always loads and can say its
- * own line. A cold start is then about 10 data calls plus one per avatar and picture on screen — some 20 to 80 — so 15 to 60 people
- * behind one address (a campus, a carrier's shared IPv4 address) can open the app in the same minute. Reasoned, not measured.
+ * Not a grid's small pictures, one request a tile, which have limits of their own (attachments/small.ts). Not the web client's files
+ * (page, bundles, fonts: `config.webClient`, no database), so the app itself always loads and can say its own line. A cold start is
+ * then about 10 data calls plus one per avatar and picture on screen — some 20 to 80 — so 15 to 60 people behind one address (a campus,
+ * a carrier's shared IPv4 address) can open the app in the same minute. Reasoned, not measured.
  */
 export const GLOBAL_PER_ADDRESS_PER_MINUTE = 1200;
 
