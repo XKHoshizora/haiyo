@@ -1188,7 +1188,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
           <strong>{block.text}</strong>
         </Notice>
       )}
-      {detached && (
+      {detached && !showHits && (
         <Notice
           tone="info"
           action={

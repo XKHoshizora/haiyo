@@ -166,6 +166,19 @@ describe("the presses under the box", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("over the results nothing says that older messages are shown: that is said of the chat, once it is back", async () => {
+    await openFind(page([wire(G1, 40, ANN, "去 https://example.org")], { links: { 40: "https://example.org" } }));
+    const older = () => screen.queryByText("正在查看较早的消息") !== null;
+    await press("链接");
+    await click(results().querySelector("button"));
+    await flush();
+    expect([chatShown(), older()]).toEqual([true, true]);
+    await openSearch();
+    expect([chatShown(), older()]).toEqual([false, false]);
+    await click(button("关闭会话搜索"));
+    expect([chatShown(), older()]).toEqual([true, true]);
+  });
+
   it("closed, the search forgets what was pressed", async () => {
     const { searchConversation } = await openFind(page([]));
     await press("图片");
