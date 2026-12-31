@@ -1,7 +1,13 @@
 // Global search finds a Chinese fragment in an older message and jumps to it; in-conversation search hides the
-// list while its results show and gives it back where it was (at the newest messages, or scrolled up).
+// list while its results show and gives it back where it was (at the newest messages, or scrolled up); its presses find
+// pictures, files, links, a day and a member's words.
 import { test, expect } from "./support/fixtures.mjs";
-import { befriend, sendApi, uniq } from "./support/accounts.mjs";
+import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
+import { storeOneFile, uploadApi } from "./support/albums.mjs";
+import { canControlService } from "./support/control.mjs";
+import { png, randomFile } from "./support/files.mjs";
+import { findRoutes } from "./support/find-routes.mjs";
+import { withDatabase } from "./support/words.mjs";
 import { chatPane, expectStored, hitFor, messageList, messagesWith, openChat, scrollState, searchEverywhere, sendText } from "./support/app.mjs";
 
 const HAN = "春夏秋冬山水风云花月星河林海雪雨松竹梅兰江湖日光";
@@ -132,4 +138,153 @@ test("closing in-conversation search keeps the list where it was: at the newest 
   await chat.getByRole("button", { name: "关闭会话搜索" }).click();
   await expect(messageList(chat)).toBeVisible();
   await expect.poll(async () => Math.abs((await scrollState(chat)).top - top)).toBeLessThanOrEqual(1);
+});
+
+test.describe("finding things in a chat", () => {
+  test.skip(!canControlService, "gives messages earlier days in the local suite's database");
+
+  const now = new Date();
+  /** 10:00 (the suite's time zone) on `day` of the month before this one. */
+  const lastMonth = (day) => new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, day, 2));
+  const lastMonthsName = `${lastMonth(5).getFullYear()}年${lastMonth(5).getMonth() + 1}月`;
+  const sentAt = (conversationId, upTo, date) =>
+    withDatabase((client) => client.query("update messages set created_at = $3 where conversation_id = $1 and seq <= $2 and created_at > $3", [conversationId, upTo, date]));
+
+  /** What `sender` sent as one file; resolves with its seq. */
+  const file = async (sender, conversationId, name, mimeType, buffer) => storeOneFile(sender, conversationId, await uploadApi(sender, conversationId, { name, mimeType, buffer }));
+
+  /** Last month's 5th and 20th with a picture each, more since than a chat loads at first, and today a picture and a document. */
+  async function fill(ann, bo, conversationId) {
+    // (From the newest day to the oldest: each takes everything up to its last message.)
+    await sendApi(bo, conversationId, "五号出发，路线在 https://example.com/route 这里");
+    const fifth = await file(bo, conversationId, "山.png", "image/png", png(640, 400));
+    await sendApi(ann, conversationId, "二十号的早安");
+    const twentieth = await file(ann, conversationId, "海.png", "image/png", png(400, 640));
+    for (let i = 1; i <= 55; i += 1) await sendApi(i % 2 ? ann : bo, conversationId, `填充消息 第${i}条，只是为了让历史变长一些`);
+    await file(bo, conversationId, "行程.pdf", "application/pdf", randomFile(900));
+    await file(bo, conversationId, "雪.png", "image/png", png(500, 500));
+    await sentAt(conversationId, twentieth, lastMonth(20));
+    await sentAt(conversationId, fifth, lastMonth(5));
+  }
+
+  async function filledChat(people, contextOptions) {
+    const ann = await people.member("Ann", { open: false, contextOptions });
+    const bo = await people.member("Bo", { open: false });
+    const conversationId = await befriend(ann, bo);
+    await fill(ann, bo, conversationId);
+    await findRoutes(ann, conversationId);
+    const page = await people.openApp(ann);
+    const chat = await openChat(page, bo.displayName);
+    await chat.getByRole("button", { name: "搜索本会话" }).click();
+    return { ann, bo, page, chat, press: (name) => chat.getByRole("group", { name: "筛选" }).getByRole("button", { name, exact: true }).click() };
+  }
+  const box = (chat) => chat.getByRole("textbox", { name: "在本会话中搜索" });
+
+  test("a picture is found in the grid, looked at with the others beside it, and gone to; Back leaves the viewer, then the search", async ({ people }) => {
+    const { page, chat, press } = await filledChat(people);
+    const grid = chat.getByRole("region", { name: "搜索结果" });
+    const tiles = grid.getByRole("button");
+    const viewer = page.getByRole("dialog");
+    await press("图片");
+    await expect(tiles).toHaveCount(3);
+    await expect(grid.getByRole("heading")).toHaveText(["本月", lastMonthsName]);
+    await expect(messageList(chat)).toBeHidden();
+    await expect.poll(() => tiles.first().getByRole("presentation").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+
+    await tiles.nth(1).click();
+    await expect(viewer).toContainText("海.png");
+    await expect(viewer).toContainText(/2\s*\/\s*3/);
+    await page.keyboard.press("ArrowLeft");
+    await expect(viewer).toContainText("山.png");
+    await viewer.getByRole("button", { name: "在聊天中查看" }).click();
+    await expect(messagesWith(chat, "山.png")).toBeInViewport();
+    await expect(chat.getByText("正在查看较早的消息")).toBeVisible();
+    await expect(box(chat)).toHaveCount(0);
+
+    await chat.getByRole("button", { name: "搜索本会话" }).click();
+    await expect(tiles).toHaveCount(3);
+    await expect(box(chat)).not.toBeFocused();
+    const address = page.url();
+    await tiles.first().click();
+    await expect(viewer).toContainText("雪.png");
+    await page.goBack();
+    await expect(viewer).toHaveCount(0);
+    await expect(tiles).toHaveCount(3);
+    await page.goBack();
+    await expect(box(chat)).toHaveCount(0);
+    await expect(messageList(chat)).toBeVisible();
+    expect(page.url()).toBe(address);
+  });
+
+  test("files are the chat's cards, a link is its address, and words narrow them", async ({ people }) => {
+    const { chat, press } = await filledChat(people);
+    const results = chat.getByRole("list", { name: "搜索结果" });
+    await press("文件");
+    await expect(results).toContainText("行程.pdf");
+    await box(chat).fill("没有这个");
+    await expect(results).toHaveText("没有找到文件");
+    await box(chat).fill("");
+    await press("链接");
+    await expect(results.getByRole("button")).toHaveText([/https:\/\/example\.com\/route/]);
+    await results.getByRole("button").click();
+    await expect(messagesWith(chat, "五号出发")).toBeInViewport();
+  });
+
+  test("a day of the calendar goes to its first message; Back closes the calendar and leaves the search", async ({ people }) => {
+    const { page, chat, press } = await filledChat(people);
+    const calendar = page.getByRole("dialog", { name: "日期" });
+    await press("日期");
+    await expect(calendar.getByRole("button", { name: "下个月" })).toBeDisabled();
+    await calendar.getByRole("button", { name: "上个月" }).click();
+    await expect(calendar.getByRole("grid", { name: lastMonthsName })).toBeVisible();
+    await expect(calendar.getByRole("button", { name: "上个月" })).toBeDisabled();
+    const day = (n) => calendar.getByRole("button", { name: new RegExp(`月${n}日 `) });
+    await expect(day(20)).toBeEnabled();
+    await expect(day(19)).toBeDisabled();
+    await page.goBack();
+    await expect(calendar).toHaveCount(0);
+    await expect(box(chat)).toBeVisible();
+
+    await press("日期");
+    await calendar.getByRole("button", { name: "上个月" }).click();
+    await day(20).click();
+    await expect(calendar).toHaveCount(0);
+    await expect(messagesWith(chat, "二十号的早安")).toBeInViewport();
+    await chat.getByRole("button", { name: "回到最新消息" }).click();
+    await expect(messagesWith(chat, "第55条")).toBeInViewport();
+  });
+
+  test("in a group a member's words are found alone and with others; a phone 320 px wide holds all the presses and three pictures in a row", async ({ people }) => {
+    const ann = await people.member("Ann", { open: false, contextOptions: { viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true } });
+    const [bo, cy] = [await people.member("Bo", { open: false }), await people.member("Cy", { open: false })];
+    for (const friend of [bo, cy]) await befriend(ann, friend);
+    const title = `旅行 ${uniq(4)}`;
+    const conversationId = await createGroupApi(ann, [bo, cy], title);
+    for (let i = 1; i <= 4; i += 1) await file(i % 2 ? bo : cy, conversationId, `图${i}.png`, "image/png", png(300 + i, 300));
+    await sendApi(bo, conversationId, "周六见");
+    await sendApi(cy, conversationId, "周六我晚点到");
+    await sendApi(bo, conversationId, "好的");
+    await findRoutes(ann, conversationId);
+    const page = await people.openApp(ann);
+    const chat = await openChat(page, title);
+    await chat.getByRole("button", { name: "搜索本会话" }).click();
+    const presses = chat.getByRole("group", { name: "筛选" });
+    for (const press of await presses.getByRole("button").all()) await expect(press).toBeInViewport({ ratio: 1 });
+
+    await presses.getByRole("button", { name: "图片" }).click();
+    const tiles = chat.getByRole("region", { name: "搜索结果" }).getByRole("button");
+    await expect(tiles).toHaveCount(4);
+    const tops = await tiles.evaluateAll((all) => all.map((tile) => Math.round(tile.getBoundingClientRect().top)));
+    expect(tops.filter((top) => top === tops[0])).toHaveLength(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await presses.getByRole("button", { name: "图片" }).click();
+
+    await presses.getByRole("button", { name: "成员" }).click();
+    await page.getByRole("dialog", { name: "成员" }).getByRole("button", { name: bo.displayName }).click();
+    const rows = chat.getByRole("list", { name: "搜索结果" }).getByRole("button");
+    await expect(rows.first()).toContainText("好的");
+    await box(chat).fill("周六");
+    await expect(rows).toHaveText([/周六见/]);
+    await expect(chat.getByText("1 条结果")).toBeVisible();
+  });
 });
