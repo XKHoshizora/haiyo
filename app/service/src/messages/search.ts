@@ -1,4 +1,4 @@
-import { addDays, midnightAfter } from "../accounts/store.ts";
+import { addDays, midnightAfter, siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
@@ -417,6 +417,56 @@ export async function searchConversation(
       messages, ...reached(next, (place) => place.seq), principals: await principalsOf(t, messages, { id: readerId, config }),
       ...(link === null ? {} : { links: Object.fromEntries(found.map((row) => [row.seq, link(row)!])) }),
     };
+  });
+}
+
+/** A day of a chat, and the message its calendar opens it at. */
+export interface ChatDay {
+  day: string;
+  seq: number;
+}
+
+/**
+ * The days of `month` (`YYYY-MM`) in `zone` on which the reader could find a message (`personRange`), each with the first of them, and the
+ * month of the first such message of the whole chat. Null when the reader is not currently in it. One look a day into `messages_by_time`:
+ * a day's bounds are worked out here, for only its two midnights say how long it is.
+ */
+export async function chatDays(
+  deps: Pick<SearchDeps, "db" | "config">,
+  readerId: string,
+  conversationId: string,
+  { month, zone }: { month: string; zone: string },
+  config: ReadConfig,
+): Promise<{ days: ChatDay[]; first: string | null } | null> {
+  const r = personRange(readerId, config);
+  const n = r.values.length;
+  const dates: string[] = [];
+  for (let day = `${month}-01`; day.startsWith(month); day = addDays(day, 1)) dates.push(day);
+  const midnights = [addDays(dates[0]!, -1), ...dates].map((day) => midnightAfter(day, zone));
+  return inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
+    const member = await t.query<{ first: Date | null }>(
+      `select (select m.created_at from messages m ${VISIBLE_JOIN}${r.cards}
+                where m.conversation_id = me.conversation_id and m.seq > me.joined_seq and ${r.may}
+                order by m.seq limit 1) as first
+         from memberships me
+        where me.conversation_id = $${n + 1} and me.principal_id = $1 and me.left_seq is null`,
+      [...r.values, conversationId],
+    );
+    if (member.rows.length === 0) return null;
+    const { rows } = await t.query<{ n: string; seq: string }>(
+      `select day.n::text as n, m.seq::text as seq
+         from unnest($${n + 2}::timestamptz[], $${n + 3}::timestamptz[]) with ordinality as day (starts, ends, n)
+        cross join lateral (
+          select m.seq from messages m ${VISIBLE_JOIN}${r.cards}
+           where m.conversation_id = $${n + 1} and m.created_at >= day.starts and m.created_at < day.ends and ${r.may}
+           order by m.created_at, m.seq
+           limit 1
+        ) m
+        order by day.n`,
+      [...r.values, conversationId, midnights.slice(0, -1), midnights.slice(1)],
+    );
+    const first = member.rows[0]!.first;
+    return { days: rows.map((row) => ({ day: dates[Number(row.n) - 1]!, seq: Number(row.seq) })), first: first && siteDay(first, zone).slice(0, 7) };
   });
 }
 

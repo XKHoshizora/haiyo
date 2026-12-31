@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { personZone, saidZone } from "../accounts/zone.ts";
 import { plainDeskInput, queueDesk } from "../agents/external/desk.ts";
 import type { HubControl } from "../agents/external/contracts.ts";
 import { endWaitingWhere } from "../agents/external/waiting.ts";
@@ -24,7 +25,7 @@ import { ReadMarkers } from "./read-markers.ts";
 import { getMessage, getSentByTxn, listMessages, recordLinesOf, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
 import { discardRemovedFiles } from "./removed.ts";
-import { decodeSearchCursor, FOUND_AS, searchAll, searchConversation, type SearchDeps } from "./search.ts";
+import { chatDays, decodeSearchCursor, FOUND_AS, searchAll, searchConversation, type SearchDeps } from "./search.ts";
 import { MESSAGE_TEXT_MAX, sendMessage, type SendInput } from "./send.ts";
 
 const empty = z.object({});
@@ -99,6 +100,8 @@ const forwardResult = z.object({ messages: z.array(wireMessageSchema), duplicate
 
 // Search terms (schemas.ts `searchTerm`): `%`, `_` and `\` are ordinary characters (see search.ts).
 const searchLimit = positiveIntString(50);
+/** A month of the calendar, `YYYY-MM`. */
+const calendarMonth = z.string().regex(/^[12][0-9]{3}-(?:0[1-9]|1[0-2])$/);
 /** What one chat is searched for: words (an empty box is none), what a message is, who sent it; at least one of the three. */
 const chatSearch = z
   .object({
@@ -522,6 +525,26 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       const page = await search(req, query.before !== undefined, (deps, me) => searchConversation(deps, me, req.params.id, { ...query, limit }, config));
       if (!page) throw notFound();
       return page;
+    },
+  );
+
+  // The calendar beside the search: read a month at a time as somebody turns it, so it counts with the lists.
+  api.get(
+    "/api/conversations/:id/days",
+    {
+      schema: {
+        params: idParams,
+        querystring: z.object({ month: calendarMonth }),
+        response: { 200: z.object({ days: z.array(z.object({ day: z.string(), seq: z.number() })), first: z.string().nullable() }) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await listLimit(req, me.id);
+      const zone = saidZone(req) ?? (await personZone(db, me.id));
+      const found = await chatDays({ db, config }, me.id, req.params.id, { month: req.query.month, zone }, config);
+      if (!found) throw notFound();
+      return found;
     },
   );
 
