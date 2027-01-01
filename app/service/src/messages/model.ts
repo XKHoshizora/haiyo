@@ -36,6 +36,8 @@ export type SystemEvent =
   /** `unchecked`: nothing was found in the line; the check itself could not be made. */
   | { event: "group_line_withheld"; actorId: string; agentId: string; unchecked?: true }
   | { event: "group_renamed"; actorId: string; title: string }
+  /** 转让群主: `actorId` was the group's creator and made `principalId` it. */
+  | { event: "creator_changed"; actorId: string; principalId: string }
   /** In an Agent's conversation: its owner started a new topic; nothing before it is shown to the model again. */
   | { event: "topic_reset"; actorId: string }
   /** In a group: a member stopped Agents calling each other (`POST …/agents/halt`) until a person writes again. */

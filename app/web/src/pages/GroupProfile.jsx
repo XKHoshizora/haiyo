@@ -12,7 +12,7 @@ import { useUp } from "../state/appHistory.js";
 import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInvalid } from "../ui/primitives.jsx";
 import { AgentPicker, groupAgentError } from "./AgentFriends.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
-import { AddMemberModal, LeaveModal, RemoveMemberModal } from "./GroupModals.jsx";
+import { AddMemberModal, HandOverModal, LeaveModal, RemoveMemberModal, heirsOf } from "./GroupModals.jsx";
 import { FaceButton } from "./FaceButton.jsx";
 import { LookAvatarButton } from "./LookPicture.jsx";
 import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
@@ -89,7 +89,7 @@ function Members({ conv }) {
             <>
               <Avatar id={id} size={40} />
               <span className="member-body">
-                <IdentityLine id={id} extra={id === conv.admin ? <Tag tone="solid">创建者</Tag> : null} />
+                <IdentityLine id={id} extra={id === conv.admin ? <Tag tone="solid">群主</Tag> : null} />
                 <span className="muted">{entity(state, id)?.handle ?? ""}</span>
                 {about && <span className="muted">{about}</span>}
               </span>
@@ -160,13 +160,26 @@ function Rename({ conv }) {
   };
   return (
     <form className="apply-box" onSubmit={save} noValidate>
-      <Field label="群名称" hint="只有创建者可以修改，1–60 个字" error={error}>
+      <Field label="群名称" hint="只有群主可以修改，1–60 个字" error={error}>
         <input value={title} data-saved={current} onChange={(e) => setTitle(e.target.value)} autoComplete="off" />
       </Field>
       <Btn type="submit" variant="primary" disabled={busy !== null || unchanged} reason={unchanged ? "名称没有变化" : undefined}>
         {busy !== null ? "保存中…" : "保存"}
       </Btn>
     </form>
+  );
+}
+
+/** 转让群主, among what only the creator has; not where there is nobody to hand the group to. */
+function HandOver({ conv }) {
+  const { state } = useStore();
+  const [asking, setAsking] = useState(false);
+  if (!asking && heirsOf(state, conv).length === 0) return null;
+  return (
+    <div className="stack-actions">
+      <Btn onClick={() => setAsking(true)}>转让群主</Btn>
+      {asking && <HandOverModal conv={conv} onClose={() => setAsking(false)} />}
+    </div>
   );
 }
 
@@ -241,12 +254,13 @@ export function GroupProfile({ conv }) {
             removeErrorText={(e) => groupErrorText("avatar", e)}
             hint="支持常见图片格式，不超过 20 MB；不设置时显示成员头像的拼图。"
           />
+          <HandOver conv={conv} />
         </>
       )}
       <KV
         rows={[
           // (The creator has the tag in the list, unless they only watch by now.)
-          ...(conv.members.includes(conv.admin) ? [] : [["群创建者", nameOf(state, conv.admin)]]),
+          ...(conv.members.includes(conv.admin) ? [] : [["群主", nameOf(state, conv.admin)]]),
           ["谁能看到这里的消息", watchers.length ? `群成员，还有旁观的${watchers.join("、")}` : "群成员"],
         ]}
       />

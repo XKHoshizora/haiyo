@@ -63,8 +63,8 @@ describe("group refusals", () => {
     expect(groupErrorText("create", err("forbidden"))).toContain("换人");
     expect(groupErrorText("create", err("own_agent_required"))).toContain("自己的 Agent");
     expect(groupErrorText("create", err("group_full"))).toContain("500");
-    expect(groupErrorText("rename", err("forbidden"))).toContain("创建者");
-    expect(groupErrorText("remove", err("forbidden"))).toContain("创建者");
+    expect(groupErrorText("rename", err("forbidden"))).toContain("群主");
+    expect(groupErrorText("remove", err("forbidden"))).toContain("群主");
     expect(groupErrorText("add", err("already_member"))).toBe("对方已经在群里了。");
     expect(groupErrorText("add", err("rate_limited"))).toContain("太频繁");
   });
@@ -72,7 +72,7 @@ describe("group refusals", () => {
     expect(groupErrorText("addAgent", err("already_member"))).toBe("这个 Agent 已经在群里了。");
     expect(groupErrorText("addAgent", err("forbidden"))).toBe("没能添加：这个 Agent 可能已删除，或本群已满 500 人。");
     expect(groupErrorText("addAgent", err("not_found"))).toBe("你已不在这个群聊中。");
-    expect(groupErrorText("removeAgent", err("forbidden"))).toBe("只有群的创建者和 Agent 的主人可以把 Agent 移出群聊。");
+    expect(groupErrorText("removeAgent", err("forbidden"))).toBe("只有群主和 Agent 的主人可以把 Agent 移出群聊。");
     expect(groupErrorText("removeAgent", err("not_found"))).toBe("这个 Agent 已经不在群里了。");
     for (const code of ["already_member", "forbidden", "not_found"]) expect(groupErrorText("addAgent", err(code))).not.toMatch(/好友|对方/);
   });

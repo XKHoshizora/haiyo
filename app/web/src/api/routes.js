@@ -95,6 +95,7 @@ export const createGroup = ({ title, memberIds, agentIds, clientTxn }) => reques
 export const getConversation = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}`);
 export const renameGroup = (conversationId, title) => request("PATCH", `/api/conversations/${seg(conversationId)}`, { title });
 /** Replaces the group's avatar with the image file (the rules of my own avatar; the creator only) → {ok: true} */
+export const handOverGroup = (conversationId, principalId) => request("PUT", `/api/conversations/${seg(conversationId)}/creator`, { principalId });
 export const uploadGroupAvatar = (conversationId, file) => requestBytes("PUT", `/api/conversations/${seg(conversationId)}/avatar`, file, pictureType(file));
 /** Takes the group's avatar away (the creator only) → {ok: true} */
 export const removeGroupAvatar = (conversationId) => request("DELETE", `/api/conversations/${seg(conversationId)}/avatar`);

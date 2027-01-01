@@ -270,7 +270,7 @@ async function renderNoticeDetail(
     }
     case "member_left":
       if (e.watching) return { text: `${n(e.principalId)}不再是群成员，因 Agent 还在群里，仍可旁观` };
-      return { text: `${n(e.principalId)}退出了群聊${e.newCreatorId ? `，${n(e.newCreatorId)}成为新的创建者` : ""}` };
+      return { text: `${n(e.principalId)}退出了群聊${e.newCreatorId ? `，${n(e.newCreatorId)}成为新的群主` : ""}` };
     case "member_removed":
       return { text: `${n(e.actorId)}将${n(e.principalId)}移出了群聊${e.watching ? `，${n(e.principalId)}的 Agent 还在群里，仍可旁观` : ""}` };
     case "agent_pulled":
@@ -283,6 +283,8 @@ async function renderNoticeDetail(
         : `${n(e.agentId)}想在群里说的话里碰到了你没公开的事，这句没有发出去。` };
     case "group_renamed":
       return { text: `${n(e.actorId)}将群名改为「${e.title}」` };
+    case "creator_changed":
+      return { text: `${n(e.actorId)}把群主转让给了${n(e.principalId)}` };
     case "friendship_ended":
     case "friendship_restored":
     case "blocked":

@@ -396,6 +396,25 @@ export async function renameGroup(t: Tx, conversationId: string, actorId: string
 }
 
 /**
+ * 转让群主: the creator makes another person here the creator, at once. Nobody is asked to accept, and only the new one can hand it back. In an
+ * ordinary group that is one of its members, not somebody who only watches; in one begun with Agents every person watches, and any of them
+ * may have it (`agentGroups`, as for its avatar). 403 for an Agent, for such a watcher, and for somebody who is not there any more
+ * (`ownerActive`); 404 for anybody outside the group. To oneself it changes nothing.
+ */
+export async function handOverGroup(t: Tx, conversationId: string, actorId: string, principalId: string, agentGroups = false): Promise<Change> {
+  const { conversation } = await lockGroup(t, conversationId, actorId, undefined, agentGroups);
+  if (conversation.creatorId !== actorId) throw forbidden();
+  if (principalId === actorId) return { messages: [], conversations: [] };
+  const seat = await currentMembership(t, conversationId, principalId);
+  if (!seat) throw notFound();
+  if (conversation.type === "group" && seat.role !== "speaker") throw forbidden();
+  if ((await principalOf(t, principalId))?.kind !== "human" || !(await ownerActive(t, principalId))) throw forbidden();
+  await t.query("update conversations set creator_id = $2 where id = $1", [conversationId, principalId]);
+  const notice = await appendSystem(t, conversationId, { event: "creator_changed", actorId, principalId });
+  return { messages: [notice], conversations: [{ conversationId, principalIds: await currentMemberIds(t, conversationId) }] };
+}
+
+/**
  * Only the creator changes the group's avatar (the member who may also remove others; when the creator leaves, the next one
  * may). Under the group's row, like a rename. `newKey` is the new blob's key, or null to take the avatar away. Returns the
  * previous key (to hold in this transaction and delete after it commits: null when there was none) and what to announce: the

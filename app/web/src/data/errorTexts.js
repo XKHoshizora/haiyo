@@ -79,7 +79,7 @@ const GROUPS = {
     not_found: "有成员暂时无法加入，请重新选择。",
   },
   rename: {
-    forbidden: "只有群的创建者可以修改群名称。",
+    forbidden: "只有群主可以修改群名称。",
     not_found: NOT_IN_GROUP,
     invalid_request: "群名称需要 1–60 个字，且只能一行。",
   },
@@ -92,13 +92,18 @@ const GROUPS = {
   },
   // The avatar of a group (upload and removal): the creator only.
   avatar: {
-    forbidden: "只有群的创建者可以修改群头像。",
+    forbidden: "只有群主可以修改群头像。",
     not_found: NOT_IN_GROUP,
     ...AVATAR_ERRORS,
     rate_limited: "头像改得太频繁了，请稍等一分钟再试。",
   },
+  // (A page that did not know yet that the group had gone to somebody else, and a person who has since left the site, look alike from here.)
+  handOver: {
+    forbidden: "没能转让：你可能已经不是群主了，或者对方的账号现在用不了。",
+    not_found: "对方已经不在群里了。",
+  },
   remove: {
-    forbidden: "只有群的创建者可以移除成员。",
+    forbidden: "只有群主可以移除成员。",
     not_found: "这位成员已经不在群里了。",
   },
   leave: {
@@ -112,7 +117,7 @@ const GROUPS = {
     forbidden: "没能添加：这个 Agent 可能已删除，或本群已满 500 人。",
   },
   removeAgent: {
-    forbidden: "只有群的创建者和 Agent 的主人可以把 Agent 移出群聊。",
+    forbidden: "只有群主和 Agent 的主人可以把 Agent 移出群聊。",
     not_found: "这个 Agent 已经不在群里了。",
   },
 };

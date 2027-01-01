@@ -317,6 +317,7 @@ describe("access", () => {
       ["DELETE", (id) => `/api/conversations/${id}/members/${o.id}`],
       ["DELETE", (id) => `/api/conversations/${id}/members/${a.id}`],
       ["PATCH", (id) => `/api/conversations/${id}`, { title: "mine" }],
+      ["PUT", (id) => `/api/conversations/${id}/creator`, { principalId: o.id }],
     ];
     for (const [method, url, body] of routes) {
       const bodies = new Set<string>();

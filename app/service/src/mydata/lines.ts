@@ -100,6 +100,7 @@ export const NOTICES: Readonly<Record<string, (at: Place, n: Notice) => boolean>
   member_left: anywhere,
   member_removed: anywhere,
   group_renamed: anywhere,
+  creator_changed: anywhere,
   friendship_ended: anywhere,
   friendship_restored: anywhere,
   // (Put away, it is gone: pages/MemoryChip.jsx.)

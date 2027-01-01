@@ -181,7 +181,7 @@ describe("changing it", () => {
   });
 
   it.each([
-    ["forbidden", 403, "只有群的创建者可以修改群头像。"],
+    ["forbidden", 403, "只有群主可以修改群头像。"],
     ["not_found", 404, "你已不在这个群聊中。"],
     ["invalid_request", 400, "头像需要是 PNG、JPEG 或 WebP 格式的图片。"],
     ["rate_limited", 429, "头像改得太频繁了，请稍等一分钟再试。"],
@@ -216,7 +216,7 @@ describe("changing it", () => {
     await openProfile();
     await click(button("移除头像"));
     await flush();
-    expect(toastText()).toBe("只有群的创建者可以修改群头像。");
+    expect(toastText()).toBe("只有群主可以修改群头像。");
     expect(button("移除头像")).toBeTruthy();
   });
 });

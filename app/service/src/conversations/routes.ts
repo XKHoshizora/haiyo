@@ -10,7 +10,7 @@ import { agentProfileShape, remarkShape } from "../messages/principals.ts";
 import { groupTitle, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import type { Change } from "./events.ts";
-import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, joinGroup, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
+import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, handOverGroup, joinGroup, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
 import { groupsOn, listMembers } from "./store.ts";
 import { seenTakenOut } from "./taken-out.ts";
 import { pushWhispers } from "../whispers/routes.ts";
@@ -135,6 +135,18 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
       const change = await db.tx((t) => renameGroup(t, req.params.id, me.id, req.body.title));
       conversations.publish(change, req.log);
       return { id: req.params.id, title: req.body.title };
+    },
+  );
+
+  api.put(
+    "/api/conversations/:id/creator",
+    { schema: { params: idParams, querystring: empty, body: z.strictObject({ principalId: uuidParam }), response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await changeLimit(req, me.id);
+      const change = await db.tx((t) => handOverGroup(t, req.params.id, me.id, req.body.principalId, groupsOn(app.deps.config)));
+      conversations.publish(change, req.log);
+      return { ok: true as const };
     },
   );
 

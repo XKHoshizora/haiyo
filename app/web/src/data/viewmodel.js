@@ -438,7 +438,7 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "member_left":
       text = system.watching
         ? `${n(system.principalId)}不再是群成员，因 Agent 还在群里，仍可旁观`
-        : `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
+        : `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的群主` : ""}`;
       break;
     case "member_removed":
       text = `${n(system.actorId)}将${n(system.principalId)}移出了群聊${system.watching ? `，${n(system.principalId)}的 Agent 还在群里，仍可旁观` : ""}`;
@@ -446,6 +446,9 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "group_renamed":
       if (!title) return fallback;
       text = `${n(system.actorId)}将群名改为「${title}」`;
+      break;
+    case "creator_changed":
+      text = `${n(system.actorId)}把群主转让给了${n(system.principalId)}`;
       break;
     case "friendship_ended":
       text = `${n(system.actorId)}解除了与${n(system.principalId)}的好友关系`;

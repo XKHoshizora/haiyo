@@ -2525,6 +2525,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    /** 转让群主: another person in the group is its creator from now on. */
+    handOverGroup: (conversationId, principalId) =>
+      call(() => api.handOverGroup(conversationId, realId(principalId)), () => request({ conversation: conversationId }), staleConversation(conversationId)),
     /** The group's new avatar (the creator): the conversation is fetched again, with its new avatar version. */
     uploadGroupAvatar: (conversationId, file) =>
       call(() => api.uploadGroupAvatar(conversationId, file), () => request({ conversation: conversationId }), staleConversation(conversationId)),

@@ -406,9 +406,9 @@ describe("the group page", () => {
     await openApp({ sync: baseSync, social: social() });
     await openProfile();
     expect(inSide().getByText("共 3 位成员")).toBeTruthy();
-    expect(memberRow("你").textContent).toContain("创建者");
-    expect(memberRow("小安").textContent).not.toContain("创建者");
-    expect(inSide().getAllByText("创建者")).toHaveLength(1);
+    expect(memberRow("你").textContent).toContain("群主");
+    expect(memberRow("小安").textContent).not.toContain("群主");
+    expect(inSide().getAllByText("群主")).toHaveLength(1);
     expect(sideText()).not.toMatch(/主人|拉黑冲突|发布状态|冻结/);
   });
 
@@ -462,14 +462,14 @@ describe("the group page", () => {
     expect(inSide().getByText("共 2 位成员")).toBeTruthy();
     expect(inSide().getAllByText(/阿波/)).toHaveLength(1);
     // (The creator is named by the tag in the list, not a second time.)
-    expect(inSide().queryByText("群创建者")).toBeNull();
+    expect(inSide().queryByText("群主", { selector: "dt" })).toBeNull();
   });
 
   it("a creator who only watches by now is not in the list: named under it, and still changes the group's name", async () => {
     const members = [{ id: ME_ID, role: "observer", isCreator: true }, MEMBER(ANN), MEMBER(BO)];
     await openApp({ sync: () => syncOf([group(G1, { myRole: "observer", members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")]), social: social() });
     await openProfile();
-    expect(inSide().getByText("群创建者").nextElementSibling.textContent).toBe("你");
+    expect(inSide().getByText("群主").nextElementSibling.textContent).toBe("你");
     expect(inSide().getByLabelText("群名称")).toBeTruthy();
     // Who only watches has nothing to leave.
     for (const name of ["举报", "退出群聊"]) expect(inSide().queryByRole("button", { name })).toBeNull();
@@ -664,12 +664,12 @@ describe("removing members", () => {
     expect(inSide().queryByRole("button", { name: "移除" })).toBeNull();
     expect(screen.queryByLabelText("群名称")).toBeNull();
     expect(document.querySelector(".side-hero strong").textContent).toBe("周末小组");
-    expect(memberRow("小安").textContent).toContain("创建者");
+    expect(memberRow("小安").textContent).toContain("群主");
     expect(screen.getByRole("button", { name: "退出群聊" })).toBeTruthy();
   });
 
   it.each([
-    ["forbidden", 403, "只有群的创建者可以移除成员。"],
+    ["forbidden", 403, "只有群主可以移除成员。"],
     ["not_found", 404, "这位成员已经不在群里了。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
   ])("a refusal (%s) is a Chinese toast", async (code, status, text) => {
@@ -843,7 +843,7 @@ describe("Agents in a group (batch 2C)", () => {
     expect(memberRow("小安").textContent).not.toMatch(/主人|Agent/);
     // 群资料 > 群成员: nobody is labelled a person (the creator's tag and the Agent's stay).
     expect(document.body.textContent).not.toContain("真人");
-    expect(inSide().getAllByText("创建者").length).toBeGreaterThan(0);
+    expect(inSide().getAllByText("群主").length).toBeGreaterThan(0);
   });
 
   it("移除: the creator sees it on everyone else, Agents included", async () => {
@@ -896,7 +896,7 @@ describe("Agents in a group (batch 2C)", () => {
     await openApp({ sync: withAgents([MEMBER(ME_ID, true), MEMBER(AG3), MEMBER(ANN), MEMBER(OAG)]), social: social(), handlers });
     await openProfile();
     await click(button("退出群聊"));
-    expect(dialog().textContent).toContain("最早加入的成员小安会成为新的创建者");
+    expect(dialog().textContent).toContain("最早加入的成员小安会成为新的群主");
   });
 
   it("the creator with only their Agents left sees which choice closes the group", async () => {
@@ -958,12 +958,12 @@ describe("Agents in a group (batch 2C)", () => {
     expect(dialog().textContent).toContain("把 安的助手 移出群聊？安的助手将不再在这个群里回复。");
     expect(dialog().textContent).not.toContain("对方会立刻失去");
     await click(dialogButton("确认移除"));
-    expect(toastText()).toBe("只有群的创建者和 Agent 的主人可以把 Agent 移出群聊。");
+    expect(toastText()).toBe("只有群主和 Agent 的主人可以把 Agent 移出群聊。");
     await click(dialogButton("取消"));
     await click(within(memberRow("阿波")).getByRole("button", { name: "移除" }));
     expect(dialog().textContent).toContain("对方会立刻失去这个群聊的全部内容");
     await click(dialogButton("确认移除"));
-    expect(toastText()).toBe("只有群的创建者可以移除成员。");
+    expect(toastText()).toBe("只有群主可以移除成员。");
   });
 });
 
@@ -1022,7 +1022,7 @@ describe("renaming", () => {
   });
 
   it.each([
-    ["forbidden", 403, "只有群的创建者可以修改群名称。"],
+    ["forbidden", 403, "只有群主可以修改群名称。"],
     ["not_found", 404, "你已不在这个群聊中。"],
     ["invalid_request", 400, "群名称需要 1–60 个字，且只能一行。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
@@ -1032,6 +1032,74 @@ describe("renaming", () => {
     fireEvent.change(screen.getByLabelText("群名称"), { target: { value: "新名字" } });
     await click(button("保存"));
     expect(toastText()).toBe(text);
+  });
+});
+
+describe("转让群主", () => {
+  const AGENT = [agentPrincipal(AG2, "clerk", "书记员")];
+  const openWith = async ({ members, api = {}, ...rest } = {}) => {
+    await openApp({ sync: () => syncOf([group(G1, { ...(members ? { members } : {}), ...rest, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")], AGENT), social: social(), api });
+    await openProfile();
+  };
+  const rows = () => [...dialog().querySelectorAll("label")];
+  const named = (row) => row.querySelector("input + * + span").textContent;
+  const pick = (name) => click(rows().find((row) => named(row).startsWith(name)).querySelector("input"));
+
+  it("one of the other people is picked, and the button says who; what it means stands there before it is pressed", async () => {
+    const handOverGroup = vi.fn(async () => ({ ok: true }));
+    await openWith({ api: { handOverGroup } });
+    await click(inSide().getByRole("button", { name: "转让群主" }));
+    expect(rows().map(named)).toEqual(["阿波 @bo", "小安 @ann"]);
+    expect(dialogButton("转让").disabled).toBe(true);
+    await pick("小安");
+    expect(dialog().textContent).toContain("以后由小安管这个群：改群名、移出成员都归小安。你想要回来，得由小安转给你。");
+    await click(dialogButton("转让给小安"));
+    expect(handOverGroup).toHaveBeenCalledWith(G1, ANN);
+    expect(toastText()).toBe("已把群主转让给小安");
+    expect(dialog()).toBeNull();
+  });
+
+  it("neither an Agent nor whoever only watches is offered; with nobody left to offer there is no button, and another's group has none", async () => {
+    await openWith({ members: [MEMBER(ME_ID, true), MEMBER(ANN), { id: BO, role: "observer", isCreator: false }, MEMBER(AG2)] });
+    await click(inSide().getByRole("button", { name: "转让群主" }));
+    expect(rows().map(named)).toEqual(["小安 @ann"]);
+    cleanup();
+    await openWith({ members: [MEMBER(ME_ID, true), { id: BO, role: "observer", isCreator: false }, MEMBER(AG2)] });
+    expect(inSide().queryByRole("button", { name: "转让群主" })).toBeNull();
+    cleanup();
+    await openWith({ creatorId: ANN, members: [MEMBER(ANN, true), MEMBER(ME_ID), MEMBER(BO)] });
+    expect(inSide().queryByRole("button", { name: "转让群主" })).toBeNull();
+  });
+
+  it("whoever was picked leaves meanwhile: nobody is picked; a refusal is said and the dialog stays", async () => {
+    const handOverGroup = vi.fn(async () => Promise.reject(apiError(403, "forbidden")));
+    const entry = (members) => group(G1, { members, lastSeq: 1, readSeq: 1 });
+    let now = [MEMBER(ME_ID, true), MEMBER(ANN), MEMBER(BO)];
+    const { transport } = await openApp({ sync: () => syncOf([entry(now)], [wire(G1, 1, ANN, "大家好")]), social: social(), api: { handOverGroup, getConversation: async () => entry(now) } });
+    await openProfile();
+    await click(inSide().getByRole("button", { name: "转让群主" }));
+    await pick("小安");
+    now = [MEMBER(ME_ID, true), MEMBER(BO)];
+    await push(transport, { type: "conversation", id: G1 });
+    await flush();
+    expect(rows().map(named)).toEqual(["阿波 @bo"]);
+    expect(dialogButton("转让").disabled).toBe(true);
+    await pick("阿波");
+    await click(dialogButton("转让给阿波"));
+    expect(toastText()).toBe("没能转让：你可能已经不是群主了，或者对方的账号现在用不了。");
+    expect(dialog()).toBeTruthy();
+  });
+
+  it("leaving says that it can be handed on first, where there is a choice", async () => {
+    const said = "想交给别人，先在群资料里转让群主。";
+    await openWith();
+    await click(inSide().getByRole("button", { name: "退出群聊" }));
+    expect(dialog().textContent).toContain(said);
+    cleanup();
+    await openWith({ members: [MEMBER(ME_ID, true), MEMBER(ANN)] });
+    await click(inSide().getByRole("button", { name: "退出群聊" }));
+    expect(dialog().textContent).toContain("你是群主。");
+    expect(dialog().textContent).not.toContain(said);
   });
 });
 
@@ -1107,8 +1175,8 @@ describe("leaving", () => {
     await openApp({ sync: baseSync, social: social() });
     await openProfile();
     await click(button("退出群聊"));
-    expect(dialog().textContent).toContain("你是这个群的创建者。");
-    expect(dialog().textContent).toContain("最早加入的成员小安会成为新的创建者");
+    expect(dialog().textContent).toContain("你是群主。");
+    expect(dialog().textContent).toContain("最早加入的成员小安会成为新的群主");
   });
 
   it("the creator of a group where I am the only one left is told it closes", async () => {
@@ -1125,7 +1193,7 @@ describe("leaving", () => {
     await openApp({ sync, social: social() });
     await openProfile();
     await click(button("退出群聊"));
-    expect(dialog().textContent).toContain("退出后，最早加入的成员会成为新的创建者。");
+    expect(dialog().textContent).toContain("退出后，最早加入的成员会成为新的群主。");
     expect(dialog().textContent).not.toContain("小安会成为");
   });
 

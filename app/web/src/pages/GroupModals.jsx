@@ -6,7 +6,7 @@ import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
 import { accountOf, convTitle, entity, isAgent, myAgents, nameOf, ownNameOf, ownerNameOf, ownerOf, shownNameOf } from "../state/selectors.js";
-import { rowsByName } from "../state/nameOrder.js";
+import { byShownName, rowsByName } from "../state/nameOrder.js";
 import { CONTACT_KINDS, eligibleFriends, friendIds, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
 import { Avatar, Btn, Field, IdentityLine, Modal, Notice, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { useMounted } from "../ui/lifecycle.js";
@@ -324,6 +324,59 @@ export function successorOf(state, conv) {
   return state.people[id] ? id : undefined;
 }
 
+/** Whom I can hand the group to, by name: the other people in it. Who only watches an ordinary group has left it; in one begun with Agents every
+ * person watches. */
+export const heirsOf = (state, conv) =>
+  byShownName(state, conv.memberRoles.filter((m) => m.id !== ME && state.people[m.id] && (m.role === "speaker" || conv.social?.kind === "group")).map((m) => m.id));
+
+/** With more people than this to choose from there is a search over them. */
+const SEARCH_OVER = 10;
+
+/** 转让群主: one person is picked, and the button says who. What it means for me stands over the button, before it is pressed. */
+export function HandOverModal({ conv, onClose }) {
+  const { state, dispatch, actions } = useStore();
+  const { busy, run } = useAction();
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState(null);
+  const heirs = heirsOf(state, conv);
+  // (Gone from the group while this was open: nobody is picked.)
+  const to = heirs.includes(picked) ? picked : null;
+  const name = to && nameOf(state, to);
+  const shown = heirs.filter((id) => matchesPerson(state.people[id], query));
+  const give = async (event) => {
+    event.preventDefault();
+    if (busy !== null || !to) return;
+    const res = await run("give", () => actions.handOverGroup(conv.id, to), (e) => groupErrorText("handOver", e));
+    if (!res.ok) return;
+    dispatch({ type: "toast", text: `已把群主转让给${name}` });
+    onClose();
+  };
+  return (
+    <Modal title="转让群主" onClose={onClose} locked={busy !== null} footer={
+      <>
+        {to && <p className="muted">以后由{name}管这个群：改群名、移出成员都归{name}。你想要回来，得由{name}转给你。</p>}
+        <Btn disabled={busy !== null} onClick={onClose}>取消</Btn>
+        <Btn variant="primary" type="submit" form="hand-over-form" disabled={!to || busy !== null}>{busy !== null ? "转让中…" : to ? `转让给${name}` : "转让"}</Btn>
+      </>
+    }>
+      <form id="hand-over-form" onSubmit={give} noValidate>
+        {heirs.length > SEARCH_OVER && <SearchField value={query} onChange={setQuery} label="搜索成员" />}
+        <fieldset className="checks" disabled={busy !== null}>
+          <legend>转让给谁？</legend>
+          {shown.map((id, i) => (
+            <label key={id}>
+              <input type="radio" name="heir" checked={to === id} onChange={() => setPicked(id)} data-autofocus={i === 0 && heirs.length <= SEARCH_OVER ? "" : undefined} />
+              <Avatar id={id} size={28} />
+              <span>{nameOf(state, id)} <small>{state.people[id].handle}</small></span>
+            </label>
+          ))}
+          {!shown.length && <p className="muted">{heirs.length ? "没有找到匹配的成员。" : "群里没有别的人可以转让。"}</p>}
+        </fieldset>
+      </form>
+    </Modal>
+  );
+}
+
 /** What becomes of the group when its creator leaves it: said where leaving is asked. */
 function LeaveNotice({ conv, together = false }) {
   const { state } = useStore();
@@ -335,7 +388,8 @@ function LeaveNotice({ conv, together = false }) {
   const next = conv.social?.kind === "group" ? "最早加入的 Agent 的主人" : "最早加入的成员";
   return (
     <Notice tone="info">
-      你是这个群的创建者。{together ? "一起退出后" : "退出后"}，{next}{successor ? nameOf(state, successor) : ""}会成为新的创建者。
+      你是群主。{together ? "一起退出后" : "退出后"}，{next}{successor ? nameOf(state, successor) : ""}会成为新的群主。
+      {heirsOf(state, conv).length > 1 && "想交给别人，先在群资料里转让群主。"}
     </Notice>
   );
 }

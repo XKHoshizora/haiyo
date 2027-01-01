@@ -428,7 +428,7 @@ for (const [size, viewport, options] of [["402x874", { width: 402, height: 874 }
     const profile = await openGroupProfile(page, title);
     await expect(profile.getByRole("heading", { name: "群成员" })).toBeVisible();
     await expect(profile.getByText("共 4 位成员")).toBeVisible();
-    await expect(profile.getByText("创建者", { exact: true })).toBeVisible();
+    await expect(profile.getByText("群主", { exact: true })).toBeVisible();
     await expect(profile.getByText("主人：")).toBeVisible();
     await expect(page.locator("body")).not.toContainText("真人");
     await shot(page, `f6-group-profile-${size}`);
