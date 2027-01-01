@@ -212,8 +212,8 @@ describe("whoever asked for an answer may stop it, in that chat", () => {
     expect(runPushes(owner.events, w.conv).map((e) => [e.run.id, e.run.status])).toEqual([[first!.id, "queued"], [first!.id, "running"], [again!.id, "queued"]]);
     const runId = again!.id;
     if (writing) {
-      // (Its wait is over.)
-      await db.query("update agent_runs set not_before = now() where id = $1", [runId]);
+      // (Its wait is over, by whichever clock: the service claims by its own, which can be behind the database's.)
+      await db.query("update agent_runs set not_before = 'epoch' where id = $1", [runId]);
       const hold = gateway.hangAfter("abc", "", { inputTokens: 40, outputTokens: 1 });
       const working = app.agentWorker.runOnce();
       await hold.reached;
