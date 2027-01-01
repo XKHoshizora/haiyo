@@ -302,7 +302,7 @@ describe("wherever a name is drawn", () => {
     const type = (value) => fireEvent.change(input(), { target: { value, selectionStart: value.length, selectionEnd: value.length } });
     const options = () => screen.queryAllByRole("option").map((o) => o.querySelector("strong").textContent);
     type("@");
-    expect(options()).toEqual(["阿安", "阿波"]);
+    expect(options()).toEqual(["所有人", "阿安", "阿波"]);
     type("@小");
     expect(options()).toEqual(["阿安"]);
     type("@阿安");

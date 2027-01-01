@@ -151,17 +151,19 @@ const BEFORE_SHAPES: Record<string, string> = {
   // them each set is the one before (f51bb7579a7e328e, fe73883a44111cd8, 0ff4f16a398effbe, 0a6b4d8d5466652e).
   // 2027-01-02 (群公告, migration 193): a group's scene reads the group's notice beside its name, in the same statement; only that TEXT
   // changed. Counts and locks unchanged.
-  own: "4ea95c2ced941630",
-  ownTool: "f0afac51c8c074cd",
-  ownAsk: "4ea95c2ced941630",
-  group: "47c8bf5550283a1b",
+  // 2027-01-02 (@所有人 rings who only watches, too): `insertMessage`'s `alert_seats` clause asks it beside the seat's role, in every scenario that
+  // posts; only that TEXT changed. Counts and locks unchanged.
+  own: "cbefafa12352df63",
+  ownTool: "d3dc716d8da6f0ff",
+  ownAsk: "cbefafa12352df63",
+  group: "94499634116a2906",
   // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
   // reads of the notes changed (memory/passage.ts `socialNotes`): the owner's room also says which of its notes the person there may be
   // told (`coveredIdsSql`, a subselect of the same statement, no lock), and both return the one stamp the reply records, not three. With
   // the two old texts put back, the set is the one before (07915c72cd2964ff).
-  social: "149c7482dc03a9c5",
+  social: "8eb735e7c45b7b0a",
   pause: "cc2fe76c00b69a49",
-  interjection: "77948c951509df7e",
+  interjection: "f469a2f7defe2391",
   socialOff: "64031ddbc4b8d7c7",
 };
 /**
