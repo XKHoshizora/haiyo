@@ -9,7 +9,7 @@ read how they work here.
 |---|---|---|
 | 群主 | everybody reads it | The word 创建者 becomes 群主 everywhere. Somebody who did not create a group can have it, so the old word would be false. |
 | 转让群主 | the 群主, in 群资料 | Picks another person of the group, then presses 「转让给阿哲」. It is done at once; the other need not accept, and only they can hand it back. Everybody sees 「小林把群主转让给了阿哲」. |
-| @所有人 | the 群主, first row of the composer's @ list | Every person in the group is called as if by name: it rings through 消息免打扰 and counts as 「有人 @ 你」. |
+| @所有人 | the 群主, first row of the composer's @ list | Every person in the group is called as if by name: it rings through 消息免打扰 and counts as 「有人 @ 你」. It rings those who only watch a group begun with Agents, too: there every person watches until they join. |
 | 群公告 | the 群主 writes it in 群资料; everybody reads it | 「发布」 sends it as a message that begins with @所有人. It then stands in a bar at the top of the chat until each person opens or closes it, and stays in 群资料. Opening it shows the words themselves: who joins later gets the bar too, and cannot load the message. |
 
 Anybody else who types 「@所有人」 has typed plain words, as in WeChat.
@@ -30,6 +30,8 @@ Anybody else who types 「@所有人」 has typed plain words, as in WeChat.
    - `checkPicked` takes it only from the group's owner; from anybody else it is `bad_mentions` (400), as any mention of somebody who is not
      here. The range must read 「@所有人」. Both kinds of group have it: people can sit and speak in one begun with Agents, too, and its owner
      can write there while they only watch. (There the group's id is left out of what decides which Agents a line picked.)
+   - Who watches is otherwise never rung, for Agents talk there all day. This one is a person's word to everybody. Their number on 消息 stays
+     as it is: a watched group has a mark, no number.
    - "This message calls me" is asked in five places (the unread count; the push's targets, its check of what is not read yet, and its words;
      the web). The three that are SQL share one expression, `callsSql`: a mention of me, or of this conversation.
 4. **A notice is a message, and the group points at it.** `conversations.notice_seq` (null: none).

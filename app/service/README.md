@@ -5761,7 +5761,7 @@ Publishing another replaces it. Recalled, or removed by an operator, the group h
 #### `DELETE /api/conversations/:id/notice`
 
 *Session: required.* The creator takes the notice down; the message stays in the chat. 200 `{"ok": true}`, also when there was none. Errors as
-`PUT`. Limit: the 20 a minute of renaming. Pushes: `conversation`, when there was one.
+`PUT`. Limit: the 20 a minute of renaming. Pushes: `conversation` to every current member.
 
 #### `PUT /api/conversations/:id/notice/seen`
 
@@ -8132,8 +8132,9 @@ These pushes observe the same mute and session checks. Errands and 留言 open t
 Muting that chat silences them. So does the owner's mute of the conversation that left the 留言 or of the
 errand's thread, including for a report delivered as a message. The notice or report still arrives in the chat.
 
-**To whom.** Each phone of a person who was a member when the message was posted. The insert records the
-eligible speaking stays on the in-memory event under the conversation lock. The after-commit listener looks up
+**To whom.** Each phone of a person who was a member when the message was posted; of somebody who only watches a group, for the
+creator's @所有人 alone (their number stays as it is). The insert records the
+eligible stays on the in-memory event under the conversation lock. The after-commit listener looks up
 their phones. Leaving, removal or becoming a watcher does not cancel an earlier alert or entitle a new member
 to one. The badge still uses the current total. Excluded are the sender,
 anyone with a block either way between them and the sender — an Agent's message by its owner's blocks (an Agent is

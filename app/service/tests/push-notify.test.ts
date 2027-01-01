@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import net from "node:net";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { alertSeatsSql } from "../src/conversations/attention.ts";
 import { removeMember } from "../src/conversations/groups.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
 import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
@@ -964,9 +965,18 @@ test("someone taken out while their Agent stays is told once and can still open 
   expect(pushedTo()).toEqual([token]);
   const told = JSON.parse(requests()[0]!.body);
   expect(told.c === id && told.aps.alert.body === "你已被移出群聊 群聊").toBe(true);
-  // From here on this is somebody watching: what is said rings no phone.
+  // From here on this is somebody watching: what is said rings no phone, also not by their name; only the creator's @所有人 does.
   await say(a, id, "1");
+  await say(a, id, `@${b.handle} 在吗`);
   expect(pushedTo()).toEqual([token]);
+  expect((await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "@所有人 八点见", clientTxn: "stay_all", mentions: [{ id, start: 0, length: 4 }] })).status).toBe(201);
+  await app.push.idle();
+  expect(pushedTo()).toEqual([token, token]);
+  expect((await api(app, b, "GET", "/api/sync")).json.conversations.find((c: { id: string }) => c.id === id)).toMatchObject({ myRole: "observer", unread: 0 });
+  // Announced without what the insert kept (a post recovered), it rings the same people.
+  const seats = async (mentioned: string) => (await db.query<{ n: number }>(
+    `select coalesce(array_length(${alertSeatsSql}, 1), 0) as n from (select conversation_id, seq, sender_id, ${mentioned} as mentioned from messages where conversation_id = $1 order by seq desc limit 1) m`, [id])).rows[0]!.n;
+  expect([await seats("array[conversation_id]"), await seats("array[]::uuid[]")]).toEqual([2, 1]);
 });
 
 test("a person brought into a group started with Agents hears of it on their phone", async () => {

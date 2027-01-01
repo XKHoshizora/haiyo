@@ -16,6 +16,7 @@ export default [
     settings: { react: { version: "detect" } },
     rules: {
       "no-undef": "error",
+      "no-dupe-keys": "error",
       "react/jsx-no-undef": "error",
       "react/jsx-uses-vars": "error",
     },

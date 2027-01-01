@@ -3,7 +3,7 @@
 // route API).
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { ANN, BO, G1, ME_ID, apiError, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { button, click, dialog, flush, inSide, installBrowser, openApp, push, toastText } from "./harness.jsx";
 
@@ -47,10 +47,10 @@ describe("群公告: what everybody sees", () => {
     expect(bar().textContent).toContain("周五晚上七点");
     await click(within(bar()).getByRole("button", { name: /周五晚上七点/ }));
     expect(dialog().querySelector(".notice-words").textContent).toBe(NOTICE.text);
-    expect(seeNotice).toHaveBeenCalledWith(G1, 2);
-    expect(bar()).toBeNull();
     await click(within(dialog()).getByRole("button", { name: "知道了" }));
-    expect(dialog()).toBeNull();
+    expect([bar(), dialog()]).toEqual([null, null]);
+    expect(seeNotice.mock.calls).toEqual([[G1, 2]]);
+    expect(document.activeElement).not.toBe(document.body); // (The keyboard has a place still.)
   });
 
   it("closed unread it is gone too; one published since stands there again, and one seen on another device does not", async () => {
@@ -111,8 +111,8 @@ describe("群公告: its creator writes it", () => {
   });
 
   it("修改 begins with what it says, and does not send the same again; over the limit it says by how much; 撤下 takes it away", async () => {
-    const clearNotice = vi.fn(async () => ({ ok: true }));
-    await openGroup({ ...MINE, notice: { ...NOTICE, seen: true } }, { api: { clearNotice } });
+    const takeDownNotice = vi.fn(async () => ({ ok: true }));
+    await openGroup({ ...MINE, notice: { ...NOTICE, seen: true } }, { api: { takeDownNotice } });
     await click(button("群资料"));
     await click(inSide().getByRole("button", { name: "修改群公告" }));
     expect(words().value).toBe(NOTICE.text);
@@ -121,8 +121,37 @@ describe("群公告: its creator writes it", () => {
     expect(dialog().textContent).toContain("最多 500 个字，现在有 501 个。");
     expect(inDialog("发布").disabled).toBe(true);
     await click(inDialog("撤下公告"));
-    expect(clearNotice).toHaveBeenCalledWith(G1);
+    expect(takeDownNotice).toHaveBeenCalledWith(G1);
     expect([toastText(), dialog()]).toEqual(["群公告已撤下", null]);
+  });
+
+  it("published again after it was taken down, the same words are another notice, whatever became of the first", async () => {
+    let lost = true;
+    const publishNotice = vi.fn(async () => (lost ? Promise.reject(apiError(503, "unavailable")) : { ok: true }));
+    const { say } = await openGroup(MINE, { api: { publishNotice, takeDownNotice: async () => ({ ok: true }) } });
+    await click(button("群资料"));
+    await click(inSide().getByRole("button", { name: "发布群公告" }));
+    write(NOTICE.text);
+    await click(inDialog("发布"));
+    await click(inDialog("取消"));
+    await say({ notice: { ...NOTICE, seen: true } });
+    await click(inSide().getByRole("button", { name: "修改群公告" }));
+    await click(inDialog("撤下公告"));
+    await say({ notice: undefined });
+    lost = false;
+    await click(inSide().getByRole("button", { name: "发布群公告" }));
+    write(NOTICE.text);
+    await click(inDialog("发布"));
+    expect(publishNotice.mock.calls[0][2]).not.toBe(publishNotice.mock.calls[1][2]);
+  });
+
+  it("a file chosen in the group's chat leaves the notice alone", async () => {
+    const takeDownNotice = vi.fn(async () => ({ ok: true }));
+    await openGroup({ ...MINE, notice: { ...NOTICE, seen: true } }, { api: { takeDownNotice } });
+    const file = document.querySelector(".composer input[type=file]") ?? document.querySelector("input[type=file]");
+    await act(async () => { fireEvent.change(file, { target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] } }); });
+    await flush();
+    expect(takeDownNotice).not.toHaveBeenCalled();
   });
 
   it("what is written is there again when the dialog is opened again", async () => {

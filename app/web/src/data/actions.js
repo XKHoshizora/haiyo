@@ -2539,8 +2539,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         request({ conversation: conversationId });
       }, staleConversation(conversationId));
     },
-    clearNotice: (conversationId) =>
-      call(() => api.clearNotice(conversationId), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    takeDownNotice: (conversationId) =>
+      call(() => api.takeDownNotice(conversationId), () => {
+        unsentNotice = null; // (The same words published after this are another notice.)
+        request({ conversation: conversationId });
+      }, staleConversation(conversationId)),
     seeNotice: (conversationId, seq) => {
       setModel(applyNoticeSeen(getModel(), conversationId, seq));
       return call(() => api.seeNotice(conversationId, seq), () => {}, () => request({ conversation: conversationId }));

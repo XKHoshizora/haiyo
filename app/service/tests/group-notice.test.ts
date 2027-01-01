@@ -137,6 +137,10 @@ describe("群公告", () => {
     expect(await publish(a, g, "第二条")).toBe(200);
     expect((await entry(b, g)).notice).toMatchObject({ text: "第二条" });
     expect((await entry(b, g)).notice.seen).toBeUndefined();
+    // (A page that still shows the one before says it has seen that: what was seen since stays so.)
+    expect(await seen(b, g, (await entry(b, g)).notice.seq)).toBe(200);
+    expect(await seen(b, g, one.seq)).toBe(200);
+    expect((await entry(b, g)).notice.seen).toBe(true);
     expect(await publish(a, g, "第一条", first)).toBe(200);
     expect((await entry(b, g)).notice.text).toBe("第二条");
     const open = await connect(app, b);

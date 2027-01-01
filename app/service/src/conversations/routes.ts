@@ -62,8 +62,9 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
   // would tell everyone that the person changed something. Only their own sessions need a refresh.
   const choose = async (req: FastifyRequest, id: string, choice: "muted" | "pinned" | "marked_unread" | "hidden_seq" | "notice_seen_seq", value: boolean | number | null) => {
     const me = await requirePrincipal(req);
-    // (Never past the chat's own newest: that would hide what is yet to be said.)
-    const chosen = choice === "hidden_seq" || choice === "notice_seen_seq" ? "case when $3::bigint is not null then least($3::bigint, (select seq from conversations where id = $1)) end" : "$3";
+    // (Never past the chat's own newest: that would hide what is yet to be said. A notice stays seen when a page that has an older one says so.)
+    const newest = "least($3::bigint, (select seq from conversations where id = $1))";
+    const chosen = choice === "hidden_seq" ? `case when $3::bigint is not null then ${newest} end` : choice === "notice_seen_seq" ? `greatest(notice_seen_seq, ${newest})` : "$3";
     const changed = await db.query(`update memberships set ${choice} = ${chosen} where conversation_id = $1 and principal_id = $2 and left_seq is null`, [id, me.id, value]);
     if (!changed.rowCount) throw notFound();
     conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [me.id] }] }, req.log);

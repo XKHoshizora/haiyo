@@ -29,20 +29,25 @@ export function NoticeBar({ conv }) {
   const [open, setOpen] = useState(null);
   const notice = conv.notice && !conv.notice.seen ? conv.notice : null;
   // (Not kept: the bar is there again.)
-  const see = () => void actions.seeNotice(conv.id, notice.seq).catch(() => {});
+  const see = ({ seq }) => void actions.seeNotice(conv.id, seq).catch(() => {});
+  // Seen once it is closed, not when it opens: what opened the dialog would be gone under it, and the keyboard's place with it.
+  const close = () => {
+    setOpen(null);
+    see(open);
+  };
   return (
     <>
       {notice && (
         <div className="group-notice" role="note" aria-label="群公告">
-          <button type="button" className="group-notice-open" onClick={() => { setOpen(notice); see(); }}>
+          <button type="button" className="group-notice-open" onClick={() => setOpen(notice)}>
             <strong>群公告</strong>
             <span>{notice.text}</span>
           </button>
-          <IconBtn label="收起群公告" onClick={see}><X size={16} /></IconBtn>
+          <IconBtn label="收起群公告" onClick={() => see(notice)}><X size={16} /></IconBtn>
         </div>
       )}
       {open && (
-        <Modal title="群公告" onClose={() => setOpen(null)} footer={<Btn variant="primary" data-autofocus onClick={() => setOpen(null)}>知道了</Btn>}>
+        <Modal title="群公告" onClose={close} footer={<Btn variant="primary" data-autofocus onClick={close}>知道了</Btn>}>
           <NoticeWords notice={open} />
         </Modal>
       )}
@@ -71,7 +76,7 @@ function NoticeModal({ conv, words, onWords, onClose }) {
     if (res.ok) done("群公告已发布");
   };
   const clear = async () => {
-    const res = await run("clear", () => actions.clearNotice(conv.id), (e) => groupErrorText("notice", e));
+    const res = await run("clear", () => actions.takeDownNotice(conv.id), (e) => groupErrorText("notice", e));
     if (res.ok) done("群公告已撤下");
   };
   return (
