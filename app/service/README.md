@@ -5756,7 +5756,7 @@ Publishing another replaces it. Recalled, or removed by an operator, the group h
 - Errors: 404 `not_found` and 403 `forbidden` as for the creator's other routes; those of a send.
 - Limit: a send. Pushes: the message, and `conversation` to every current member.
 - Everybody in the group has it in their entry (`notice`), also those who joined after it and cannot load the message. An Agent that replies
-  there is told it under the group's name.
+  there is told it, and the day it was published, under the group's name.
 
 #### `DELETE /api/conversations/:id/notice`
 

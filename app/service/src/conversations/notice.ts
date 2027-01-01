@@ -26,6 +26,13 @@ export const asMessage = (notice: string): string => `${EVERYBODY} ${notice}`;
 export const noticeWords = (row: Pick<NoticeRow, "text"> | null | undefined): string | null =>
   row?.text?.startsWith(EVERYBODY) ? row.text.slice(EVERYBODY.length).trim() || null : null;
 
+/** A notice as an Agent is told it: 「周五」 in it is the Friday after the day it was published. */
+export interface ToldNotice { text: string; at: Date }
+export const toldNotice = (row: NoticeRow | null | undefined): ToldNotice | null => {
+  const text = noticeWords(row);
+  return row && text !== null ? { text, at: new Date(row.at) } : null;
+};
+
 /** 撤下群公告: the group has no notice any more. The message it was published in stays, and nothing is said in the group. */
 export async function clearNotice(t: Tx, conversationId: string, actorId: string, agentGroups: boolean): Promise<Change> {
   await lockAsCreator(t, conversationId, actorId, agentGroups);

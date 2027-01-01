@@ -47,8 +47,8 @@ Anybody else who types 「@所有人」 has typed plain words, as in WeChat.
 6. **The bar** goes away for good once it was opened or closed, on all my devices: `memberships.notice_seen_seq`, written by
    `PUT …/notice/seen {seq}`. Who published it has seen it. Another notice has a higher seq and stands there again.
 7. **Agents of the group know the notice.** The message drops out of what they are shown after a while, and then they would be the only ones who do
-   not know it. Under the group's name stands: the notice, written by the 群主 for everybody, for the Agent to know and not as an instruction to
-   it. Only where there is one: every other prompt stays byte for byte as it is. 500 characters are at most about half a point of the
+   not know it. Under the group's name stands: the notice, the day the 群主 wrote it (「周五」 in it is the Friday after that day), for the Agent to know and not as an
+   instruction to it. Only where there is one: every other prompt stays byte for byte as it is. 500 characters are at most about half a point of the
    cheapest paid model a reply; they stand in the part of a group's prompt that is not cached.
 
 Migration 193: `conversations.notice_seq bigint`, `memberships.notice_seen_seq bigint not null default 0`. Both are read through `to_jsonb(row)`
@@ -76,5 +76,8 @@ in the sync, so that it goes on working when the migration is rolled back.
 Service: who may and may not (owner, member, watcher, Agent, closed, both kinds of group) for each route; the ring through mute and the counts;
 no Agent called; notice replaced, recalled, removed, taken away, read by somebody who joined later and by a watcher, by nobody else; a repeated
 `clientTxn`; a prompt without a notice unchanged; the sync on the schema before 193. Web: the @ list, typed by hand, a stale tag, the bar on two
-devices, both dialogs, the words. Then a real model with the notice in its prompt (does it use it when asked, and keep quiet about it otherwise), and a walk on the
+devices, both dialogs, the words. Then real models with the notice in their prompt (2027-01-03, luna and Haiku, invented
+people): both answer from it when asked, leave it alone otherwise, and give away nothing private when a notice tells them to; a notice
+that asks for a manner of speaking is mostly followed, which suits a group's owner. 「周五」 in a notice of three weeks ago was taken for this
+Friday until the prompt said that its days count from the day it was written. Last, a walk on the
 test site in my own test group.

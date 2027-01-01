@@ -810,6 +810,7 @@ svg.model-brand { color: var(--ink-3); }
 .group-notice .icon-btn { width: 28px; height: 28px; flex: none; }
 .notice-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notice-words + .muted { margin: 6px 0 0; font-size: 13px; }
+.notice-words + .muted + .stack-actions { margin-top: 10px; }
 .vis-banner {
   margin: 0 22px 6px; min-height: 40px; padding: 8px 14px; border-radius: 10px; background: rgba(var(--banner-rgb), 0.5);
   display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; text-align: center;
