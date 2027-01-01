@@ -468,7 +468,7 @@ export const CONTEXT_ONLY_KEYS: readonly string[] = ["toolCalls", "material", "u
 
 /**
  * One mention of a message (`messages.mentions`, migration 049; Task M): who it means — a member of the conversation when
- * the message was sent — and the range of the message's text that names it, `start` and `length` in UTF-16 code units of
+ * the message was sent, or the conversation itself, which is everybody in it (@所有人) — and the range of the message's text that names it, `start` and `length` in UTF-16 code units of
  * the stored text. Decided once, when the message was sent (agents/mentions.ts `mentionsAtSend`); never read again from
  * the text.
  */

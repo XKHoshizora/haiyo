@@ -78,14 +78,15 @@ describe("handing a group on", () => {
   });
 
   it("the other leaving at the same moment: either they have it and pass it on by leaving, or they were gone first", async () => {
-    const { a, b, g } = await three();
+    const { a, b, c, g } = await three();
     const [gave, left] = await Promise.all([give(a, g, b), api(app, b, "POST", `/api/conversations/${g}/leave`, { keepAgents: false })]);
     expect(left.status).toBe(200);
     expect([200, 404]).toContain(gave);
-    expect(await creatorOf(g)).toBe(a.id);
+    // (The two who stay came together: either has been here longest.)
+    expect([a.id, c.id]).toContain(await creatorOf(g));
   });
 
-  it("in a group begun with Agents its people only watch, and the creator hands it to one of them", async () => {
+  it("in a group begun with Agents whoever only watches may have it too", async () => {
     const at = ++n;
     const a = await signUp(app, `giwa${at}`), b = await signUp(app, `giwb${at}`);
     await befriend(app, a, b);

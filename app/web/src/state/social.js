@@ -61,6 +61,11 @@ export const groupFull = (count) => count >= 500;
  * groups off (the service answers 404 to everything but leaving). */
 export const groupTakesChanges = (state, conv) => conv.social?.kind !== "group" || Boolean(state.social?.groups);
 
+/** Whether I may speak to everybody in a group at once (@所有人, 群公告): its creator may, where they can write at all. Who only watches an ordinary
+ * group cannot; in one begun with Agents they can. */
+export const speaksToAll = (state, conv) =>
+  conv.admin === ME && !conv.closed && groupTakesChanges(state, conv) && (conv.myRole === "speaker" || conv.social?.kind === "group");
+
 /** Whether my friends are known: they come a moment after the first sync (/api/social). Until then nobody is said to be missing. */
 export const friendsRead = (state) => state.loaded && state.socialLoaded;
 

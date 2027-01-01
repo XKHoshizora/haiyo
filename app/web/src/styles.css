@@ -547,8 +547,8 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 /* On a touch screen a button, the two quiet triggers of a chat and the × that ends a line (a chat's search, 表情, a line of 关于你, the bar over the chats) keep their size and
    take a finger's 44px each way: an invisible reach round what is drawn smaller, as far as it is short of that, and none round what is not. */
 @media (pointer: coarse), (max-width: 480px) {
-  .btn, .memory-chip, .ams-trigger, :is(.chat-search, .emoji-heading, .proposal-about-row, .notify-bar) > .icon-btn { position: relative; }
-  .btn::after, .memory-chip::after, .ams-trigger::after, :is(.chat-search, .emoji-heading, .proposal-about-row, .notify-bar) > .icon-btn::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  .btn, .memory-chip, .ams-trigger, :is(.chat-search, .group-notice, .emoji-heading, .proposal-about-row, .notify-bar) > .icon-btn { position: relative; }
+  .btn::after, .memory-chip::after, .ams-trigger::after, :is(.chat-search, .group-notice, .emoji-heading, .proposal-about-row, .notify-bar) > .icon-btn::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
   .btn:not(.btn-sm) { min-height: 40px; }
   /* (Entries touching one another have no room for a reach round them: each is a finger tall itself.) */
   .menu button { min-height: 44px; }
@@ -796,6 +796,20 @@ svg.model-brand { color: var(--ink-3); }
 .chat-search { flex-shrink: 0; }
 .chat-search > span { flex: none; font-size: 12px; }
 .chat-search .icon-btn { width: 28px; height: 28px; flex: none; }
+/* 群公告 over the messages until it is opened or closed (pages/GroupNotice.jsx): one line of it, the whole in a dialog. */
+.group-notice {
+  flex: none; margin: 0 22px 8px; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 12px; border-radius: 10px;
+  background: rgba(var(--banner-rgb), 0.5);
+}
+.group-notice-open {
+  flex: 1; min-width: 0; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; font-size: 14px; text-align: start; cursor: pointer;
+}
+.group-notice-open > strong { flex: none; }
+.group-notice-open > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-notice .icon-btn { width: 28px; height: 28px; flex: none; }
+.notice-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice-words + .muted { margin: 6px 0 0; font-size: 13px; }
 .vis-banner {
   margin: 0 22px 6px; min-height: 40px; padding: 8px 14px; border-radius: 10px; background: rgba(var(--banner-rgb), 0.5);
   display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; text-align: center;
@@ -1834,6 +1848,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .modal-body h3 { font-size: 15px; font-weight: 600; margin: 16px 0 2px; overflow-wrap: anywhere; }
 .modal-foot { display: flex; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 12px 22px 18px; }
 .modal-foot .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
+/* (What takes something away stands apart from the two that close the dialog.) */
+.modal-foot .foot-first { margin-inline-end: auto; }
 .modal-wide { width: min(640px, 100%); }
 .modal-steady { height: 640px; }
 .modal-steady > .modal-body { flex: 1; }
@@ -1922,7 +1938,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .icon-btn.boxed { width: 44px; height: 44px; }
   .messages { padding: 8px 12px; }
   .msg-main { max-width: 82%; }
-  .vis-banner, .chat > .notice, .chat-search { margin-left: 12px; margin-right: 12px; }
+  .vis-banner, .chat > .notice, .chat-search, .group-notice { margin-left: 12px; margin-right: 12px; }
   .composer, .quick-bar { padding-left: 12px; padding-right: 12px; }
   .composer textarea, .composer-mirror { font-size: 14px; padding: 12px; }
   .btn.send { min-width: 68px; font-size: 16px; }

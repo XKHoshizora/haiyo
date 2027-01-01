@@ -477,8 +477,8 @@ const asksForAttention = (conv, m, state, read) =>
   m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state);
 
 // Re-reading the words here would let a change of handle move a call from one person to another.
-// Like the service, count a message only once.
-const callsMe = (m, state) => m.mentions?.some((call) => call.id === state.me?.id);
+// Like the service, count a message only once. (@所有人 is the mention of the conversation itself.)
+const callsMe = (conv, m, state) => m.mentions?.some((call) => call.id === state.me?.id || call.id === conv.id);
 
 /**
  * Whether every line after `seq` that there is to count is among those held. (Not by `hasOlder`: a sync's page can be short of a notice nobody
@@ -496,7 +496,7 @@ function countUnread(conv, list, state) {
   const read = Math.max(conv.readSeq, attentionAfter(conv));
   const nothing = read >= Math.max(conv.position, conv.countedThrough ?? 0);
   const lines = nothing ? [] : list.filter((m) => m.seq <= conv.position && asksForAttention(conv, m, state, read));
-  const calls = conv.muted ? lines.filter((m) => callsMe(m, state)).length : 0;
+  const calls = conv.muted ? lines.filter((m) => callsMe(conv, m, state)).length : 0;
   if (nothing || holdsAfter(conv, list, read)) {
     Object.assign(conv, { unread: lines.length, unreadMentions: calls });
     delete conv.recount;
@@ -532,7 +532,7 @@ function countOne(conv, m, state) {
     return;
   }
   conv.unread++;
-  if (conv.muted && callsMe(m, state)) conv.unreadMentions++;
+  if (conv.muted && callsMe(conv, m, state)) conv.unreadMentions++;
 }
 
 /** Fill a fresh conversation from the service's answer, allowing for a read or live messages already ahead
@@ -575,7 +575,18 @@ export function unreadBelow(state, conversationId, seen) {
   const lines = list.filter((m) => asksForAttention(conv, m, state, after));
   const count = holdsAfter(conv, list, after) ? lines.length : Math.max(conv.unread, lines.length);
   if (count === 0) return null;
-  return { count: watchesGroup(conv) ? 0 : count, call: lines.find((m) => callsMe(m, state))?.seq ?? null };
+  return { count: watchesGroup(conv) ? 0 : count, call: lines.find((m) => callsMe(conv, m, state))?.seq ?? null };
+}
+
+/** 群公告 as the service sends it: the message it was published in, what it says, and whether I have seen it; null for none. */
+const noticeField = (notice) =>
+  Number.isSafeInteger(notice?.seq) && typeof notice.text === "string" && notice.text !== "" ? { seq: notice.seq, text: notice.text, at: notice.at, seen: notice.seen === true } : null;
+
+/** I have seen the notice at `seq`: at once here, before the service knows. One published since is still to be seen. */
+export function applyNoticeSeen(state, conversationId, seq) {
+  const conv = state.conversations[conversationId];
+  if (conv?.notice?.seq !== seq) return state;
+  return { ...state, conversations: { ...state.conversations, [conversationId]: { ...conv, notice: { ...conv.notice, seen: true } } } };
 }
 
 function metadata(entry) {
@@ -597,6 +608,7 @@ function metadata(entry) {
     pinned: entry.pinned === true,
     markedUnread: entry.markedUnread === true,
     hiddenSeq: Number.isSafeInteger(entry.hiddenSeq) ? entry.hiddenSeq : null,
+    notice: noticeField(entry.notice),
     seatVersion: entry.seatVersion ?? 1,
     joinedSeq: entry.joinedSeq ?? 0,
     attentionAfterSeq: attentionAfter(entry),

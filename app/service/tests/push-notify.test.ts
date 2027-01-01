@@ -931,6 +931,25 @@ test("a muted member gets only the message naming them even when their preview h
   expect(JSON.parse(requests()[0]!.body).aps.alert.body === PUSH_BODY).toBe(true);
 });
 
+test("a muted member's phone rings when the creator calls everybody, and for a notice, which is such a call", async () => {
+  const a = await signUp(app, "all_send");
+  const b = await signUp(app, "all_hear");
+  const id = await group(app, a, "群聊", [b, await signUp(app, "all_third")]);
+  await app.push.idle();
+  const token = await phone(b);
+  expect((await api(app, b, "PUT", `/api/conversations/${id}/mute`, { muted: true })).status).toBe(200);
+  await say(a, id, "@所有人 只是打出来的字");
+  expect(requests()).toEqual([]);
+  const called = await api(app, a, "POST", `/api/conversations/${id}/messages`, { text: "@所有人 八点见", clientTxn: "all_1", mentions: [{ id, start: 0, length: 4 }] });
+  expect(called.status).toBe(201);
+  await app.push.idle();
+  expect(pushedTo()).toEqual([token]);
+  expect((await api(app, a, "PUT", `/api/conversations/${id}/notice`, { text: "改到九点", clientTxn: "all_2" })).status).toBe(200);
+  await app.push.idle();
+  expect(pushedTo()).toEqual([token, token]);
+  expect(JSON.parse(requests()[1]!.body).aps.alert.body).toContain("@所有人 改到九点");
+});
+
 test("someone taken out while their Agent stays is told once and can still open the group", async () => {
   const a = await signUp(app, "stay_a");
   const b = await signUp(app, "stay_b");

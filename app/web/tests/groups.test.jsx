@@ -1052,7 +1052,7 @@ describe("转让群主", () => {
     expect(rows().map(named)).toEqual(["阿波 @bo", "小安 @ann"]);
     expect(dialogButton("转让").disabled).toBe(true);
     await pick("小安");
-    expect(dialog().textContent).toContain("以后由小安管这个群：改群名、移出成员都归小安。你想要回来，得由小安转给你。");
+    expect(dialog().textContent).toContain("以后由小安管这个群：改群名、发群公告、移出成员都归小安。你想要回来，得由小安转给你。");
     await click(dialogButton("转让给小安"));
     expect(handOverGroup).toHaveBeenCalledWith(G1, ANN);
     expect(toastText()).toBe("已把群主转让给小安");

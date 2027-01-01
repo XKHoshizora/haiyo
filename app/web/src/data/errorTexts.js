@@ -102,6 +102,10 @@ const GROUPS = {
     forbidden: "没能转让：你可能已经不是群主了，或者对方的账号现在用不了。",
     not_found: "对方已经不在群里了。",
   },
+  notice: {
+    forbidden: "只有群主可以改群公告。",
+    cannot_send: "你现在不能在这个群里发言，所以也不能发公告。",
+  },
   remove: {
     forbidden: "只有群主可以移除成员。",
     not_found: "这位成员已经不在群里了。",

@@ -310,16 +310,19 @@ export class Hub {
    * After a committed removal of a message (src/admin/commands/reports.ts `message.hide`): every member connected now who could see it is told the
    * conversation and the seq — a message already delivered is never sent again (`fanOut`), so this is how a copy held anywhere loses its
    * words, and every quote of it. `files`: those files of it are gone, and nothing else. Never throws: the removal is committed; a client not
-   * connected reads it removed when it reads again.
+   * connected reads it removed when it reads again. The group's notice (群公告) is known to whoever joined later too: everybody there is told of
+   * the group again when it was that one.
    */
   async pushRemoved(conversationId: string, seq: number, { recalled = false, files }: { recalled?: boolean; files?: string[] } = {}): Promise<void> {
     try {
       // Only those who could see it (the visibility rule: a membership now, begun before it); one who joined after never had it.
-      const { rows } = await this.deps.db.query<{ principal_id: string }>(
-        "select principal_id from memberships where conversation_id = $1 and left_seq is null and joined_seq < $2",
+      const { rows } = await this.deps.db.query<{ principal_id: string; saw: boolean; notice: boolean }>(
+        `select ms.principal_id, ms.joined_seq < $2 as saw, coalesce((to_jsonb(c) ->> 'notice_seq')::bigint = $2, false) as notice
+           from memberships ms join conversations c on c.id = ms.conversation_id where ms.conversation_id = $1 and ms.left_seq is null`,
         [conversationId, seq],
       );
-      for (const id of this.connectedAmong(rows.map((r) => r.principal_id))) {
+      if (rows[0]?.notice) for (const id of this.connectedAmong(rows.map((r) => r.principal_id))) this.push(id, { type: "conversation", id: conversationId });
+      for (const id of this.connectedAmong(rows.filter((r) => r.saw).map((r) => r.principal_id))) {
         this.push(id, { type: "removed", conversationId, seq, ...(recalled ? { recalled: true as const } : {}), ...(files ? { files } : {}) });
         // A whisper elsewhere holds only a reference, but its owner may still have the excerpt open.
         this.pushWhispersPointingInto(id, conversationId);

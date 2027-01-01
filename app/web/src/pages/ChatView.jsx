@@ -5,6 +5,7 @@ import { pageInFront } from "../inFront.js";
 import { ME } from "../data/identities.js";
 import { agentPaused, convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { FriendChatBar, WatcherBar } from "./AgentFriends.jsx";
+import { NoticeBar } from "./GroupNotice.jsx";
 import { LiftBlock } from "./BlockModal.jsx";
 import { FriendAgain } from "./Contacts.jsx";
 import { VisitApproval } from "./VisitChat.jsx";
@@ -1164,6 +1165,7 @@ export function ChatView({ conv, covered = false, shown = true }) {
           {isObserved(conv) || watchingGroup ? supervisionText(state, conv) : disclosureOf(state, conv)}
         </p>
       )}
+      {!searching && <NoticeBar key={`notice:${conv.id}`} conv={conv} />}
       {searching && (
         <div className="chat-search">
           <Search size={16} aria-hidden="true" />

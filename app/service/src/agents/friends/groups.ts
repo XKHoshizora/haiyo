@@ -149,8 +149,9 @@ export interface Line {
   /** A person's line: the Agent whose line it quotes, if the person may call that one. */
   quoted: string | null;
 }
-/** Its columns but `seq` (`m`: the message, `p`: its writer), for the moment it is said (`decideGroup`) and for hours later (group-start.ts). */
-export const LINE_COLUMNS = `p.id as sender, p.kind = 'human' as human, m.mentions, coalesce(m.body ->> 'text', '') as text,
+/** Its columns but `seq` (`m`: the message, `p`: its writer; without @所有人, the mention of the group itself: that is said to the room), for the moment it is said (`decideGroup`) and for hours later (group-start.ts). */
+export const LINE_COLUMNS = `p.id as sender, p.kind = 'human' as human,
+  (select jsonb_agg(one) from jsonb_array_elements(m.mentions) one where one ->> 'id' <> m.conversation_id::text) as mentions, coalesce(m.body ->> 'text', '') as text,
   (select w.group_cause from agent_runs w where w.id::text = m.client_txn and w.agent_id = m.sender_id and w.conversation_id = m.conversation_id) as wrote,
   (select qp.id from messages qm join principals qp on qp.id = qm.sender_id join agents qa on qa.principal_id = qp.id
     where p.kind = 'human' and qm.conversation_id = m.conversation_id and qm.seq = (m.body ->> 'replyToSeq')::bigint

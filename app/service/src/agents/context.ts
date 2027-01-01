@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Readable } from "node:stream";
 import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
 import { findDownloadable, type Downloadable } from "../attachments/store.ts";
+import { noticeSql, noticeWords, type NoticeRow } from "../conversations/notice.ts";
 import { currentMembership, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { audioSeconds } from "../attachments/audio.ts";
@@ -2179,9 +2180,10 @@ export interface LoadedScene extends Omit<GroupScene, "people" | "morePeople"> {
   namesakes: Namesakes;
 }
 
-export async function loadGroupTitle(q: Queryable, conversationId: string): Promise<string | null> {
-  const title = await q.query<{ title: string | null }>("select title from conversations where id = $1", [conversationId]);
-  return title.rows[0]?.title ?? null;
+/** A group's name and its notice (群公告), for a system text. */
+export async function loadGroupWords(q: Queryable, conversationId: string): Promise<{ title: string | null; notice: string | null }> {
+  const { rows } = await q.query<{ title: string | null; notice: NoticeRow | null }>(`select c.title, ${noticeSql("c")} as notice from conversations c where c.id = $1`, [conversationId]);
+  return { title: rows[0]?.title ?? null, notice: noticeWords(rows[0]?.notice) };
 }
 
 /**
@@ -2206,7 +2208,8 @@ export async function loadGroupScene(
   );
   const mine = membership.rows[0];
   if (!mine) return null;
-  const group = await q.query<{ title: string | null; here: Everybody }>(`select title, ${everybodyHereSql("$1")} as here from conversations where id = $1`, [conversationId]);
+  const group = await q.query<{ title: string | null; notice: NoticeRow | null; here: Everybody }>(
+    `select c.title, ${noticeSql("c")} as notice, ${everybodyHereSql("$1")} as here from conversations c where c.id = $1`, [conversationId]);
   const { rows } = await q.query<{ name: string; handle: string; intro: string }>(
     `select p.display_name as name, ${handleOf("p")} as handle, a.intro
        from memberships m
@@ -2237,6 +2240,7 @@ export async function loadGroupScene(
   return {
     scene: {
       title: group.rows[0]?.title ?? null,
+      notice: noticeWords(group.rows[0]?.notice),
       agents: rows.slice(0, GROUP_AGENTS_NAMED),
       more: rows.length > GROUP_AGENTS_NAMED,
       members: people.rows.map((r) => ({

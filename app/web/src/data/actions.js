@@ -39,6 +39,7 @@ import {
   applyExternal,
   applyGone,
   applyTakenOut,
+  applyNoticeSeen,
   searchedEntries,
   applyGroupRun,
   applyModels,
@@ -1375,6 +1376,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
   /** The group last asked for that has not been answered with an id: `{ wish, clientTxn }`. */
   let unmadeGroup = null;
+  let unsentNotice = null;
 
   /**
    * The seq a chat is taken off the list at: the newest message of it here when it was asked. What is said after that is news, and is not taken off
@@ -2528,6 +2530,21 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** 转让群主: another person in the group is its creator from now on. */
     handOverGroup: (conversationId, principalId) =>
       call(() => api.handOverGroup(conversationId, realId(principalId)), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    /** 群公告. Published, it arrives as the message it is; the conversation is fetched again for what the group has now. */
+    publishNotice: (conversationId, text) => {
+      // (As with a group made: the same words again after a failure are the same press, whose first answer may be all that was lost.)
+      if (unsentNotice?.conversationId !== conversationId || unsentNotice.text !== text) unsentNotice = { conversationId, text, clientTxn: uuid() };
+      return call(() => api.publishNotice(conversationId, text, unsentNotice.clientTxn), () => {
+        unsentNotice = null;
+        request({ conversation: conversationId });
+      }, staleConversation(conversationId));
+    },
+    clearNotice: (conversationId) =>
+      call(() => api.clearNotice(conversationId), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    seeNotice: (conversationId, seq) => {
+      setModel(applyNoticeSeen(getModel(), conversationId, seq));
+      return call(() => api.seeNotice(conversationId, seq), () => {}, () => request({ conversation: conversationId }));
+    },
     /** The group's new avatar (the creator): the conversation is fetched again, with its new avatar version. */
     uploadGroupAvatar: (conversationId, file) =>
       call(() => api.uploadGroupAvatar(conversationId, file), () => request({ conversation: conversationId }), staleConversation(conversationId)),

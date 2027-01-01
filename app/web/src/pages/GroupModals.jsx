@@ -354,7 +354,7 @@ export function HandOverModal({ conv, onClose }) {
   return (
     <Modal title="转让群主" onClose={onClose} locked={busy !== null} footer={
       <>
-        {to && <p className="muted">以后由{name}管这个群：改群名、移出成员都归{name}。你想要回来，得由{name}转给你。</p>}
+        {to && <p className="muted">以后由{name}管这个群：改群名、发群公告、移出成员都归{name}。你想要回来，得由{name}转给你。</p>}
         <Btn disabled={busy !== null} onClick={onClose}>取消</Btn>
         <Btn variant="primary" type="submit" form="hand-over-form" disabled={!to || busy !== null}>{busy !== null ? "转让中…" : to ? `转让给${name}` : "转让"}</Btn>
       </>

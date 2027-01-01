@@ -8,6 +8,7 @@ import { handleOf } from "../principals/store.ts";
 import { labelName } from "./runtime/prompt.ts";
 
 export { ADDRESS_PATTERN, addressRanges, inAddress } from "../../../shared/mention-addresses.mjs";
+import { EVERYBODY } from "../../../shared/everybody.mjs";
 
 /**
  * Who a mention means (Task M): decided once, when a message is sent — or, for an Agent's reply, posted — and stored
@@ -434,6 +435,14 @@ const oneMention = (range: string): boolean => {
   return name !== "" && !/^\s|\s$/.test(name) && !/[\n\r\u2028\u2029]/.test(name) && Array.from(name).length <= NAME_MAX;
 };
 
+/** Whether `senderId` may call everybody there: in a group, of either kind, its creator alone. Under the conversation's lock, as every change of creator is. */
+async function mayCallEverybody(q: Queryable, conversationId: string, senderId: string): Promise<boolean> {
+  const { rowCount } = await q.query(
+    `select 1 from conversations c where c.id = $1 and c.creator_id = $2
+        and (c.type = 'group' or exists (select 1 from agent_groups g where g.conversation_id = c.id))`, [conversationId, senderId]);
+  return rowCount === 1;
+}
+
 /**
  * The mentions picked from the @ list, as sent with a message (`POST …/messages` `mentions`), checked against its text as
  * it is stored (`text`) and its conversation: at most MENTION_LIMIT; each range inside the text, not cutting a surrogate
@@ -441,12 +450,14 @@ const oneMention = (range: string): boolean => {
  * target, `addressRanges` — a tag's own text is never one), in ascending order and not overlapping the one before; each
  * id a current member of the
  * conversation (a person, or an Agent that is not deleted — who can be called there is decided by the triggers, as for
- * any mention). The text in a range is otherwise free: it is the name as the sender saw it. Anything else: 400
- * `bad_mentions`, and nothing is stored. One query, none when nothing was picked.
+ * any mention). The text in a range is otherwise free: it is the name as the sender saw it. @所有人 is the mention of the conversation
+ * itself: its range reads exactly so, and `senderId` may call everybody (`mayCallEverybody`). Anything else: 400
+ * `bad_mentions`, and nothing is stored. One query (two with @所有人), none when nothing was picked.
  */
 export async function checkPicked(
   q: Queryable,
   conversationId: string,
+  senderId: string,
   text: string,
   picked: readonly Mention[],
   addresses: readonly Range[] = addressRanges(
@@ -463,7 +474,11 @@ export async function checkPicked(
     if (inAddress(text, start, length, addresses)) throw bad();
     end = start + length;
   }
-  const ids = [...new Set(picked.map((m) => m.id))];
+  const everybody = picked.filter((m) => m.id === conversationId);
+  if (everybody.some((m) => text.slice(m.start, m.start + m.length) !== EVERYBODY)) throw bad();
+  if (everybody.length > 0 && !(await mayCallEverybody(q, conversationId, senderId))) throw bad();
+  const ids = [...new Set(picked.map((m) => m.id))].filter((id) => id !== conversationId);
+  if (ids.length === 0) return;
   const { rows } = await q.query<{ id: string }>(
     `select p.id from memberships m join principals p on p.id = m.principal_id
       where m.conversation_id = $1 and m.left_seq is null and p.id = any($2::uuid[])

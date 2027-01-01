@@ -1,5 +1,5 @@
 import type { Config } from "../config.ts";
-import { hiddenSeqSql, markedUnreadSql, mutedSql, unreadAfterSql } from "../conversations/attention.ts";
+import { callsSql, hiddenSeqSql, markedUnreadSql, mutedSql, unreadAfterSql } from "../conversations/attention.ts";
 import { groupsOn, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { notAcknowledgement, notDesk } from "../messages/model.ts";
@@ -40,7 +40,7 @@ export interface Reading { unread: number; latest: number | null; mentions: numb
 
 // Use the ids resolved at posting. Reading the words again could call someone who only acquired the
 // handle later. Keep the count even outside the latest message window, in the same scan as unread.
-const mentions = `count(*) filter (where m.mentions is not null and ${mutedSql("me")} and m.mentions @> jsonb_build_array(jsonb_build_object('id', ($1::uuid)::text)))`;
+const mentions = `count(*) filter (where m.mentions is not null and ${mutedSql("me")} and (${callsSql("$1::uuid")}))`;
 
 export const readingSql = (config: Switches): string =>
   `select jsonb_build_object('unread', count(*), 'latest', max(m.seq), 'mentions', ${mentions}) as reading ${unreadMessagesSql(config)}`;

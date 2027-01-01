@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { namedIn } from "../../../shared/plain-name.mjs";
+import { EVERYBODY } from "../../../shared/everybody.mjs";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { byShownName } from "../state/nameOrder.js";
 import { entity, isAgent, nameOf, openChatWith, ownerOf, senderName } from "../state/selectors.js";
-import { watchedAgent } from "../state/social.js";
+import { pictureConv, speaksToAll, watchedAgent } from "../state/social.js";
 import { externalOf } from "../data/viewmodel.js";
-import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
+import { Avatar, Btn, ConvAvatar, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
 import { useStageFiles } from "./useSendFiles.js";
 import { ANSWER_TEXT_ONLY, NOTHING_ASKED, QUESTION_ENDED, REPLY_TEXT_ONLY, askedNext, cardTo, replyChip, replyChipRemove } from "../data/errandCopy.js";
@@ -42,7 +43,14 @@ const DRAFT_SAVE_MS = 300;
 /** What the @ list says once a message holds as many mentions as one may (it then inserts nothing). */
 export const MENTIONS_FULL_TEXT = `一条消息最多 @ ${MENTION_LIMIT} 个。`;
 /** The line under the box when picked mentions went stale (`@X 已不在这个群，已改成普通文字。`). */
-const staleText = (texts) => `${texts.join("、")} 已不在这个群，已改成普通文字。`;
+const goneText = (texts) => `${texts.join("、")} 已不在这个群，已改成普通文字。`;
+/** …and when the group went to somebody else meanwhile, whose word alone @所有人 is now. */
+const staleText = (texts) => {
+  const gone = texts.filter((t) => t !== EVERYBODY);
+  return [...(gone.length < texts.length ? [`你现在不是群主，${EVERYBODY} 已改成普通文字。`] : []), ...(gone.length ? [goneText(gone)] : [])].join("");
+};
+/** What everybody is called in the list and the text: the name in `@所有人`. */
+const ALL = EVERYBODY.slice(1);
 /** …when a tag came to sit in an address (fix round 2, M-1). */
 const addressedText = (texts) => `${texts.join("、")} 在网址里，已改成普通文字。`;
 /** What the @ list says when 发送 found a name that several here are called. */
@@ -173,13 +181,16 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const people = conv.members.filter(id => id !== ME);
   const full = tags.length >= MENTION_LIMIT;
   const typed = mention?.query.toLowerCase();
+  // (First of all @所有人, for whom it is: the mention of the group itself, by its own id.)
+  const all = speaksToAll(state, conv);
+  const allFits = !mention ? false : mention.among ? mention.among.includes(conv.id) : !full && namedIn(ALL, typed);
   const fits = id => {
     const names = [nameOf(state,id), entity(state,id)?.displayName].flatMap(name => name ? [name.toLowerCase()] : []);
     if (names.includes(typed) || entity(state,id)?.handle?.toLowerCase() === `@${typed}`) return 2;
     return names.some(name => name.startsWith(typed)) ? 1 : 0;
   };
   const named = mention?.among ? people.filter(id => mention.among.includes(id)) : mention && !full ? people.filter(id => namedIn(`${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase(), typed)) : [];
-  const matches = byShownName(state, named).sort((a,b) => fits(b) - fits(a));
+  const matches = [...(all && allFits ? [conv.id] : []), ...byShownName(state, named).sort((a,b) => fits(b) - fits(a))];
   // (-1: none, until a key or a press chooses. Of several of one name none is the likelier.)
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
@@ -242,7 +253,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // would refuse it; it reads that text as the address); those over MENTION_LIMIT lose their @. Each says so below the box.
   useEffect(() => {
     // (I am one of them under the id the service knows me by, too: words put back may name my own account.)
-    const members = new Set([...conv.members, state.account?.id]);
+    const members = new Set([...conv.members, state.account?.id, ...(all ? [conv.id] : [])]);
     const stale = withoutStale(current.current, id => members.has(id));
     const addressed = withoutAddressed(stale);
     const after = capped(addressed);
@@ -255,7 +266,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     setDraft(after);
     setStaleNote(lines.join(" "));
     setTold(lines.join(" "));
-  }, [memberKey, text]);
+  }, [memberKey, all, text]);
   // A message the service refused for a stale mention, put back here (Messages.jsx 改一下): after what the box holds.
   useEffect(() => {
     if (!refill) return;
@@ -422,7 +433,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // What a mention's text says: their own name, never my 备注名 for them: the text is what everyone else reads (and an Agent, and the search).
   // Who it means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx). One held without its own name: by its
   // account name (never `name`, which may be my 备注名); one with neither is not picked.
-  const ownName = id => entity(state, id)?.displayName || String(entity(state, id)?.handle ?? "").replace(/^@/, "");
+  const ownName = id => id === conv.id ? ALL : entity(state, id)?.displayName || String(entity(state, id)?.handle ?? "").replace(/^@/, "");
   const chooseMention = id => {
     if (disabled || !mention || full) return;
     const name = ownName(id);
@@ -471,7 +482,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     const errandReplyOf = chipOn ? question.replyTo : null;
     // (A member's name typed in full is that member, as one picked from the list is: also my 备注名 for them, which goes out as their own name.)
     const picked = ready.tags.filter(t => !t.broken);
-    const names = people.filter(ownName).flatMap(id => [{ id, name: entity(state, id).displayName }, { id, name: entity(state, id).remark }]);
+    const names = people.filter(ownName).flatMap(id => [{ id, name: entity(state, id).displayName }, { id, name: entity(state, id).remark }]).concat(all ? [{ id: conv.id, name: ALL }] : []);
     const shared = picked.length >= MENTION_LIMIT ? null : sharedName(ready.text, picked, names, asked.current);
     if (shared) {
       const { ids, start, length } = shared;
@@ -629,7 +640,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
           <div className="mention-heading">{mention.among ? sharedText(matches.length, mention.query) : <>提及会话中的成员 {!onScreen && <small>↑↓ 选择 · Enter 确认</small>}</>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>
-            <Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id)?.handle}</small></span>
+            {id===conv.id ? <><ConvAvatar conv={pictureConv(state,conv)} size={28}/><span><strong>{ALL}</strong><small>提醒群里每个人</small></span></> : <><Avatar id={id} size={28}/><span><strong>{nameOf(state,id)}</strong><small>{isAgent(state,id)?<>{`${entity(state,id).handle} · Agent`}{externalOf(state,id)&&<>{" · "}<ExternalMark id={id}/></>}{` · 主人：${nameOf(state,ownerOf(state,id))}${state.agents[id].paused?" · 已暂停":""}`}</>:entity(state,id)?.handle}</small></span></>}
           </button>)}
         </div>}
         <div className={`composer-field${disabled ? " composer-field-off" : ""}`} style={{"--least":`${height}px`}}>

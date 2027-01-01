@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { PRODUCT_NAME } from "../brand.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { alertSeatsSql, mutedSql } from "../conversations/attention.ts";
+import { alertSeatsSql, callsSql, mutedSql } from "../conversations/attention.ts";
 import { visibleJoin } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
 import { countsForPush, type StoredMessage } from "../messages/model.ts";
@@ -438,8 +438,7 @@ const notRead = (n: number, t: MessageTarget): string =>
   `exists (select 1 from memberships ms where ms.id = $${n} and ms.principal_id = d.principal_id and ms.read_seq < $${n + 1}
            and not exists (select 1 from messages m where m.conversation_id = ms.conversation_id and m.seq = $${n + 1} and m.removed_at is not null)
            and (not ${mutedSql("ms")} or exists (
-                select 1 from messages m where m.conversation_id = ms.conversation_id and m.seq = $${n + 1}
-                  and m.mentions @> jsonb_build_array(jsonb_build_object('id', ms.principal_id::text)))))
+                select 1 from messages m where m.conversation_id = ms.conversation_id and m.seq = $${n + 1} and (${callsSql("ms.principal_id")}))))
    ${t.sourceId ? `and ${sourceAudible(`$${n + 2}`)}` : ""}`;
 
 const messageKey = (t: { conversationId: string; pushSeq: number }): string => `${t.conversationId}:${t.pushSeq}`;
@@ -498,7 +497,7 @@ async function messageTargets(db: Db, messages: StoredMessage[]): Promise<Messag
        join memberships r on r.id = any(coalesce(m.seats, ${alertSeatsSql}))
        join push_devices d on d.principal_id = r.principal_id
        ${LASTING_SESSION}
-      where (not ${mutedSql("r")} or r.principal_id = any(m.mentioned))
+      where (not ${mutedSql("r")} or array[r.principal_id, m.conversation_id] && m.mentioned)
         and (m.source_id is null or ${sourceAudible("m.source_id")})
         and not ${blockedEitherWay("r.principal_id", "coalesce(snd.owner_id, snd.id)")}
       order by m.conversation_id, d.id, m.seq`,

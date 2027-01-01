@@ -168,7 +168,7 @@ export async function sendMessage(
   // The text's addresses, found once for both (fix round 2) — the picked tags' own text never one (tidy round, m-6);
   // none to find in a text without an `@`, where nothing is picked or read (m-8).
   const addresses = text.includes("@") ? addressRanges(text, picked.map((m) => [m.start, m.start + m.length] as const)) : [];
-  await checkPicked(t, conversationId, text, picked, addresses);
+  await checkPicked(t, conversationId, senderId, text, picked, addresses);
   const read = await mentionsAtSend(t, { id: conversationId, type: lock.conversation.type }, text, picked, addresses);
   const isFile = body.attachment !== undefined || album !== undefined;
   const message = await insertMessage(t, conversationId, senderId, isFile ? "file" : "text", body, input.clientTxn, read, fingerprint);

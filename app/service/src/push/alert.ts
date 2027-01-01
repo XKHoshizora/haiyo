@@ -218,7 +218,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
     prefix: keep,
     from: { id: message.senderId, name: opening ? askedBy : who, avatarKey: f.sender_avatar },
     group: groupName ? { id: conversationId, name: groupName, members: f.members ?? 0, avatarKey: f.group_avatar } : null,
-    mention: !inert && (wire.mentions ?? []).some((m) => m.id.toLowerCase() === reader),
+    mention: !inert && (wire.mentions ?? []).some((m) => [reader, conversationId.toLowerCase()].includes(m.id.toLowerCase())),
   });
   const said = (text: string, cut = false): NamedAlert => named({ title, body: bodyText(prefix, text, cut) || bodyText(prefix, SENDER_BODY) }, prefix);
   const asking = (): NamedAlert => {

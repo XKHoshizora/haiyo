@@ -10,6 +10,7 @@ import {
   SUMMARY_FILES, SUMMARY_SAID_BY, TOLD_NO_TOOLS, UNASKED_PASSAGE,
   lookPassage, NEVER_KEPT, NO_TOOLS, noTools, OLD_MATTER, OWNER_NO_PRONOUN, REPLY_LANGUAGE_FOR, siteDate, SOCIAL_NO_COMMIT, TOOL_MATERIAL, WEB_RULES,
 } from "../src/agents/runtime/prompt.ts";
+import { asMessage } from "../src/conversations/notice.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -40,6 +41,7 @@ let n = 0;
 const quote = "これは引用です〔w1〕";
 const ask = "What time is it?";
 const title = "IngredientRoom";
+const notice = "NoticeFixture";
 const persona = "PersonaFixture";
 const look = { description: "LookFixture" };
 const nickname = "AppellationFixture";
@@ -72,6 +74,8 @@ async function room(kind: Kind, own = true) {
   const person = kind === "visitor" || !own ? b : a;
   const seq = await db.tx(async t => {
     await lockConversation(t, id);
+    if (kind === "group" || kind === "agents")
+      await t.query("update conversations set notice_seq = $2 where id = $1", [id, (await insertMessage(t, id, a.id, "text", { text: asMessage(notice) }, null)).seq]);
     return Number((await insertMessage(t, id, person.id, "text", { text: quote }, null)).seq);
   });
   const call = async (explicit = true) => {
@@ -124,6 +128,7 @@ const rows: Row[] = [
   ["lookStretch withLook", lookPassage(look), Y, Y, Y, "no: pair", Y],
   ["shownAppellation appellation ownerAddress", nickname, Y, Y, O, "no: pair", Y],
   ["groupTitle named", title, G, Y, G, G, Y],
+  ["groupNotice", notice, G, Y, G, G, Y],
   ["ROSTER_HEADING roster label MORE_PEOPLE personLabel OWNER_WORD withHandle callName NO_NAMESAKES", c => c.system.includes("群里的人") || c.system.includes("群成员、各位"), G, Y, G, G, Y],
   ["peer introduction others intro", "IntroFixture", G, Y, "no: no peer", Y, Y],
   ["peer field", "FieldFixture", G, "no: intro only", "no: no peer", Y, Y],

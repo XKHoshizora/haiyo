@@ -38,7 +38,7 @@ import {
   loadContext,
   labelledEntry,
   loadGroupScene,
-  loadGroupTitle,
+  loadGroupWords,
   reserveCitations,
   loadSocialScene,
   toAttachment,
@@ -1160,7 +1160,7 @@ export class DbAgentPort implements AgentPort {
     const ownName = owner.rows[0]!.display_name;
     const language = answer ? detectLanguage(answer.text, [agent.name, ownName, ...roster.map((m) => m.name), ...people.map((p) => p.name)]) ?? undefined : undefined;
     const { look, groupLook } = person ? replyLook(state, "group", false, null) : { look: "", groupLook: {} };
-    const title = friend ? null : await loadGroupTitle(t, run.conversationId);
+    const room = friend ? null : await loadGroupWords(t, run.conversationId);
     // Who has answered the person already. Where Agents go on among themselves there is no such question.
     const answered = person && cause ? await whoAnswered(t, run.conversationId, cause.seq, agent.id) : null;
     // What it has to talk about: its own notes outside the vault, as any conversation with others is shown them (never those about
@@ -1177,7 +1177,7 @@ export class DbAgentPort implements AgentPort {
     const systemFor = (offer: Offer | null, mark: string, removed?: RemovedTools) => friend
       ? friendSystemText(agent, { displayName: ownName }, friend, now, zone, mark, forCache, namesakes)
       : drawn(agentGroupSystemText(agent, ownName, roster, now, zone, mark, {
-          title, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
+          ...room, look, language, removed, ownerAppellation: person === agent.ownerId ? agent.ownerAppellation : null,
           people, namesakes, opening, ...(fresh ? { start: fresh } : {}), answering: answer ?? null, owed: lines.filter((l) => owed.has(l.seq)).map((l) => l.senderId), answered, redraft: row.redraft ? row.redraft_kind ?? "changed" : null,
           ...(offer ? { tools: { ...(offer.web ? { web: offer.web } : {}), ...(offer.tools.some((tool) => tool.name === READ_FILE) ? { file: true as const } : {}) } } : {}),
         }, forCache));

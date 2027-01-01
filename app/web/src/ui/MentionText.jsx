@@ -5,6 +5,7 @@
 // In a person's own words the web and e-mail addresses are links too (`links`, app/shared/addresses.mjs).
 import React, { Fragment, createContext, useContext } from "react";
 import { mailOf, writtenLinks } from "../../../shared/addresses.mjs";
+import { EVERYBODY } from "../../../shared/everybody.mjs";
 import { Cite, textPieces } from "./cites.jsx";
 import { mentionName, mentionsIn } from "../data/mentions.js";
 import { ownName, shownName } from "../data/remarks.js";
@@ -29,6 +30,8 @@ export function MentionTag({ text, id }) {
   const state = useStore()?.state ?? null;
   const plain = useContext(PlainWords);
   const known = state && id ? entity(state, id) : null;
+  // (The mention of a conversation, which is nobody's card to open: the service takes one only for these words.)
+  if (!known && id && text === EVERYBODY) return <span className="mention">{text}</span>;
   if (!known) {
     return (
       <span className="mention mention-gone">

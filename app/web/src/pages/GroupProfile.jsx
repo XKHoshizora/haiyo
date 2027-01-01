@@ -13,6 +13,7 @@ import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInv
 import { AgentPicker, groupAgentError } from "./AgentFriends.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { AddMemberModal, HandOverModal, LeaveModal, RemoveMemberModal, heirsOf } from "./GroupModals.jsx";
+import { GroupNotice } from "./GroupNotice.jsx";
 import { FaceButton } from "./FaceButton.jsx";
 import { LookAvatarButton } from "./LookPicture.jsx";
 import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
@@ -237,6 +238,7 @@ export function GroupProfile({ conv }) {
         <span className="muted">共 {conv.members.length} 位成员</span>
       </div>
       <ChatChoices conv={conv} />
+      <GroupNotice conv={conv} />
       <Members conv={conv} />
       {creator && groupTakesChanges(state, conv) && (
         <>

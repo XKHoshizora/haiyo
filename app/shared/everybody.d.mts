@@ -1,0 +1,1 @@
+export const EVERYBODY: string;

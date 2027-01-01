@@ -149,10 +149,12 @@ const BEFORE_SHAPES: Record<string, string> = {
   // once and passes over those taken back (`findable`). Counts and locks unchanged.
   // 2026-12-25 (a reply being written is remembered, the counts above): the two reads of the hub are new in each of these five; without
   // them each set is the one before (f51bb7579a7e328e, fe73883a44111cd8, 0ff4f16a398effbe, 0a6b4d8d5466652e).
+  // 2027-01-02 (群公告, migration 193): a group's scene reads the group's notice beside its name, in the same statement; only that TEXT
+  // changed. Counts and locks unchanged.
   own: "4ea95c2ced941630",
   ownTool: "f0afac51c8c074cd",
   ownAsk: "4ea95c2ced941630",
-  group: "3236681b900052fb",
+  group: "47c8bf5550283a1b",
   // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
   // reads of the notes changed (memory/passage.ts `socialNotes`): the owner's room also says which of its notes the person there may be
   // told (`coveredIdsSql`, a subselect of the same statement, no lock), and both return the one stamp the reply records, not three. With

@@ -2110,6 +2110,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       ...(conv.pinned ? { pinned: true } : {}),
       ...(conv.markedUnread ? { marked: true } : {}),
       ...(offList ? { offList: true } : {}),
+      /** 群公告: {seq, text, at, seen}; absent where there is none. */
+      ...(conv.notice ? { notice: conv.notice } : {}),
       hasNew: conv.watchSeq > conv.readSeq,
       readSeq: conv.readSeq,
       lastSeq: conv.lastSeq,

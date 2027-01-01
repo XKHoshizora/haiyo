@@ -15,13 +15,14 @@ import { SHOWN_MAX } from "../errands/resolve.ts";
 import { AppError, albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
-import type { WriteLock } from "../conversations/store.ts";
+import { currentMemberIds, type WriteLock } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
 import { accountEligible, requirePrincipal } from "../session.ts";
 import { whileConnected } from "../while-connected.ts";
 import { FORWARD_MAX, storeForwards } from "./forward.ts";
 import { ALBUM_MIN, ATTACHMENTS_MAX, recordLineSchema, wireMessageSchema, type StoredMessage, type WireMessage } from "./model.ts";
 import { principalMapSchema, principalsOf } from "./principals.ts";
+import { NOTICE_MAX, publishNotice } from "./notice.ts";
 import { ReadMarkers } from "./read-markers.ts";
 import { getMessage, getSentByTxn, listMessages, recordLinesOf, toWireFor } from "./read.ts";
 import { recallMessage } from "./recall.ts";
@@ -320,6 +321,31 @@ export function registerMessageRoutes(app: FastifyInstance, hub?: HubControl | n
       schema: { params: idParams, querystring: empty, body: sendBody, response: { 200: sendResult, 201: sendResult } },
     },
     (req, reply) => send(req, reply, req.body),
+  );
+
+  // 群公告 is published by saying it (messages/notice.ts). Every page is told of the group again, for the notice it has now.
+  api.put(
+    "/api/conversations/:id/notice",
+    {
+      schema: {
+        params: idParams, querystring: empty,
+        body: z.strictObject({ text: messageText(1, NOTICE_MAX).refine(hasVisibleText), clientTxn: clientTxnParam }), response: { 200: z.object({ ok: z.literal(true) }) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await sendLimit(req, me.id);
+      const { id } = req.params;
+      const { duplicate } = await deliver(req, me.id, id, {
+        thread: null,
+        store: async (t) => {
+          const { message, ...sent } = await publishNotice(t, id, me.id, req.body, config);
+          return { ...sent, messages: [message] };
+        },
+      });
+      if (!duplicate) conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: await currentMemberIds(db, id) }] }, req.log);
+      return { ok: true as const };
+    },
   );
 
   api.post(

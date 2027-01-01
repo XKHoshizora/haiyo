@@ -11,6 +11,7 @@ import { groupTitle, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import type { Change } from "./events.ts";
 import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, handOverGroup, joinGroup, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
+import { clearNotice } from "./notice.ts";
 import { groupsOn, listMembers } from "./store.ts";
 import { seenTakenOut } from "./taken-out.ts";
 import { pushWhispers } from "../whispers/routes.ts";
@@ -59,10 +60,10 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
 
   // This is a preference, including on a seat that can only watch. Publishing to the whole group
   // would tell everyone that the person changed something. Only their own sessions need a refresh.
-  const choose = async (req: FastifyRequest, id: string, choice: "muted" | "pinned" | "marked_unread" | "hidden_seq", value: boolean | number | null) => {
+  const choose = async (req: FastifyRequest, id: string, choice: "muted" | "pinned" | "marked_unread" | "hidden_seq" | "notice_seen_seq", value: boolean | number | null) => {
     const me = await requirePrincipal(req);
     // (Never past the chat's own newest: that would hide what is yet to be said.)
-    const chosen = choice === "hidden_seq" ? "case when $3::bigint is not null then least($3::bigint, (select seq from conversations where id = $1)) end" : "$3";
+    const chosen = choice === "hidden_seq" || choice === "notice_seen_seq" ? "case when $3::bigint is not null then least($3::bigint, (select seq from conversations where id = $1)) end" : "$3";
     const changed = await db.query(`update memberships set ${choice} = ${chosen} where conversation_id = $1 and principal_id = $2 and left_seq is null`, [id, me.id, value]);
     if (!changed.rowCount) throw notFound();
     conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [me.id] }] }, req.log);
@@ -102,6 +103,26 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     async (req) => {
       const me = await choose(req, req.params.id, "hidden_seq", req.body.seq);
       app.push.badgeMayHaveChanged(me.id, me.sessionId);
+      return { ok: true as const };
+    },
+  );
+
+  // The seq is that of the notice the page showed: one published meanwhile is still to be seen.
+  api.put(
+    "/api/conversations/:id/notice/seen",
+    { schema: { params: idParams, querystring: empty, body: z.strictObject({ seq: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }), response: { 200: ok } } },
+    async (req) => {
+      await choose(req, req.params.id, "notice_seen_seq", req.body.seq);
+      return { ok: true as const };
+    },
+  );
+  api.delete(
+    "/api/conversations/:id/notice",
+    { schema: { params: idParams, querystring: empty, response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await changeLimit(req, me.id);
+      conversations.publish(await db.tx((t) => clearNotice(t, req.params.id, me.id, groupsOn(app.deps.config))), req.log);
       return { ok: true as const };
     },
   );

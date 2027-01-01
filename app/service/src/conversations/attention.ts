@@ -31,8 +31,15 @@ export const alertSeatsSql = alertSeats("(ms.left_seq is null or m.seq <= ms.lef
 
 /** As with the seat's floor, a reading on an older schema (138 taken back) means the old behaviour.
  * A mute never changes whether something is unread inside the chat. It changes only what rings and
- * what is added to the icon. A call is a stored mention of this person, once even if named twice. */
+ * what is added to the icon. A call is a stored mention of this person, or of everybody (`callsSql`), once even if named twice. */
 export const mutedSql = (seat: "me" | "ms" | "r"): string => `coalesce((to_jsonb(${seat}) ->> 'muted')::boolean, false)`;
+
+/**
+ * Whether message `m` calls `who` (SQL of a person's id): their own mention, or @所有人, which is the mention of the conversation itself
+ * (shared/everybody.mjs). Only from the ids stored with the message: the words are never read again.
+ */
+export const callsSql = (who: string): string =>
+  ["(" + who + ")", "m.conversation_id"].map((id) => `m.mentions @> jsonb_build_array(jsonb_build_object('id', ${id}::text))`).join(" or ");
 
 /** 标为未读 and 不显示该聊天 (189), read the same way: the mark, and the seq the chat was taken off the list at (null: it is on it). */
 export const markedUnreadSql = (seat: "me"): string => `coalesce((to_jsonb(${seat}) ->> 'marked_unread')::boolean, false)`;

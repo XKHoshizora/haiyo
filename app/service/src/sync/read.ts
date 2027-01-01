@@ -10,6 +10,7 @@ import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts
 import { directRefusal, directStandingSql, toldRefusal, type DirectStanding } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
 import { attentionAfterSql, markedUnreadSql, mutedSql, removedSql } from "../conversations/attention.ts";
+import { noticeSeenSql, noticeSql, noticeWords, type NoticeRow } from "../conversations/notice.ts";
 import { takenOutSql, type TakenOut } from "../conversations/taken-out.ts";
 import { offListSeqSql, readingSql, unreadTotalSql, type Reading } from "./unread.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
@@ -98,6 +99,8 @@ export interface SyncConversation {
   markedUnread?: true;
   /** I took the chat off my list (不显示该聊天) when it had come to this seq. Only while it is off it: until something is said there, or a notice comes that counts as unread. */
   hiddenSeq?: number;
+  /** 群公告, for everybody there, whoever joined later and whoever only watches too: the message it was published in, what it says, and whether I have seen it. */
+  notice?: { seq: number; text: string; at: string; seen?: true };
   /** Direct chats: how far the other party has read; Agent conversations: how far the Agent has (it reads when it starts a reply). */
   peerReadSeq?: number;
   /**
@@ -291,6 +294,8 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     pinned: boolean;
     marked_unread: boolean;
     hidden_seq: string | null;
+    notice: NoticeRow | null;
+    notice_seen: string;
     reading: Reading | null;
     agent_id: string | null;
     agent_paused: boolean | null;
@@ -330,6 +335,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
             ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${PINNED} as pinned, ${removedSql("me")} as removed,
             ${markedUnreadSql("me")} as marked_unread, ${offListSeqSql(config)} as hidden_seq,
+            ${noticeSql("c")} as notice, ${noticeSeenSql("me")} as notice_seen,
             ${all ? "" : `(${readingSql(config)}) as reading,`}
             (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
                from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) as members,
@@ -385,6 +391,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     const group = c.type === "group" || social?.kind === "group";
     const reading = c.reading;
     const watching = group && c.role === "observer";
+    const notice = noticeWords(c.notice);
     const socialSend = c.type === "agent_social" ? (socialVerdicts.get(c.id) ?? { ok: false as const, reason: "no_access" as const }) : null;
     return {
       id: c.id,
@@ -411,6 +418,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
       ...(c.pinned ? { pinned: true as const } : {}),
       ...(c.marked_unread ? { markedUnread: true as const } : {}),
       ...(c.hidden_seq !== null ? { hiddenSeq: Number(c.hidden_seq) } : {}),
+      ...(notice !== null ? { notice: { seq: c.notice!.seq, text: notice, at: new Date(c.notice!.at).toISOString(), ...(Number(c.notice_seen) >= c.notice!.seq ? { seen: true as const } : {}) } } : {}),
       ...(watching ? { watchSeq: reading?.latest ?? 0 } : {}),
       ...(c.type === "direct" && c.peer_read_seq !== null ? { peerReadSeq: Number(c.peer_read_seq) } : {}),
       ...(c.type === "agent" && c.agent_read_seq !== null ? { peerReadSeq: Number(c.agent_read_seq) } : {}),

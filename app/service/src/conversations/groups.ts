@@ -71,6 +71,13 @@ async function lockGroup(
   return { conversation, membership };
 }
 
+/** The group held by its creator, for what they alone may do there; anybody else in it is refused. */
+export async function lockAsCreator(t: Tx, conversationId: string, actorId: string, agentGroups = false): Promise<ConversationRow> {
+  const { conversation } = await lockGroup(t, conversationId, actorId, undefined, agentGroups);
+  if (conversation.creatorId !== actorId) throw forbidden();
+  return conversation;
+}
+
 /** The group one press makes: its id comes from who pressed and the press's own name, so that a second try meets the first one's room. */
 function idOfPress(creatorId: string, clientTxn: string): string {
   const h = createHash("sha256").update(`${creatorId}:${clientTxn}`).digest("hex");
@@ -402,8 +409,7 @@ export async function renameGroup(t: Tx, conversationId: string, actorId: string
  * (`ownerActive`); 404 for anybody outside the group. To oneself it changes nothing.
  */
 export async function handOverGroup(t: Tx, conversationId: string, actorId: string, principalId: string, agentGroups = false): Promise<Change> {
-  const { conversation } = await lockGroup(t, conversationId, actorId, undefined, agentGroups);
-  if (conversation.creatorId !== actorId) throw forbidden();
+  const conversation = await lockAsCreator(t, conversationId, actorId, agentGroups);
   if (principalId === actorId) return { messages: [], conversations: [] };
   const seat = await currentMembership(t, conversationId, principalId);
   if (!seat) throw notFound();
