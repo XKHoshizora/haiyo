@@ -2267,7 +2267,8 @@ function mergeReport(results, model) {
 
 function todayText(args) {
   if (args.today) {
-    const [y, m, d] = args.today.split('-').map(Number)
+    // As review.ts writes it: its months and days have two digits in `en-CA`, so 01 月 05 日, not 1 月 5 日.
+    const [y, m, d] = args.today.split('-')
     return `${y} 年 ${m} 月 ${d} 日`
   }
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: SITE_TIMEZONE, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date())

@@ -156,7 +156,7 @@ const BEFORE_SHAPES: Record<string, string> = {
   own: "cbefafa12352df63",
   ownTool: "d3dc716d8da6f0ff",
   ownAsk: "cbefafa12352df63",
-  group: "94499634116a2906",
+  group: "ba1d04d419f293a5",
   // 2026-12-23 (who may be told what, migration 175): measured before and after — the counts are unchanged and only the TEXT of the two
   // reads of the notes changed (memory/passage.ts `socialNotes`): the owner's room also says which of its notes the person there may be
   // told (`coveredIdsSql`, a subselect of the same statement, no lock), and both return the one stamp the reply records, not three. With

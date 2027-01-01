@@ -12,12 +12,13 @@ export interface NoticeRow {
 }
 
 /**
- * The notice of the conversation at hand, as one JSON value (`NoticeRow`); null when it has none, or when the message it was published in was
- * recalled or removed since. Read by key, so that a sync and a reply survive 193 taken back.
+ * The notice of the conversation at hand, as one JSON value (`NoticeRow`); null when it has none. Recalled or removed since, its message has no
+ * text any more, and there is no notice (`noticeWords`). Read by key, and only from columns messages always had, so that a sync survives 193
+ * and older migrations taken back.
  */
 export const noticeSql = (c: string): string =>
   `(select jsonb_build_object('seq', said.seq, 'at', said.created_at, 'text', said.body ->> 'text') from messages said
-     where said.conversation_id = ${c}.id and said.seq = (to_jsonb(${c}) ->> 'notice_seq')::bigint and said.removed_at is null)`;
+     where said.conversation_id = ${c}.id and said.seq = (to_jsonb(${c}) ->> 'notice_seq')::bigint)`;
 
 export const noticeSeenSql = (seat: "me"): string => `coalesce((to_jsonb(${seat}) ->> 'notice_seen_seq')::bigint, 0)`;
 
