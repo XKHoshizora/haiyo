@@ -292,8 +292,8 @@ describe("how far a drawing is, when its engine says", () => {
     const drawing = socket.events.filter((e) => e.type === "run" && e.conversationId === conv && e.activity === "image");
     expect(drawing.map((e) => e.progress)).toEqual([undefined, 0.25, 0.5, 0.75]);
     expect((await fromAgent(owner, conv, agent.id)).at(-1).attachment).toBeDefined();
-    // Nothing of it is kept: no column, no row carries it.
-    expect(JSON.stringify((await db.query("select * from agent_runs where conversation_id = $1", [conv])).rows)).not.toContain("0.75");
+    // Nothing of it is kept: no column, no row carries it. (As a number of its own: the time of a row may read "…:30.751Z".)
+    expect(JSON.stringify((await db.query("select * from agent_runs where conversation_id = $1", [conv])).rows)).not.toMatch(/(?<!\d)0\.75(?!\d)/);
 
     // Today's engine: no report.
     vendor.progress = [];
