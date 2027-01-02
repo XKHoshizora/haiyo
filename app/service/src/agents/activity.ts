@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Queryable } from "../db.ts";
+import { clearedSeqSql } from "../conversations/attention.ts";
 import { TELLS_END } from "../errands/deliver.ts";
 import { staleSql } from "../memory/digest-read.ts";
 import { LEFT_GROUP_TITLE } from "../memory/passage.ts";
@@ -292,7 +293,14 @@ interface ActivityRange {
   until?: string;
 }
 
-export async function readActivity(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, range: ActivityRange): Promise<{ items: ({ at: string } & Record<string, unknown>)[]; next: string | null }> {
+type ActivityPage = { items: ({ at: string } & Record<string, unknown>)[]; next: string | null };
+
+export async function readActivity(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, range: ActivityRange): Promise<ActivityPage> {
+  const { rows, next } = await activityRows(q, agent, range);
+  return { items: rows.map(({ at, fact }) => ({ at, ...fact })), next };
+}
+
+async function activityRows(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, range: ActivityRange): Promise<{ rows: ActivityRow[]; next: string | null }> {
   const [at, key] = range.before?.split("~") ?? [];
   const { rows } = await q.query<ActivityRow>(
     `with scope as (select $1::uuid as agent, $2::uuid as owner, ac.conversation_id as own, coalesce($3::timestamptz, '-infinity') as since,
@@ -305,19 +313,34 @@ export async function readActivity(q: Queryable, agent: Pick<AgentRow, "id" | "o
   );
   const last = rows[range.limit - 1];
   return {
-    items: rows.slice(0, range.limit).map(({ at, fact }) => ({ at, ...fact })),
+    rows: rows.slice(0, range.limit),
     next: rows.length > range.limit && last ? `${last.at}~${last.key}` : null,
   };
+}
+
+/** Takes the names of the files in messages that `ownerId` cleared on their side out of `rows` (`made`: the message's id is in the key). */
+async function unnameCleared(q: Queryable, ownerId: string, rows: readonly ActivityRow[]): Promise<void> {
+  const files = rows.filter((r) => r.fact.action === "file").map((r) => ({ fact: r.fact, messageId: r.key.split(".")[1]! }));
+  if (files.length === 0) return;
+  const { rows: gone } = await q.query<{ id: string }>(
+    `select m.id::text as id from messages m join memberships me on me.conversation_id = m.conversation_id and me.principal_id = $1 and me.left_seq is null
+      where m.id = any($2::bigint[]) and m.seq <= ${clearedSeqSql("me")}`,
+    [ownerId, files.map((f) => f.messageId)],
+  );
+  const cleared = new Set(gone.map((m) => m.id));
+  for (const { fact, messageId } of files) if (cleared.has(messageId)) delete fact.file;
 }
 
 /**
  * The page for the owner: there an errand that is over is `reported` once something told them so — its last report, not one from the way there,
  * or the line of the site in their chat, where there is nothing a report could tell or no points were left to write it; between two Agents of
- * one owner whichever of the two told it. What the Agent itself reads (`my_activity`, the note beside a request) goes on naming its own
- * reports, of either kind.
+ * one owner whichever of the two told it. And a file in a message they cleared on their side (清空聊天记录) was made, without its name. What the
+ * Agent itself reads (`my_activity`, the note beside a request) goes on naming its own reports, of either kind, and its files.
  */
-export async function ownerActivity(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, range: ActivityRange): ReturnType<typeof readActivity> {
-  const page = await readActivity(q, agent, range);
+export async function ownerActivity(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, range: ActivityRange): Promise<ActivityPage> {
+  const { rows: found, next } = await activityRows(q, agent, range);
+  await unnameCleared(q, agent.ownerId, found);
+  const page = { items: found.map(({ at, fact }) => ({ at, ...fact })) as ActivityPage["items"], next };
   const over = page.items.filter((i) => i.kind === "errand" && i.state === "over");
   if (over.length === 0) return page;
   const { rows } = await q.query<{ id: string }>(

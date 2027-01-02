@@ -729,9 +729,9 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
   const may = [findable(!!o.choices), "(m.body -> 'fixed') is distinct from 'true'::jsonb"];
   if (o.from !== null) may.push(o.fromAccount ? `lower(${handleOf("sp")}) = lower(${given(o.from)}::text)` : senderNamed("sp", "m", `${given(o.from)}::text`));
   if (o.alsoVisibleTo) {
-    may.push(`exists (select 1 from memberships ov
-                       where ov.conversation_id = m.conversation_id and ov.principal_id = ${given(o.alsoVisibleTo)}::uuid
-                         and ov.left_seq is null and ov.joined_seq < m.seq)`);
+    may.push(`exists (select 1 from memberships ms
+                       where ms.conversation_id = m.conversation_id and ms.principal_id = ${given(o.alsoVisibleTo)}::uuid
+                         and ms.left_seq is null and ${visibleAfterSql("ms")} < m.seq)`);
   }
   let first = "";
   if (o.answering) {

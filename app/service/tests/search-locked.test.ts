@@ -271,6 +271,9 @@ describe("what an Agent may find", () => {
       expect(await seqs({ alsoVisibleTo: w.owner.id })).toEqual([late]);
       expect(await seqs({ alsoVisibleTo: w.visitor.id })).toEqual([]);
     });
+    // (What its owner cleared there the Agent can read, and its owner no more.)
+    expect((await api(app, w.owner, "PUT", `/api/conversations/${w.g}/cleared`, { seq: late })).status).toBe(200);
+    expect([await seqs({}), await seqs({ alsoVisibleTo: w.owner.id })]).toEqual([[late, early], []]);
   });
 
   it("a search out of time says when the last message it looked at was sent, and nothing of the kind when it came to the beginning or found enough", async () => {

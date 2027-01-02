@@ -1,4 +1,6 @@
 import { siteDay } from "../accounts/store.ts";
+import type { AgentRow } from "../agents/store.ts";
+import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import type { Answer, Question } from "../judge/client.ts";
 import { cleanText } from "./clean.ts";
@@ -52,6 +54,7 @@ const ONE_MEANING: ReadonlySet<Direction> = new Set<Direction>(["shorter", "deta
 const OPTIONAL_PART = 0.5;
 
 export interface MannerLine {
+  messageId: string;
   at: Date;
   text: string;
   score: number | null;
@@ -79,9 +82,9 @@ export interface MannerAt {
 
 /** Everything one Agent has noticed, oldest first: for the review, for the count and for its owner's page — never for a reply. */
 export async function readManners(q: Queryable, agentId: string): Promise<Manner[]> {
-  const { rows } = await q.query<{ id: string; direction: Direction; text: string; against_id: string | null; active_since: Date | null; form: number; lines: Array<{ at: string; text: string | null; score: number | null }> }>(
+  const { rows } = await q.query<{ id: string; direction: Direction; text: string; against_id: string | null; active_since: Date | null; form: number; lines: Array<{ messageId: string; at: string; text: string | null; score: number | null }> }>(
     `select a.id, a.direction, a.text, a.against_id, a.active_since, a.form,
-            coalesce((select jsonb_agg(jsonb_build_object('at', m.created_at, 'text', m.body ->> 'text', 'score', l.score) order by m.seq)
+            coalesce((select jsonb_agg(jsonb_build_object('messageId', m.id::text, 'at', m.created_at, 'text', m.body ->> 'text', 'score', l.score) order by m.seq)
                         from agent_manner_lines l join messages m on m.id = l.message_id where l.manner_id = a.id), '[]'::jsonb) as lines
        from agent_manners a where a.agent_id = $1 order by a.created_at, a.id`,
     [agentId],
@@ -93,7 +96,7 @@ export async function readManners(q: Queryable, agentId: string): Promise<Manner
     againstId: r.against_id,
     activeSince: r.active_since,
     form: r.form,
-    lines: r.lines.map((l) => ({ at: new Date(l.at), text: l.text ?? "", score: l.score })),
+    lines: r.lines.map((l) => ({ messageId: l.messageId, at: new Date(l.at), text: l.text ?? "", score: l.score })),
   }));
 }
 
@@ -328,15 +331,20 @@ export interface MannerView {
 const SAID_WEIGHT = 40;
 
 /** What an Agent's owner is shown: what it speaks by, and what it is still noticing — only what counts today (`counts`). */
-export async function mannersShown(q: Queryable, agentId: string, at: MannerAt): Promise<{ active: MannerView[]; watching: MannerView[] }> {
+export async function mannersShown(q: Queryable, agent: Pick<AgentRow, "id" | "ownerId">, at: MannerAt): Promise<{ active: MannerView[]; watching: MannerView[] }> {
+  const all = (await readManners(q, agent.id)).filter((m) => counts(m, at));
+  // (A line they cleared from their chat is not shown again here. The wish stands, and the Agent goes on learning from all of them.)
+  const lines = all.flatMap((m) => m.lines.map((l) => l.messageId));
+  const seen = lines.length === 0 ? [] : (await q.query<{ id: string }>(`select m.id::text as id from messages m ${VISIBLE_JOIN} where m.id = any($2::bigint[])`, [agent.ownerId, lines])).rows;
+  const shown = new Set(seen.map((m) => m.id));
   const said = (m: Manner): string[] =>
     m.lines
+      .filter((l) => shown.has(l.messageId))
       .slice(-TWICE)
       .map((l) => cleanText(l.text))
       .filter((text) => text !== "")
       .map((text) => (cutToWeight(text, SAID_WEIGHT) === text ? text : `${cutToWeight(text, SAID_WEIGHT)}…`));
   const view = (m: Manner): MannerView => ({ id: m.id, text: m.text, said: said(m) });
-  const all = (await readManners(q, agentId)).filter((m) => counts(m, at));
   return {
     active: all.filter((m) => m.activeSince !== null).map(view),
     watching: all.filter((m) => m.activeSince === null).map(view),

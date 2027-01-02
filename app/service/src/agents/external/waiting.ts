@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { dateWords, personZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import { SWEEP_EVERY_MS } from "./sweep.ts";
+import { clearedSeqSql } from "../../conversations/attention.ts";
 import { lockConversation, lockConversationKeys } from "../../conversations/store.ts";
 import { blockedEitherWay } from "../../social/relations.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
@@ -1149,8 +1150,8 @@ export async function receiptsFor(q: Queryable, readerId: string, conversationId
 export interface WaitingCallView {
   id: string;
   seq: number;
-  /** The message's whole text; of a forward, that it is one and what it holds, never as its sender's own words. */
-  text: string;
+  /** The message's whole text; of a forward, that it is one and what it holds, never as its sender's own words. Null to an owner who cleared it on their side: the call still waits. */
+  text: string | null;
   at: string;
   expiresAt: string;
   /** A successor: its last release's run did not post — the list shows 重试 on it. */
@@ -1174,8 +1175,8 @@ export interface WaitingGroupView {
   errand: boolean;
   /** Its waiting calls, by number (bigint), oldest first. */
   calls: WaitingCallView[];
-  /** The first line of its newest call's text (at most 200 characters). */
-  firstLine: string;
+  /** The first line of its newest call's text (at most 200 characters), or null as that text is. */
+  firstLine: string | null;
   /** Its newest call's arrival. */
   at: string;
   /** Any of its calls is a 重试. */
@@ -1186,7 +1187,8 @@ export interface WaitingGroupView {
  * The waiting calls of Agent `agentId` grouped as the owner sees them, newest first (by their newest call) — every group, or the newest
  * `limit` — each group's calls in numeric order. One statement; the groups have no identity in the database. `asRead`: as a model reads
  * them, not as the owner's screen shows them — two senders of one name told apart, in one place or in two, and in a call's words whom of
- * two of a name it calls (names.ts; a second statement).
+ * two of a name it calls (names.ts; a second statement). For the page of `ownerId`, without the words they cleared from that chat
+ * (清空聊天记录); for a model (`ownerId` null), whole.
  */
 async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, limit: number | null, asRead = false): Promise<WaitingGroupView[]> {
   const { rows } = await q.query<{
@@ -1197,7 +1199,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
     sender_name: string | null;
     sender_handle: string | null;
     sender_erased: boolean | null;
-    calls: Array<{ id: string; seq: string; text: string | null; forwarded: MessageBody | null; mentions: Mention[] | null; at: string; expires_at: string; retry: boolean; lane: "own" | "others"; errand: boolean }>;
+    calls: Array<{ id: string; seq: string; text: string | null; cleared: boolean; forwarded: MessageBody | null; mentions: Mention[] | null; at: string; expires_at: string; retry: boolean; lane: "own" | "others"; errand: boolean }>;
   }>(
     // R6: a group is the DISPLAYED sender (who reads the receipt) in a place — never cut by lane or errand turn; a release partitions the
     // ids it is given by run identity itself (`releaseWaiting`).
@@ -1209,7 +1211,9 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
         order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
         ${limit === null ? "" : `limit ${limit}`})
      select g.conversation_id, cv.type, cv.title, g.sender_id, ps.display_name as sender_name, ${handleOf("ps")} as sender_handle, ps.erased_at is not null as sender_erased,
-            (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'forwarded', case when m.kind = 'forward' then m.body end, 'mentions', m.mentions, 'at', c.arrived_at, 'expires_at', c.expires_at,
+            (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text',
+                                               'cleared', exists (select 1 from memberships me where me.conversation_id = c.conversation_id and me.principal_id = $2::uuid and me.left_seq is null and c.seq <= ${clearedSeqSql("me")}),
+                                               'forwarded', case when m.kind = 'forward' then m.body end, 'mentions', m.mentions, 'at', c.arrived_at, 'expires_at', c.expires_at,
                                                'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
                from external_waiting c left join messages m on m.conversation_id = c.conversation_id and m.seq = c.seq
               where c.agent_id = $1 and c.state = 'waiting' and c.conversation_id = g.conversation_id and c.receipt_to is not distinct from g.sender_id
@@ -1227,7 +1231,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
     const calls = r.calls.map((c) => ({
       id: c.id,
       seq: Number(c.seq),
-      text: c.forwarded ? (asRead ? forwardedNote(c.forwarded, Infinity) : forwardedShort(c.forwarded, names)) : sayWhich(c.text ?? "", c.mentions, namesakes),
+      text: c.cleared ? null : c.forwarded ? (asRead ? forwardedNote(c.forwarded, Infinity) : forwardedShort(c.forwarded, names)) : sayWhich(c.text ?? "", c.mentions, namesakes),
       at: new Date(c.at).toISOString(),
       expiresAt: new Date(c.expires_at).toISOString(),
       retry: c.retry,
@@ -1241,7 +1245,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, l
       lane: newest.lane,
       errand: calls.some((c) => c.errand),
       calls,
-      firstLine: newest.text.split("\n")[0]!.slice(0, 200),
+      firstLine: newest.text === null ? null : newest.text.split("\n")[0]!.slice(0, 200),
       at: newest.at,
       retry: calls.some((c) => c.retry),
     };

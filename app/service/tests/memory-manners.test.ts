@@ -7,6 +7,7 @@ import { settled } from "../src/memory/stats.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { unzip } from "./helpers/ooxml.ts";
 import { saying } from "./helpers/holding.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { FAST, flagHelpers, JUDGE, MIN, PERSONA, textOf } from "./helpers/memory-flags.ts";
@@ -515,6 +516,23 @@ describe("what the owner sees", () => {
     expect(await exchange(w, "在吗")).toContain(`${MANNERS_HEADING}\n- "回答短一点，先说结论"\n- "不要客套"\n`);
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(200);
     expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/manners/${id}`)).status).toBe(404);
+  });
+
+  it("what they said and cleared from their chat is not shown them again, there or in their own data; the wish stands, and the Agent goes on by it", async () => {
+    const w = await short("mn_cleared");
+    const said = (await db.query<{ seq: string }>("select m.seq from agent_manner_lines l join messages m on m.id = l.message_id where m.conversation_id = $1 order by m.seq", [w.conv])).rows.map((r) => Number(r.seq));
+    const clear = async (seq: number) => expect((await api(app, w.owner, "PUT", `/api/conversations/${w.conv}/cleared`, { seq })).status).toBe(200);
+    const shown = async () => (await page(w)).json.manners.active.map((m: { text: string; said: string[] }) => [m.text, m.said]);
+    expect([said.length, await shown()]).toEqual([2, [["回答短一点，先说结论", ["太长了", "太长了"]]]]);
+    await clear(said[0]!);
+    expect(await shown()).toEqual([["回答短一点，先说结论", ["太长了"]]]);
+    await clear(said[1]! + 1);
+    expect(await shown()).toEqual([["回答短一点，先说结论", []]]);
+    const zip = await app.inject({ method: "GET", url: "/api/me/data.zip", headers: { cookie: w.owner.cookie } });
+    const data = [...unzip(zip.rawPayload).values()].map((bytes) => Buffer.from(bytes).toString("utf8")).join("\n");
+    expect([data.includes("回答短一点，先说结论"), data.includes("太长了")]).toEqual([true, false]);
+    expect(await exchange(w, "那中秋呢")).toContain(`${MANNERS_HEADING}\n- "回答短一点，先说结论"\n`);
+    expect((await manners(w)).map((m) => m.lines)).toEqual([2]);
   });
 
   it("a line that falls short is never kept, so its words never become a wish; one begun under a lower threshold, however surely it was complained of since, gives a later complaint none of its words", async () => {
