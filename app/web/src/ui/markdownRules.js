@@ -125,7 +125,7 @@ export const APP_CLASSES = new Set(
   sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools table-preview table-preview-scroll wide-table cell-num doc-preview doc-preview-title
   chart-preview chart-name chart-number chart-mark chart-share chart-track chart-ring chart-swatch chart-line chart-ends chart-plot chart-zero chart-axis chart-points
   display-card display-note rating-list rating-row rating-track layer-list layer-row layer-box layer-chips
-  tag tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
+  tag tag-agent tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
   thinking-text toast toast-region typed up upload-progress used-notes vis-banner
   memory-card memory-chip memory-detail memory-foot memory-hint memory-lines memory-merged memory-not-kept memory-orphan msg-memory
   msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot watch-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded

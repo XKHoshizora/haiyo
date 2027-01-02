@@ -3333,9 +3333,10 @@ describe("Agents in a group (batch 2C)", () => {
     const side = document.querySelector(".side-col");
     expect([...side.querySelectorAll(".kv-row dt")].map((dt) => dt.textContent)).not.toContain("模型");
     const rows = () => [...side.querySelectorAll(".member-rows li")];
-    const rowOf = (name) => rows().find((li) => li.querySelector(".identity-line strong").textContent === name);
-    // 安的助手 is 小安's Agent; the people have no model.
-    for (const li of rows().filter((li) => li !== rowOf("小助手"))) expect(li.querySelector('[aria-haspopup="dialog"]')).toBeNull();
+    const rowOf = (name) => rows().find((li) => li.querySelector("strong").textContent === name);
+    // 安的助手 is 小安's Agent; the people have no model: they are faces.
+    expect(rows()).toEqual([rowOf("小助手")]);
+    expect(side.querySelector('.member-grid [aria-haspopup="dialog"]')).toBeNull();
     const button = within(rowOf("小助手")).getByRole("button", { name: "模型：小模型，点击更改" });
     expect(button.getAttribute("aria-haspopup")).toBe("dialog");
     // The change is everywhere: the button's description, and its tooltip.

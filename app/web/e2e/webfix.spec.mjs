@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, uniq } from "./support/accounts.mjs";
-import { chatPane, goTo, listRow, openChat, openGroupProfile, openSettingsCard, sendFile } from "./support/app.mjs";
+import { chatPane, goTo, listRow, memberFace, openChat, openEverybody, openGroupProfile, openSettingsCard, sendFile } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { modelStub } from "./support/model-stub.mjs";
 import { addApi, agentApi, groupApi } from "./support/tools.mjs";
@@ -429,9 +429,11 @@ for (const [size, viewport, options] of [["402x874", { width: 402, height: 874 }
     await expect(profile.getByRole("heading", { name: "群成员" })).toBeVisible();
     await expect(profile.getByText("共 4 位成员")).toBeVisible();
     await expect(profile.getByText("群主", { exact: true })).toBeVisible();
-    await expect(profile.getByRole("button", { name: /，Agent，主人：/ })).toBeVisible();
+    await expect(memberFace(profile, "小机")).toContainText("Agent");
     await expect(page.locator("body")).not.toContainText("真人");
     await shot(page, `f6-group-profile-${size}`);
+    await expect((await openEverybody(page, profile)).getByText("主人：")).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("真人");
   });
 }
 

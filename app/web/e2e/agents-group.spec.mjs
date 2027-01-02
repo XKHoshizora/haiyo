@@ -528,8 +528,12 @@ test("an Agent is taken out by the group's creator (not its owner here); a membe
   // Bo, neither its owner nor the creator: no 移出 at all.
   const boChat = await openChat(bo.page, title);
   const boProfile = await openGroupProfile(bo.page, title);
-  await expect(memberFace(boProfile, agent.name).getByRole("button", { name: `主人：${ann.displayName}` })).toBeVisible();
+  await expect(memberFace(boProfile, agent.name)).toContainText("Agent");
   await expect(boProfile.getByRole("button", { name: /移出/ })).toHaveCount(0);
+  const everybody = await openEverybody(bo.page, boProfile);
+  await expect(memberRow(bo.page, everybody, agent.name)).toContainText(`主人：${ann.displayName}`);
+  await expect(everybody.getByRole("button", { name: /移出/ })).toHaveCount(0);
+  await everybody.getByRole("button", { name: "关闭" }).click();
   // Ann, its owner (not the creator): 移出 on her Agent only.
   await openChat(ann.page, title);
   const annProfile = await openGroupProfile(ann.page, title);
