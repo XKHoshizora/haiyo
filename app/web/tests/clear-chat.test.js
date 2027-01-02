@@ -78,14 +78,38 @@ describe("what is held", () => {
     expect([left.windows[D1].hasOlder, left.conversations[D1].hasOlder]).toEqual([false, true]);
   });
 
-  it("the private lines from before go, those after a later message stay", () => {
-    let s = load([agentConv(A1, AG1, { lastSeq: 6, readSeq: 6 })], range(A1, 1, 6, [AG1]));
-    s = M.applyWhispers(s, [whisper("old", A1, 2), whisper("last", A1, 4), whisper("new", A1, 5)]);
-    s = M.applyCleared(s, A1, 4);
-    expect(Object.keys(s.whispers[A1])).toEqual(["new"]);
-    // (One of them told again, or on its way: it stays gone.)
-    expect(Object.keys(M.applyWhisper(s, whisper("old", A1, 2, { revision: 9 })).whispers[A1])).toEqual(["new"]);
-    expect(M.applyCleared(s, A1, 6).whispers[A1]).toBeUndefined();
+  it("the private lines from before go; those after a later message stay, and those that came since under the last line cleared", () => {
+    const all = M.applyWhispers(load([agentConv(A1, AG1, { lastSeq: 6, readSeq: 6 })], range(A1, 1, 6, [AG1])), [
+      whisper("old", A1, 2), whisper("last", A1, 4), whisper("since", A1, 4, { createdAt: at(20) }), whisper("new", A1, 5),
+    ]);
+    const held = (state) => Object.keys(state.whispers[A1] ?? {});
+    const s = M.applyCleared(all, A1, 4, at(10));
+    expect(held(s)).toEqual(["since", "new"]);
+    // (One of them told again, or on its way: it stays gone. One that is only now made is there.)
+    expect(held(M.applyWhisper(s, whisper("old", A1, 2, { revision: 9 })))).toEqual(["since", "new"]);
+    expect(held(M.applyWhisper(s, whisper("later", A1, 4, { createdAt: at(30) })))).toEqual(["since", "new", "later"]);
+    // Cleared again with nothing said in between, those go too. What had heard less, or is from before, changes nothing.
+    expect(held(M.applyCleared(s, A1, 4, at(25)))).toEqual(["new"]);
+    for (const [seq, time] of [[3, at(40)], [4, at(9)], [4, undefined]]) expect(M.applyCleared(s, A1, seq, time)).toBe(s);
+    // Without a word of when, none is taken for one from before.
+    expect(held(M.applyCleared(all, A1, 4))).toEqual(["old", "last", "since", "new"]);
+    expect(M.applyCleared(s, A1, 6, at(30)).whispers[A1]).toBeUndefined();
+  });
+
+  it("the time comes with the chat's entry, with a sync and with a catch-up, whichever goes further", () => {
+    const entry = (fields) => agentConv(A1, AG1, { lastSeq: 4, readSeq: 4, ...fields });
+    const held = (state) => Object.keys(state.whispers?.[A1] ?? {});
+    const before = M.applyWhispers(load([entry()], range(A1, 1, 4, [AG1])), [whisper("old", A1, 4), whisper("since", A1, 4, { createdAt: at(20) })]);
+    const told = { clearedSeq: 4, clearedAt: at(10), clearedNewestAt: at(4) };
+    const ways = [
+      M.applyConversation(before, entry(told)),
+      M.applySync(before, { ...syncOf([entry(told)], [], everyone), whispers: [whisper("since", A1, 4, { createdAt: at(20) })] }),
+      M.applyCatchup(before, { messages: [], gone: [], more: false, cleared: { [A1]: { seq: 4, at: at(10) } } }).state,
+    ];
+    for (const s of ways) expect([held(s), s.conversations[A1].clearedSeq, s.conversations[A1].clearedAt]).toEqual([["since"], 4, at(10)]);
+    const again = M.applyConversation(ways[0], entry({ ...told, clearedAt: at(25) }));
+    expect([held(again), again.conversations[A1].clearedAt]).toEqual([[], at(25)]);
+    expect(M.applyConversation(again, entry(told)).conversations[A1].clearedAt).toBe(at(25));
   });
 
   it("a chat kept off the list stays off it, one that came back stays on it", () => {
@@ -115,10 +139,14 @@ describe("a reply of an Agent", () => {
     expect([v.run.status, v.stream.text]).toEqual(["running", "正在写"]);
   });
 
-  it("that failed or was stopped goes, and an answer from before does not bring it back", () => {
-    const failed = M.applyCleared(M.applyRun(talk(), A1, runOf("r1", "failed", { retryable: true, error: "model_error" }), { after: 4 }), A1, 4);
-    expect(failed.runs[A1]).toBeNull();
-    expect(M.applyRun(failed, A1, runOf("r1", "failed", { retryable: true }), { ordered: false }).runs[A1]).toBeNull();
+  it("that failed or was stopped goes with what it was to answer, and not with what was said before that", () => {
+    const run = runOf("r1", "failed", { retryable: true, error: "model_error" });
+    const failed = M.applyRun(talk(), A1, run, { since: 4, after: 4 });
+    expect(M.applyCleared(failed, A1, 3).runs[A1]).toMatchObject({ id: "r1", status: "failed" });
+    const gone = M.applyCleared(failed, A1, 4);
+    expect(gone.runs[A1]).toBeNull();
+    // (It is not put away for good, as with its ×: it may have failed since, which the service, asked again, says.)
+    expect(M.applyRun(gone, A1, run, { ordered: false }).runs[A1]).toMatchObject({ id: "r1", status: "failed" });
     const stopped = M.applyRun(M.applyRun(talk(), A1, runOf("r1", "running"), { after: 4 }), A1, runOf("r1", "stopped"), { after: 4 });
     expect(toView(stopped, { now: NOW }).convs[A1].stopped).toEqual([AG1]);
     expect(toView(M.applyCleared(stopped, A1, 4), { now: NOW }).convs[A1].stopped).toEqual([]);
@@ -148,7 +176,7 @@ describe("a reply of an Agent", () => {
 });
 
 describe("the news from another device of mine", () => {
-  const entry = (fields = {}) => direct(D1, ANN, { lastSeq: 40, readSeq: 35, unread: 0, clearedSeq: 40, clearedNewestAt: at(40), ...fields });
+  const entry = (fields = {}) => direct(D1, ANN, { lastSeq: 40, readSeq: 35, unread: 0, clearedSeq: 40, clearedAt: at(41), clearedNewestAt: at(40), ...fields });
 
   it("comes with the chat's entry: at once, also where this page had not got as far", () => {
     expect(seqs(M.applyConversation(chat(), entry()), D1)).toEqual([]);
@@ -181,7 +209,7 @@ describe("the news from another device of mine", () => {
   it("comes with the catch-up, which is no new stay: what was being written and sent here stays", () => {
     let s = M.setDraft(M.markSending(chat(), { clientTxn: "going", conversationId: D1, text: "在路上", at: 1 }), D1, "写到一半");
     const before = s;
-    ({ state: s } = M.applyCatchup(s, { messages: range(D1, 51, 53), cleared: { [D1]: 50 }, gone: [], more: false }));
+    ({ state: s } = M.applyCatchup(s, { messages: range(D1, 51, 53), cleared: { [D1]: { seq: 50, at: at(50) } }, gone: [], more: false }));
     expect([seqs(s, D1), s.conversations[D1].position]).toEqual([[51, 52, 53], 53]);
     expect([s.stays, s.drafts, s.pending.going.status]).toEqual([before.stays, before.drafts, "sending"]);
   });
@@ -272,11 +300,46 @@ describe("清空 on this page", () => {
     const store = { getModel: () => box.model, setModel: (m) => { box.model = m; } };
     const engine = start(t, { ...store, timers, now: timers.now, random: () => 0.5, onSignedOut: vi.fn(), onStatus: vi.fn() });
     engines.push(engine);
-    const routes = { clearChat: vi.fn(async () => ({ ok: true })), ...api };
+    const routes = { clearChat: vi.fn(async (_id, seq) => ({ ok: true, clearedSeq: seq, clearedAt: at(45) })), ...api };
     const { actions } = createActions({ api: routes, ...store, request: engine.request, epoch: () => 1, now: timers.now, signedOut: vi.fn(), timers, uuid: () => "txn" });
     await settle();
-    return { t, box, actions, api: routes };
+    return { t, box, actions, api: routes, request: engine.request };
   }
+
+  it("knows at once when it was, from the answer itself: what came a moment before it goes, what comes a moment after is there", async () => {
+    const entry = deferred();
+    const { t, box, actions } = await page({ handlers: { conversation: () => entry.promise } });
+    const tell = (id, createdAt) => t.socket.emit({ type: "whisper", whisper: whisper(id, A1, 4, { createdAt }) });
+    tell("before", at(44));
+    expect(Object.keys(box.model.whispers[A1])).toEqual(["before"]);
+    await actions.clearChat(A1);
+    expect([box.model.conversations[A1].clearedAt, box.model.whispers[A1]]).toEqual([at(45), undefined]);
+    tell("after", at(46));
+    tell("before", at(44));
+    entry.resolve(agentConv(A1, AG1, { lastSeq: 4, readSeq: 4, clearedSeq: 4, clearedAt: at(45), clearedNewestAt: at(4) }));
+    await settle();
+    expect(Object.keys(box.model.whispers[A1])).toEqual(["after"]);
+  });
+
+  it("learned with a sync or a catch-up, it asks for the replies again as well", async () => {
+    let cleared = {};
+    const entry = () => agentConv(A1, AG1, { lastSeq: 4, readSeq: 4, ...cleared });
+    const { t, box, request } = await page({ sync: () => syncOf([entry()], cleared.clearedSeq ? [] : range(A1, 1, 4, [ME_ID]), everyone), handlers: { catchUp: () => ({ messages: [], gone: [], more: false, cleared: { [A1]: { seq: 4, at: at(47) } } }) } });
+    const asked = async (how) => {
+      t.agentLog.length = 0;
+      how();
+      await settle();
+      return t.agentLog.filter(([kind]) => kind === "run");
+    };
+    const sync = () => request({ sync: true });
+    expect(await asked(sync)).toEqual([]);
+    cleared = { clearedSeq: 4, clearedAt: at(45), clearedNewestAt: at(4) };
+    expect(await asked(sync)).toEqual([["run", A1]]);
+    expect(await asked(sync)).toEqual([]);
+    // (A line further on than the next one: what lies between is caught up.)
+    expect(await asked(() => t.socket.emit({ type: "message", message: wire(A1, 9, ME_ID) }))).toEqual([["run", A1]]);
+    expect(box.model.conversations[A1].clearedAt).toBe(at(47));
+  });
 
   it("asks for the newest line here, empties the chat at once, and reads its entry and its replies again", async () => {
     const entry = (id) => (id === A1 ? agentConv(A1, AG1, { lastSeq: 4, readSeq: 4, clearedSeq: 4, clearedNewestAt: at(4) }) : direct(D1, ANN, { lastSeq: 40, readSeq: 40, clearedSeq: 40, clearedNewestAt: at(40) }));
@@ -307,7 +370,7 @@ describe("清空 on this page", () => {
     const done = actions.clearChat(D1);
     await settle();
     t.socket.emit({ type: "message", message: wire(D1, 41, ANN, "刚说的") });
-    answer.resolve({ ok: true });
+    answer.resolve({ ok: true, clearedSeq: 40, clearedAt: at(41) });
     await done;
     expect([api.clearChat.mock.calls[0], seqs(box.model, D1)]).toEqual([[D1, 40], [41]]);
     history.resolve({ messages: range(D1, 1, 10), nextBefore: null, principals: {} });

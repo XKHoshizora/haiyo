@@ -47,8 +47,8 @@ function ClearChatModal({ conv, onClose }) {
 /** The button, with its question. */
 export function ClearChat({ conv }) {
   const [asking, setAsking] = useState(false);
-  // (A message not sent yet has no number: it stays, whatever is cleared.)
-  const empty = !conv.hasOlder && conv.messages.every((m) => m.seq === null);
+  // (A message not sent yet has no number: it stays, whatever is cleared. A private line can have come since.)
+  const empty = !conv.hasOlder && conv.whispers.length === 0 && conv.messages.every((m) => m.seq === null);
   return (
     <>
       <Btn disabled={empty} reason="还没有聊天记录" onClick={() => setAsking(true)}>清空聊天记录</Btn>

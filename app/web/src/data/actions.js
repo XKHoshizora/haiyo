@@ -2553,14 +2553,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * 清空聊天记录: nothing said in the chat up to the newest line here is mine to see any more, on any device of mine; nobody else's view changes,
      * and it cannot be undone. Which replies there are still to be told of is read again with the chat.
      */
-    clearChat: (conversationId) => {
-      let through;
-      return call(async () => api.clearChat(conversationId, (through = await shownThrough(conversationId))), () => {
-        setModel(applyCleared(getModel(), conversationId, through));
+    clearChat: (conversationId) =>
+      call(async () => api.clearChat(conversationId, await shownThrough(conversationId)), ({ clearedSeq, clearedAt }) => {
+        setModel(applyCleared(getModel(), conversationId, clearedSeq, clearedAt));
         const type = getModel().conversations[conversationId]?.type;
         request({ conversation: conversationId, run: type === "agent" ? conversationId : null, groupRuns: holdsGroupRuns(type) ? conversationId : null });
-      }, staleConversation(conversationId));
-    },
+      }, staleConversation(conversationId)),
     seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),

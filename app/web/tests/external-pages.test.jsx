@@ -1176,6 +1176,18 @@ describe("the 留言 list (§8.4)", () => {
     expect(waitingSection().textContent).not.toContain("它");
   });
 
+  it("one whose words I cleared from that chat still waits: it says that the message is not there any more, and is dealt with as ever", async () => {
+    const [first, second] = listOf().groups;
+    const gone = { ...first, firstLine: null, calls: first.calls.map((c) => ({ ...c, text: null })) };
+    fakeFetch({ [`GET ${WAITING}`]: listOf({ groups: [gone, second] }) });
+    await openPage();
+    await openWaiting();
+    const [row] = waitingSection().querySelectorAll("li");
+    expect(row.querySelector("p").textContent).toBe("这条消息已经看不到了");
+    expect(row.textContent).toContain("2 条");
+    expect(within(row).getByRole("button", { name: "让 小助手 处理" })).toBeTruthy();
+  });
+
   it("a form not yet confirmed to keep off the computer's files (`unconfined`) is said by the Agent's name, never 「它」", async () => {
     await openPage({ ...LOCAL, form: "unconfined" });
     const card = document.querySelector('[aria-label="连接"]').textContent;

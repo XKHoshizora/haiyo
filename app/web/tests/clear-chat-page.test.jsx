@@ -3,7 +3,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, ANN, BO, D1, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, group, syncOf, wire } from "./fixtures.js";
+import { A1, AG1, ANN, BO, D1, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, at as moment, deferred, direct, group, syncOf, wire } from "./fixtures.js";
 import { D2, button, click, dialog, elapse, flush, inSide, installBrowser, openApp, push, rowNames, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -31,7 +31,7 @@ const watched = () => social(WATCHED, "observer", [AG1, ANN], [{ id: AG1, ownerI
 const room = () => social(ROOM, "observer", [AG1, AGB], [{ id: AG1, ownerId: ME_ID }, { id: AGB, ownerId: BO }], { social: { kind: "group" }, fields: { title: "大家聊聊", creatorId: BO } });
 
 /** 阿波's chat spoke last, then the group, 小安's, my Agent's; the service of it keeps what is cleared, as the real one does. */
-async function world({ more = [], fields = {}, clearChat = null, api = {}, at = "/" } = {}) {
+async function world({ more = [], fields = {}, whispers = [], clearChat = null, api = {}, at = "/" } = {}) {
   history.replaceState(null, "", at);
   const conversations = [
     direct(D1, ANN, { lastSeq: 2, readSeq: 1, unread: 1, ...fields[D1] }), group(G1, { lastSeq: 3, readSeq: 3, ...fields[G1] }),
@@ -44,9 +44,13 @@ async function world({ more = [], fields = {}, clearChat = null, api = {}, at = 
   const of = (id) => conversations.find((c) => c.id === id);
   const seen = (m) => !(m.seq <= of(m.conversationId).clearedSeq);
   const app = await openApp({
-    sync: () => ({ ...syncOf(structuredClone(conversations), said.filter(seen), PEOPLE), social: { enabled: true } }),
+    sync: () => ({ ...syncOf(structuredClone(conversations), said.filter(seen), PEOPLE), social: { enabled: true }, whispers }),
     api: {
-      clearChat: vi.fn(clearChat ?? (async (id, seq) => (Object.assign(of(id), { clearedSeq: seq, clearedNewestAt: said.findLast((m) => m.conversationId === id).createdAt, unread: 0 }), { ok: true }))),
+      clearChat: vi.fn(clearChat ?? (async (id, seq) => {
+        const cleared = { clearedSeq: seq, clearedAt: moment(50) };
+        Object.assign(of(id), { ...cleared, clearedNewestAt: said.findLast((m) => m.conversationId === id).createdAt, unread: 0 });
+        return { ok: true, ...cleared };
+      })),
       getModels: vi.fn(async () => MODELS),
       getOthersUse: vi.fn(async () => ({ limit: "300", used: "0", proactive: "0", ownKeyPoints: "0", reached: false, byPerson: [], stopped: [], notice: false })),
       searchAll: vi.fn(async () => ({ messages: [], nextBefore: null, lookedTo: null, principals: {} })),
@@ -110,6 +114,18 @@ describe("the question", () => {
     await openAbout("小安");
     expect([clearing().disabled, clearing().title]).toEqual([true, "还没有聊天记录"]);
   });
+
+  it("can be pressed again when only a private line of my Agent came since, and takes it", async () => {
+    const since = { id: "w1", conversationId: A1, agentId: AG1, afterSeq: 1, kind: "allowance", text: "今天的额度快用完了", actions: [], status: "open", createdAt: moment(45), revision: 1 };
+    const { api } = await world({ fields: { [A1]: { clearedSeq: 1, clearedAt: moment(40), unread: 0 } }, whispers: [since] });
+    await openAbout("小助手");
+    expect(screen.getByText("今天的额度快用完了")).toBeTruthy();
+    await click(clearing());
+    await click(inDialog().getByRole("button", { name: "清空" }));
+    expect(api.clearChat.mock.calls).toEqual([[A1, 1]]);
+    expect(screen.queryByText("今天的额度快用完了")).toBeNull();
+    expect(clearing().disabled).toBe(true);
+  });
 });
 
 describe("清空", () => {
@@ -153,7 +169,7 @@ describe("清空", () => {
     await flush();
     expect(toastText()).toBe("没能清空，请重试。");
     expect(bubbles()).toEqual(["早上说的", "中午说的"]);
-    api.clearChat.mockImplementation(async (id, seq) => (Object.assign(of(id), { clearedSeq: seq, unread: 0 }), { ok: true }));
+    api.clearChat.mockImplementation(async (id, seq) => (Object.assign(of(id), { clearedSeq: seq, clearedAt: moment(50), unread: 0 }), { ok: true, clearedSeq: seq, clearedAt: moment(50) }));
     await click(inDialog().getByRole("button", { name: "清空" }));
     expect(dialog()).toBeNull();
     expect(bubbles()).toEqual([]);
@@ -180,7 +196,7 @@ it("what the list's search found before goes with the chat it was in", async () 
   const found = () => [...document.querySelectorAll(".list-col mark")].map((m) => m.closest(".row").querySelector(".row-name").textContent);
   expect(found()).toEqual(["周末小组", "小安"]);
   // Cleared on another device of mine.
-  Object.assign(of(D1), { clearedSeq: 2, unread: 0 });
+  Object.assign(of(D1), { clearedSeq: 2, clearedAt: moment(50), unread: 0 });
   await push(transport, { type: "conversation", id: D1 });
   await flush();
   expect(found()).toEqual(["周末小组"]);
