@@ -96,6 +96,19 @@ describe("what is held", () => {
     expect(M.applyCleared(s, A1, 6, at(30)).whispers[A1]).toBeUndefined();
   });
 
+  it("where nothing was ever said, a private line goes all the same, and one made since is there", () => {
+    const entry = (fields) => agentConv(A1, AG1, { lastSeq: 0, readSeq: 0, ...fields });
+    const held = (state) => Object.keys(state.whispers?.[A1] ?? {});
+    const before = M.applyWhispers(load([entry()], []), [whisper("old", A1, 0, { createdAt: at(1) })]);
+    for (const s of [M.applyCleared(before, A1, 0, at(10)), M.applyConversation(before, entry({ clearedSeq: 0, clearedAt: at(10) }))]) {
+      expect(held(s)).toEqual([]);
+      expect(held(M.applyWhisper(s, whisper("since", A1, 0, { createdAt: at(20) })))).toEqual(["since"]);
+      expect(M.applyCleared(s, A1, 0, at(9))).toBe(s);
+      expect(M.applyConversation(s, entry()).conversations[A1]).toMatchObject({ clearedSeq: 0, clearedAt: at(10) });
+      expect(seqs(M.applyMessage(s, wire(A1, 1, AG1)).state, A1)).toEqual([1]);
+    }
+  });
+
   it("the time comes with the chat's entry, with a sync and with a catch-up, whichever goes further", () => {
     const entry = (fields) => agentConv(A1, AG1, { lastSeq: 4, readSeq: 4, ...fields });
     const held = (state) => Object.keys(state.whispers?.[A1] ?? {});

@@ -609,9 +609,12 @@ export function applyNoticeSeen(state, conversationId, seq) {
   return { ...state, conversations: { ...state.conversations, [conversationId]: { ...conv, notice: { ...conv.notice, seen: true } } } };
 }
 
-/** Whether `a` says that I cleared a chat further than `b` does: to a later message, or to the same one again since. (The times are the service's, all of one form.) */
+/**
+ * Whether `a` says that I cleared a chat further than `b` does: to a later message, or to the same one again since. (The times are the service's,
+ * all of one form.) One where nothing was said yet is cleared up to 0: a private line may stand there.
+ */
 const clearedFurther = (a, b) =>
-  (a?.clearedSeq ?? 0) > (b?.clearedSeq ?? 0) || (a?.clearedSeq > 0 && a.clearedSeq === b?.clearedSeq && (a.clearedAt ?? "") > (b.clearedAt ?? ""));
+  (a?.clearedSeq ?? -1) > (b?.clearedSeq ?? -1) || (a?.clearedSeq >= 0 && a.clearedSeq === b?.clearedSeq && (a.clearedAt ?? "") > (b.clearedAt ?? ""));
 
 /**
  * How far I cleared the chat and when I last did, as `entry` or the conversation held (`prev`) says, whichever is further (an answer may be from
@@ -619,7 +622,7 @@ const clearedFurther = (a, b) =>
  */
 function clearedField(prev, entry) {
   const { clearedSeq, clearedAt, clearedNewestAt } = clearedFurther(prev, entry) ? prev : entry;
-  return Number.isSafeInteger(clearedSeq) && clearedSeq > 0 ? { clearedSeq, clearedAt: clearedAt ?? null, clearedNewestAt: clearedNewestAt ?? null } : {};
+  return Number.isSafeInteger(clearedSeq) ? { clearedSeq, clearedAt: clearedAt ?? null, clearedNewestAt: clearedNewestAt ?? null } : {};
 }
 
 /**
