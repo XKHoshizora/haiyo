@@ -22,6 +22,7 @@ import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
 import { errSerializer } from "./log-errors.ts";
 import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
 import { registerDeletionRoutes } from "./accounts/deletion.ts";
+import { registerDeviceRoutes } from "./accounts/devices.ts";
 import { eraseDue, reapplyErasureList } from "./accounts/erase.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
@@ -1409,6 +1410,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
   registerEmailChangeRoutes(app, answerFloor);
+  registerDeviceRoutes(app);
   registerDeletionRoutes(app);
   registerMyDataRoutes(app);
   registerPrincipalRoutes(app);

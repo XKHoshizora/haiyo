@@ -5382,6 +5382,24 @@ everything of the caller's that the app shows them at that moment — `打开我
 need neither a network nor a script, and `data.json` for a program. The answer has no length; one that was cut short (the session ended, the
 service stopped) is no zip that opens. Errors, before the first byte: those of `GET /api/me/data`.
 
+#### `GET /api/me/devices`
+
+*Session: required.* 登录的设备 (`src/accounts/devices.ts`): where the caller is signed in, one row a session that has not run out. → 200
+`{"devices": [{"id", "current", "system", "browser", "app", "inUse", "lastUsedAt"}]}`, the one asking first (`current`), then those in use, then
+by when they were last used. `system` is `"iphone"`, `"ipad"`, `"android"`, `"windows"`, `"mac"`, `"linux"` or `null`, `browser` is `"chrome"`,
+`"edge"`, `"firefox"`, `"safari"` or `null`, both read from the User-Agent of the sign-in; `app` is the iOS app. `inUse`: it has a socket open now.
+`lastUsedAt` moves at most once a day, so a page speaks of days. The session's token, its address and the User-Agent itself are never sent. A paired
+computer or assistant is no session and not listed.
+
+#### `DELETE /api/me/devices/:id`
+
+*Session: required.* Signs that device out, as signing out there would: its session and push registration go, its socket closes with 4001. → 200
+`{"ok": true}`. 404 `not_found` for the device asking (it signs out), for somebody else's and for one that is not there.
+
+#### `POST /api/me/devices/end-others`
+
+*Session: required.* No body. The same for every device but the one asking. → 200 `{"ok": true}`.
+
 #### `POST /api/me/email`
 
 *Session: required.* 更换登录邮箱, first step (`src/auth/email-change-routes.ts`; docs/design/2027-01-02-email-change-and-signed-in-devices.md).
