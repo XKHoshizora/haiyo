@@ -94,7 +94,7 @@ describe("复制 under an Agent's answer", () => {
 
   it("is drawn without a hover, on a touch screen too, no taller than the line it stands in; a long name of a model gives way to it", () => {
     const plain = drawn(".msg-copy", null);
-    expect([plain.opacity, plain.height, plain.flex, drawn(".msg-foot", null)["min-height"]]).toEqual([undefined, "18px", "none", "18px"]);
+    expect([plain.opacity, plain["min-height"], plain.flex, drawn(".msg-foot", null)["min-height"]]).toEqual([undefined, "18px", "none", "18px"]);
     expect([drawn(".msg-via-row > .msg-via", null)["min-width"], drawn(".msg-via-name", null)["text-overflow"]]).toEqual(["0", "ellipsis"]);
     // (A selection swept over two messages takes their words, not this one's.)
     expect(plain["user-select"]).toBe("none");

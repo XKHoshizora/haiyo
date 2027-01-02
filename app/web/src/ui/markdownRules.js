@@ -120,12 +120,12 @@ export const APP_CLASSES = new Set(
   msg-system muted my-qr my-qr-code n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
   order-list owner pad page page-body persona-card pick-words picture-again pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows remark-real remark-rows reply-chip reply-points row row-account row-actions row-body
-  row-name row-preview hit-sender row-sub row-top rows rows-empty rows-label rows-note rows-setting run-status screen screen-bar screen-body screen-human search send
+  row-name row-note row-preview hit-sender row-sub row-top rows rows-empty rows-label rows-note rows-setting run-status screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
   sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools table-preview table-preview-scroll wide-table cell-num doc-preview doc-preview-title
   chart-preview chart-name chart-number chart-mark chart-share chart-track chart-ring chart-swatch chart-line chart-ends chart-plot chart-zero chart-axis chart-points
   display-card display-note rating-list rating-row rating-track layer-list layer-row layer-box layer-chips
-  tag tag-agent tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
+  tag tag-agent tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link text-size-sample theirs thinking
   thinking-text toast toast-region typed up upload-progress used-notes vis-banner
   memory-card memory-chip memory-detail memory-foot memory-hint memory-lines memory-merged memory-not-kept memory-orphan msg-memory
   msg-whisper whisper whisper-head whisper-text whisper-actions whisper-done whisper-dot watch-dot whisper-hits whisper-hit whisper-hit-meta whisper-hit-text whisper-hit-more folded
@@ -133,6 +133,7 @@ export const APP_CLASSES = new Set(
   memory-permits memory-said memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
   model-brand model-select model-select-thumb model-select-manage model-legend ams ams-popup ams-multi ams-side ams-slider ams-sheet
   ams-grid ams-rail ams-tab ams-pane ams-dot ams-pill ams-list ams-row ams-search ams-icon ams-text ams-small ams-summary ams-ends ams-track ams-fill ams-thumb ams-ticks
+  ams-badge ams-current ams-empty ams-head ams-note ams-sheet-header ams-sheet-provider
   model-chevron model-scrim
   model-check model-reason model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-none model-mark-paid model-price-word model-more tools-unknown level-checks level-boxes side-model
   select-trigger select-label select-pop select-list select-option

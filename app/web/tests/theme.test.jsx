@@ -12,51 +12,11 @@ import { THEME_COLOR, THEME_KEY, applyTheme, createTheme, readChoice, resolveThe
 import { whenStyled } from "../src/ui/whenStyled.js";
 import { AppearanceSetting } from "../src/pages/AppearanceSetting.jsx";
 import { plain, rules } from "./theme-colours.js";
+import { fakeWindow, keptElsewhere, memoryStorage as storageWith, systemSetting } from "./this-browser.js";
 
 const source = (file) => readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
 
-/** A storage like localStorage; `broken`: every call throws (a blocked storage), `full`: writing throws (quota). */
-function memoryStorage({ broken = false, full = false, value = null } = {}) {
-  const items = new Map(value === null ? [] : [[THEME_KEY, value]]);
-  const guard = () => {
-    if (broken) throw new DOMException("blocked", "SecurityError");
-  };
-  return {
-    items,
-    getItem: (k) => (guard(), items.has(k) ? items.get(k) : null),
-    setItem: (k, v) => {
-      guard();
-      if (full) throw new DOMException("full", "QuotaExceededError");
-      items.set(k, String(v));
-    },
-    removeItem: (k) => (guard(), items.delete(k)),
-  };
-}
-
-/** The system's setting, changeable: `matches` and `change` events, as a MediaQueryList. */
-function systemSetting(dark = false) {
-  const target = new EventTarget();
-  const list = Object.assign(target, { media: "(prefers-color-scheme: dark)", matches: dark });
-  list.flip = (next) => {
-    list.matches = next;
-    target.dispatchEvent(Object.assign(new Event("change"), { matches: next }));
-  };
-  return list;
-}
-
-/** A window for createTheme: this document, `storage` (a getter that throws when `storage` is "throws"), the system's setting. */
-function fakeWindow({ storage = memoryStorage(), system = systemSetting(false), noMatchMedia = false } = {}) {
-  const win = new EventTarget();
-  win.document = document;
-  Object.defineProperty(win, "localStorage", {
-    get() {
-      if (storage === "throws") throw new DOMException("blocked", "SecurityError");
-      return storage;
-    },
-  });
-  if (!noMatchMedia) win.matchMedia = vi.fn(() => system);
-  return win;
-}
+const memoryStorage = (options) => storageWith({ key: THEME_KEY, ...options });
 
 const html = () => document.documentElement;
 const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.getAttribute("content");
@@ -203,8 +163,7 @@ describe("another tab's choice", () => {
     const win = fakeWindow({ storage });
     const state = createTheme(win);
     made.push(state);
-    storage.items.set(THEME_KEY, "dark");
-    win.dispatchEvent(Object.assign(new Event("storage"), { key: THEME_KEY }));
+    keptElsewhere(win, storage, THEME_KEY, "dark");
     expect(state.get()).toEqual({ choice: "dark", resolved: "dark" });
     // (Another key's change is not ours.)
     storage.items.set(THEME_KEY, "light");

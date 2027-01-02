@@ -7,7 +7,7 @@
   overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; min-width: 0;
 }
 .staging-chip {
-  position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; max-width: 240px; padding: 4px 6px 4px 4px;
+  position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; max-width: min(15rem, 100%); padding: 4px 6px 4px 4px;
   border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-solid);
 }
 .staging-thumb {
@@ -16,8 +16,8 @@
 }
 .staging-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .staging-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.staging-name { font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
-.staging-state { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+.staging-name { font-size: 0.8125rem; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 7.5rem; }
+.staging-state { font-size: 0.75rem; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 7.5rem; }
 .staging-chip.failed { border-color: var(--warn); background: var(--warn-bg); }
 .staging-chip.failed .staging-state { color: var(--warn); white-space: normal; }
 .staging-progress { position: absolute; left: 4px; right: 4px; bottom: 2px; width: auto; height: 3px; accent-color: var(--purple); }
@@ -26,7 +26,7 @@
    inside them, so it reaches 11 px up and down: 22 + 22 = 44 px (finishing T8, F7). */
 .staging-retry {
   position: relative; flex: none; min-height: 24px; padding: 2px 8px; border: 1px solid var(--warn); border-radius: 8px;
-  background: var(--surface-solid); color: var(--warn); font-size: 12px;
+  background: var(--surface-solid); color: var(--warn); font-size: 0.75rem;
 }
 .staging-retry::after { content: ""; position: absolute; inset: -11px -10px; }
 .staging-remove {

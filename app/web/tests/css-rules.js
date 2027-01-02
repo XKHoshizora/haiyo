@@ -69,10 +69,10 @@ export const stylesheet = () => parseCss(read("src/styles.css"));
 export const rulesFor = (rules, selector, condition) =>
   rules.filter((r) => r.selectors.includes(selector) && (condition === undefined || (condition === null ? r.conditions.length === 0 : r.conditions.includes(condition))));
 
-/** The pixel size of a `font-size` declaration, or null when it is not in px. */
+/** The pixels a length in px or rem is at 字号's 标准 (1rem = 16px), or null when it is in neither. */
 export const px = (value) => {
-  const found = /^([\d.]+)px/.exec(value ?? "");
-  return found ? Number(found[1]) : null;
+  const found = /^([\d.]+)(px|rem)\b/.exec(value ?? "");
+  return found ? Number(found[1]) * (found[2] === "rem" ? 16 : 1) : null;
 };
 
 /** Specificity (ids, classes + attributes + pseudo-classes, elements) of one simple selector; enough for compound class selectors. */

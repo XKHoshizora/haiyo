@@ -516,7 +516,7 @@ describe("what a reply looked up", () => {
     expect([winner(link, "display"), winner(link, "font-size"), winner(link, "line-height")]).toEqual(["inline-block", "inherit", "inherit"]);
     // …and the number is small, at the top of it.
     const number = link.querySelector(":scope > span");
-    expect([winner(number, "font-size"), winner(number, "vertical-align")]).toEqual(["11px", "top"]);
+    expect([winner(number, "font-size"), winner(number, "vertical-align")]).toEqual(["0.6875rem", "top"]);
     // An ordinary superscript of the Markdown tree keeps its own rule.
     const plain = document.createElement("div");
     plain.className = "md";
@@ -945,8 +945,8 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     expect([winner(chip.closest("sup"), "line-height"), winner(chip.closest("sup"), "vertical-align")]).toEqual(["inherit", "baseline"]);
     expect(["display", "min-width", "line-height", "vertical-align", "text-align", "font-variant-numeric"].map((p) => winner(box, p))).toEqual([
       "inline-block",
-      "16px",
-      "14px",
+      "1rem",
+      "0.875rem",
       "top",
       "center",
       "tabular-nums",

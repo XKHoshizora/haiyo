@@ -1,17 +1,18 @@
 /* The chart of a table an Agent made (design 2026-12-23; ui/ChartPreview.jsx), under its file card in the place of the first rows and as
    wide: no sideways scroll at any width. One colour, the text's own purple (3:1 on the surface in both themes: tests/contrast.test.js);
    what a thing is, its name and its number say, never its shade. */
-.chart-preview { display: grid; gap: 14px; margin: 4px 0 0; width: 360px; max-width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 12.5px; line-height: 1.4; color: var(--ink-2); white-space: normal; }
-.chart-preview figcaption { font-size: 12px; color: var(--ink-3); }
+.chart-preview { container: chart / inline-size; display: grid; gap: 14px; margin: 4px 0 0; width: 360px; max-width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 0.78125rem; line-height: 1.4; color: var(--ink-2); white-space: normal; }
+.chart-preview figcaption { font-size: 0.75rem; color: var(--ink-3); }
 /* The widths are given (ChartPreview.jsx: in em, by what stands in a column), and what is left is the bars' or, in a share, the names': a
    table is never wider than its card, whatever is in it, and the tracks of one chart are as long as each other. */
-.chart-preview table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+/* (A column is as wide as its words: where 字号 makes them large in a narrow card, the table's stop growing while it still fits.) */
+.chart-preview table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: min(1em, 6.25cqi); }
 .chart-preview .chart-name { width: min(var(--name), var(--name-most, 7.5em)); }
 .chart-preview .chart-number { width: calc(var(--number) + 8px); }
 .chart-preview .chart-share { width: calc(3.6em + 8px); }
-@media (max-width: 359px) { .chart-preview { --name-most: 5em; } }
+@container chart (max-width: 15.8rem) { .chart-name { --name-most: 5em; } }
 .chart-preview :is(th, td) { padding: 3px 0; text-align: left; font-weight: 400; vertical-align: middle; overflow-wrap: anywhere; }
-.chart-preview thead th { font-size: 12px; color: var(--ink-3); }
+.chart-preview thead th { font-size: min(0.75rem, 6cqi); color: var(--ink-3); }
 .chart-preview .cell-num { padding-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
 .chart-preview tbody .cell-num { color: var(--ink); }
 .chart-preview tbody .cell-num + .cell-num { color: var(--ink-3); }
@@ -45,7 +46,7 @@
 .chart-plot path { fill: none; stroke: var(--purple-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .chart-plot .chart-zero { stroke: var(--line-strong); stroke-width: 1; }
 .chart-plot i { position: absolute; transform: translate(-50%, -50%); outline: 2px solid var(--surface-solid); }
-.chart-axis { display: flex; justify-content: space-between; gap: 12px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+.chart-axis { display: flex; justify-content: space-between; gap: 12px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 0.75rem; color: var(--ink-3); }
 .chart-line summary { width: fit-content; padding: 4px 0; cursor: pointer; color: var(--purple-text); }
 @media (pointer: coarse) { .chart-line summary { min-width: 44px; padding: 0; line-height: 44px; } }
 .chart-line details { cursor: auto; }

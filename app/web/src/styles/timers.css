@@ -4,7 +4,7 @@
 .timer-line {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0;
   padding: 6px 10px; border-radius: 10px; background: rgba(var(--purple-soft-rgb), 0.28);
-  font-size: 13px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
+  font-size: 0.8125rem; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere;
 }
 .timer-line b { color: var(--ink); font-weight: 600; }
 .timer-line.timer-ended { background: transparent; padding-left: 0; color: var(--ink-3); }
@@ -27,20 +27,20 @@
 .timer-card .avatar { flex: none; }
 .timer-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .timer-card-body p { margin: 0; }
-.timer-words { font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.timer-when { font-size: 14px; color: var(--ink-2); }
+.timer-words { font-size: 1rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.timer-when { font-size: 0.875rem; color: var(--ink-2); }
 .timer-when b { color: var(--ink); font-weight: 600; }
-.timer-wrong { font-size: 13px; color: var(--ink-2); padding: 4px 10px; border-radius: 8px; background: rgba(var(--purple-soft-rgb), 0.35); align-self: flex-start; }
+.timer-wrong { font-size: 0.8125rem; color: var(--ink-2); padding: 4px 10px; border-radius: 8px; background: rgba(var(--purple-soft-rgb), 0.35); align-self: flex-start; }
 .timer-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-top: 4px; }
-.timer-place { min-width: 0; min-height: 36px; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--purple-text); text-align: left; overflow-wrap: anywhere; }
+.timer-place { min-width: 0; min-height: 36px; padding: 0; border: 0; background: none; font: inherit; font-size: 0.875rem; color: var(--purple-text); text-align: left; overflow-wrap: anywhere; }
 @media (pointer: coarse), (max-width: 480px) { .timer-place { min-height: 44px; } .timer-card .timer-acts { gap: 10px; } }
 span.timer-place { display: inline-flex; align-items: center; color: var(--ink-3); }
 @media (hover: hover) { button.timer-place:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .timer-card.timer-ended { padding-block: 10px; background: transparent; }
-.timer-ended .timer-words { font-size: 15px; }
+.timer-ended .timer-words { font-size: 0.9375rem; }
 .timer-ended .timer-words, .timer-ended .timer-when, .timer-ended .timer-when b { color: var(--ink-3); }
 .timers-new { display: flex; justify-content: flex-end; max-width: 760px; margin: 4px 0 12px; }
-.timers-empty { display: flex; flex-direction: column; align-items: center; gap: 16px; max-width: 420px; margin: 12vh auto 0; padding: 0 12px; text-align: center; color: var(--ink-2); font-size: 15px; line-height: 1.6; }
+.timers-empty { display: flex; flex-direction: column; align-items: center; gap: 16px; max-width: 420px; margin: 12vh auto 0; padding: 0 12px; text-align: center; color: var(--ink-2); font-size: 0.9375rem; line-height: 1.6; }
 .timers-empty p { margin: 0; text-wrap: balance; }
 
 /* The form (pages/TimerForm.jsx). A few choices in one row of equal boxes, each a finger tall, the gap between two half of each; the chosen
@@ -54,7 +54,7 @@ span.timer-place { display: inline-flex; align-items: center; color: var(--ink-3
 .timer-picks label { position: relative; display: block; padding: 0 3px; }
 @media (max-width: 385px) { .timer-picks[role="group"] > div { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 6px; } }
 .timer-picks input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; }
-.timer-picks span { display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(var(--glass-rgb), 0.8); font-weight: 400; font-size: 15px; }
+.timer-picks span { display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(var(--glass-rgb), 0.8); font-weight: 400; font-size: 0.9375rem; }
 .timer-picks input:checked + span { border-color: var(--purple); background: var(--purple-soft); color: var(--purple-dark); font-weight: 700; }
 .timer-picks input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (forced-colors: active) { .timer-picks input:checked + span { background: Highlight; color: HighlightText; } }

@@ -569,7 +569,7 @@ describe("the quiet line under a reply", () => {
     expect(lines[0].closest(".msg-foot")).toBeNull();
     // The stylesheet: a line of its own, in the quiet type, wrapping inside the message's column.
     const rule = rulesFor(parseCss(read("src/styles/album.css")), ".msg-coverage", null)[0];
-    expect(rule.decl).toMatchObject({ margin: "0", "font-size": "12.5px", "overflow-wrap": "anywhere" });
+    expect(rule.decl).toMatchObject({ margin: "0", "font-size": "0.78125rem", "overflow-wrap": "anywhere" });
   });
 
   it("a reply without coverage has no line", async () => {

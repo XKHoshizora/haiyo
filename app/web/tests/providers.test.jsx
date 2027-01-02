@@ -3251,9 +3251,9 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       const toggle = interfacesButton();
       const summary = toggle.querySelector(".interfaces-summary");
       expect(summary.textContent).toBe(" OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API");
-      // A button keeps its text on one line at a fixed height (.btn, .btn-sm): this one may wrap and grow, no wider than the form.
+      // A button keeps its text on one line (.btn, .btn-sm): this one may wrap and grow, no wider than the form.
       const on = (el, property) => effective(RULES, [...el.classList], property);
-      expect([on(toggle, "white-space"), on(toggle, "height"), on(toggle, "max-width"), on(toggle, "flex-wrap")]).toEqual(["normal", "auto", "100%", "wrap"]);
+      expect([on(toggle, "white-space"), on(toggle, "height") ?? "auto", on(toggle, "max-width"), on(toggle, "flex-wrap")]).toEqual(["normal", "auto", "100%", "wrap"]);
       expect([on(summary, "overflow-wrap"), on(summary, "min-width")]).toEqual(["anywhere", "0"]);
       await openInterfaces();
       expect(rulesFor(RULES, ".member-rows li", null).some((r) => r.decl["flex-wrap"] === "wrap")).toBe(true);

@@ -90,6 +90,10 @@ files have one each and `image-viewer.spec.mjs` has two. Registration defaults t
   signed in, stops it on sign-out / 401 / close 4001), the path router (`router.js`), field rules, error-code texts.
 - `src/App.jsx` - the sign-in gate and the lazy application (`src/AppShell.jsx`: rail, lists, chat; its own chunk, so the account screens never download it).
 - `src/state/` - UI reducer (navigation, toast) and selectors; `src/pages/`, `src/ui/` - the approved prototype UI.
+- 外观 and 字号 in the settings are this browser's own (`src/ui/theme.js`, `src/ui/textSize.js`, both on `src/ui/keptChoice.js`); `public/theme.js`
+  applies them before the first paint. 字号 sets nothing but the font size of `<html>`, on top of the browser's own. So a size of words in
+  the stylesheets is in `rem` (16 px = 1rem), a box that holds words has a `min-height`, and what is counted from a line of words (a number's
+  circle, a place above a text) is in `rem` too; faces, icons, spaces and the widths in media queries are in px (`tests/text-size.test.jsx`).
 - Notifications in a browser, on a computer or an Android phone (docs/design/2026-12-31-browser-notifications.md; the iOS app's own go through its
   shell, `src/shell/push.js`): `public/sw.js`, the service worker, served as it is written, shows what a push brings and opens the chat of one that is
   clicked — it answers no request and keeps no file, so it can never serve an old page; `src/shell/webPush.js` knows what stands in this browser,
