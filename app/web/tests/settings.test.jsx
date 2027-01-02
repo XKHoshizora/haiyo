@@ -46,12 +46,12 @@ const source = (file) => readFileSync(path.join(import.meta.dirname, "..", file)
 const png = (size = 1000) => fakeFile("me.png", size, "image/png");
 
 describe("settings list", () => {
-  it("offers the profile, model providers, usage, the memory palace, blocked people; no Agent, device or demo entries", async () => {
-    await openApp({ sync: baseSync });
+  it("offers the profile, model providers, usage, the memory palace, blocked people; no Agent or demo entries, and of devices only where I am signed in", async () => {
+    await openApp({ sync: baseSync, api: { listDevices: async () => ({ devices: [] }) } });
     await goSettings();
     expect([...document.querySelectorAll(".list-col .row-name")].map((x) => x.textContent)).toEqual(["我的资料", "模型供应商", "用量与余额", "别人怎么用我的 Agent", "记忆宫殿", "拉黑", ...(HELP_PAGE_OPEN ? [HELP_PAGE_NAME] : []), "服务条款", "隐私政策", "联系我们"]);
     // (The one row about others' use of my Agents names them: it is the only place the word is allowed.)
-    const text = (document.querySelector(".list-col").textContent + mainText()).replaceAll(PRODUCT_NAME, "").replaceAll("别人怎么用我的 Agent", "").replaceAll("别人每天最多用多少，今天用了多少", "").replaceAll("你拉黑的人和 Agent，可在这里解除", "");
+    const text = (document.querySelector(".list-col").textContent + mainText()).replaceAll(PRODUCT_NAME, "").replaceAll("别人怎么用我的 Agent", "").replaceAll("别人每天最多用多少，今天用了多少", "").replaceAll("你拉黑的人和 Agent，可在这里解除", "").replaceAll("登录的设备", "");
     for (const word of ["Agent", "设备", "演示", "重置", "示例数据"]) expect(text).not.toContain(word);
     expect(document.querySelector(".list-col .settings-me").textContent).toContain("Mei");
   });
@@ -856,7 +856,7 @@ describe("删除账号 (the profile page)", () => {
     expect(box.getByText(/都会被删除/)).toBeTruthy();
     expect(box.getByText(/名字显示为“已注销用户”/)).toBeTruthy();
     expect(box.getByText(/所有设备立刻退出登录/)).toBeTruthy();
-    expect(box.getByText(/14 天内用原来的邮箱和密码登录，就会取消删除/)).toBeTruthy();
+    expect(box.getByText(/14 天内用登录邮箱和密码登录，就会取消删除/)).toBeTruthy();
     expect(dialog().textContent).not.toContain("一切照旧");
     expect(dialog().textContent).toMatch(/托办.*回复.*立即停止/);
     expect(dialog().textContent).toMatch(/恢复账号.*重新发起/);

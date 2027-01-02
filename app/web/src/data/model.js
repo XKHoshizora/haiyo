@@ -2043,6 +2043,9 @@ export function applyMyName(state, displayName) {
   return state.me ? setPrincipalName(state, state.me.id, displayName) : state;
 }
 
+/** The address I sign in with from now on, as the service has just said. */
+export const applyMyEmail = (state, email) => (state.me && state.me.email !== email ? { ...state, me: { ...state.me, email } } : state);
+
 /**
  * An avatar I just changed (mine by default, or one of my Agents'): every URL of it gets `bust` (a token of this change, unique)
  * beside the service's version at once, so the browser fetches it again. The version itself stays the service's (its push sets

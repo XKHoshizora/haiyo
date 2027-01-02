@@ -1,16 +1,17 @@
 import { describe, expect, test } from "vitest";
 import { PRODUCT_NAME } from "../src/brand.ts";
-import { registrationAttemptMail, resetPasswordMail, verifyEmailMail } from "../src/auth/mail-copy.ts";
+import { emailChangedMail, registrationAttemptMail, resetPasswordMail, verifyEmailMail } from "../src/auth/mail-copy.ts";
 import { escapeHtml, safeHref } from "../src/auth/mail-html.ts";
 
 const URL_OK = "https://test.haiyo.org/verify?token=EXAMPLE&callbackURL=%2Fverify";
 const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1;
 
-/** The three mails, as functions of their (main) link. */
+/** The mails with a link, as functions of their (main) one. */
 const mails = {
   verify: (u: string) => verifyEmailMail(u),
   reset: (u: string) => resetPasswordMail(u),
   notice: (u: string) => registrationAttemptMail(u, "https://test.haiyo.org/forgot"),
+  changed: (u: string) => emailChangedMail("someone.new@example.com", u),
 };
 
 describe("the public name", () => {
@@ -79,7 +80,7 @@ describe("mail HTML", () => {
     const signIn = "https://test.haiyo.org/signin";
     const reset = "https://test.haiyo.org/forgot";
     const m = registrationAttemptMail(signIn, reset);
-    expect(m.html).toContain("有人尝试用你的邮箱注册");
+    expect(m.html).toContain("有人想用你的邮箱");
     for (const link of [signIn, reset]) {
       expect([link, count(m.html, `href="${link}"`)]).toEqual([link, 1]);
       expect([link, count(m.html, `>${link}<`)]).toEqual([link, 1]);

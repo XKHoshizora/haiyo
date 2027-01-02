@@ -4,8 +4,8 @@ import { z } from "zod";
 import { afterPersonStopped } from "../admin/commands/people.ts";
 import { deletionRequestedMail } from "../auth/mail-copy.ts";
 import { mailPolicy, sendMail } from "../auth/mailer.ts";
-import type { Queryable, Tx } from "../db.ts";
-import { AppError } from "../errors.ts";
+import { assertOwnPassword } from "../auth/own-password.ts";
+import type { Tx } from "../db.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { requirePrincipal } from "../session.ts";
 import { stopPersonWork } from "../social/agent-contacts.ts";
@@ -21,15 +21,6 @@ import { finalAt } from "./withdraw.ts";
  * with their password brings everything back (`withdrawDeletion`, called by the session hook in auth/auth.ts); then the sweep erases the
  * account for good (accounts/erase.ts). The back office shows the request and its date and can do nothing about it.
  */
-
-/** The person's credential password hash, or null (no password login). */
-async function passwordHashOf(q: Queryable, principalId: string): Promise<string | null> {
-  const { rows } = await q.query<{ password: string | null }>(
-    `select a.password from account a join principals p on p.auth_user_id = a."userId" where p.id = $1 and a."providerId" = 'credential'`,
-    [principalId],
-  );
-  return rows[0]?.password ?? null;
-}
 
 /**
  * The request, in the caller's transaction: the person's row locked, the request's time written (kept if it was there: a second request
@@ -73,9 +64,7 @@ export function registerDeletionRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req, { beforeTerms: true });
       await limit(req, me.id);
       const { db } = app.deps;
-      const hash = await passwordHashOf(db, me.id);
-      const ctx = await app.auth.$context;
-      if (hash === null || !(await ctx.password.verify({ hash, password: req.body.password }))) throw new AppError(403, "wrong_password");
+      await assertOwnPassword(app, me.id, req.body.password);
       const done = await db.tx((t) => request(t, app, me.id, me.email));
       // After commit: their sessions' sockets closed, what was at work announced, their errands' lines delivered, and those who have a chat
       // with them told (as after a disable).

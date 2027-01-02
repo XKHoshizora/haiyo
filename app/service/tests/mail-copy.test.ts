@@ -3,6 +3,8 @@ import {
   RESET_PASSWORD_TTL_SECONDS,
   VERIFY_EMAIL_TTL_SECONDS,
   deletionRequestedMail,
+  emailChangedMail,
+  emailCodeMail,
   registrationAttemptMail,
   resetPasswordMail,
   verifyEmailMail,
@@ -36,12 +38,12 @@ describe("mail copy", () => {
     expect(m.body).not.toMatch(/Verify|Confirm/);
   });
 
-  test("the registration-attempt notice says nothing changed, links sign-in and reset, and ends with the ignore line", () => {
+  test("the registration-attempt notice fits a registration and a change of e-mail, says nothing changed, links sign-in and reset, and ends with the ignore line", () => {
     const m = registrationAttemptMail("http://localhost:5173/signin", "http://localhost:5173/forgot");
-    expect(m.subject).toBe("有人尝试用你的邮箱注册 Haiyo");
+    expect(m.subject).toBe("有人想把你的邮箱用在另一个 Haiyo 账号上");
     const lines = m.body.split("\n");
     expect(lines).toEqual(expect.arrayContaining(["http://localhost:5173/signin", "http://localhost:5173/forgot"]));
-    expect(m.body).toContain("没有创建新账号");
+    for (const copy of [m.body, m.html]) for (const said of ["注册 Haiyo", "登录邮箱换成它", "没有成功", "没有任何变化"]) expect(copy).toContain(said);
     expect(lines.at(-1)).toBe(IGNORE);
   });
 
@@ -52,6 +54,32 @@ describe("mail copy", () => {
     expect(m.body.split("\n")).toContain(link);
     expect(m.body).toContain("1 小时");
     expect(m.body.split("\n").at(-1)).toBe(IGNORE);
+  });
+
+  test("the mail with a code has it on a line of its own, and says for how long it is good", () => {
+    const m = emailCodeMail("012345");
+    expect(m.subject).toBe("更换 Haiyo 登录邮箱的验证码");
+    expect(m.body.split("\n")).toContain("012345");
+    expect(m.html).toContain("验证码：012345");
+    for (const copy of [m.body, m.html]) expect(copy).toContain("10 分钟");
+    expect(m.body.split("\n").at(-1)).toBe(IGNORE);
+  });
+
+  test("the mail to the address that was left shows the new one in part, and the way back with its seven days", () => {
+    const link = "http://localhost:5173/reset-password?token=t%2F1";
+    const m = emailChangedMail("new.home@example.com", link);
+    expect(m.subject).toBe("你的 Haiyo 登录邮箱已更换");
+    expect(m.body.split("\n")).toContain(link);
+    for (const copy of [m.body, m.html]) {
+      for (const said of ["已换成 n***@example.com", "换回来，并设置新密码", "7 天", "只能使用一次"]) expect(copy).toContain(said);
+      expect(copy).not.toContain("new.home");
+    }
+    // Of a change that was itself the way back: the news alone.
+    const notice = emailChangedMail("new.home@example.com", null);
+    for (const copy of [notice.body, notice.html]) {
+      expect(copy).toContain("已换成 n***@example.com");
+      expect(copy).not.toMatch(/https?:|换回来|7 天|new\.home/);
+    }
   });
 
   test("the stated lifetimes are the configured ones (24 hours, 1 hour)", () => {

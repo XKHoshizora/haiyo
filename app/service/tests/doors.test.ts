@@ -16,7 +16,7 @@ import { insertMessage, type MessageBody, type StoredMessage } from "../src/mess
 import type { ModelEvent, ModelGateway } from "../src/models/gateway.ts";
 import { insertConnection } from "../src/site-store.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { api, befriend, group as makeGroup, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group as makeGroup, signIn, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { refuseFinal, seedDone, seedErrand } from "./helpers/errands.ts";
@@ -121,6 +121,7 @@ const now = (key: keyof World["values"]) => (w: World) => w.values[key];
 const OF_PATH: Record<string, The | undefined> = {
   "/api/friend-requests": the.request,
   "/api/agents": the.agent,
+  "/api/me/devices": the.device,
   "/api/memory/notes": the.ownNote,
   "/api/memory/permits": the.permit,
   "/api/agent-friends": the.friendship,
@@ -159,6 +160,7 @@ const DOORS: Record<string, Row> = {
   "POST /api/friend-requests/:id/withdraw": [200, {}, { by: "passer" }],
   "DELETE /api/blocks/:principalId": [200, { principalId: the.someone }, { same: "taking off a block that is not there is no news to anybody" }],
   "DELETE /api/bars/:personId": [200, { personId: the.barred }],
+  "DELETE /api/me/devices/:id": [200],
 
   // The Agent: its owner's.
   // (A model off the shelf writes only for the owner of an Agent that has it.)
@@ -620,6 +622,10 @@ async function world(): Promise<World> {
     [code, key],
   );
 
+  // The owner signed in on another device too.
+  await signIn(site, owner.email, owner.password);
+  const device = await one(`select s.id from "session" s join principals p on p.auth_user_id = s."userId" where p.id = $1 order by s."createdAt" desc limit 1`, [owner.id]);
+
   // The endings: the Agent is not to be found by looking, whoever left is no friend, one is blocked and one is kept off.
   for (const id of [agent, off.id]) await must(member, "POST", `/api/agents/${id}/look/report`, { revision: 1 });
   const report = await one("select id from look_reports where agent_id = $1", [agent]);
@@ -680,6 +686,7 @@ async function world(): Promise<World> {
       person: [thing(passer.id, ...ASKERS)],
       named: [thing(passer.id, ...ASKERS), thing(agent, "member", "blocked")],
       barred: [thing(passer.id)],
+      device: [thing(device)],
       spender: [thing(owner.id)],
       met: [thing(owner.id, "left", "removed", "blocked", "member")],
       request: requests.map((id) => thing(id)),

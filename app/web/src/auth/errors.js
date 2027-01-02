@@ -17,6 +17,8 @@ const MESSAGES = {
   // A registration sent without the two boxes, on a site that asks for them (POST /api/register): the page shows them now.
   terms_required: "请先勾选下面两项，再注册。",
   invalid_token: "链接无效或已过期，请重新申请。",
+  // The link in the mail to an address an account has left (it changes the e-mail back): not used up, it works once the address is free.
+  email_taken: "你原来的邮箱现在是另一个账号的登录邮箱。先登录那个账号，把它换成别的邮箱，再来用这个链接。",
   invalid_email: "邮箱格式不正确",
   password_too_short: "密码至少 10 位",
   password_too_long: "密码最多 128 位",

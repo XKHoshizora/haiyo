@@ -1669,6 +1669,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `GET /api/usage` | 60 | principal |
 | `GET /api/models` | 120 | principal |
 | `PATCH /api/me` | 10 | principal |
+| `POST /api/me/email` | 5; and 5 an hour of those with the right password and another address | principal |
 | `PUT /api/me/avatar` + `PUT /api/agents/:id/avatar` + `PUT /api/conversations/:id/avatar` (yours, your Agents' and your groups' avatars) | 10 together | principal |
 | `POST /api/agents`, `PATCH`, `DELETE` + `POST …/pause`, `…/resume` + `PUT …/avatar` + `PUT`, `DELETE …/appellations/:principalId` + `POST …/proposals/:proposalId/confirm`, `…/discard` of `/api/agents/:id`, `POST /api/conversations/:id/topic` | 30 together | principal |
 | `POST /api/agents/draft-persona` | 5 (a budget of its own); besides, it is one of the model calls you may have running at once (`AGENT_MAX_CONCURRENT_RUNS`, replies, drafts and memory calls together: over it 429; a draft and a reply starting at the same moment may briefly exceed it by one) | principal |
@@ -5107,7 +5108,8 @@ message text; a failure inside it is 500 `internal`, a busy database 503 `busy`.
 verification, 1 hour for reset: the configured lifetimes) and a closing line — the verification mail asks a
 reader who did not register not to click the link and to ignore the mail (someone else may have registered
 their address), the reset mail to ignore it if it was not the reader's own doing. A third kind,
-`registration_attempt`, is described under `POST /api/register`.
+`registration_attempt`, is described under `POST /api/register`, and the two of a change of sign-in e-mail (`email_code`, 10 minutes;
+`email_changed`, whose link works for 7 days) under `POST /api/me/email` and `POST /api/me/email/confirm`.
 
 **Mail delivery** (`src/auth/mail-sender.ts`, `src/auth/mailer.ts`; migration `050_mail_delivery.sql`; `tests/mail-send.test.ts`, `tests/config-mail.test.ts`). `mail_outbox` stays the source of truth: a mail is a row first (written in the transaction of the work that causes it, as ever), with `deliver` (the row is to be sent: `MAIL_MODE` was `resend` when it was queued and its address was not over the cap), `status` `queued` | `sent` | `failed` | `expired` | `capped`, `attempts`, `next_attempt_at`, `expires_at`, `sent_at`, `last_error` (a short code such as `http_500`, `network`, `timeout`, `expired`, `capped` — never the provider's words or the address) and `provider_id`. In `outbox` mode nothing more happens: rows have `deliver` false and stay `queued` (there that word means nothing; `inbox:list` shows them as ever), and rows written in `outbox` mode are never sent after a later switch to `resend`. In `resend` mode an in-process sender looks every 3 seconds for due rows with `deliver`, claims them one at a time (`for update skip locked`, adding the try and leasing the row for a minute, so two passes or a process that dies mid-call never send one twice), and calls `POST https://api.resend.com/emails` with `Authorization: Bearer <the mail's key>` (read at each call: the back office's 外部服务, else `RESEND_API_KEY`; while there is none, nothing is claimed), `Idempotency-Key: mail-<row id>-<first 16 hex of sha256(address, subject, text)>` (the key follows the content, so a database wiped and a row id reused cannot collide with an older mail at the provider, which keeps keys 24 hours) and the JSON `{from, to:[address], subject, text, html?, reply_to?}` (https://resend.com/docs/api-reference/emails/send-email). 2xx: `sent`, with the provider's id. Network error, timeout, 409 `concurrent_idempotent_requests`, 429, 5xx, (a retry is never set later than the mail's `expires_at`, so a row is closed on time): tried again after 1, 4 and 10 minutes, then every 15 minutes, until the mail's `expires_at` (set at queue time from the routes' own link lifetimes: a reset 1 hour, a verification 24 hours, a registration notice 24 hours); the tries stay counted in `attempts`. Any other answer (other 4xx, 409 `invalid_idempotent_request`) fails the mail at once. **401/403** (a refused or restricted key, an unverified sending domain) is not a failure of the mail: it puts the whole sender in a pause — one error log line (code only), no further calls, rows stay `queued` and still expire — with one probe every 5 minutes with the oldest due row, or at once when the key has been changed; the first success ends the pause (one info line). `mail:status` shows it as a warning line while queued rows wait on such an answer. A row never goes out after `expires_at`: it ends `expired`. A call in flight when the service stops is abandoned and its row is tried again after the lease. **Per-address cap** (counted case-insensitively; the count and the insert run in one transaction under an advisory lock on the address and kind, so a burst of simultaneous requests cannot all find room; note that anyone can use the cap to hold back the mails of an address they do not own, with the same answer for everyone): `MAIL_PER_ADDRESS_HOUR` (default 5) mails of one kind to one address in an hour are delivered, whichever IPs ask; over it nothing is written (no row: a flood of requests for one address fills no table and keeps no copy of the address and its link; the rows that reached the cap are still within the hour, so it holds, and once the oldest is an hour old one more mail goes), one warn line `{"metric": "mail_capped", "kind"}` is logged (never the address), and the route answers as for any other request (no difference for the caller, with the account known or not). Rows with status `capped` are only those written before 2026-12-08. Requests never wait for delivery and answer the same whatever the provider does. `npm run mail:status` prints, per day of the last 7, the queued, sent, failed, expired, capped (rows from before 2026-12-08 only) and retry numbers, from the outbox itself (no counter table). **Retention** (`sweepMail`, on the changes' sweep, `src/app.ts` `changeSweep`; `tests/mail-retention.test.ts`): a row queued 30 days ago (`MAIL_KEEP_DAYS`; the privacy policy states no period) is deleted, whatever became of it, unless it is still to be delivered (queued, `deliver`, before its `expires_at`); so are Better Auth's `verification` rows past their `expiresAt` (reset links, refused by then anyway). The last letter to an erased account loses its address much earlier (The last letter, under `POST /api/me/delete`). At most 20 batches of 500 rows of each a run; the counts are logged (`mail_rows_removed`), nothing else. Each mail also carries an HTML version (`html` beside `text` in the call; the idempotency key is unchanged).
 
@@ -5155,8 +5157,8 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   errors are not held back. What happens depends on the e-mail (compared lower-cased):
   - No account: the account and its principal are created and a verification mail is sent (below).
   - A verified account: nothing is created or changed. Its owner gets a `registration_attempt` mail (someone
-    tried to register this address and no account was created; sign in at `<APP_ORIGIN>/signin`, or reset the
-    password at `<APP_ORIGIN>/forgot`; otherwise ignore it), at most one per address per hour.
+    tried to register this address, or to change their own account's e-mail to it (`POST /api/me/email`), and did not succeed; sign in at
+    `<APP_ORIGIN>/signin`, or reset the password at `<APP_ORIGIN>/forgot`; otherwise ignore it), at most one per address per hour.
   - An account whose e-mail is not verified yet (it has never signed in): this registration replaces it, in the
     same transaction. The old account's principal, auth user, sessions, credentials and reset links are
     deleted; friend requests to it and blocks of it are deleted too (whoever made them gets a `social` push);
@@ -5265,14 +5267,16 @@ accepted but not used: the mail links to the web app).
 - Mail (`reset_password`): `<APP_ORIGIN>/reset-password?token=…`, valid 1 hour, usable once, and only until
   the password is reset through any link of the account. The web app's page at that path posts the token to
   `POST /api/auth/reset-password`. The database keeps a hash of the link (`src/auth/reset-links.ts`), for an operator's
-  setup link as well; a link asked for before that release works until its hour is over.
+  setup link as well; a link asked for before that release works until its hour is over. Nothing is mailed, and the link is
+  deleted, when the account's e-mail has changed since the request found it.
 - Limit: 10 per minute per client address + e-mail, and 60 per minute per client address.
 
 #### `POST /api/auth/reset-password`
 
 *Session: none.* Query: none allowed. Body: `newPassword` (string; 10–128 characters), `token` (at most 512).
 
-- 200 `{"status": true}`, with `"disconnected": true` when it ended a connection (below). Every session of the account ends
+- 200 `{"status": true}`, with `"disconnected": true` when it ended a connection (below), and with `"email"` when it changed the sign-in
+  e-mail back (below). Every session of the account ends
   (sockets close with 4001); sign in again. Every
   other reset link of the account ends with it (each reset request mails its own link; after a reset through
   any of them, the rest are `invalid_token`). Resets of one account happen one at a time: of two links used at
@@ -5280,18 +5284,24 @@ accepted but not used: the mail links to the web app).
 - Everything connected to the account ends in the same transaction: every paired computer and every assistant connected by URL, each as by
   断开 (`POST /api/agents/:id/external/disconnect`), and a computer no Agent was made on yet. They act with keys and tokens of their own, so
   what was connected from a stolen account would outlive its recovery. The owner finds those Agents 未连接 and connects them again.
-- Errors: 400 `invalid_token` (unknown, used or expired), 400 `password_too_short`, 400 `password_too_long`,
+- The link back of a changed e-mail (`POST /api/me/email/confirm`; `src/auth/email-change.ts`) is posted here too: with the new password
+  the account's sign-in e-mail becomes again the one that link was mailed to (`"email"` in the answer), and the address it leaves is told
+  (`email_changed`, without a link). That link and those of later changes are then void; those of earlier ones still work. An ordinary reset
+  ends no such link. 400 `email_taken`: another verified account has that address by now; nothing is changed, and the link works once that
+  account has changed to another e-mail. An account there that was never verified is removed, as by a registration.
+- Errors: 400 `invalid_token` (unknown, used or expired), 400 `email_taken` (above), 400 `password_too_short`, 400 `password_too_long`,
   400 `invalid_request`.
 
 #### `GET /api/me`
 
-*Session: required.* → 200 `{"id", "handle", "displayName", "avatarVersion", "email", "newNotes", "memoryModel", "memoryModelUsable", "dream", "memoryLanguage", "notificationDetail", "handleChangeAvailableAt", "termsAccepted"}`: the signed-in principal.
+*Session: required.* → 200 `{"id", "handle", "displayName", "avatarVersion", "email", "newNotes", "memoryModel", "memoryModelUsable", "dream", "memoryLanguage", "notificationDetail", "handleChangeAvailableAt", "emailChangeable", "termsRequired", "termsAccepted"}`: the signed-in principal.
 `termsRequired` is whether the site requires the terms at all (`LEGAL.required`). `termsAccepted` is `false` when the
 account has not accepted the terms and the privacy policy in force (made before them, or a document has a new version
 since): while `termsRequired` is true the web app then asks once, before anything else (Terms, below); while it is false
 nobody is asked.
 `handleChangeAvailableAt` is when they may change their handle again (an ISO time, 365 days after their last change), or
 `null` when they may now (they never changed it, or the year has passed).
+`emailChangeable` is whether `POST /api/me/email` takes them: `false` on a site that sends no mail, and for App Review's account.
 `newNotes` (`"auto"`, `"vault"` or `"open"`; `"auto"` until chosen) is what newly written notes of their Agents' memory do
 about the vault (An Agent's memory); only they are ever shown it. So are `memoryModel` (`null`, or the model they chose to tidy
 their memory, `{"source": "site", "id"}` or `{"source": "provider", "providerId", "model"}` as an Agent's model is written;
@@ -5371,6 +5381,46 @@ the file itself is a page the browser cannot show.
 everything of the caller's that the app shows them at that moment — `打开我.html` and the pages it leads to, one a chat and one an Agent, which
 need neither a network nor a script, and `data.json` for a program. The answer has no length; one that was cut short (the session ended, the
 service stopped) is no zip that opens. Errors, before the first byte: those of `GET /api/me/data`.
+
+#### `GET /api/me/devices`
+
+*Session: required.* 登录的设备 (`src/accounts/devices.ts`): where the caller is signed in, one row a session that has not run out. → 200
+`{"devices": [{"id", "current", "system", "browser", "app", "inUse", "lastUsedAt"}]}`, the one asking first (`current`), then those in use, then
+by when they were last used. `system` is `"iphone"`, `"ipad"`, `"android"`, `"windows"`, `"mac"`, `"linux"` or `null`, `browser` is `"chrome"`,
+`"edge"`, `"firefox"`, `"safari"` or `null`, both read from the User-Agent of the sign-in; `app` is the iOS app. `inUse`: it has a socket open now.
+`lastUsedAt` moves at most once a day, so a page speaks of days. The session's token, its address and the User-Agent itself are never sent. A paired
+computer or assistant is no session and not listed.
+
+#### `DELETE /api/me/devices/:id`
+
+*Session: required.* Signs that device out, as signing out there would: its session and push registration go, its socket closes with 4001. → 200
+`{"ok": true}`. 404 `not_found` for the device asking (it signs out), for somebody else's and for one that is not there.
+
+#### `POST /api/me/devices/end-others`
+
+*Session: required.* No body. The same for every device but the one asking. → 200 `{"ok": true}`.
+
+#### `POST /api/me/email`
+
+*Session: required.* 更换登录邮箱, first step (`src/auth/email-change-routes.ts`; docs/design/2027-01-02-email-change-and-signed-in-devices.md).
+Body `{"email", "password"}` (at most 254; 1–128). A 6-digit code is mailed to the new address (`email_code`), good for 10 minutes and five wrong
+tries; nothing changes until it is typed. → 200 `{"ok": true}`, the same and held back alike (at least 400 ms) whether or not the address has an
+account: to one with a verified account no code is mailed, its owner gets a `registration_attempt` instead (`POST /api/register`), and no code is
+right. Asking again takes the place of the change before it; when the address has had its hour's mails (`MAIL_PER_ADDRESS_HOUR`), the last code
+sent there stays good.
+
+- Errors: 403 `wrong_password`, 400 `same_email` (it is the one they have), 403 `forbidden` (`emailChangeable` is `false`: `GET /api/me`).
+- Limit: 5 a minute, and 5 an hour of those with the right password and another address.
+
+#### `POST /api/me/email/confirm`
+
+*Session: required.* The second step. Body `{"code"}` (six digits). → 200 `{"email"}`: the sign-in e-mail from now on. Every device stays signed in;
+unused reset links mailed to the old address are void. The address that was left gets an `email_changed` mail with a link that, for 7 days, sets a
+new password and changes the e-mail back (`POST /api/auth/reset-password`). Changing back to an address whose link still works voids that link and
+later ones, and the mail is then a notice without one. An account at the new address that was never verified is removed, as by a registration.
+
+- Errors: 400 `wrong_code` (wrong, expired, tried five times, or none asked for; and for an address that has an account), 401 (the session ended
+  meanwhile), 503 `busy` (the mail to the old address could not be written: nothing is changed and the same code works later).
 
 #### `POST /api/me/delete`
 

@@ -19,12 +19,13 @@ import { withdrawDeletion } from "../accounts/withdraw.ts";
 import { hubControl } from "../agents/external/contracts.ts";
 import { afterConnectionsEnded, endConnections, lockConnectedAgents } from "../agents/external/detach.ts";
 import { leavingSql, operatorDisabledSql } from "../principals/active.ts";
-import { findAccountByEmail, lockAccountEmail, removeUnverifiedAccount } from "./accounts.ts";
+import { clearAddress, findAccountByEmail, lockAccountEmail, removeUnverifiedAccount } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
+import { endResetLinks, takeBack, undoOfLink } from "./email-change.ts";
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
-import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS, resetPasswordMail, verifyEmailMail } from "./mail-copy.ts";
+import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS, emailChangedMail, resetPasswordMail, verifyEmailMail } from "./mail-copy.ts";
 import { mailPolicy, sendMail } from "./mailer.ts";
-import { RESET_LINK_STORAGE, RESET_LINKS, resetLinkIdentifiers } from "./reset-links.ts";
+import { keptResetLink, RESET_LINK_STORAGE, resetLinkIdentifiers } from "./reset-links.ts";
 import { takeSignupBrowser, usedSignupBrowser } from "./signup-browser.ts";
 
 export const AUTH_BASE_PATH = "/api/auth";
@@ -302,7 +303,15 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
       sendResetPassword: async ({ user, token }) => {
         const link = `${config.appOrigin}/reset-password?token=${encodeURIComponent(token)}`;
         const mail = resetPasswordMail(link);
-        await sendMail(mailDb(), "reset_password", user.email, mail.subject, mail.body, policy, mail.html);
+        // The account's e-mail may have changed since it was found under this one (email-change.ts). Its row is read again and held until the
+        // mail is written: a change that commits first leaves nothing to send here, one that comes after ends the link it finds.
+        const queue = async (t: Queryable) => {
+          const { rowCount } = await t.query(`select 1 from "user" where id = $1 and email = $2 for share`, [user.id, user.email]);
+          if (rowCount === 0) await t.query("delete from verification where identifier = $1", [keptResetLink(token)]);
+          else await sendMail(t, "reset_password", user.email, mail.subject, mail.body, policy, mail.html);
+        };
+        const q = mailDb();
+        await (q === db ? db.tx(queue) : queue(q));
       },
     },
     emailVerification: {
@@ -551,6 +560,9 @@ function inviteRunOutAnswer(callbackURL: string | undefined, appOrigin: string):
   return new Response(null, { status: 302, headers: { location: url.toString() } });
 }
 
+/** The answer to a reset link that is not good (now), in Better Auth's own shape. */
+const refusedLink = (code: "INVALID_TOKEN" | "EMAIL_TAKEN"): Response => Response.json({ code }, { status: 400 });
+
 /** Runs `fn` in a transaction of ours that Better Auth's queries join. */
 async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAnswer>): Promise<Response> {
   // Announcements made inside (ended sessions) wait for the commit; a rollback drops them.
@@ -579,13 +591,14 @@ async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<TransactionAns
 
 /**
  * The user a reset link (its verification row: auth/reset-links.ts) belongs to, with that user's row
- * locked for the rest of the transaction; null for a link that does not exist.
+ * locked for the rest of the transaction; null for a link that does not exist. (`for update`: the reset may go on to change its
+ * e-mail, which takes that lock.)
  */
 async function lockResetLinkOwner(t: Tx, token: string): Promise<{ userId: string; email: string } | null> {
   const { rows } = await t.query<{ userId: string; email: string }>(
     `select u.id as "userId", u.email from verification v join "user" u on u.id = v.value
       where v.identifier = any($1::text[])
-        for no key update of u`,
+        for update of u`,
     [resetLinkIdentifiers(token)],
   );
   return rows[0] ?? null;
@@ -751,21 +764,39 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       // Better Auth keeps one row per reset request and spends only the link used: a reset ends all the others of
       // that account too. One reset per account at a time (its user row is locked first), so of two links used at
       // once the second finds itself already gone.
+      // A link back to an e-mail (email-change.ts) changes the sign-in e-mail besides. The address is locked before the user row, so the
+      // link is looked at once without a lock, for the address, and again behind both.
       transaction: async (req) => async (t, handle) => {
-        const owner = await lockResetLinkOwner(t, (req.body as { token: string }).token);
+        const { token } = req.body as { token: string };
+        const seen = await undoOfLink(t, token);
+        if (seen !== null) await lockAccountEmail(t, seen.oldEmail);
+        const owner = await lockResetLinkOwner(t, token);
+        const undo = seen === null ? null : await undoOfLink(t, token);
+        // (Void since it was looked at: never an ordinary reset of the account at the e-mail it has now.)
+        if (seen !== null && (undo === null || owner === null)) return refusedLink("INVALID_TOKEN");
+        const affected = undo !== null && owner !== null ? await clearAddress(t, undo.oldEmail, owner.userId) : [];
+        // Somebody else signs in with that address by now. Nothing is changed and the link not spent: it works once they have left it.
+        if (affected === null) return refusedLink("EMAIL_TAKEN");
         // (Before the sessions go: `lockConnectedAgents` says why.)
         const agents = owner === null ? [] : await lockConnectedAgents(t, owner.userId);
         const response = await handle();
         if (response.ok && owner !== null) {
-          await t.query(`delete from verification where value = $1 and ${RESET_LINKS}`, [owner.userId]);
+          if (undo !== null) await takeBack(t, undo, owner.userId);
+          await endResetLinks(t, owner.userId);
           // As it ends every sign-in: every computer paired and every assistant connected by URL (a stolen account's connections do not
           // outlive its recovery). From the commit on they are refused; what is left then — closing the sockets, ending their replies — is
           // never the reset's failure.
           const ended = await endConnections(t, owner.userId, agents);
           whenCommitted(() => afterConnectionsEnded(app, hubControl(), ended));
-          resetOwners.set(req, owner.email);
-          // (The page tells the owner to connect them again, and only one who had any.)
-          if (ended.agents.length + ended.bare.length > 0) return Response.json({ status: true, disconnected: true });
+          if (undo !== null) {
+            const mail = emailChangedMail(undo.oldEmail, null);
+            await sendMail(t, "email_changed", owner.email, mail.subject, mail.body, mailPolicy(app.deps.config, app.log), mail.html);
+            if (affected.length > 0) whenCommitted(() => app.deps.social.emit(affected, req.log));
+          }
+          resetOwners.set(req, undo?.oldEmail ?? owner.email);
+          // (The page tells the owner to connect them again, and only one who had any; and which e-mail it is now, when it is another.)
+          const disconnected = ended.agents.length + ended.bare.length > 0;
+          if (disconnected || undo !== null) return Response.json({ status: true, ...(disconnected ? { disconnected } : {}), ...(undo !== null ? { email: undo.oldEmail } : {}) });
         }
         return response;
       },

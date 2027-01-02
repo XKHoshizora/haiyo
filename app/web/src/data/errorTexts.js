@@ -213,6 +213,14 @@ const PROFILE = {
   avatar: {
     ...AVATAR_ERRORS,
   },
+  email: {
+    wrong_password: "密码不对，请再试一次。",
+    same_email: "这就是你现在的登录邮箱，换一个别的。",
+    invalid_request: "邮箱格式不正确",
+    wrong_code: "数字不对，或者已经过期了。核对一下；还是不行，就点「重新发送」。",
+    // (Its second limit is an hour's: no minute is promised.)
+    rate_limited: "试的次数太多了，过一会儿再试，最多等一小时。",
+  },
   delete: {
     wrong_password: "密码不对，请再试一次。",
   },
@@ -221,7 +229,7 @@ const PROFILE = {
     busy: "现在有别人在下载，过一两分钟再点",
   },
 };
-/** action: name | handle | avatar | delete | data */
+/** action: name | handle | avatar | email | delete | data */
 export function profileErrorText(action, error) {
   if (action === "handle" && error?.code === "handle_change_too_soon") {
     const day = dayText(error.availableAt);

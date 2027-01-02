@@ -87,8 +87,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       // An account that has not accepted the documents in force (GET /api/me `termsAccepted`) is asked first; until then the
       // app is not shown and its data layer does not run.
       // Only while the site requires them (`termsRequired`; false while the texts are drafts: nobody is asked).
-      // (`email`: what 修改密码 has in its box, so that nobody types their own address again.)
-      setSession({ status: me?.termsAccepted === false && me?.termsRequired !== false ? "terms" : "in", expired: false, email: me?.email ?? "" });
+      setSession({ status: me?.termsAccepted === false && me?.termsRequired !== false ? "terms" : "in", expired: false });
     },
     [api, createLayer],
   );
@@ -303,7 +302,7 @@ export function AuthRoot({ api = routes, createLayer = createDataLayer, children
       if (route.verified) return <SignIn key="verified" api={api} verified email={verifiedEmail} onSignedIn={signedInWith} />;
       return <Verify api={api} error={route.error} signedIn={signedIn} />;
     case "forgot":
-      return <Forgot key={session.email ?? ""} api={api} signedIn={signedIn} email={session.email} />;
+      return <Forgot key={box.id} api={api} signedIn={signedIn} />;
     case "reset":
       return <ResetPassword api={api} signedIn={signedIn} done={reset} onDone={setReset} onSignIn={() => setReset(null)} />;
     case "failed":
