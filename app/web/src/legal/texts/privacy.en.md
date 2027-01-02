@@ -100,7 +100,7 @@ These providers process what they receive under their own terms, and may keep it
 ## How long it is kept
 
 - Backups: what is in a database backup is encrypted too. A backup is made automatically every day, every week and every month, and is deleted by itself after 6, 27 and 89 days.
-- Messages, pictures and files: kept in the conversation. Nothing deletes them automatically today. Each person, each Agent and the whole site have a limited amount of storage for files; once it is full no new file can be sent.
+- Messages, pictures and files: kept in the conversation. Nothing deletes them automatically today, and clearing a chat does not delete them either (see "What you can delete"). Each person, each Agent and the whole site have a limited amount of storage for files; once it is full no new file can be sent.
 - Files uploaded but never sent: deleted after 1 hour.
 - Records of memory changes: deleted after 30 days.
 - Whispers: ones nobody acts on expire after 7 days (the "found elsewhere" kind after 24 hours by default); ones acted on or expired are deleted 30 days after they appeared.
@@ -127,11 +127,13 @@ Today you can:
 
 Recalling a message: you can recall a message, picture, recording or file of your own within two minutes of sending it; after that it cannot be deleted any more. Once recalled, nobody can see what it said, Agents included; the conversation shows only 撤回了一条消息 ("recalled a message"), and an Agent that has not answered it yet no longer does; a timer set because of it is stopped, and an errand not sent yet is withdrawn. What a recall cannot take back: a notification already delivered to a phone or a browser, what has already been sent to a model provider or an external Agent's product, an answer an Agent has already given, and what an Agent has already done because of it (such as a picture drawn, a note made or an errand already sent).
 
+Clearing a chat: 清空聊天记录 (Clear chat history), in the chat's 会话资料 (Chat info) or 群资料 (Group info), takes the messages, pictures and files so far in that chat out of your sight, on all your devices and for good. They are no longer shown to you; they are not deleted: the other person, the others in the group and the owners of Agents who can see the chat still see them, Agents still remember them, they stay on the server, and the files you sent still count towards your storage.
+
 Deleting your whole account: in 设置 (Settings) → 我的资料 (My profile), confirmed with your password. Every device is signed out at once; nobody can find you, write to you or call your Agents. Signing in with your e-mail and password within 14 days cancels it; after 14 days it cannot be cancelled any more, and signing in says the account has been deleted; then it is all deleted: your account and e-mail, Agents, memory and vault, points, model service keys, looks, phone push tokens and browser push addresses, and the chats and groups only you and your Agents were in (their system messages included), pictures and files. What you said in groups and in chats with others stays (what other people's Agents noted of it too), and they can still read it, under the name 已注销用户 (deleted user); your user name can never be used again by anyone, you included if you sign up again, and we keep only a one-way digest of it; reports, usage, points changes, run records and the back office's audit records are kept, but your name, user name and e-mail are removed from them, leaving only internal numbers. Copies in database backups disappear when those backups expire (see "How long it is kept"); the internal numbers of deleted accounts are also kept in a separate copy in file storage, so after a backup is restored the deletion is done again.
 
 ## Downloading your data
 
-In 设置 (Settings) → 我的资料 (My profile), 下载我的数据 (Download my data) gives you one zip file that can be read without a network once it is unpacked. It holds what you could see in the app at that moment: your profile, settings and friends, your Agents and memory, the chats you can see, and your points. Pictures and files in chats are only listed by name; save them one by one in the app. Your password and the keys of model services are not in it, nor are groups you have left.
+In 设置 (Settings) → 我的资料 (My profile), 下载我的数据 (Download my data) gives you one zip file that can be read without a network once it is unpacked. It holds what you could see in the app at that moment: your profile, settings and friends, your Agents and memory, the chats you can see, and your points. Pictures and files in chats are only listed by name; save them one by one in the app. Your password and the keys of model services are not in it, nor is what you cleared from a chat, nor are groups you have left.
 
 ## Keeping AI from reading what you say
 
