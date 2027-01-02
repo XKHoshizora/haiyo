@@ -4,7 +4,7 @@
 // keeps it over a sign-in is the Agent's link's (tests/auth-app.test.jsx).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, within } from "@testing-library/react";
-import { ANN, D1, ME, ME_ID, apiError, direct, syncOf } from "./fixtures.js";
+import { ANN, D1, ME, ME_ID, apiError, deferred, direct, emptySocial, syncOf } from "./fixtures.js";
 import { DORA, PEOPLE, button, click, elapse, flush, installBrowser, openApp, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -64,6 +64,17 @@ describe("a person's link /u/<id>", () => {
     await flush();
     expect(dialogs()).toHaveLength(0);
     expect(toastText()).toBeNull();
+  });
+
+  it("a friend's, before my friends are read: the sheet still says it is reading, and no request is offered; then 发消息", async () => {
+    const friends = deferred();
+    await openAt(`/u/${ANN}`, { personCard: async () => person(PEOPLE[ANN]), handlers: { social: () => friends.promise } });
+    expect(top().getByRole("status").textContent).toBe("正在读取…");
+    expect(top().queryByRole("button", { name: "发送好友申请" })).toBeNull();
+    friends.resolve({ ...emptySocial(), friends: [PEOPLE[ANN]] });
+    await flush();
+    expect(dialogs()).toHaveLength(1);
+    expect(top().getByRole("button", { name: "发消息" })).toBeTruthy();
   });
 
   it("the sheet gives way to the profile, which has the one entry of the history the sheet had: Back closes it", async () => {

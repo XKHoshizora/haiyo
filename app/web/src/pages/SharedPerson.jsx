@@ -16,9 +16,9 @@ export function SharedPerson() {
   return id && state.loaded ? <LinkedProfile key={id} id={id} onClose={drop} /> : null;
 }
 
-/** Read by the id, then the profile. Nobody to be found: said in the lookup's own sentence, and nothing stays open. Any other failure can be tried again. */
+/** Read by the id, and how they stand to me with my friends and requests; then the profile. Nobody to be found: said in the lookup's own sentence, and nothing stays open. Any other failure can be tried again. */
 function LinkedProfile({ id, onClose }) {
-  const { actions, dispatch } = useStore();
+  const { state, actions, dispatch } = useStore();
   /** null while asked; {person}, or {error: true}. */
   const [card, setCard] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -41,10 +41,10 @@ function LinkedProfile({ id, onClose }) {
     };
   }, [actions, id, attempt, onClose, dispatch]);
 
-  if (card?.person) return <PersonProfile person={card.person} onClose={onClose} />;
+  if (card?.person && state.socialLoaded) return <PersonProfile person={card.person} onClose={onClose} />;
   return (
     <Modal title="名片" onClose={onClose}>
-      {card === null && (
+      {!card?.error && (
         <p className="muted" role="status">
           正在读取…
         </p>

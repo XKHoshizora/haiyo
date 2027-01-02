@@ -40,7 +40,7 @@ export function openPersonChat(state, dispatch, actions, id) {
 
 /**
  * The one thing to do with `person` ({id, handle}): 发消息 with a friend, as on their card in the address book; 发送好友申请 to anyone else,
- * with the field for a sentence over it (AskFriend.jsx).
+ * with the field for a sentence over it (AskFriend.jsx). Nothing before friends and requests are read: which of the two it is is not known.
  * Disabled, with the reason as its title, when it cannot be done (the caller shows `whyNot` under it). `action`: the `useAction()` of the
  * dialog it is in, when one action at a time is the dialog's (the add dialog's 查找 waits for it too). `onOpen()`: the chat opens (the
  * dialogs it is in close).
@@ -48,6 +48,7 @@ export function openPersonChat(state, dispatch, actions, id) {
 export function PersonButton({ person, action, onOpen }) {
   const { state, actions, dispatch } = useStore();
   const reason = whyNot(state, person);
+  if (!state.socialLoaded) return null;
   if (relationOf(state, person.id) === "friend") {
     return (
       <Btn small variant="primary" disabled={Boolean(reason) || Boolean(action?.busy)} reason={reason} onClick={() => {
