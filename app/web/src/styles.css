@@ -1838,10 +1838,14 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .member-tile:hover > .tile-act { border-color: var(--purple); color: var(--purple-dark); background: var(--purple-soft); }
 }
 /* Everybody, in a dialog: one even line each, however many they are (what is out of sight is not drawn). */
-.member-list li { flex-wrap: nowrap; min-height: 62px; padding: 6px 0; content-visibility: auto; contain-intrinsic-size: auto 62px; }
+.member-list li { min-height: 62px; padding: 6px 0; content-visibility: auto; contain-intrinsic-size: auto 62px; }
 .member-list li:last-child { border-bottom: 0; }
 .member-list .member-body > .muted { line-height: 1.4; }
-.member-list .member-actions { flex: none; }
+.member-list .member-actions { flex: none; margin-left: auto; }
+/* (Only where the page is magnified does 移出 go under the name. What is out of sight is cut at the row's edge, so the keyboard's ring stands inside.) */
+.member-list li > .member-open { flex: 1 1 120px; min-width: 0; }
+.member-list li > .member-body { flex-basis: 64px; }
+.member-list :focus-visible { outline-offset: -2px; }
 /* (The search and the kinds stay while the names go by under them.) */
 .member-tools { position: sticky; top: -4px; z-index: 1; padding-top: 4px; background: var(--surface-solid); }
 .member-tools > .search { margin: 0 0 10px; }

@@ -269,7 +269,9 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
     onClose();
   }, [gone]);
   const remove = (keepAgents) => run("remove", async () => {
-    await (!agent && (started || theirs.length) ? actions.removePerson(conv.id, memberId, keepAgents) : actions.removeMember(conv.id, memberId));
+    if (agent && started) await actions.removeGroupAgent(conv.id, memberId);
+    else if (!agent && (started || theirs.length)) await actions.removePerson(conv.id, memberId, keepAgents);
+    else await actions.removeMember(conv.id, memberId);
     dispatch({ type: "toast", text: `已将${name}移出群聊` });
     onClose();
   }, refused);

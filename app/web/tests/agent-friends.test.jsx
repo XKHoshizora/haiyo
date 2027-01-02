@@ -763,11 +763,15 @@ describe("Agent groups", () => {
     await click(screen.getByRole("button", { name: "群成员（2）" }));
     const side = inSide();
     expect(side.getByRole("button", { name: "拉 Agent 进群" })).toBeTruthy();
-    // (An Agent goes in one tap, as its owner takes it out.)
+    // (Asked about, as anybody is: only its owner could bring it back.)
     await openTakeOut();
     await click(within(dialog()).getByRole("button", { name: "移出团子" }));
-    expect(removeGroupAgent).toHaveBeenCalledWith(CHAT, TUAN);
-    await click(within(dialog()).getByRole("button", { name: "完成" }));
+    expect(removeGroupAgent).not.toHaveBeenCalled();
+    expect(topDialog().textContent).toContain("团子将不再在这个群里回复");
+    await click(within(topDialog()).getByRole("button", { name: "确认移出" }));
+    expect(removeGroupAgent.mock.calls).toEqual([[CHAT, TUAN]]);
+    expect(toastText()).toBe("已将团子移出群聊");
+    await click(within(topDialog()).getByRole("button", { name: "完成" }));
     fireEvent.change(side.getByRole("textbox", { name: /群名称/ }), { target: { value: "新群聊" } });
     await click(side.getByText("保存"));
     expect(renameAgentGroup).toHaveBeenCalledWith(CHAT, "新群聊");

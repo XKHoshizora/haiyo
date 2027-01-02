@@ -154,24 +154,20 @@ function OwnerControls({ conv, id }) {
   );
 }
 
-/** Everybody in the group. Its creator takes people out from here (`takingOut`: opened for that). */
+/** Everybody in the group. Its creator takes people out from here (`takingOut`: opened for that), each asked about: the next one's 移出 comes to
+ * stand where the last one's was, and only an Agent's owner can bring it back. */
 function AllMembers({ conv, takingOut, onClose }) {
-  const { state, actions } = useStore();
-  const { busy, run } = useAction();
+  const { state } = useStore();
   const [taking, setTaking] = useState(takingOut);
   const [dialog, setDialog] = useState(null); // {kind: "open" | "remove", id}
   const mine = iTakeOut(state, conv);
   const out = taking && mine;
-  // (An Agent leaves a group begun with Agents in one tap, as its owner takes it out; anybody else is asked about.)
-  const takeOut = (id) => begunWithAgents(conv) && isAgent(state, id)
-    ? run("out", () => actions.removeGroupAgent(conv.id, id), groupAgentError)
-    : setDialog({ kind: "remove", id });
   return (
     <>
       <MemberList
         conv={conv}
         title={out ? "移出成员" : `群成员（${conv.members.length}）`}
-        beside={out ? (id) => id !== ME && <Btn small disabled={busy !== null} aria-label={`移出${nameOf(state, id)}`} onClick={() => takeOut(id)}>移出</Btn> : null}
+        beside={out ? (id) => id !== ME && <Btn small aria-label={`移出${nameOf(state, id)}`} onClick={() => setDialog({ kind: "remove", id })}>移出</Btn> : null}
         onOpen={(id) => setDialog({ kind: "open", id })}
         footer={mine && <Btn onClick={() => (takingOut ? onClose() : setTaking(!out))}>{out ? "完成" : "移出成员"}</Btn>}
         onClose={onClose}
@@ -197,7 +193,9 @@ export function MemberList({ conv, title, onPick = null, onOpen, beside = null, 
     const names = ids.map((id) => nameOf(state, id));
     return new Set(names.filter((name, i) => names.indexOf(name) !== i));
   }, [state, ids]);
-  const many = ids.length > MANY_MEMBERS;
+  // (Once many, so to the end: with the twelfth gone from under a search, its words would go on choosing with no box to change them in.)
+  const [many, setMany] = useState(ids.length > MANY_MEMBERS);
+  if (!many && ids.length > MANY_MEMBERS) setMany(true);
   const agents = ids.filter((id) => isAgent(state, id)).length;
   const both = many && agents > 0 && agents < ids.length;
   const shown = ids.filter((id) => {

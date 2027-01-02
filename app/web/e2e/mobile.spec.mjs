@@ -149,6 +149,13 @@ test("a phone of 360 at 200 %: a group's messages keep their room, and what can 
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(180);
   }
+  // Everybody, to take one of them out: a name has room for more than one letter to a line, and 移出 is not on top of it.
+  await about.getByRole("button", { name: "移出成员" }).click();
+  const line = page.getByRole("dialog", { name: "移出成员" }).getByRole("listitem").filter({ hasText: others[0].displayName });
+  const name = await line.locator("strong").boundingBox();
+  const out = await line.getByRole("button", { name: `移出${others[0].displayName}` }).boundingBox();
+  expect(name.width).toBeGreaterThanOrEqual(32);
+  expect(out.y >= name.y + name.height || out.x >= name.x + name.width, JSON.stringify({ name, out })).toBe(true);
 });
 
 test("a phone of 360 at 200 %: the first steps of a new account hold their words", async ({ people }) => {
