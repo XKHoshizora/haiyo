@@ -1105,12 +1105,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .memory-add-line input, .memory-body input {
   flex: 1; min-width: 0; min-height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(var(--glass-rgb), 0.78); font: inherit; color: var(--ink);
 }
-.memory-add-line > input { flex: 1 1 160px; }
+.memory-add-line > input { flex: 1 1 10rem; }
 .memory-add-line .memory-add-vault input { flex: none; width: auto; min-height: 0; padding: 0; margin: 0; }
 .memory-add-line input:focus, .memory-body input:focus { border-color: var(--focus); background: var(--surface-solid); outline: 0; }
 .memory-rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .memory-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); }
-.memory-body { flex: 1 1 200px; min-width: 0; }
+.memory-body { flex: 1 1 12.5rem; min-width: 0; }
 .memory-body form { display: flex; }
 .memory-text { margin: 0; overflow-wrap: anywhere; }
 .memory-source { margin: 2px 0 0; font-size: 0.78125rem; }
@@ -1881,8 +1881,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .member-list .member-body > .muted { line-height: 1.4; }
 .member-list .member-actions { flex: none; margin-left: auto; }
 /* (Only where the page is magnified does 移出 go under the name. What is out of sight is cut at the row's edge, so the keyboard's ring stands inside.) */
-.member-list li > .member-open { flex: 1 1 120px; min-width: 0; }
-.member-list li > .member-body { flex-basis: 64px; }
+.member-list li > .member-open { flex: 1 1 7.5rem; min-width: 0; }
+.member-list li > .member-body { flex-basis: 4rem; }
 .member-list :focus-visible { outline-offset: -2px; }
 /* (The search and the kinds stay while the names go by under them.) */
 .member-tools { position: sticky; top: -4px; z-index: 1; padding-top: 4px; background: var(--surface-solid); }
@@ -1894,7 +1894,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .my-agents-here li:last-child { border-bottom: 0; }
 .my-agents-here .member-open { gap: 12px; }
 .side .member-rows .member-body { min-width: 0; }
-.side .member-rows li > :is(.member-open, .member-body) { flex: 1 1 96px; }
+.side .member-rows li > :is(.member-open, .member-body) { flex: 1 1 6rem; }
 .side .member-body > .muted { font-size: 0.8125rem; color: var(--ink-2); }
 .side .member-actions { align-items: center; font-size: 0.8125rem; color: var(--ink-2); }
 .side .member-actions:has(> :nth-child(3)) { flex: 1 1 100%; padding-left: 48px; }
@@ -2038,14 +2038,14 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .page .pills button { padding: 0 12px; font-size: 0.8125rem; }
   .profile-head { gap: 12px; }
   .profile-head h2 { font-size: 1.25rem; }
-  .member-rows .member-body, .rel-rows .member-body { min-width: 0; flex-basis: 120px; }
+  .member-rows .member-body, .rel-rows .member-body { min-width: 0; flex-basis: 7.5rem; }
   /* (The same where the face and the name are one button: a long name wraps inside it, and 移除 stays beside it instead of dropping under it.) */
-  .member-rows .member-open { flex-basis: 120px; }
+  .member-rows .member-open { flex-basis: 7.5rem; }
   .member-actions { max-width: 100%; }
   .stack-actions .btn { max-width: 100%; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
   .card-head { flex-wrap: wrap; }
   .notice { flex-wrap: wrap; }
-  .notice-body { flex-basis: 150px; min-width: 0; }
+  .notice-body { flex-basis: 9.375rem; min-width: 0; }
   .notice-actions { max-width: 100%; flex-wrap: wrap; }
   /* A failed reply's × would stand alone on a second row: it is in the corner, as a card's is, and the buttons, if any, have the row. */
   .run-status > .notice { position: relative; row-gap: 0; }

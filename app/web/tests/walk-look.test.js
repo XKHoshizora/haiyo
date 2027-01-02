@@ -38,7 +38,7 @@ describe("a notice in the timeline", () => {
 
 describe("a member row whose face and name are one button", () => {
   it("lets a long name wrap inside the button and keeps 移除 beside it on a narrow page", () => {
-    expect(at(".member-rows .member-open", "(max-width: 860px)")["flex-basis"]).toBe("120px");
+    expect(at(".member-rows .member-open", "(max-width: 860px)")["flex-basis"]).toBe("7.5rem");
   });
 });
 
