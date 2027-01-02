@@ -1741,6 +1741,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .side-choices { margin-top: 14px; border-block: 1px solid var(--line); }
 .side-choices > .check { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; font-size: 15px; }
 .side-choices > .check + .check { border-top: 1px solid var(--line); }
+.side-choices + .kv { border-top: 0; margin-top: 0; }
 .appellation-rows .member-body > input, .appellation-rows .member-body > .select-trigger { margin-top: 6px; }
 .field label, .field-label { font-weight: 600; font-size: 14px; }
 .field input, .field select, .field textarea {
