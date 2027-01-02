@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import React, { useId, useRef } from "react";
 import { useTextSize } from "../ui/textSize.js";
 
 /** 字号: what each step is called (ui/textSize.js TEXT_SIZES, in its order). */
@@ -19,19 +19,31 @@ const SAMPLE = [
 
 /**
  * 字号 in the settings list, under 外观 and like it: applied at once and kept by this browser (ui/textSize.js). The whole page changes as it is
- * chosen; the two lines under the steps are a chat's own bubbles, so that the words one reads most are in sight while choosing.
+ * chosen; the two lines under the steps are a chat's own bubbles, so that the words one reads most are in sight while choosing. All above it
+ * in the list grows as well, so the list is moved by that much (Safari would not), and a little more where the bubbles ended up under its edge.
  */
 export function TextSizeSetting() {
   const id = useId();
   const { choice, set } = useTextSize();
+  const setting = useRef(null);
+  const choose = (value) => {
+    const list = setting.current.closest(".rows");
+    const top = setting.current.getBoundingClientRect().top;
+    set(value);
+    if (!list) return;
+    const now = setting.current.getBoundingClientRect();
+    const edges = list.getBoundingClientRect();
+    const under = Math.max(0, top + now.height - edges.bottom);
+    list.scrollTop += now.top - top + Math.min(under, Math.max(0, top - edges.top));
+  };
   return (
     <>
       <li className="rows-label" id={`${id}-q`}>{TEXT_SIZE_QUESTION}</li>
-      <li className="rows-setting">
+      <li className="rows-setting" ref={setting}>
         <fieldset className="checks level-boxes" role="radiogroup" aria-labelledby={`${id}-q`}>
           {TEXT_SIZE_OPTIONS.map(([value, label]) => (
             <label key={value}>
-              <input type="radio" name={`${id}-size`} value={value} checked={choice === value} onChange={() => set(value)} />
+              <input type="radio" name={`${id}-size`} value={value} checked={choice === value} onChange={() => choose(value)} />
               <span>{label}</span>
             </label>
           ))}

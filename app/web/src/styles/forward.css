@@ -18,7 +18,7 @@
 
 /* The sheet (pages/ForwardSheet.jsx): what is being sent and the words that go with it, over the buttons. */
 .modal-foot > .forward-what { overflow: hidden; padding: 7px 12px; border-left: 3px solid var(--purple); border-radius: 6px; background: rgba(var(--purple-soft-rgb), 0.28); color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
-.modal-foot > .forward-note { flex: 1 1 100%; margin: 0; }
+.modal-foot > .forward-note { flex: 1 1 100%; min-width: 0; margin: 0; }
 .checks .forward-missed { display: block; color: var(--danger); }
 
 /* 多选 (pages/Selecting.jsx): a box at the left of every message that can be ticked; the whole row ticks it, and nothing in it opens. */

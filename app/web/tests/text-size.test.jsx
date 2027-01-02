@@ -147,6 +147,22 @@ describe("字号 in the settings list", () => {
     expect(container.querySelector('[role="status"], [role="alert"]')).toBe(null);
   });
 
+  // (One scrolls down to it, and everything above it grows too: without this, 超大 pushed the steps and the bubbles out of sight.)
+  it.each([
+    ["with room under it: the steps stay where they were", 40, 100],
+    ["at the list's lower edge: and up as far as it takes to see the bubbles", 320, 160],
+    ["higher than the list: no further than its own top", 500, 200],
+  ])("keeps its place in the list, %s", (_name, height, scrolled) => {
+    render(<ul className="rows"><TextSizeSetting /></ul>);
+    const rows = document.querySelector(".rows");
+    const setting = document.querySelector(".rows-setting");
+    rows.getBoundingClientRect = () => ({ top: 100, bottom: 460 });
+    // (Before: 100 below the list's top. Afterwards 100 further down, for what grew above it.)
+    setting.getBoundingClientRect = () => (told() ? { top: 300, height } : { top: 200, height: 30 });
+    fireEvent.click(screen.getByRole("radio", { name: "超大" }));
+    expect(rows.scrollTop).toBe(scrolled);
+  });
+
   it("shows another tab's choice", async () => {
     list();
     keptElsewhere(win, storage, TEXT_SIZE_KEY, "small");
@@ -171,12 +187,15 @@ describe("the sizes of words", () => {
   const sheets = ["src/styles.css", ...readdirSync(path.join(import.meta.dirname, "../src/styles")).map((file) => `src/styles/${file}`)];
   /** A field on a touch screen: the one size with px in it (an iPhone enlarges the whole page for a field under 16px). */
   const TOUCH_FIELD = "max(16px, 1rem) !important";
+  /** And words that stand in a bar or on an icon, where there is room for so much and no more: as large as chosen, up to a number of px. */
+  const AT_MOST = /^min\(\d(\.\d+)?rem, \d+px\)$/;
+  const IN_BARS = [".badge", ".rail-item", ".file-view-bar h2"];
 
   it("are in rem or follow the words around them, never in px, in every stylesheet and in what stands before the app is drawn", () => {
     const opening = /<style>([^]*)<\/style>/.exec(read("index.html"))[1];
     const px = [...sheets.map((file) => [file, read(file)]), ["index.html", opening]].flatMap(([file, text]) =>
       parseCss(text).flatMap((rule) =>
-        ["font-size", "font"].filter((p) => /\dpx/.test(rule.decl[p] ?? "") && rule.decl[p] !== TOUCH_FIELD).map((p) => `${file} ${rule.selectors.join(", ")} { ${p}: ${rule.decl[p]} }`),
+        ["font-size", "font"].filter((p) => /\dpx/.test(rule.decl[p] ?? "") && rule.decl[p] !== TOUCH_FIELD && !(AT_MOST.test(rule.decl[p]) && rule.selectors.every((s) => IN_BARS.includes(s)))).map((p) => `${file} ${rule.selectors.join(", ")} { ${p}: ${rule.decl[p]} }`),
       ),
     );
     expect(px).toEqual([]);

@@ -405,12 +405,12 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 @media (hover: hover) { .rail-item:hover { background: rgba(var(--glass-rgb), 0.5); } }
 .rail-item.active { background: var(--purple-tint); color: var(--purple-dark); font-weight: 600; }
 .rail-icon { position: relative; display: grid; place-items: center; height: 30px; }
-/* (On an icon: as it grows with its number it goes up and to the right, so that the icon is still seen.) */
+/* (On an icon: as it grows with its number it goes up and to the right, and no further than 14px of words, so that the icon is still seen.) */
 .badge {
-  position: absolute; top: calc(2px - 0.5rem); right: max(-26px, 20px - 2rem); min-width: 1.1875rem; height: 1.1875rem; padding: 0 0.3125rem; border-radius: 0.625rem;
-  background: var(--badge-bg); color: var(--on-accent); font-size: 0.75rem; font-weight: 600; display: grid; place-items: center; line-height: 1;
+  position: absolute; top: calc(2px - 8em / 12); right: max(-26px, 20px - 32em / 12); min-width: calc(19em / 12); height: calc(19em / 12); padding: 0 calc(5em / 12); border-radius: calc(10em / 12);
+  background: var(--badge-bg); color: var(--on-accent); font-size: min(0.75rem, 14px); font-weight: 600; display: grid; place-items: center; line-height: 1;
 }
-.badge.inline { position: static; flex: none; }
+.badge.inline { position: static; flex: none; font-size: 0.75rem; }
 .watch-dot { flex: none; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--ink-3); }
 
 .list-col {
@@ -1157,7 +1157,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* Under a reply that looked things up: one quiet line, which opens the words and the messages found when there are any. */
 .msg-lookups { font-size: 0.75rem; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-lookups > button {
-  padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
+  padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left;
   text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--line-strong); text-underline-offset: 3px;
 }
 @media (hover: hover) { .msg-lookups > button:hover { color: var(--purple-dark); } }
@@ -1576,11 +1576,11 @@ html[data-kbd="3"] .emoji-picker > .emoji-grid { flex: 0 1 auto; min-height: 0; 
 .emoji-heading { display: flex; align-items: center; justify-content: space-between; font-size: 0.875rem; }
 .emoji-heading .icon-btn { width: 24px; height: 24px; }
 .emoji-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 0; }
-.emoji-tabs button { border: 0; background: transparent; border-radius: 7px; padding: 4px 6px; font-size: 0.75rem; white-space: nowrap; }
+.emoji-tabs button { border: 0; background: transparent; border-radius: 7px; min-height: 26px; padding: 4px 6px; font-size: 0.75rem; white-space: nowrap; }
 .emoji-tabs button[aria-selected="true"] { background: var(--purple-soft); color: var(--purple-dark); }
 /* (Six in a line, or as many as there is room for where 字号 makes them wider.) */
 .emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(2.25rem, (100% - 15px) / 6), 1fr)); gap: 3px; max-height: min(240px,32dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
-.emoji-grid button { border: 0; background: transparent; border-radius: 8px; font-size: 1.5rem; min-height: 36px; padding: 3px; }
+.emoji-grid button { border: 0; background: transparent; border-radius: 8px; font-size: 1.5rem; min-height: 42px; padding: 3px; }
 .emoji-grid button:focus-visible { background: var(--purple-soft); }
 @media (hover: hover) { .emoji-grid button:hover { background: var(--purple-soft); } }
 .mention-picker { width: min(340px,100%); max-height: min(300px,36dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; padding: 6px; }
@@ -2076,6 +2076,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 /* A phone on its side has no height for the mark over the rail: without it the last entry (设置) is whole. */
 @media (min-width: 641px) and (max-height: 430px) { .rail .brand-mark { display: none; } }
+/* (Nor for larger words in the narrow rail: 设置 is where they are made smaller again.) */
+@media (min-width: 641px) and (max-width: 860px) and (max-height: 430px) { .rail-item { font-size: min(0.6875rem, 11px); } }
 
 /* ───────── a phone: the rail becomes the tab bar along the bottom (AppShell.jsx shows it on the top-level lists only) */
 @media (max-width: 640px) {
@@ -2095,7 +2097,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   /* My Agent's own conversation: the header's second line is its model alone (it is changed there); 你的 Agent · 专属会话 and the dot give way,
      rather than both being cut to fragments (「你的 Age… · 演…」). */
   .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
-  .badge { right: max(-26px, 22px - 2rem); }
+  .badge { right: max(-26px, 22px - 32em / 12); }
   .side-col { left: 0; }
 }
 

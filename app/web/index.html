@@ -22,7 +22,7 @@
          even that came (no `data-opening` at all), a while is all there is to go by. Its link then loads the page again without any script. -->
     <style>
       .opening { position: fixed; inset: 0; display: grid; background: #f1effd; color: #585571; font: 0.875rem/1.5 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
-      .opening p { position: relative; grid-area: 1 / 1; margin: auto; text-align: center; animation: opening 0.3s 0.5s backwards; }
+      .opening p { position: relative; grid-area: 1 / 1; margin: auto; padding: 0 16px; text-align: center; animation: opening 0.3s 0.5s backwards; }
       .opening [role="alert"], [data-opening="said"] .opening [role="status"] { visibility: hidden; }
       [data-opening="said"] .opening [role="alert"] { visibility: visible; animation: none; }
       :root:not([data-opening]) .opening [role="status"] { animation: opening 0.3s 0.5s backwards, unsaid 0s 20s forwards; }

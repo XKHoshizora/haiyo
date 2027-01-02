@@ -4,7 +4,8 @@
   flex: none; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); touch-action: none;
   padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(6px + env(safe-area-inset-left));
 }
-.file-view-bar h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; }
+/* (Beside 下载 on a phone there is room for so much of a name and no more.) */
+.file-view-bar h2 { flex: 1; min-width: 0; margin: 0; font-size: min(1rem, 20px); }
 .file-view-back { flex: none; width: 44px; height: 44px; }
 .file-view .btn { flex: none; }
 .file-view .pills { padding: 8px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left)); }
