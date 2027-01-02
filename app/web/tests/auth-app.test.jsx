@@ -327,7 +327,7 @@ describe("sign-in", () => {
     const api = fakeApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(401, code))) });
     mount(api);
     await screen.findByTestId("app");
-    act(() => layers[0].closeWith4001());
+    await closeWith4001(layers[0]);
     await screen.findByText(EXPIRED_NOTICE);
     typeInto("邮箱", "ann@x.com");
     typeInto("密码", "correct horse");
@@ -1115,7 +1115,7 @@ describe("forgot and reset password", () => {
     submit("重置密码");
     await screen.findByText("密码已重置，请用新密码登录。");
     expect([place(), window.history.length]).toEqual(["/signin", entries]);
-    act(() => layers[0].closeWith4001());
+    await closeWith4001(layers[0]);
     expect(screen.getByRole("heading", { name: "密码已重置" })).toBeTruthy();
     const go = (path) =>
       act(() => {
@@ -1278,7 +1278,7 @@ describe("session lifecycle", () => {
     mount(api, () => <SignOutProbe />);
     fireEvent.click(await screen.findByText("probe-sign-out"));
     await waitFor(() => expect(api.signOut).toHaveBeenCalled());
-    act(() => layers[0].closeWith4001());
+    await closeWith4001(layers[0]);
     await act(async () => answer({ success: true }));
     await screen.findByRole("button", { name: "登录" });
     expect(screen.queryByText(EXPIRED_NOTICE)).toBeNull();
@@ -1291,7 +1291,7 @@ describe("session lifecycle", () => {
     fireEvent.click(await screen.findByText("probe-sign-out"));
     await waitFor(() => expect(api.signOut).toHaveBeenCalled());
     await act(async () => {});
-    act(() => layers[0].closeWith4001());
+    await closeWith4001(layers[0]);
     await screen.findByText(EXPIRED_NOTICE);
   });
 
