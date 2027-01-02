@@ -151,10 +151,10 @@ describe("conversation list", () => {
     expect(screen.getByRole("button", { name: /添加好友/ })).toBeTruthy();
     await openChat("周末小组");
     fireEvent.click(screen.getByRole("button", { name: "群资料" }));
-    // (the list header's brand name stays; and 添加成员 says whom its creator can add: friends, and Agents of their own)
+    // (the list header's brand name stays)
     for (const part of [".list-col .menu", ".list-col .search", ".list-col .rows", ".main-col", ".side-col"]) {
       const node = document.querySelector(part);
-      expect((node.textContent + (node.querySelector("input,textarea")?.placeholder ?? "")).replace("只能添加你的好友和你自己的 Agent", "")).not.toMatch(/Agent|主人|插话/);
+      expect(node.textContent + (node.querySelector("input,textarea")?.placeholder ?? "")).not.toMatch(/Agent|主人|插话/);
     }
     type("@");
     expect(document.querySelector(".composer").textContent).not.toMatch(/Agent|主人/);

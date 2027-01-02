@@ -2,14 +2,14 @@
 // Where the focus goes when a dialog's own action ends it (fix round 1, I1 + I2): never on <body>, and the person hears one thing.
 // - The action changes the page (退出群聊): the focus goes where the new page puts it, and the page is said
 //   once — by its heading taking the focus, or else by the page announcer.
-// - The page stays but the control that opened the dialog went with the action (删除供应商, 移除成员, 解除好友): the focus goes to the
+// - The page stays but the control that opened the dialog went with the action (删除供应商, 移出成员, 解除好友): the focus goes to the
 //   nearest place left of where that control was; the action's own toast is the one thing said, the page announcer says nothing.
 // The person uses the keyboard (every press focuses what it presses first). One column is modelled as in tests/route-focus.test.jsx.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, ME_ID, direct, emptySocial, group, providerOf, syncOf, wire, MODELS } from "./fixtures.js";
-import { PEOPLE, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { PEOPLE, flush, installBrowser, memberRow, openApp, push } from "./harness.jsx";
 import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
 
 const ONE_COLUMN = "(max-width: 860px)";
@@ -97,7 +97,7 @@ describe("a dialog's action changes the page", () => {
 describe("a dialog's action removes the control that opened it; the page stays", () => {
   beforeEach(() => windowOf(1280));
 
-  it("移除成员 › 确认移除: the focus stays in the member list, never <body>; the toast is the one thing said", async () => {
+  it("移出成员 › 确认移出: the focus stays in the member list, never <body>; the toast is the one thing said", async () => {
     let members = [{ id: ME_ID, role: "speaker", isCreator: true }, { id: ANN, role: "speaker", isCreator: false }, { id: BO, role: "speaker", isCreator: false }];
     const removeMember = vi.fn(async () => {
       members = members.filter((m) => m.id !== ANN);
@@ -106,17 +106,17 @@ describe("a dialog's action removes the control that opened it; the page stays",
     await openApp({ sync: () => syncOf([group(G1, { members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")]), social: social(), api: { removeMember } });
     await press(row("周末小组"));
     await press(screen.getByRole("button", { name: "群资料" }));
-    const memberRow = (name) => within(document.querySelector(".side-col")).getByText(name, { selector: ".member-rows strong" }).closest("li");
-    await press(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    await press(screen.getByRole("button", { name: "移出成员" }));
+    await press(within(memberRow("小安")).getByRole("button", { name: "移出小安" }));
     const said = listen();
-    await press(inDialog("确认移除"));
+    await press(screen.getByRole("button", { name: "确认移出" }));
     said.stop();
     expect(removeMember).toHaveBeenCalled();
-    // (The row of 小安 and its 移除 went with the action.)
-    expect(within(document.querySelector(".side-col")).queryByText("小安", { selector: ".member-rows strong" })).toBeNull();
+    // (The row of 小安 and its 移出 went with the action.)
+    expect([...document.querySelectorAll(".member-list strong")].map((x) => x.textContent)).toEqual(["你", "阿波"]);
     expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement.closest(".side-col")).toBeTruthy();
-    // (The neighbouring member, not some other row's 移除: the place nearest to where the removed one was.)
+    expect(document.activeElement.closest('[role="dialog"]')).toBeTruthy();
+    // (The neighbouring member, not some other row's 移出: the place nearest to where the removed one was.)
     expect(document.activeElement.matches(".member-rows li")).toBe(true);
     expect(document.activeElement.textContent).toContain("阿波");
     expect(said.toasts).toEqual(["已将小安移出群聊"]);

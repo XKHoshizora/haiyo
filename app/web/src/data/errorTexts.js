@@ -107,7 +107,7 @@ const GROUPS = {
     cannot_send: "你现在不能在这个群里发言，所以也不能发公告。",
   },
   remove: {
-    forbidden: "只有群主可以移除成员。",
+    forbidden: "只有群主可以把成员移出群聊。",
     not_found: "这位成员已经不在群里了。",
   },
   leave: {

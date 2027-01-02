@@ -16,7 +16,7 @@ import { copiedText, plainText } from "../src/pages/messageActions.js";
 import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
 import { parseCss, read, rulesFor } from "./css-rules.js";
 import { ANN, BO, D1, G1, ME_ID, PRINCIPALS, direct, emptySocial, group, principal, syncOf, wire } from "./fixtures.js";
-import { PEOPLE, button, click, dialog, flush, goChats, goContacts, inMain, installBrowser, openApp, push, rowNames, toastText } from "./harness.jsx";
+import { PEOPLE, button, click, dialog, faceOf, flush, goChats, goContacts, inMain, installBrowser, openApp, push, rowNames, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -470,8 +470,7 @@ describe("a card answered now shows the names it says now", () => {
     await openApp({ sync: () => ({ ...syncOf([conv], [], principals), social: { enabled: true } }), api: { agentCard }, handlers: { agentContacts: () => ({ mine: [], waiting: [] }) } });
     await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
     await click(button("群资料"));
-    const row = [...document.querySelectorAll(".side-col .member-rows li")].find((li) => li.querySelector(`[data-agent], .identity-line`)?.textContent.includes(principals.find((p) => p.id === AGG).remark ?? "厨师"));
-    await click(row.querySelector("button"));
+    await click(faceOf(principals.find((p) => p.id === AGG).remark ?? "厨师").querySelector("button"));
     expect(agentCard).toHaveBeenCalledWith(AGG);
     return within([...document.querySelectorAll('[role="dialog"]')].at(-1));
   };

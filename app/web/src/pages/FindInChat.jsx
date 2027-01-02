@@ -6,21 +6,18 @@ import { pictureSmallUrl } from "../api/routes.js";
 import { useStore } from "../data/store.jsx";
 import { searchHitView } from "../data/viewmodel.js";
 import { File, Image, Link, X } from "../icons.js";
-import { entity, isAgent, nameOf, senderName } from "../state/selectors.js";
-import { groupMembers } from "../state/nameOrder.js";
-import { isGroupConv, matchesPerson } from "../state/social.js";
+import { isAgent, senderName } from "../state/selectors.js";
+import { isGroupConv } from "../state/social.js";
 import { DiagramFrom } from "../ui/DiagramBlock.jsx";
 import { LayerViewerProvider, useImageViewer, viewerImages } from "../ui/ImageViewer.jsx";
 import { withoutBidiControls } from "../ui/markdownRules.js";
-import { useTouchScreen } from "../ui/pointer.js";
-import { Avatar, Btn, IdentityLine, Modal, Tag } from "../ui/primitives.jsx";
+import { Btn, Tag } from "../ui/primitives.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { usePictureLoad } from "../ui/usePictureLoad.js";
 import { WideTable } from "../ui/WideTable.jsx";
 import { ChatCalendar } from "./ChatCalendar.jsx";
 import { ForwardedTag } from "./Forwarded.jsx";
-import { SearchField } from "./GroupModals.jsx";
-import { FOLD_OVER } from "./GroupProfile.jsx";
+import { MemberList } from "./GroupMembers.jsx";
 import { SentFile } from "./Messages.jsx";
 import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
 
@@ -71,42 +68,10 @@ export function FindPresses({ conv, filter, onFilter, onDay, onKeyDown }) {
           return <button key={kind} type="button" className={on ? "active" : undefined} aria-pressed={on} onClick={press(() => onFilter({ kind: on ? null : kind }))}>{label}</button>;
         })}
       </WideTable>
-      {open === "member" && <MemberChooser conv={conv} onClose={close} onPick={(from) => { close(); onFilter({ from }); }} />}
+      {/* (The people and Agents in the group now, me too.) */}
+      {open === "member" && <MemberList conv={conv} title="成员" onClose={close} onPick={(from) => { close(); onFilter({ from }); }} />}
       {open === "day" && <ChatCalendar conv={conv} onClose={close} onPick={(seq) => { close(); onDay(seq); }} />}
     </>
-  );
-}
-
-/** Whose words are looked for: the people and Agents in the group now, me too, in its own page's order. */
-function MemberChooser({ conv, onPick, onClose }) {
-  const { state } = useStore();
-  const [query, setQuery] = useState("");
-  const touch = useTouchScreen();
-  const ids = groupMembers(state, conv);
-  const shown = ids.filter((id) => {
-    const who = entity(state, id);
-    return matchesPerson({ name: nameOf(state, id), displayName: who?.displayName, handle: who?.handle ?? "" }, query);
-  });
-  const many = ids.length > FOLD_OVER;
-  return (
-    <Modal title="成员" steady={many} onClose={onClose}>
-      {/* (On a touch screen the box waits for a tap: the keyboard would cover the names.) */}
-      {many && <SearchField value={query} onChange={setQuery} label="搜索成员" focused={!touch} />}
-      {shown.length === 0 && <p className="muted" role="status">没有匹配的成员</p>}
-      <ul className="member-rows people-rows">
-        {shown.map((id) => (
-          <li key={id}>
-            <button type="button" className="member-open" onClick={() => onPick(id)}>
-              <Avatar id={id} size={40} />
-              <span className="member-body">
-                <IdentityLine id={id} />
-                <span className="muted">{entity(state, id)?.handle ?? ""}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </Modal>
   );
 }
 

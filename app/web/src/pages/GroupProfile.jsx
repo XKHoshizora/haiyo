@@ -1,136 +1,19 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { groupErrorText } from "../data/errorTexts.js";
-import { pauseLabel, resumeLabel } from "../data/friendCopy.js";
-import { externalOf } from "../data/viewmodel.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
-import { convTitle, entity, isAgent, isMyAgent, nameOf } from "../state/selectors.js";
-import { groupMembers } from "../state/nameOrder.js";
-import { groupFull, groupTakesChanges, pictureConv } from "../state/social.js";
+import { convTitle, isMyAgent, nameOf } from "../state/selectors.js";
+import { groupTakesChanges, pictureConv } from "../state/social.js";
 import { useUp } from "../state/appHistory.js";
-import { Avatar, ConvAvatar, Tag, Btn, Field, IdentityLine, KV, Reason, focusInvalid } from "../ui/primitives.jsx";
-import { AgentPicker, groupAgentError } from "./AgentFriends.jsx";
+import { ConvAvatar, Btn, Field, KV, focusInvalid } from "../ui/primitives.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
-import { AddMemberModal, HandOverModal, LeaveModal, RemoveMemberModal, heirsOf } from "./GroupModals.jsx";
+import { GroupMembers, begunWithAgents } from "./GroupMembers.jsx";
+import { HandOverModal, LeaveModal, heirsOf } from "./GroupModals.jsx";
 import { GroupNotice } from "./GroupNotice.jsx";
 import { FaceButton } from "./FaceButton.jsx";
-import { LookAvatarButton } from "./LookPicture.jsx";
-import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
-import { MemberSheet, memberOpens } from "./PersonProfile.jsx";
 import { ChatChoices, SidePanel } from "./SidePanel.jsx";
 import { useAction } from "./useAction.js";
-
-/** An Agent's intro and field, as one line ("" for a person, or an Agent with neither). */
-const aboutOf = (state, id) => {
-  const agent = state.agents[id];
-  return agent ? [agent.intro, agent.field].filter(Boolean).join(" · ") : "";
-};
-
-/** A group begun with Agents: its members have controls of their own. */
-const begunWithAgents = (conv) => conv.social?.kind === "group";
-/** Whether those controls are here: the site's switch for groups of Agents. */
-const agentControls = (state, conv) => begunWithAgents(conv) && groupTakesChanges(state, conv);
-
-/** With more members than FOLD_OVER the list shows the first FOLD_TO and my own Agents (they have controls here), and one button shows everybody,
- * and folds them again: what stands under the list stays within reach. */
-export const FOLD_OVER = 12;
-const FOLD_TO = 10;
-
-/** What I may do to a member, at the end of the row. In a group begun with Agents each Agent's owner stops it and takes it out in one tap, and
- * the maker takes anybody out; in any other the creator removes anyone else and an Agent's owner their own, asked first. */
-function MemberActions({ conv, id, onRemove }) {
-  const { state, actions } = useStore();
-  const { busy, run } = useAction();
-  const creator = conv.admin === ME;
-  const mine = isMyAgent(state, id);
-  if (!begunWithAgents(conv)) return id !== ME && (creator || mine) ? <Btn small onClick={onRemove}>移除</Btn> : null;
-  if (!agentControls(state, conv)) return null;
-  const name = nameOf(state, id);
-  const change = (work) => run("change", work, groupAgentError);
-  const takeOut = () => change(() => actions.removeGroupAgent(conv.id, id));
-  if (mine) {
-    const stopped = Boolean(conv.social.paused?.includes(id));
-    return (
-      <>
-        <Btn small disabled={busy !== null} onClick={() => change(() => actions.pauseGroupAgent(conv.id, id, !stopped))}>{stopped ? resumeLabel(name) : pauseLabel(name)}</Btn>
-        <Btn small disabled={busy !== null} onClick={takeOut}>让{name}退出</Btn>
-      </>
-    );
-  }
-  return creator && id !== ME ? <Btn small disabled={busy !== null} onClick={isAgent(state, id) ? takeOut : onRemove}>移出{name}</Btn> : null;
-}
-
-function Members({ conv }) {
-  const { state } = useStore();
-  const [dialog, setDialog] = useState(null); // {kind: "add" | "pull"} | {kind: "remove" | "open", id}
-  const [all, setAll] = useState(false);
-  const close = () => setDialog(null);
-  // (Me first, then the creator, then the people by the name shown, each Agent after its owner: state/nameOrder.js.)
-  const ids = groupMembers(state, conv);
-  const long = ids.length > FOLD_OVER;
-  const folded = long && !all;
-  const full = groupFull(ids.length);
-  const shown = folded ? ids.filter((id, i) => i < FOLD_TO || isMyAgent(state, id)) : ids;
-  // (Folded again: the rows over the button are gone, and the page with them. The button that was pressed stays in sight.)
-  const fold = useRef(null);
-  const wasAll = useRef(false);
-  useLayoutEffect(() => {
-    if (wasAll.current && !all) fold.current?.scrollIntoView({ block: "nearest" });
-    wasAll.current = all;
-  }, [all]);
-  return (
-    <>
-      <h3>群成员</h3>
-      <ul className="member-rows people-rows">
-        {shown.map((id) => {
-          const agent = state.agents[id];
-          const about = aboutOf(state, id);
-          const face = (
-            <>
-              <Avatar id={id} size={40} />
-              <span className="member-body">
-                <IdentityLine id={id} extra={id === conv.admin ? <Tag tone="solid">群主</Tag> : null} />
-                <span className="muted">{entity(state, id)?.handle ?? ""}</span>
-                {about && <span className="muted">{about}</span>}
-              </span>
-            </>
-          );
-          return (
-            <li key={id}>
-              {/* A member that opens (a person's profile, an Agent's card) is a button of its own, apart from the row's controls. An Agent whose card
-                  the site's switch keeps shut: with a look I may see, the button that opens it (with 举报这张形象). */}
-              {memberOpens(state, id) ? (
-                <button type="button" className="member-open" onClick={() => setDialog({ kind: "open", id })}>
-                  {face}
-                </button>
-              ) : agent ? (
-                <LookAvatarButton agentId={id} className="member-open">{face}</LookAvatarButton>
-              ) : (
-                face
-              )}
-              <div className="member-actions">
-                {/* An Agent of mine: its model, switched right here (for every conversation it is in). */}
-                {agent?.mine && agent.loaded && !externalOf(state, id) && <AgentModelSwitch agentId={id} note={everywhereNote(nameOf(state, id))} />}
-                <MemberActions conv={conv} id={id} onRemove={() => setDialog({ kind: "remove", id })} />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="stack-actions">
-        {long && <Btn ref={fold} aria-expanded={all} onClick={() => setAll(!all)}>{all ? "收起成员" : `查看全部 ${ids.length} 位成员`}</Btn>}
-        {agentControls(state, conv) && !full && <Btn onClick={() => setDialog({ kind: "pull" })}>拉 Agent 进群</Btn>}
-        {groupTakesChanges(state, conv) && !full && <Btn variant="primary" onClick={() => setDialog({ kind: "add" })}>添加成员</Btn>}
-        {full ? <Reason>{groupErrorText("add", { code: "group_full" })}</Reason> : !begunWithAgents(conv) && <Reason>只能添加你的好友和你自己的 Agent，群里最多 500 人。</Reason>}
-      </div>
-      {dialog?.kind === "add" && <AddMemberModal conv={conv} onClose={close} />}
-      {dialog?.kind === "pull" && <AgentPicker conv={conv} onClose={close} />}
-      {dialog?.kind === "remove" && <RemoveMemberModal conv={conv} memberId={dialog.id} onClose={close} />}
-      {dialog?.kind === "open" && <MemberSheet id={dialog.id} onClose={close} />}
-    </>
-  );
-}
 
 function Rename({ conv }) {
   const { actions, dispatch } = useStore();
@@ -221,7 +104,7 @@ function Leave({ conv }) {
   );
 }
 
-/** 群资料, the one page about a group (`/chat/<id>/info`): my own choices, who is in it, its name and picture, who can read it, and last what ends it for me. */
+/** 群资料, the one page about a group (`/chat/<id>/info`): who is in it, its notice, my own choices, its name and picture, who can read it, and last what ends it for me. */
 export function GroupProfile({ conv }) {
   const { state, dispatch, actions } = useStore();
   const creator = conv.admin === ME;
@@ -237,9 +120,9 @@ export function GroupProfile({ conv }) {
         <strong>{convTitle(state, conv)}</strong>
         <span className="muted">共 {conv.members.length} 位成员</span>
       </div>
-      <ChatChoices conv={conv} />
+      <GroupMembers conv={conv} />
       <GroupNotice conv={conv} />
-      <Members conv={conv} />
+      <ChatChoices conv={conv} />
       {creator && groupTakesChanges(state, conv) && (
         <>
           <Rename conv={conv} />
@@ -261,7 +144,7 @@ export function GroupProfile({ conv }) {
       )}
       <KV
         rows={[
-          // (The creator has the tag in the list, unless they only watch by now.)
+          // (The creator has the tag among the members, unless they only watch by now.)
           ...(conv.members.includes(conv.admin) ? [] : [["群主", nameOf(state, conv.admin)]]),
           ["谁能看到这里的消息", watchers.length ? `群成员，还有旁观的${watchers.join("、")}` : "群成员"],
         ]}

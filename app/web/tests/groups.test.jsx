@@ -35,15 +35,21 @@ import {
   click,
   dialog,
   elapse,
+  faceNames,
+  faceOf,
   flush,
   inSide,
   installBrowser,
   mainText,
+  memberRow,
   openApp,
+  openEverybody,
+  openTakeOut,
   push,
   rowNames,
   sideText,
   toastText,
+  topDialog,
 } from "./harness.jsx";
 
 const G2 = "00000000-0000-4000-8000-0000000000c4";
@@ -87,7 +93,9 @@ const openProfile = async (name = "周末小组") => {
   await openChat(name);
   await click(button("群资料"));
 };
-const memberRow = (name) => inSide().getByText(name, { selector: ".member-rows strong" }).closest("li");
+/** 移出成员, its question for the member named, and an answer to it. */
+const askOut = (name) => click(within(memberRow(name)).getByRole("button", { name: `移出${name}` }));
+const topButton = (name) => within(topDialog()).getByRole("button", { name });
 /** Every distinct toast text, in order. */
 function watchToasts() {
   const seen = [];
@@ -406,10 +414,12 @@ describe("the group page", () => {
     await openApp({ sync: baseSync, social: social() });
     await openProfile();
     expect(inSide().getByText("共 3 位成员")).toBeTruthy();
-    expect(memberRow("你").textContent).toContain("群主");
-    expect(memberRow("小安").textContent).not.toContain("群主");
+    expect(faceOf("你").textContent).toContain("群主");
     expect(inSide().getAllByText("群主")).toHaveLength(1);
     expect(sideText()).not.toMatch(/主人|拉黑冲突|发布状态|冻结/);
+    await openEverybody();
+    expect(memberRow("你").textContent).toContain("群主");
+    expect(memberRow("小安").textContent).not.toContain("群主");
   });
 
   const inOrder = (words) => {
@@ -419,7 +429,7 @@ describe("the group page", () => {
     expect(at).toEqual([...at].sort((a, b) => a - b));
   };
 
-  it("is one page behind the one button of the head: my own choices high, then who is in it, what its creator changes, who can read it, and 举报 and 退出群聊 last", async () => {
+  it("is one page behind the one button of the head: who is in it first, then my own choices, what its creator changes, who can read it, and 举报 and 退出群聊 last", async () => {
     // (It was three places: 会话资料, 群资料 › 群成员 and 群资料 › 群设置.)
     await openApp({ sync: baseSync, social: social() });
     await openChat("周末小组");
@@ -430,7 +440,7 @@ describe("the group page", () => {
     expect(inSide().queryByRole("tab")).toBeNull();
     // The chat stays beside it.
     expect(screen.getByLabelText("消息内容")).toBeTruthy();
-    inOrder(["周末小组", "消息免打扰", "置顶聊天", "群成员", "添加成员", "群名称", "群头像", "谁能看到这里的消息", "举报", "退出群聊"]);
+    inOrder(["周末小组", "群成员", "添加", "消息免打扰", "置顶聊天", "群名称", "群头像", "谁能看到这里的消息", "举报", "退出群聊"]);
     expect(inSide().getAllByRole("button").at(-1).textContent).toBe("退出群聊");
     // The same button closes it (one step back: the browser answers a moment later).
     await click(button("群资料"));
@@ -475,25 +485,74 @@ describe("the group page", () => {
     for (const name of ["举报", "退出群聊"]) expect(inSide().queryByRole("button", { name })).toBeNull();
   });
 
-  it("a long list is folded, with my own Agent still in it; one button shows everybody, and folds them again with itself in sight", async () => {
-    const crowd = Array.from({ length: 14 }, (_, i) => `00000000-0000-4000-8000-2${String(i).padStart(11, "0")}`);
-    const people = crowd.map((id, i) => ({ ...PRINCIPALS.find((p) => p.id === ANN), id, handle: `p${i}`, displayName: `同学${i + 1}` }));
-    const agent = { ...agentPrincipal(AG1), ownerId: ME_ID };
-    // (Somebody else's Agent comes last of all, past the fold; mine does too when I only watch.)
-    const members = [{ id: ME_ID, role: "observer", isCreator: false }, MEMBER(ANN, true), ...crowd.map((id) => MEMBER(id)), MEMBER(AG1)];
-    await openApp({ sync: () => syncOf([group(G1, { creatorId: ANN, myRole: "observer", members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")], [...PRINCIPALS, ...people, agent]), social: social() });
+  /** 小安's group of `n` classmates with me, my 小助手 and 阿波's 厨师 in it. */
+  const crowd = (n, mine = { role: "speaker" }) => {
+    const ids = Array.from({ length: n }, (_, i) => `00000000-0000-4000-8000-2${String(i).padStart(11, "0")}`);
+    const people = ids.map((id, i) => ({ ...PRINCIPALS.find((p) => p.id === ANN), id, handle: `p${i}`, displayName: i < 2 ? "同名" : `同学${i + 1}` }));
+    const agents = [{ ...agentPrincipal(AG1), ownerId: ME_ID }, { ...agentPrincipal(AG2, "cook", "厨师"), ownerId: BO }];
+    const members = [{ id: ME_ID, isCreator: false, ...mine }, MEMBER(ANN, true), MEMBER(BO), ...ids.map((id) => MEMBER(id)), MEMBER(AG1), MEMBER(AG2)];
+    return () => syncOf([group(G1, { creatorId: ANN, myRole: mine.role, members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")], [...PRINCIPALS, ...people, ...agents]);
+  };
+  const listed = () => [...document.querySelectorAll(".member-list li strong")].map((x) => x.textContent);
+
+  it("however many they are, the page shows three lines of faces and my own Agents; 查看全部 lists everybody, with a search and the people or the Agents alone", async () => {
+    await openApp({ sync: crowd(30), social: social() });
     await openProfile();
-    const names = () => [...document.querySelectorAll(".side-col .member-rows > li strong")].map((x) => x.textContent);
-    expect(names()).toHaveLength(11);
-    expect(names()[0]).toBe("小安");
-    expect(names().at(-1)).toBe("小助手");
-    await click(button("查看全部 16 位成员"));
-    expect(names()).toHaveLength(16);
-    expect(screen.queryByRole("button", { name: /^查看全部/ })).toBeNull();
-    const shown = vi.spyOn(Element.prototype, "scrollIntoView");
-    await click(button("收起成员"));
-    expect(names()).toHaveLength(11);
-    expect(shown.mock.contexts).toEqual([button("查看全部 16 位成员")]);
+    // (Fifteen places, 添加's among them.)
+    expect(document.querySelectorAll(".side-col .member-grid li")).toHaveLength(15);
+    expect(faceNames().slice(0, 4)).toEqual(["你", "小助手", "小安", "阿波"]);
+    expect(faceNames().at(-1)).toBe("添加");
+    expect([...document.querySelectorAll(".my-agents-here strong")].map((x) => x.textContent)).toEqual(["小助手"]);
+
+    await openEverybody();
+    expect(within(dialog()).getByRole("heading").textContent).toBe("群成员（35）");
+    expect(dialog().className).toContain("modal-steady");
+    expect(listed()).toHaveLength(35);
+    expect(within(dialog()).getAllByRole("tab").map((x) => x.textContent)).toEqual(["全部", "33 人", "2 个 Agent"]);
+    await click(within(dialog()).getByRole("tab", { name: "2 个 Agent" }));
+    expect(listed()).toEqual(["小助手", "厨师"]);
+    expect(memberRow("厨师").textContent).toContain("主人：阿波");
+    await click(within(dialog()).getByRole("tab", { name: "33 人" }));
+    expect(listed()).not.toContain("厨师");
+    const search = within(dialog()).getByLabelText("搜索成员");
+    fireEvent.change(search, { target: { value: "同学30" } });
+    expect(listed()).toEqual(["同学30"]);
+    // Two of one name are told apart by their account names; anybody else's says nothing.
+    expect(memberRow("同学30").textContent).not.toContain("@");
+    fireEvent.change(search, { target: { value: "同名" } });
+    expect([...document.querySelectorAll(".member-list li .muted")].map((x) => x.textContent)).toEqual(["@p0", "@p1"]);
+    fireEvent.change(search, { target: { value: "没有这个人" } });
+    expect(listed()).toEqual([]);
+    expect(dialog().textContent).toContain("没有匹配的成员");
+    // (Not its creator: nobody is mine to take out.)
+    expect(within(dialog()).queryByRole("button", { name: "移出成员" })).toBeNull();
+  });
+
+  it("a few need no search and no kinds", async () => {
+    await openApp({ sync: crowd(1), social: social() });
+    await openProfile();
+    await openEverybody();
+    expect(listed()).toHaveLength(6);
+    expect(dialog().className).not.toContain("modal-steady");
+    expect(within(dialog()).queryByLabelText("搜索成员")).toBeNull();
+    expect(within(dialog()).queryByRole("tab")).toBeNull();
+  });
+
+  it("a member opens from a face and from the list: their profile over it, and back to where I was", async () => {
+    await openApp({ sync: baseSync, social: social() });
+    await openProfile();
+    await click(within(faceOf("小安")).getByRole("button", { name: "小安" }));
+    expect(within(topDialog()).getByRole("heading", { name: "小安" })).toBeTruthy();
+    await click(topButton("关闭"));
+    expect(dialog()).toBeNull();
+    await openEverybody();
+    await click(within(memberRow("阿波")).getByRole("button"));
+    expect(within(topDialog()).getByRole("heading", { name: "阿波" })).toBeTruthy();
+    await click(topButton("关闭"));
+    expect(listed()).toEqual(["你", "阿波", "小安"]);
+    // Mine opens nothing.
+    expect(within(memberRow("你")).queryByRole("button")).toBeNull();
+    expect(within(faceOf("你")).queryByRole("button")).toBeNull();
   });
 
   it("lists me first, then the creator, then the people by the name shown (pinyin), each Agent right after its owner", async () => {
@@ -502,7 +561,9 @@ describe("the group page", () => {
     const sync = () => syncOf([group(G1, { creatorId: ANN, members, lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")], [...PRINCIPALS, { ...agentPrincipal(AG1), ownerId: ME_ID }]);
     await openApp({ sync, social: social() });
     await openProfile();
-    expect([...document.querySelectorAll(".side-col .member-rows > li strong")].map((x) => x.textContent)).toEqual(["你", "小助手", "小安", "阿波", "朵拉"]);
+    expect(faceNames()).toEqual(["你", "小助手", "小安", "阿波", "朵拉", "添加"]);
+    await openEverybody();
+    expect(listed()).toEqual(["你", "小助手", "小安", "阿波", "朵拉"]);
   });
 
   it("a block never freezes a human group: the page shows nothing about it", async () => {
@@ -535,7 +596,7 @@ describe("adding members", () => {
     fireEvent.click(dialogButton("完成"));
     await flush();
     expect(inSide().getByText("共 4 位成员")).toBeTruthy();
-    expect(memberRow("朵拉")).toBeTruthy();
+    expect(faceNames()).toContain("朵拉");
   });
 
   it("any member may add, not only the creator", async () => {
@@ -604,24 +665,43 @@ describe("adding members", () => {
 });
 
 describe("removing members", () => {
-  it("only the creator sees 移除; it asks first, and then removes", async () => {
+  const listedNames = () => [...document.querySelectorAll(".member-list li strong")].map((x) => x.textContent);
+
+  it("only the creator has 移出: everybody, each with it beside them; it asks first, then takes them out, and 完成 closes the list", async () => {
     const removeMember = vi.fn(async () => {
       env.sync = () => syncOf([direct(D1, ANN), group(G1, { members: [MEMBER(ME_ID, true), MEMBER(BO)], lastSeq: 2, readSeq: 1 })]);
       return { ok: true };
     });
     const { env } = await openApp({ sync: baseSync, social: social(), api: { removeMember } });
     await openProfile();
-    expect(within(memberRow("你")).queryByRole("button", { name: "移除" })).toBeNull();
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
-    expect(dialog().textContent).toContain("对方会立刻失去这个群聊的全部内容");
-    await click(dialogButton("取消"));
+    await openTakeOut();
+    expect(within(dialog()).getByRole("heading").textContent).toBe("移出成员");
+    expect(within(memberRow("你")).queryByRole("button")).toBeNull();
+    await askOut("小安");
+    expect(topDialog().textContent).toContain("对方会立刻失去这个群聊的全部内容");
+    await click(topButton("取消"));
     expect(removeMember).not.toHaveBeenCalled();
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
-    await click(dialogButton("确认移除"));
+    await askOut("小安");
+    await click(topButton("确认移出"));
     expect(removeMember).toHaveBeenCalledWith(G1, ANN);
     expect(toastText()).toBe("已将小安移出群聊");
+    // The list stays, for the next one.
+    expect(listedNames()).toEqual(["你", "阿波"]);
+    await click(topButton("完成"));
     expect(dialog()).toBeNull();
     expect(inSide().getByText("共 2 位成员")).toBeTruthy();
+  });
+
+  it("查看全部 shows them without it until 移出成员 is pressed; 完成 goes back to the list", async () => {
+    await openApp({ sync: baseSync, social: social() });
+    await openProfile();
+    await openEverybody();
+    expect(within(dialog()).queryByRole("button", { name: /^移出小安/ })).toBeNull();
+    await click(topButton("移出成员"));
+    expect(within(dialog()).getAllByRole("button", { name: /^移出(小安|阿波)$/ })).toHaveLength(2);
+    await click(topButton("完成"));
+    expect(within(dialog()).getByRole("heading").textContent).toBe("群成员（3）");
+    expect(within(dialog()).queryByRole("button", { name: /^移出小安/ })).toBeNull();
   });
 
   /** 小安 is out of the group, as the push says it. */
@@ -635,9 +715,11 @@ describe("removing members", () => {
     const removeMember = vi.fn();
     const { transport } = await openApp({ sync: baseSync, social: social(), api: { removeMember } });
     await openProfile();
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
+    await openTakeOut();
+    await askOut("小安");
     await annGone(transport);
-    expect(dialog()).toBeNull();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(listedNames()).toEqual(["你", "阿波"]);
     expect(toastText()).toBe("这位成员已经不在群里了。");
     expect(removeMember).not.toHaveBeenCalled();
   });
@@ -647,38 +729,40 @@ describe("removing members", () => {
     const { transport } = await openApp({ sync: baseSync, social: social(), api: { removeMember: vi.fn(() => answer.promise) } });
     await openProfile();
     const toasts = watchToasts();
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
-    await click(dialogButton("确认移除"));
+    await openTakeOut();
+    await askOut("小安");
+    await click(topButton("确认移出"));
     await annGone(transport);
-    expect(dialog()).toBeTruthy();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
     await act(async () => answer.resolve({ ok: true }));
     await flush();
     toasts.stop();
-    expect(dialog()).toBeNull();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     expect(toasts.seen).toEqual(["已将小安移出群聊"]);
   });
 
   it("a member who is not the creator has no remove or rename controls", async () => {
     await openApp({ sync: othersGroup, social: social() });
     await openProfile();
-    expect(inSide().queryByRole("button", { name: "移除" })).toBeNull();
+    expect(inSide().queryByRole("button", { name: "移出成员" })).toBeNull();
     expect(screen.queryByLabelText("群名称")).toBeNull();
     expect(document.querySelector(".side-hero strong").textContent).toBe("周末小组");
-    expect(memberRow("小安").textContent).toContain("群主");
+    expect(faceOf("小安").textContent).toContain("群主");
     expect(screen.getByRole("button", { name: "退出群聊" })).toBeTruthy();
   });
 
   it.each([
-    ["forbidden", 403, "只有群主可以移除成员。"],
+    ["forbidden", 403, "只有群主可以把成员移出群聊。"],
     ["not_found", 404, "这位成员已经不在群里了。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
   ])("a refusal (%s) is a Chinese toast", async (code, status, text) => {
     await openApp({ sync: baseSync, social: social(), api: { removeMember: vi.fn(async () => Promise.reject(apiError(status, code))) } });
     await openProfile();
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
-    await click(dialogButton("确认移除"));
+    await openTakeOut();
+    await askOut("小安");
+    await click(topButton("确认移出"));
     expect(toastText()).toBe(text);
-    expect(dialog()).not.toBeNull();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
   });
 });
 
@@ -721,7 +805,6 @@ describe("Agents in a group (batch 2C)", () => {
     const addMember = vi.fn(async () => ({ ok: true }));
     await openApp({ sync: withAgents(CREATED), social: social(), api: { addMember }, handlers });
     await openProfile();
-    expect(sideText()).toContain("只能添加你的好友和你自己的 Agent，群里最多 500 人。");
     await click(button("添加成员"));
     expect(namesIn("可添加的好友")).toEqual(["朵拉"]);
     expect(within(dialog()).getByRole("heading", { name: "我的 Agent" })).toBeTruthy();
@@ -825,7 +908,7 @@ describe("Agents in a group (batch 2C)", () => {
     expect(dialog().textContent).toContain("没有可以添加的好友或 Agent：你的好友都已在群里，或被你拉黑了；你的 Agent 都已在群里。");
   });
 
-  it("an Agent's row carries the Agent tag, its owner, and its intro · field; 共 N 位成员 counts everyone, the chat header people and Agents", async () => {
+  it("an Agent carries the Agent tag and its owner, on its face and in the list; 共 N 位成员 counts everyone, the chat header people and Agents", async () => {
     await openApp({ sync: withAgents(CREATED), social: social(), handlers });
     await openChat("周末小组");
     const counts = document.querySelector(".main-col .chat-title .head-counts");
@@ -833,24 +916,25 @@ describe("Agents in a group (batch 2C)", () => {
     expect(counts.textContent).not.toMatch(/真人/);
     await openProfile();
     expect(inSide().getByText("共 5 位成员")).toBeTruthy();
+    expect(within(faceOf("安的助手")).getByText("Agent", { selector: ".tag" })).toBeTruthy();
+    expect(faceOf("小安").querySelector(".tag")).toBeNull();
+    await openEverybody();
     const theirs = memberRow("安的助手");
     expect(within(theirs).getByText("Agent", { selector: ".tag" })).toBeTruthy();
     expect(theirs.textContent).toContain("主人：小安");
-    expect(theirs.textContent).toContain("@annbot");
-    expect(theirs.textContent).toContain("帮小安记事 · 记事");
     expect(memberRow("书记员").textContent).toContain("主人：你");
-    expect(memberRow("书记员").textContent).toContain("记下要点");
     expect(memberRow("小安").textContent).not.toMatch(/主人|Agent/);
-    // 群资料 > 群成员: nobody is labelled a person (the creator's tag and the Agent's stay).
+    // Nobody is labelled a person (the creator's tag and the Agent's stay).
     expect(document.body.textContent).not.toContain("真人");
     expect(inSide().getAllByText("群主").length).toBeGreaterThan(0);
   });
 
-  it("移除: the creator sees it on everyone else, Agents included", async () => {
+  it("移出: the creator has it on everyone else, Agents included", async () => {
     await openApp({ sync: withAgents(CREATED), social: social(), handlers });
     await openProfile();
-    for (const name of ["小安", "阿波", "书记员", "安的助手"]) expect(within(memberRow(name)).getByRole("button", { name: "移除" })).toBeTruthy();
-    expect(within(memberRow("你")).queryByRole("button", { name: "移除" })).toBeNull();
+    await openTakeOut();
+    for (const name of ["小安", "阿波", "书记员", "安的助手"]) expect(within(memberRow(name)).getByRole("button", { name: `移出${name}` })).toBeTruthy();
+    expect(within(memberRow("你")).queryByRole("button", { name: /^移出/ })).toBeNull();
   });
 
   it.each([
@@ -861,21 +945,22 @@ describe("Agents in a group (batch 2C)", () => {
     const removeMember = vi.fn();
     await openApp({ sync: withAgents(CREATED), social: social(), api: { removePerson, removeMember }, handlers });
     await openProfile();
-    await click(within(memberRow("小安")).getByRole("button", { name: "移除" }));
-    expect(dialog().textContent).toContain("小安（@ann）的 Agent（安的助手）也在群里，要一起移出吗？");
+    await openTakeOut();
+    await askOut("小安");
+    expect(topDialog().textContent).toContain("小安（@ann）的 Agent（安的助手）也在群里，要一起移出吗？");
     // Taking them all is the first answer, and nothing is sent before one of the two is picked.
-    expect([...dialog().querySelectorAll(".stack-actions button")].map((b) => b.textContent)).toEqual(["连同 Agent 一起移出", "只移出小安，Agent 留下"]);
-    expect(within(dialog()).queryByRole("button", { name: "确认移除" })).toBeNull();
+    expect([...topDialog().querySelectorAll(".stack-actions button")].map((b) => b.textContent)).toEqual(["连同 Agent 一起移出", "只移出小安，Agent 留下"]);
+    expect(within(topDialog()).queryByRole("button", { name: "确认移出" })).toBeNull();
     expect(removePerson).not.toHaveBeenCalled();
-    await click(dialogButton(answer));
+    await click(topButton(answer));
     expect(removePerson).toHaveBeenCalledTimes(1);
     expect(removePerson).toHaveBeenCalledWith(G1, ANN, keeps);
     expect(removeMember).not.toHaveBeenCalled();
     expect(toastText()).toBe("已将小安移出群聊");
-    expect(dialog()).toBeNull();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
   });
 
-  it("an owner who is not the creator may remove their own Agent and nobody else (asked first); someone else's Agent has no 移除", async () => {
+  it("an owner who is not the creator may remove their own Agent and nobody else (asked first), in the page itself; the list has no 移出成员", async () => {
     const members = [MEMBER(ANN, true), MEMBER(ME_ID), MEMBER(BO), MEMBER(AG3), MEMBER(OAG)];
     const removeMember = vi.fn(async () => {
       env.sync = withAgents(members.filter((m) => m.id !== AG3), ANN);
@@ -883,13 +968,19 @@ describe("Agents in a group (batch 2C)", () => {
     });
     const { env } = await openApp({ sync: withAgents(members, ANN), social: social(), api: { removeMember }, handlers });
     await openProfile();
-    for (const name of ["你", "小安", "阿波", "安的助手"]) expect(within(memberRow(name)).queryByRole("button", { name: "移除" })).toBeNull();
-    await click(within(memberRow("书记员")).getByRole("button", { name: "移除" }));
+    expect(inSide().queryByRole("button", { name: "移出成员" })).toBeNull();
+    await openEverybody();
+    expect(within(dialog()).queryByRole("button", { name: /移出/ })).toBeNull();
+    await click(topButton("关闭"));
+    const mine = [...document.querySelectorAll(".my-agents-here li")];
+    expect(mine.map((li) => li.querySelector("strong").textContent)).toEqual(["书记员"]);
+    await click(within(mine[0]).getByRole("button", { name: "移出" }));
     expect(removeMember).not.toHaveBeenCalled();
-    await click(dialogButton("确认移除"));
+    await click(dialogButton("确认移出"));
     expect(removeMember).toHaveBeenCalledWith(G1, AG3);
     expect(toastText()).toBe("已将书记员移出群聊");
     expect(inSide().getByText("共 4 位成员")).toBeTruthy();
+    expect(inSide().queryByRole("heading", { name: "我的 Agent" })).toBeNull();
   });
 
   it("the creator leaving is told the earliest remaining person takes over, never an Agent", async () => {
@@ -954,16 +1045,17 @@ describe("Agents in a group (batch 2C)", () => {
     const removeMember = vi.fn(async () => Promise.reject(apiError(403, "forbidden")));
     await openApp({ sync: withAgents(CREATED), social: social(), api: { removeMember }, handlers });
     await openProfile();
-    await click(within(memberRow("安的助手")).getByRole("button", { name: "移除" }));
-    expect(dialog().textContent).toContain("把 安的助手 移出群聊？安的助手将不再在这个群里回复。");
-    expect(dialog().textContent).not.toContain("对方会立刻失去");
-    await click(dialogButton("确认移除"));
+    await openTakeOut();
+    await askOut("安的助手");
+    expect(topDialog().textContent).toContain("把 安的助手 移出群聊？安的助手将不再在这个群里回复。");
+    expect(topDialog().textContent).not.toContain("对方会立刻失去");
+    await click(topButton("确认移出"));
     expect(toastText()).toBe("只有群主和 Agent 的主人可以把 Agent 移出群聊。");
-    await click(dialogButton("取消"));
-    await click(within(memberRow("阿波")).getByRole("button", { name: "移除" }));
-    expect(dialog().textContent).toContain("对方会立刻失去这个群聊的全部内容");
-    await click(dialogButton("确认移除"));
-    expect(toastText()).toBe("只有群主可以移除成员。");
+    await click(topButton("取消"));
+    await askOut("阿波");
+    expect(topDialog().textContent).toContain("对方会立刻失去这个群聊的全部内容");
+    await click(topButton("确认移出"));
+    expect(toastText()).toBe("只有群主可以把成员移出群聊。");
   });
 });
 

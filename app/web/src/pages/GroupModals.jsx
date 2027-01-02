@@ -5,6 +5,7 @@ import { useStore } from "../data/store.jsx";
 import { groupErrorText, socialErrorText } from "../data/errorTexts.js";
 import { groupTitle } from "../auth/validation.js";
 import { ME } from "../data/identities.js";
+import { Search } from "../icons.js";
 import { accountOf, convTitle, entity, isAgent, myAgents, nameOf, ownNameOf, ownerNameOf, ownerOf, shownNameOf } from "../state/selectors.js";
 import { byShownName, rowsByName } from "../state/nameOrder.js";
 import { CONTACT_KINDS, eligibleFriends, friendIds, friendsRead, groupFull, iBlocked, matchesPerson, myOwnAgentRows } from "../state/social.js";
@@ -17,12 +18,13 @@ import { ReadFailure } from "./ReadFailure.jsx";
 import { useFriends } from "./useFriends.js";
 import { useAction } from "./useAction.js";
 
-/** `focused`: whether the dialog opens with the focus in it. */
+/** The search over the people or Agents of a dialog, by name or account name. `focused`: whether the dialog opens with the focus in it. */
 export function SearchField({ value, onChange, label = "搜索好友", focused = true }) {
   return (
-    <Field label={label}>
-      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder="名字或账号" autoComplete="off" data-autofocus={focused ? "" : undefined} />
-    </Field>
+    <label className="search">
+      <Search size={18} aria-hidden="true" />
+      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={label} aria-label={label} autoComplete="off" data-autofocus={focused ? "" : undefined} />
+    </label>
   );
 }
 
@@ -275,7 +277,7 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
   if (theirs.length) {
     const names = namesOf(state, theirs);
     return (
-      <Modal title={`移除${name}`} onClose={onClose} locked={busy !== null} footer={<Btn data-autofocus disabled={busy !== null} onClick={onClose}>取消</Btn>}>
+      <Modal title={`移出${name}`} onClose={onClose} locked={busy !== null} footer={<Btn data-autofocus disabled={busy !== null} onClick={onClose}>取消</Btn>}>
         <p>{name}{handle}的 Agent（{names}）也在群里，要一起移出吗？</p>
         <p className="muted">一起移出后，{name}就看不到这个群了。Agent 留下的话，{name}还能旁观和发言，有人邀请才能重新加入。</p>
         <div className="stack-actions">
@@ -287,13 +289,13 @@ export function RemoveMemberModal({ conv, memberId, onClose }) {
   }
   return (
     <Modal
-      title={`移除${name}`}
+      title={`移出${name}`}
       onClose={onClose}
       footer={
         <>
           <Btn data-autofocus onClick={onClose}>取消</Btn>
           <Btn variant="danger" disabled={busy !== null} onClick={confirm}>
-            {busy !== null ? "处理中…" : "确认移除"}
+            {busy !== null ? "处理中…" : "确认移出"}
           </Btn>
         </>
       }

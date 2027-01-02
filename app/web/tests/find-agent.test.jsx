@@ -8,7 +8,7 @@ import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, BO, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, direct, group, syncOf, wire } from "./fixtures.js";
-import { DORA, NOW, PEOPLE, button, click, dialog, elapse, flush, goContacts, inMain, inSide, installBrowser, openApp, push, toastText } from "./harness.jsx";
+import { DORA, NOW, PEOPLE, button, click, dialog, elapse, faceOf, flush, goContacts, inMain, inSide, installBrowser, memberRow, openApp, openTakeOut, push, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
 afterEach(() => {
@@ -584,17 +584,22 @@ const openMembers = async () => {
   await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
   await click(button("群资料"));
 };
-const memberRow = (name) => inSide().getByText(name, { selector: ".member-rows strong" }).closest("li");
+/** A member's face as what opens them. */
+const face = (name) => within(faceOf(name)).getByRole("button");
+const shut = (name) => within(faceOf(name)).queryByRole("button") === null;
 const GROUP_PRINCIPALS = [...PRINCIPALS, MY_AGENT, GROUP_AGENT];
 
 describe("an Agent in a group (D1, D10)", () => {
-  it("each member other than me is a button of its own, apart from 移除, reachable by the keyboard", async () => {
+  it("each member other than me is a button of its own, apart from 移出, reachable by the keyboard", async () => {
     await open({ convs: [groupWith([AGG, AG1]), agentConv(A1, AG1)], principals: GROUP_PRINCIPALS, handlers: { agents: () => ({ agents: [agentOf(AG1)] }) } });
     await openMembers();
+    expect(face("厨师").tagName).toBe("BUTTON");
+    expect(shut("你")).toBe(true);
+    await openTakeOut();
     const row = within(memberRow("厨师"));
     const buttons = row.getAllByRole("button");
     expect(buttons.map((b) => b.textContent.includes("厨师"))).toEqual([true, false]);
-    expect(buttons[1].textContent).toBe("移除");
+    expect(buttons[1].textContent).toBe("移出");
     expect(buttons[0].tagName).toBe("BUTTON");
     expect(within(memberRow("你")).queryAllByRole("button")).toHaveLength(0);
   });
@@ -603,7 +608,7 @@ describe("an Agent in a group (D1, D10)", () => {
     const api = routes({ agentCard: vi.fn(async () => profile(AGG, "bo.cook", "厨师", BO, "阿波", "会做饭")) });
     await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
-    await click(within(memberRow("厨师")).getAllByRole("button")[0]);
+    await click(face("厨师"));
     expect(api.agentCard).toHaveBeenCalledWith(AGG);
     expect(top().getByText("主人：阿波")).toBeTruthy();
     expect(top().getByTestId("social-disclosure")).toBeTruthy();
@@ -614,7 +619,7 @@ describe("an Agent in a group (D1, D10)", () => {
     const api = routes();
     await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
-    await click(within(memberRow("厨师")).getAllByRole("button")[0]);
+    await click(face("厨师"));
     expect(api.agentCard).toHaveBeenCalledWith(AGG);
     expect(top().getByText("厨师", { selector: "strong" })).toBeTruthy();
     expect(top().getByText("Agent")).toBeTruthy();
@@ -627,7 +632,7 @@ describe("an Agent in a group (D1, D10)", () => {
     const api = routes({ agentCard: vi.fn(async () => Promise.reject(apiError(429, "rate_limited"))) });
     await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
-    await click(within(memberRow("厨师")).getAllByRole("button")[0]);
+    await click(face("厨师"));
     api.agentCard.mockResolvedValueOnce(profile(AGG, "bo.cook", "厨师", BO, "阿波"));
     await click(top().getByRole("button", { name: "重试" }));
     expect(api.agentCard).toHaveBeenCalledTimes(2);
@@ -638,20 +643,20 @@ describe("an Agent in a group (D1, D10)", () => {
     const api = routes({ agentCard: vi.fn(async () => profile(AGG, "bo.cook", "厨师", BO, "阿波")) });
     const app = await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
-    await click(within(memberRow("厨师")).getAllByRole("button")[0]);
+    await click(face("厨师"));
     expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
     app.env.sync = () => syncOf([groupWith([AGG])], [], GROUP_PRINCIPALS);
     await act(async () => app.layer.actions.syncNow());
     await flush();
     expect(dialogs()).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "添加厨师" })).toBeNull();
-    expect(within(memberRow("厨师")).getAllByRole("button").map((b) => b.textContent)).toEqual(["移除"]);
+    expect(shut("厨师")).toBe(true);
     expect(api.addAgentContact).not.toHaveBeenCalled();
     // Closed, not hidden: the switch back on brings the member buttons back, and no card with them.
     app.env.sync = () => ({ ...syncOf([groupWith([AGG])], [], GROUP_PRINCIPALS), social: { enabled: true } });
     await act(async () => app.layer.actions.syncNow());
     await flush();
-    expect(within(memberRow("厨师")).getAllByRole("button")).toHaveLength(2);
+    expect(shut("厨师")).toBe(false);
     expect(dialogs()).toHaveLength(0);
   });
 
@@ -673,7 +678,7 @@ describe("an Agent in a group (D1, D10)", () => {
     const api = routes();
     await open({ api, convs: [groupWith([AG1]), agentConv(A1, AG1)], principals: GROUP_PRINCIPALS, handlers: { agents: () => ({ agents: [agentOf(AG1)] }) } });
     await openMembers();
-    await click(within(memberRow("小助手")).getAllByRole("button")[0]);
+    await click(face("小助手"));
     expect(api.agentCard).not.toHaveBeenCalled();
     expect(top().getByText("小助手", { selector: "strong" })).toBeTruthy();
     expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭", "发消息"]);
@@ -686,7 +691,7 @@ describe("an Agent in a group (D1, D10)", () => {
     const social = { friends: [PEOPLE[ANN]], incoming: [], outgoing: [], blocked: [] };
     const app = await open({ convs: [groupWith(), direct(D1, ANN, { lastSeq: 1, readSeq: 1 })], messages: [wire(D1, 1, ANN, "早")], principals: GROUP_PRINCIPALS, social });
     await openMembers();
-    await click(within(memberRow("小安")).getAllByRole("button")[0]);
+    await click(face("小安"));
     expect(top().queryByRole("button", { name: "发送好友申请" })).toBeNull();
     expect(dialogs().at(-1).textContent).not.toContain("好友");
     await click(top().getByRole("button", { name: "发消息" }));
@@ -696,7 +701,7 @@ describe("an Agent in a group (D1, D10)", () => {
     app.env.social = { ...social, blocked: [PEOPLE[ANN]] };
     await push(app.transport, { type: "social" });
     await openMembers();
-    await click(within(memberRow("小安")).getAllByRole("button")[0]);
+    await click(face("小安"));
     expect(top().getByRole("button", { name: "发消息" }).disabled).toBe(true);
     expect(top().getByText("你已拉黑对方，需先解除拉黑。")).toBeTruthy();
   });
@@ -705,7 +710,7 @@ describe("an Agent in a group (D1, D10)", () => {
     const api = routes({ searchPrincipals: vi.fn(async () => ({ circle: [], exact: { person: person(BO, "bo", "阿波"), agents: [profile(AGG, "bo.cook", "厨师", BO, "阿波")] } })) });
     await open({ api, convs: [groupWith()], principals: GROUP_PRINCIPALS });
     await openMembers();
-    await click(within(memberRow("阿波")).getAllByRole("button")[0]);
+    await click(face("阿波"));
     expect(top().getByRole("heading", { name: "阿波" })).toBeTruthy();
     expect(top().getByRole("button", { name: "发送好友申请" })).toBeTruthy();
     expect(within(top().getByRole("list", { name: "阿波的 Agent" })).getByText("厨师")).toBeTruthy();
@@ -720,7 +725,7 @@ describe("an Agent in a group (D1, D10)", () => {
     });
     const app = await open({ api, convs: [groupWith()], principals: GROUP_PRINCIPALS });
     await openMembers();
-    await click(within(memberRow("阿波")).getAllByRole("button")[0]);
+    await click(face("阿波"));
     // 举报, over the profile; the block it offers next is left alone.
     await click(top().getByRole("button", { name: "举报阿波" }));
     expect(top().getByRole("heading", { name: "举报阿波" })).toBeTruthy();
@@ -826,8 +831,8 @@ describe("an Agent in a group (D1, D10)", () => {
     const api = routes();
     await open({ on: false, api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
-    expect(within(memberRow("厨师")).getAllByRole("button").map((b) => b.textContent)).toEqual(["移除"]);
-    await click(within(memberRow("阿波")).getAllByRole("button")[0]);
+    expect(shut("厨师")).toBe(true);
+    await click(face("阿波"));
     personWithoutAgents();
     expect(api.agentCard).not.toHaveBeenCalled();
     expect(api.searchPrincipals).not.toHaveBeenCalled();

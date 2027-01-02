@@ -1811,13 +1811,46 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .side-choices { display: grid; justify-items: start; }
 .side-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .side-list .identity-line { font-size: 14.5px; gap: 6px; }
-/* 群资料's members: the panel is narrow, so a long name wraps and one control stays beside it; an Agent with more of them has them on the line
-   under it, where its name begins. */
+/* 群资料's members (pages/GroupMembers.jsx): faces, five to a line, each with what it is on its lower edge and its name on one line; 添加 and 移出
+   stand among them, drawn as empty places. A page wide enough for more has more to a line. */
+.members-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 8px; }
+.side-body > .members-head > h3 { margin: 0; }
+.members-head > .btn { flex: none; display: inline-flex; align-items: center; margin-right: -8px; }
+.member-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px 4px; margin: 2px 0 6px; }
+@media (min-width: 560px) and (max-width: 860px) { .member-grid { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); } }
+.member-grid > li { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.member-tile {
+  width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 0; border: 0; border-radius: 12px;
+  background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.tile-face { position: relative; flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; }
+.tile-face > .tag {
+  position: absolute; bottom: -5px; left: 50%; transform: translateX(-50%); height: 16px; padding: 0 5px; border-radius: 8px; border: 0;
+  font-size: 11px; line-height: 16px; box-shadow: 0 0 0 1.5px var(--surface-solid);
+}
+.tile-face > .tag-agent { background: linear-gradient(var(--pending-bg), var(--pending-bg)), var(--surface-solid); }
+.tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); }
+.tile-act { border: 1.5px dashed var(--line-strong); color: var(--ink-2); }
+@media (hover: hover) {
+  .member-tile:hover .tile-name { color: var(--purple-dark); }
+  .member-tile:hover > .tile-act { border-color: var(--purple); color: var(--purple-dark); background: var(--purple-soft); }
+}
+/* Everybody, in a dialog: one even line each, however many they are (what is out of sight is not drawn). */
+.member-list li { flex-wrap: nowrap; min-height: 62px; padding: 6px 0; content-visibility: auto; contain-intrinsic-size: auto 62px; }
+.member-list li:last-child { border-bottom: 0; }
+.member-list .member-body > .muted { line-height: 1.4; }
+.member-list .member-actions { flex: none; }
+.modal-body > .pills { padding-bottom: 8px; }
+.modal-body > .pills button { padding-inline: 15px; }
+/* My own Agents under them: one that has more than one control has them on the line under it, where its name begins. */
+.my-agents-here li { gap: 4px 12px; padding: 7px 0; }
+.my-agents-here li:last-child { border-bottom: 0; }
+.my-agents-here .member-open { gap: 12px; }
 .side .member-rows .member-body { min-width: 0; }
-.side .member-rows li > :is(.member-open, .member-body) { flex: 1 1 120px; }
+.side .member-rows li > :is(.member-open, .member-body) { flex: 1 1 96px; }
 .side .member-body > .muted { font-size: 13px; color: var(--ink-2); }
 .side .member-actions { align-items: center; font-size: 13px; color: var(--ink-2); }
-.side .member-actions:has(> :nth-child(2)) { flex: 1 1 100%; padding-left: 54px; }
+.side .member-actions:has(> :nth-child(3)) { flex: 1 1 100%; padding-left: 48px; }
 .side .member-actions:has(> :nth-child(3)) > .model-select { flex: 1 1 100%; }
 .side .member-actions > .model-select { margin-left: -10px; }
 /* (A button with a long name in it goes on to a second line, inside the panel.) */

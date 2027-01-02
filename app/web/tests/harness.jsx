@@ -149,5 +149,16 @@ export const mainText = () => document.querySelector(".main-col").textContent;
 /** The panel about the open chat: 会话资料, or a group's 群资料. */
 export const inSide = () => within(document.querySelector(".side-col"));
 export const sideText = () => document.querySelector(".side-col").textContent;
+/** The dialog on top, where one opened another. */
+export const topDialog = () => [...document.querySelectorAll('[role="dialog"]')].at(-1) ?? null;
+/** Everybody in the open group: 群资料's 查看全部, a dialog. */
+export const openEverybody = () => click(inSide().getByRole("button", { name: /^查看全部 \d+ 位成员$/ }));
+/** …opened to take somebody out: 群资料's 移出. */
+export const openTakeOut = () => click(inSide().getByRole("button", { name: "移出成员" }));
+/** A member's line in that dialog. */
+export const memberRow = (name) => within(document.querySelector(".member-list")).getByText(name, { selector: "strong" }).closest("li");
+/** The names on the faces of 群资料, and one of them as the button it is. */
+export const faceNames = () => [...document.querySelectorAll(".side-col .member-grid .tile-name")].map((x) => x.textContent);
+export const faceOf = (name) => [...document.querySelectorAll(".side-col .member-grid li")].find((li) => li.querySelector(".tile-name").textContent === name);
 
 export { ANN, BO, ME, ME_ID, at, principal };
