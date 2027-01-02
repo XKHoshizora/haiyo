@@ -1,6 +1,6 @@
 import type { Config } from "../config.ts";
 import { callsSql, hiddenSeqSql, markedUnreadSql, mutedSql, unreadAfterSql } from "../conversations/attention.ts";
-import { groupsOn, VISIBLE_JOIN } from "../conversations/store.ts";
+import { groupsOn, VISIBLE_IN_ORDER_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { notAcknowledgement, notDesk } from "../messages/model.ts";
 
@@ -26,7 +26,7 @@ function newsSql(config: Switches): string {
  * it was (moving it would pass over earlier unread replies), so the mark on the message itself matters.
  */
 function unreadMessagesSql(config: Switches): string {
-  return `from messages m ${VISIBLE_JOIN}
+  return `from messages m ${VISIBLE_IN_ORDER_JOIN}
            where m.conversation_id = c.id and not (m.body @> '{"removed":true}') and m.seq > ${unreadAfterSql("me")} and m.sender_id <> $1 and ${notAcknowledgement("m")} and ${notDesk("m")}
              and ${newsSql(config)}`;
 }

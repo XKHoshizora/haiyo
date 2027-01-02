@@ -378,6 +378,7 @@ export function start(
         const before = getModel();
         const after = applyCatchup(before, res).state;
         setModel(after);
+        askWhereCleared(before);
         // Catch-up jumped into a later stay while keeping the conversation: ask for a full sync so
         // `applySync` sees the higher `joinedSeq` and clears the earlier stay's drafts and failed sends.
         if (after.stays !== before.stays && Object.keys(positions).some((id) => after.conversations[id] && stayOf(after, id) !== stayOf(before, id))) {
@@ -419,6 +420,7 @@ export function start(
     const before = getModel();
     // (A rename pushed while the snapshot was on its way is newer than it.)
     setModel(holdNames(order, before, applySync(before, res), [res.me, ...res.principals], ticket));
+    askWhereCleared(before);
     // Agent conversations: the run of each new one (of every one, the first time on this connection), the Agent of
     // one not known yet (made in another tab), and on a reconnect the cards still open.
     // (Only noted here; they are loaded once the connection is live, see `pumpAgents`.)
@@ -475,7 +477,9 @@ export function start(
       need.sync = true;
       return;
     }
-    setModel(applyConversation(getModel(), entry));
+    const before = getModel();
+    setModel(applyConversation(before, entry));
+    askWhereCleared(before);
     if (unknownMembers(getModel(), id).length > 0) need.sync = true;
     // Errands (integration part 2, seam 4): a conversation announced changed that holds an errand card still offering something has its
     // cards fetched again (the card itself may not have been pushed: a state change announces the conversation). Nothing for any other.
@@ -555,6 +559,14 @@ export function start(
     const type = getModel().conversations[id]?.type;
     if (type === "agent") agentNeed.runs.add(id);
     else if (holdsGroupRuns(type)) agentNeed.groupRuns.add(id);
+  }
+
+  /** Where I cleared a chat on another device of mine, as what was just applied to `before` says: which replies there are still to be told of, the service says anew. */
+  function askWhereCleared(before) {
+    for (const conv of Object.values(getModel().conversations)) {
+      const held = before.conversations[conv.id];
+      if (held && (held.clearedSeq !== conv.clearedSeq || held.clearedAt !== conv.clearedAt)) askForChat(conv.id);
+    }
   }
 
   // The pushes of a break are not replayed. Retry the whole read together so even a failure

@@ -20,6 +20,7 @@ import { JUMP_FAILED, MESSAGE_GONE } from "./useJumpTo.js";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { lookupLine, searchHitView, sourcesLine } from "../data/viewmodel.js";
+import { messageGone } from "../state/selectors.js";
 import { useGrowOnOpen } from "../ui/useGrowOnSize.js";
 import { ChatHitRow } from "./SearchHits.jsx";
 import { noteSourcesChoice, sourcesChoice, WebSources } from "./WebSources.jsx";
@@ -107,8 +108,9 @@ export function ReplyLookups({ msg, conv, onJump, remembered = false }) {
 
 /**
  * One message the reply found: loading, then its sender, time and a line of it (a button that jumps to it); 看不到了 when
- * the service says it is not there for me (`not_found`), else that it could not be opened now. `kept`: the rows loaded
- * so far (a failure other than `not_found` is not kept: it is asked for again the next time the line opens). `onLoaded()`: it is another height now.
+ * the service says it is not there for me (`not_found`) or it went out of my sight since, else that it could not be opened
+ * now. `kept`: the rows loaded so far (a failure other than `not_found` is not kept: it is asked for again the next time
+ * the line opens). `onLoaded()`: it is another height now.
  */
 function FoundRow({ found, onJump, kept, onLoaded }) {
   const { state, actions } = useStore();
@@ -130,7 +132,7 @@ function FoundRow({ found, onJump, kept, onLoaded }) {
     };
   }, [actions, kept, key, found.conversationId, found.seq]);
   if (loaded === null) return <li className="muted">正在加载…</li>;
-  if (loaded.gone) return <li className="muted">{MESSAGE_GONE}</li>;
+  if (loaded.gone || messageGone(state, found.conversationId, found.seq)) return <li className="muted">{MESSAGE_GONE}</li>;
   if (loaded.failed) return <li className="muted">{JUMP_FAILED}</li>;
   const hit = searchHitView(loaded.message, { meId, now: Date.now() });
   // (A found file, when the view names it, opens there as a cited one does: design 2026-12-01 §7.1.)

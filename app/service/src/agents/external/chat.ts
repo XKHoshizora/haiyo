@@ -4,7 +4,7 @@ import { hasZodFastifySchemaValidationErrors, type ZodTypeProvider } from "fasti
 import { z } from "zod";
 import { personZone } from "../../accounts/zone.ts";
 import type { Config } from "../../config.ts";
-import { VISIBLE_JOIN } from "../../conversations/store.ts";
+import { VISIBLE_IN_CHAT_JOIN } from "../../conversations/store.ts";
 import { onSnapshot, type Queryable, type Tx } from "../../db.ts";
 import { AppError, isBusy } from "../../errors.ts";
 import { loadOwnRooms } from "../../memory/passage.ts";
@@ -188,12 +188,12 @@ export interface OwnerChatPage {
 }
 
 /**
- * SQL after `from messages m`: message `m` is a row of THE PROJECTION — visible to the owner now (`VISIBLE_JOIN`, reader `$1`), of
+ * SQL after `from messages m`: message `m` is a row of THE PROJECTION — visible to the owner now (`VISIBLE_IN_CHAT_JOIN`, reader `$1`), of
  * conversation `$2`, an ordinary message (`text` or `file`: never a `system` notice, whatever its `sender_id`), spoken by the owner (`$1`)
  * or the Agent (`$3`), and not an errand's report (`notReport`); with something to show — words, a file, or, said at the desk, any piece
  * at all (a desk piece of white space alone is part of what was said there: code review 2026-12-12, finding 4).
  */
-const PROJECTED = `${VISIBLE_JOIN} where m.conversation_id = $2 and m.kind in ('text', 'file') and m.sender_id in ($1, $3) and ${notReport("m")} and (btrim(coalesce(m.body ->> 'text', '')) <> '' or m.body ? 'attachment' or m.body ? 'attachments' or (m.body -> 'desk') = 'true'::jsonb)`;
+const PROJECTED = `${VISIBLE_IN_CHAT_JOIN} where m.conversation_id = $2 and m.kind in ('text', 'file') and m.sender_id in ($1, $3) and ${notReport("m")} and (btrim(coalesce(m.body ->> 'text', '')) <> '' or m.body ? 'attachment' or m.body ? 'attachments' or (m.body -> 'desk') = 'true'::jsonb)`;
 
 /**
  * What the page is given of one message: no reasoning, no card, no receipt, no picture — the display text, the files' names, and whether

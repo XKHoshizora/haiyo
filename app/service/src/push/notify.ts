@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { PRODUCT_NAME } from "../brand.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { alertSeatsSql, callsSql, mutedSql } from "../conversations/attention.ts";
+import { alertSeatsSql, callsSql, clearedSeqSql, mutedSql } from "../conversations/attention.ts";
 import { visibleJoin } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
 import { countsForPush, type StoredMessage } from "../messages/model.ts";
@@ -430,12 +430,12 @@ interface PushKind<T extends Phone> {
 type MessageTarget = Phone & { conversationId: string; pushSeq: number; membershipId: string; sourceId?: string | null; messageId?: string };
 
 /** A removal tombstone cancels a pending banner. A missing row still gets the generic alert, as before.
- * The read that cancels a message after a probe and at each send attempt. The parameters are the
+ * The read that cancels a message after a probe and at each send attempt; so does clearing the chat. The parameters are the
  * original membership id and this message's seq, immediately after the phone's own parameters.
  * Only a delivery from another thread has a third parameter. Keep the ordinary read as it was. */
 const messageParams = (t: MessageTarget) => [t.membershipId, t.pushSeq, ...(t.sourceId ? [t.sourceId] : [])];
 const notRead = (n: number, t: MessageTarget): string =>
-  `exists (select 1 from memberships ms where ms.id = $${n} and ms.principal_id = d.principal_id and ms.read_seq < $${n + 1}
+  `exists (select 1 from memberships ms where ms.id = $${n} and ms.principal_id = d.principal_id and greatest(ms.read_seq, ${clearedSeqSql("ms")}) < $${n + 1}
            and not exists (select 1 from messages m where m.conversation_id = ms.conversation_id and m.seq = $${n + 1} and m.removed_at is not null)
            and (not ${mutedSql("ms")} or exists (
                 select 1 from messages m where m.conversation_id = ms.conversation_id and m.seq = $${n + 1} and (${callsSql("ms.principal_id")}))))

@@ -17,7 +17,7 @@ const { app, db } = useApp({ env: { ...SITE_ENV, EXTERNAL: JSON.stringify({ enab
 
 let n = 0;
 const person = (): Promise<Actor> => signUp(app, `cw${++n}x${Math.floor(Math.random() * 1e6)}`);
-const call = async (actor: Actor, method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) => {
+const call = async (actor: Actor, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown) => {
   const res = await app.inject({ method, url, headers: { cookie: actor.cookie }, ...(body === undefined ? {} : { payload: body as object }) });
   return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
 };
@@ -181,6 +181,21 @@ describe("what the owner sees of it", () => {
     const now = (await c.client.tool("haiyo_waiting")).said.waiting[0];
     expect(now.lines.map((l: any) => l.text)).toEqual(["帮我订周三的票", "等等，改成周四"]);
     expect((await c.client.tool("haiyo_answer", { item: now.item, text: "周四的订好了" })).said.status).toBe("posted");
+  });
+
+  it("what the owner clears on their own side it still reads: they did write it, and only their view is empty", async () => {
+    const owner = await person();
+    const c = await connect(app, owner, VENDORS.claude_app);
+    await say(owner, c.conversationId, "我对花生过敏");
+    const before = (await c.client.tool("haiyo_waiting")).said.waiting[0];
+    expect((await c.client.tool("haiyo_answer", { item: before.item, text: "记下了" })).said.status).toBe("posted");
+    const asked = await say(owner, c.conversationId, "帮我点个外卖");
+    expect((await call(owner, "PUT", `/api/conversations/${c.conversationId}/cleared`, { seq: asked })).status).toBe(200);
+    expect((await call(owner, "GET", `/api/conversations/${c.conversationId}/messages?limit=30`)).json.messages).toEqual([]);
+    const { said } = await c.client.tool("haiyo_waiting");
+    expect([said.waiting[0].lines.map((l: any) => l.text), said.earlier.map((l: any) => l.text)]).toEqual([["帮我点个外卖"], ["我对花生过敏"]]);
+    expect((await c.client.tool("haiyo_answer", { item: said.waiting[0].item, text: "点了不含花生的" })).said.status).toBe("posted");
+    expect((await call(owner, "GET", `/api/conversations/${c.conversationId}/messages?limit=30`)).json.messages.map((m: any) => m.text)).toEqual(["点了不含花生的"]);
   });
 
   it("two sessions of the assistant answer at once: one answer lands", async () => {

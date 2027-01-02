@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { ExternalSeam, ExternalStanding, WaitingNotice, WithExternal } from "../../src/agents/external/authority.ts";
-import { createWaitingSeam, leaveWaiting, releaseWaiting, startPendingIn, storeNotices, WAITING_COPY, type StoredNotice } from "../../src/agents/external/waiting.ts";
+import { createWaitingSeam, leaveWaiting, releaseWaiting, startPendingIn, storeNotices, WAITING_COPY, waitingForEnvelope, type StoredNotice } from "../../src/agents/external/waiting.ts";
 import { mentionsAtSend } from "../../src/agents/mentions.ts";
 import { triggerFromAgent } from "../../src/agents/runs.ts";
 import { lockAgent } from "../../src/agents/store.ts";
@@ -103,7 +103,7 @@ async function leave(w: World, text = "帮我查一下\n第二行", who: Actor =
   const stored = store ? await db.tx((t) => storeNotices(t, kept.due)) : [];
   return { ...kept, notice: stored[0] ?? null };
 }
-type Group = { sender: { id: string; displayName: string } | null; firstLine: string; conversation: { id: string; title: string | null }; calls: Array<{ id: string; seq: number; text: string; retry: boolean }> };
+type Group = { sender: { id: string; displayName: string } | null; firstLine: string | null; conversation: { id: string; title: string | null }; calls: Array<{ id: string; seq: number; text: string | null; retry: boolean }> };
 type ListReply = { form: string | null; releasable: boolean; formLine: string | null; notice: string | null; groups: Group[] };
 type Results = { calls: Array<{ id: string; outcome: string; runId: string | null }> };
 const list = (who: Actor, agentId: string) => withSeam(() => api<ListReply>(app, who, "GET", `/api/agents/${agentId}/waiting`));
@@ -128,6 +128,22 @@ describe("the owner's 留言 list", () => {
     expect((await list(w.owner, "00000000-0000-4000-8000-000000000000")).status).toBe(404);
     const z = (await mustCreateAgent(app, w.owner, { handle: `wrz${n}${Math.floor(Math.random() * 1e6)}` })) as { id: string };
     expect((await list(w.owner, z.id)).json).toEqual({ form: null, releasable: false, formLine: null, notice: null, groups: [] });
+  });
+
+  it("what waits still waits once its owner cleared the chat it was said in, without the words they cleared; the Agent is given them whole", async () => {
+    const w = await world();
+    const [a, b] = [await leave(w), await leave(w, "再问一句")];
+    const clear = async (seq: number) => expect((await api(app, w.owner, "PUT", `/api/conversations/${w.g}/cleared`, { seq })).status).toBe(200);
+    const shown = async () => {
+      const { groups } = (await list(w.owner, w.x.id)).json;
+      return groups.map((g) => [g.sender?.id, g.firstLine, g.calls.map((c) => [c.id, c.text])]);
+    };
+    await clear(a.seq);
+    expect(await shown()).toEqual([[w.mia.id, "再问一句", [[a.id, null], [b.id, "再问一句"]]]]);
+    await clear(b.seq);
+    expect(await shown()).toEqual([[w.mia.id, null, [[a.id, null], [b.id, null]]]]);
+    expect((await waitingForEnvelope(db, w.x.id)).map((g) => g.calls.map((c) => c.text))).toEqual([["帮我查一下\n第二行", "再问一句"]]);
+    expect((await post(w.owner, w.x.id, "release", [a.id])).json.calls[0]!.outcome).toBe("queued");
   });
 
   it("仅主人: the page carries the 仅主人 line and offers no release; the release route itself refuses 409 owner_only (also for an empty list); 忽略 works", async () => {

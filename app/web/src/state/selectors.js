@@ -224,10 +224,10 @@ export const copiedTextOf = (state, msg) => {
   });
 };
 
-/** Whether message `seq` of a conversation is out of my sight: taken back, removed, or the conversation is not mine any more. */
+/** Whether message `seq` of a conversation is out of my sight: taken back, removed, cleared by me, or the conversation is not mine any more. */
 export function messageGone(state, conversationId, seq) {
   const conv = state.convs[conversationId];
-  if (!conv || state.recalls?.[conversationId]?.has(seq)) return true;
+  if (!conv || seq <= conv.clearedSeq || state.recalls?.[conversationId]?.has(seq)) return true;
   return Boolean([...conv.messages, ...(conv.window?.messages ?? [])].find((m) => m.seq === seq)?.removed);
 }
 
@@ -244,7 +244,8 @@ export function albumLabel(files) {
  */
 export function lastPreview(state, conv) {
   const last = conv.rowMessage;
-  if (!last) return "暂无消息";
+  // (Cleared and nothing said since: an empty line, as high as one with words.)
+  if (!last) return conv.clearedSeq ? "\u00a0" : "暂无消息";
   if (last.recalled) return last.text;
   // (Its words as drawn, a mention as @name; an Agent's text is Markdown: its markers are taken out too. A notice: what the chat says of it.)
   const drawn = last.kind === "system" ? noticeWords(state, conv, last) : typeof last.text === "string" ? drawnTextOf(state, last) : last.text;

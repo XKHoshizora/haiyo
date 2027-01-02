@@ -34,7 +34,8 @@ const pageHidden = () => document.visibilityState === "hidden";
  * The state of one message search box, kept apart from the conversations (hits may lie far from what is loaded).
  * `search(q, before, signal)` resolves `{ok, hits, nextBefore, lookedTo}` or `{ok: false, error}` (`actions.searchConversation` / `searchAll`).
  * A query is trimmed; an empty one is idle. A new query waits SEARCH_DEBOUNCE_MS and ends whatever an older one still has in flight.
- * `scope` names what is searched: a change starts over. `rowOf`: the row of the list a hit stands in, where several share one.
+ * `scope` names what is searched: a change starts over. `rowOf`: the row of the list a hit stands in, where several share one. `gone(hit)`: whether
+ * one found before is out of my sight by now; it is not among the `hits`.
  * `filter`: what else narrows it, as a string ("": nothing); with one, no words are needed. `search` knows it itself. A change of it is one press,
  * not typing: it is asked at once, with the words as they stand.
  *
@@ -47,7 +48,7 @@ const pageHidden = () => document.visibilityState === "hidden";
  *   end may ask for it (not after an error, which only a press follows); `lookedTo`: how far back it has looked, when it has not come to
  *   the beginning; `goOn`: the next ones, or the request that failed once more
  */
-export function useMessageSearch(query, search, { scope = "", rowOf = keyOf, recalls, shown = true, filter = "" } = {}) {
+export function useMessageSearch(query, search, { scope = "", rowOf = keyOf, gone = null, shown = true, filter = "" } = {}) {
   const q = query.trim();
   const key = q || filter ? `${filter}\n${q}` : "";
   const typed = useRef("");
@@ -95,7 +96,7 @@ export function useMessageSearch(query, search, { scope = "", rowOf = keyOf, rec
   return {
     status: state.status,
     q: state.q,
-    hits: recalls ? state.hits.filter(m => !recalls[m.conversationId]?.has(m.seq)) : state.hits,
+    hits: gone ? state.hits.filter((m) => !gone(m)) : state.hits,
     links: state.links,
     more,
     looking: state.status === "ready" && state.asking,

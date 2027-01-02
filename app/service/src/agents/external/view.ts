@@ -309,7 +309,7 @@ export function waitingPassage(groups: readonly EnvelopeWaitingGroup[], room: nu
   const lines: string[] = [];
   let used = estimateTokens(WAITING_HEAD, ratio);
   for (const g of groups) {
-    const said = g.calls.map((c) => c.text.trim()).filter((t) => t !== "");
+    const said = g.calls.map((c) => (c.text ?? "").trim()).filter((t) => t !== "");
     if (said.length === 0) continue;
     const block = [`- ${g.sender?.displayName ?? "有人"}，在${waitingPlace(g.conversation)}（最近一次 ${g.lastHeard}）：`, ...said.map((t) => `  「${t}」`)].join("\n");
     const cost = estimateTokens(block, ratio);

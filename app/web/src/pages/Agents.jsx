@@ -18,6 +18,7 @@ import { convTitle, groupCounts, isMyAgent, myAgents, shownNameOf } from "../sta
 import { StartHere } from "./StartHere.jsx";
 import { socialOn } from "../state/social.js";
 import { refusalText, settled, useAction } from "./useAction.js";
+import { MESSAGE_GONE } from "./useJumpTo.js";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
@@ -523,7 +524,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
                           {waitingPlace(g)} · {formatAt(Date.parse(g.at), Date.now())}
                           {n > 1 ? ` · ${n} 条` : ""}
                         </span>
-                        <p>{g.firstLine}</p>
+                        {g.firstLine === null ? <p className="muted">{MESSAGE_GONE}</p> : <p>{g.firstLine}</p>}
                         {/* (A reduced form: each 留言 says why it can only be ignored — §8.3 "page and each 留言", the web's line by the Agent's name.) */}
                         {!list.releasable && list.formLine && <p className="muted">{formLine}</p>}
                       </div>

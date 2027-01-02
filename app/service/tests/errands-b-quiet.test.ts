@@ -10,8 +10,8 @@ import { unaskedSql } from "../src/agents/origin.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { callsForRecall, interruptRuns } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
-import { attentionAfterSql } from "../src/conversations/attention.ts";
-import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
+import { attentionAfterSql, unreadAfterSql } from "../src/conversations/attention.ts";
+import { STAY_JOIN, VISIBLE_IN_ORDER_JOIN, VISIBLE_JOIN, visibleAfterSql, visibleJoin } from "../src/conversations/store.ts";
 import { forwardedTextSql } from "../src/messages/forwarded.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
@@ -768,6 +768,28 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ["(jsonb_strip_nulls(to_jsonb(o)) ?| array[?, ?, ?])", "((to_jsonb(o) ->> ?) is not null)", "account deletion: a principal counts as disabled also while leaving or once erased (principalDisabledSql)"],
   ["(jsonb_strip_nulls(to_jsonb(p)) ?| array[?, ?, ?])", "((to_jsonb(p) ->> ?) is not null)", "the same, as p"],
   ...DISABLE_KNOWN,
+  // (Last, because the entries above spell the visibility rule by calling `VISIBLE_JOIN` and `visibleJoin`.)
+  [
+    shapeOf(`${visibleAfterSql("vis")} < m.seq`),
+    "vis.joined_seq < m.seq",
+    "clearing a chat on one's own side: the visibility rule's bound is the later of the stay's beginning and what its person cleared (conversations/store.ts `visibleAfterSql`, migration 196) — the same membership row, no statement more, no lock more",
+  ],
+  [
+    shapeOf(unreadAfterSql("ms")),
+    shapeOf(`greatest(ms.read_seq, ${attentionAfterSql("ms")})`),
+    "the same: what was cleared is not unread, where a message is written down with the seats it alerts (conversations/attention.ts `unreadAfterSql`)",
+  ],
+  [shapeOf(VISIBLE_IN_ORDER_JOIN), shapeOf(STAY_JOIN), "the same, for the search's batch, which goes through the messages of each chat in order"],
+  [
+    shapeOf("join memberships me on me.conversation_id = chat.id and me.principal_id = $1 and me.left_seq is null cross join lateral"),
+    "cross join lateral",
+    "the same: and so reads the seat first, to begin behind its bound",
+  ],
+  [
+    "x.group_cause, x.covers_seq::text as covers_seq, x.finished_at",
+    "x.group_cause",
+    "the same: who is told of a run also reads what it was to answer and when it ended, for a reader who cleared it since is shown none of its line (agents/runs.ts `latestInStay`)",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

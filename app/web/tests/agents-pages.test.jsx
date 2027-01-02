@@ -2415,7 +2415,10 @@ describe("where an Agent replies (batch 2C)", () => {
         { at: at(3), kind: "group", action: "pulled", where: "群聊", by: "群主" },
         { at: at(2), kind: "made", action: "file", file: "notes.md", room: "own" },
       ], next: "third" };
-      return { items: [{ at: at(1), kind: "memory", operation: "add", book: "self", note: "记下的事", room: "own" }], next: null };
+      return { items: [
+        { at: at(1), kind: "memory", operation: "add", book: "self", note: "记下的事", room: "own" },
+        { at: at(0), kind: "made", action: "file", room: "own", for: "我" },
+      ], next: null };
     });
     await openAgents({ agents: [live()], extra: [group(G1)], api: { getAgentActivity } });
     await openRow("小助手");
@@ -2427,12 +2430,15 @@ describe("where an Agent replies (batch 2C)", () => {
     expect(more()).toBeNull();
     expect(getAgentActivity.mock.calls.map(([id, before]) => [id === AG1, before])).toEqual([[true, undefined], [true, "second"], [true, "third"]]);
     const rows = inMain().getAllByRole("listitem");
-    expect(rows.length).toBe(5);
-    expect(rows.map((r) => r.querySelector("time")?.dateTime)).toEqual([5, 4, 3, 2, 1].map(at));
+    expect(rows.length).toBe(6);
+    expect(rows.map((r) => r.querySelector("time")?.dateTime)).toEqual([5, 4, 3, 2, 1, 0].map(at));
     expect(rows[0].textContent.includes("还没送达")).toBe(true);
     expect(rows[1].textContent.includes("主动说了 2 条")).toBe(true);
     expect(rows[2].textContent.includes("群主")).toBe(true);
     expect(rows[3].textContent.includes("notes.md")).toBe(true);
+    // (Of one in a message I cleared the name does not come.)
+    expect(rows[5].textContent).toContain("在「你们的私聊」为我写了一个文件");
+    expect(rows[5].textContent).not.toContain("undefined");
     expect(rows[4].textContent.includes("记下的事")).toBe(false);
     expect(rows[4].textContent.includes("记下了一条笔记")).toBe(true);
     expect(within(rows[4]).getByRole("link").getAttribute("href") === `/agents/${AG1}`).toBe(true);

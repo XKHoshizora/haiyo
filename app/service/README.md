@@ -2166,7 +2166,8 @@ unasked exactly when its owner's copy says 「主动回复」 (`via.proactive`, 
 `timed` counts the answers each timer made (`what`, what it was to do at those moments: one changed since to do something else is an item for
 each; `room`, `where`, `count`; An Agent's timers).
 `group` names the membership change
-and its actor. `made` shows a captured picture or the name of a posted file. `memory` lists retained applied changes
+and its actor. `made` shows a captured picture or the name of a posted file (`file`; left out where the owner cleared the message it came
+in, 清空聊天记录: the web says 写了一个文件; the Agent's own `my_activity` has it). `memory` lists retained applied changes
 by this Agent, with the book and operation but never the words of a note, even when the note still exists.
 
 Only a site-run reply to the owner at home can use `my_activity` (optional `kind`, `from` and `until` as ISO
@@ -2641,7 +2642,8 @@ current stay** (a run covering a message after it last joined; nothing is stored
 Every other current member sees only a **state**: `"replying"` (the run is `queued` or `running`), `"unavailable"`
 (`failed`, and its owner has not dismissed it — never why, nor the run, its id, `error`, `retryable` or `resetsAt`), or
 `null` (nothing to show: `done`, `stopped`, `cancelled`, a failure its owner dismissed, a failed reply nobody had asked
-for — Proactive replies —, no run in this stay, or the Agent is no longer in the group). Show `"replying"` as “某某正在回复…” and `"unavailable"` as “某某暂时无法回复”. Stop,
+for — Proactive replies —, no run in this stay, or the Agent is no longer in the group). A reply that answered only what the reader
+cleared there (清空聊天记录) and was over by then shows them nothing either, its owner included. Show `"replying"` as “某某正在回复…” and `"unavailable"` as “某某暂时无法回复”. Stop,
 retry and dismiss of a group run are its Agent's owner's; for anybody else they answer exactly as for a run (or an
 Agent) that does not exist. `GET …/run` is not a group's: there it is the 404 of an unknown id.
 
@@ -2660,7 +2662,7 @@ Agents or a social conversation. Only current memberships are included. The enti
 120 reads per minute shared with `GET /api/agents`.
 
 The 128 most recently active conversations are included, ordered by latest message in your current stay
-(or conversation creation time if none), then by id descending. On open or reconnect, read this once in the
+(cleared or not; or conversation creation time if none), then by id descending. On open or reconnect, read this once in the
 background. For an omitted conversation, use its single read only when that chat is open.
 
 #### `GET /api/conversations/:id/run`
@@ -2805,7 +2807,8 @@ release and dismiss.
 "calls": [{"id", "seq", "text", "at", "expiresAt", "retry", "lane", "errand"}], "firstLine", "at", "retry"}]}`: every group of
 waiting calls (as many as the far fuse allows), newest first, each group's calls by number. A group is a sender (who reads the receipt) in a conversation, whatever
 the calls' lanes or errand turns (each call says its own; the group's `lane` is its newest call's, `errand` whether any call is an
-errand's). `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
+errand's). `text` is null, and so is a `firstLine` made of it, where you cleared the message from your side of the chat (清空聊天记录; the
+web says 这条消息已经看不到了): the call waits on, and is released or dismissed as ever. `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
 reduced form `formLine` is the 仅主人 line. `notice`: the Agent's newest notice while a call waits. `retry`: the reply a release made
 of this call did not answer it — it waits again under a new id (重试 is releasing it again). Whether a reply answered a call is what
 it durably left for that call, whatever way the reply ended: its reply message (a reply that ended without one, even `done`, did not
@@ -3496,7 +3499,7 @@ like it to speak to you, picked up from your own complaints about how its replie
 what it speaks by — complained about on two different days of yours, or confirmed by you. `watching`: what it has only
 noticed and does not do yet — one day so far, or the opposite of what its persona sets, or 先问我再记 is on. Only what the decision
 model passed is here: the line as your own complaint of that kind, the wish as only about wording. `said`: your latest words each rests
-on, at most two, cut short. Of one kind at most one is active: two later complaints of the opposite, or of another wish of that kind,
+on, at most two, cut short; none that you cleared from your side of the chat (清空聊天记录), so it can be empty while the wish stands. Of one kind at most one is active: two later complaints of the opposite, or of another wish of that kind,
 take an active one back and put that one in its place.
 
 #### `POST /api/agents/:id/manners/:mannerId/confirm`
@@ -3986,7 +3989,8 @@ is not counted, nor is a `found_elsewhere` one that is telling, told or has no h
 below; **nobody else gets anything of it — no frame, no key, no count**: a fellow member's
 answers are byte for byte what they were before it existed. Its owner gets only the whispers of their current stay in the
 conversation (made at or after the seq their membership began): after leaving and coming back, the earlier ones are not
-sent again.
+sent again. Nor are those that went when they cleared the chat (清空聊天记录): under a message they cleared, and made no later than that
+(`whisperSeenSql`). One made since is theirs to see, though nothing may have been said in between.
 
 **WireWhisper**: `{"id", "conversationId", "agentId", "afterSeq": 42, "kind": "found_elsewhere" | "tools_off" | "memory" | "allowance" | "picture",
 "text": "…", "actions": ["tell", "dismiss"], "status": "open" | "telling" | "told" | "accepted" | "declined" | "expired",
@@ -4022,7 +4026,7 @@ white space as it is written; Latin words where a word begins: the same section)
 album found by its files' names, the file that holds most of the words is the one shown — on their own, after the search has answered the model, never awaited: what is found, how long it takes or how it
 fails changes nothing the model is told, nor when — in the Agent's other conversations (each it is a current member of but
 this group, as the Agent sees it, and there only what you can read now: a conversation you are a current member of, a
-message after your joining; its own conversation with you included, `你和<Agent 名>的专属会话`: you see each hit before you answer),
+message after your joining and after what you cleared; its own conversation with you included, `你和<Agent 名>的专属会话`: you see each hit before you answer),
 found something. The caps below are read before that query (none runs without room for a whisper), and at most 2 such
 queries run at once in the whole service (`ELSEWHERE_AT_ONCE`; their batches take turns with every other search's): one
 more is skipped, and counted (`elsewhere_skipped`, Metrics in the log).
@@ -4039,7 +4043,7 @@ message's `mentions`: ranges of this `text` in UTF-16 code units, ids of account
 that lie whole inside the `text` you are shown — moved with the one-line folding, the cut and the ellipsis, a range the cut took
 left out — `[]` when none; given to you alone, with the hit, under the same access rule (a mention of an account you cannot see is
 only an id: show the name as typed). At most one a reply, and none while you have 3 `found_elsewhere` whispers in that group whose state is open or
-telling (a told one, or one with no hit left, takes no room); with the switch off the second query is not run at all.
+telling (a told one, one with no hit left, or one you cleared with the chat, takes no room); with the switch off the second query is not run at all.
 **Its state is derived, never stored**: it is `told` only because a posted message of a told reply of it exists (the
 message whose transaction id is that run's), `telling` while its latest told reply is queued or running, and otherwise
 `open` — with `lastTellFailed: true` once a told reply of it ended without posting (failed, ended by recovery, a release
@@ -6249,6 +6253,34 @@ muted, pinned and read as it was.
 
 Both start anew with a new stay (migration `189_chat_row`). Its Down forgets the marks, and puts every chat back on its list.
 
+#### `PUT /api/conversations/:id/cleared`
+
+*Session: required.* 清空聊天记录: you no longer see what was said in the chat up to a seq, on any device and for good; for your own current
+membership in any conversation (one that is over, or that you only watch, too), by the same rule as the mute above. Body `{"seq": integer}`:
+the newest seq the page had, 0 or more. It is kept no higher than the chat's own newest, and only ever moves on: an earlier one changes
+nothing. Returns 200 `{"ok": true, "clearedSeq": integer, "clearedAt": instant}`, how far your side is cleared now and when it last was; or 404
+`not_found` without a current seat. Only your sessions get the conversation refresh: nobody else is told. There is no way back but the Down
+of migration `196_cleared_chat`.
+
+It is two columns of your row. `cleared_seq` is part of the visibility rule (`conversations/store.ts` `visibleAfterSql`): you see the
+messages after where your stay began or, if that is later, after where you cleared. So every read follows that goes by the rule: the pages, one message, files and
+pictures, search, the calendar, forwarding, a quote of a cleared message (`visible: false`), what is unread, the sync and the download of your
+data. `cleared_at` (the database's clock) is for what stands under a message without being one: a whisper, and the line of a reply that failed or was
+stopped. Those under a cleared message went if they were there by then, and are shown if they came since; clearing again up to the same
+message takes them too. What only points at a cleared message is there without its words: a waiting call (留言), the name of a file in an
+Agent's activity, what you said that a wish of yours rests on. What is not yours to hide stays as it was:
+
+- **The others** read on. Your read marker stays where it is, so their 已读 does too; what you cleared counts as unread for you no longer,
+  and a mark made by hand (标为未读) goes.
+- **The Agents** there read and remember what they did (an Agent's own row is never cleared): their notes, with what you allowed them to
+  tell (可以告诉谁), and what one looks up for you in your own chat with it can still come from what you cleared. What is done with your words
+  as your words goes on as well: a poll it was asked for, the page an external assistant reads.
+- **What was made of a message** and has a life of its own: an Agent's timers and what they say when they are due, how a poll stands, a report.
+- **The chat** keeps its place in your list (`clearedNewestAt`), its 置顶 and 消息免打扰 and its 群公告. A reply under way is shown.
+- **The messages** stay stored, and their files still count for whoever sent them.
+
+A new stay starts with nothing cleared, and shows nothing from before it, as ever.
+
 #### `POST /api/conversations/:id/taken-out/seen`
 
 *Session: required.* 知道了 to 「你被移出了…」. No body. → 200 `{"ok": true}`, also when nothing waited or there is no such conversation. Nothing
@@ -6398,8 +6430,9 @@ once the group was renamed after you were gone. Limit: 60 per minute.
 
 *Session: required.* Body: `positions`: an object of at most 500 conversation ids (no two differing only in
 case) → the last seq you have (0 … 2^53−1). → 200 `{"messages": WireMessage[], "gone": string[],
-"more": boolean, "whispers"?: WireWhisper[]}`: `whispers` (only when there are any) your own in the conversations caught
-up, the open ones and those at or after the position, at most 500 as in `GET /api/sync` (Whispers). Limit: 60 per minute.
+"more": boolean, "cleared"?: {"<conversationId>": {"seq": number, "at"?: instant}}, "whispers"?: WireWhisper[]}`: `whispers` (only when there are any) your own in the conversations caught
+up, the open ones and those at or after the position, at most 500 as in `GET /api/sync` (Whispers); `cleared` (only when there are any) those you cleared
+past the position, up to where, and when (Sync and realtime, Catch-up). Limit: 60 per minute.
 
 #### `POST /api/ws-ticket`
 
@@ -7587,6 +7620,9 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
   "markedUnread": true, // only when I marked it unread by hand
   "notice": { "seq": 40, "text": "…", "at": "2026-11-16T01:02:03.000Z", "seen": true }, // only in a group that has one (群公告); seen only once I have
   "hiddenSeq": 42,     // only while it is off my list: nothing new to me came after this seq, where I took it off
+  "clearedSeq": 42,    // only once I cleared it (清空聊天记录): up to where; what you hold at it and before it goes
+  "clearedAt": "2026-11-16T01:05:00.000Z", // with it: when I last did; a whisper under such a message goes only if it was made by then
+  "clearedNewestAt": "2026-11-16T01:02:03.000Z", // with it: when the last of that was sent, which dates the chat in the list until something new is said
   "peerReadSeq": 41,   // direct chats: how far the other side has read; Agent conversations: how far the Agent has
                        // (it reads up to what a reply covers when the reply starts); absent in groups
   "whispers": 1        // how many of your own whispers there wait for your answer (Whispers: open, offering a button; a found_elsewhere one neither telling nor told, with a hit left); absent at 0, and nobody else's are counted
@@ -8046,9 +8082,11 @@ of a full sync; a 404 there means you were removed meanwhile (a `gone` follows).
 listed with names by `GET /api/conversations/:id/members`.
 
 **Catch-up.** `POST /api/sync/catchup {"positions": {"<conversationId>": <last seq you have>, …}}`
-→ `{"messages": WireMessage[], "gone": string[], "more": boolean}`.
+→ `{"messages": WireMessage[], "gone": string[], "more": boolean, "cleared"?: {"<conversationId>": {"seq", "at"}}}`.
 For each id you are currently a member of: the visible messages after your position, ascending, each
-conversation's share a gapless continuation (advance the position message by message). Ids you are not
+conversation's share a gapless continuation (advance the position message by message) — from your position on, or, where `cleared` names
+the conversation (you cleared it past that position, on another device), from the `seq` given there: drop what you hold up to it first, the
+whispers there made by `at` included. Ids you are not
 in — left, removed, never a member, or not existing — are listed in `gone` and nothing else is said
 about them. Conversations you did not send a position for are not looked at (new ones come from
 `/api/sync`). At most 500 messages per response, shared evenly between the conversations that have some;

@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import { formatPoints, lockAccount, midnightAfter, siteDay, siteDayStart } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
+import { clearedAsOfSql } from "../conversations/attention.ts";
 import { currentMemberIds, currentMembership, groupsOn, isAgentGroup, lockForWrite, peekConversation, type ConversationType, type WriteLock } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
@@ -346,7 +347,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.auto_attempt, x.source, x.model, x.route, x.site_price, x.lane, x.triggered_by, x.group_cause, ${askerSql("x")} as asker_id from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.follow_up_of, x.redraw_seq, x.auto_attempt, x.source, x.model, x.route, x.site_price, x.lane, x.triggered_by, x.group_cause, x.covers_seq::text as covers_seq, x.finished_at, ${askerSql("x")} as asker_id from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -379,6 +380,7 @@ export interface GroupRunEntry {
  * to nobody as replying (`groupRunState`), and an external Agent of the reader's is offered 重试 exactly when `retryRun` would take it —
  * bound (`canReply`) and THE evaluator's verdict on the copy (`externalRetry`, the same function `retryRun` calls). `o.pictures`: the
  * picture ledger is read (the port's `ledger`), so an entry whose running reply is drawing says so (`GroupRunEntry.activity`).
+ * A reply that answered nothing after what the reader cleared there (清空聊天记录) and was over by then has no entry: its line went with the messages.
  */
 export async function groupRuns(
   q: Queryable,
@@ -408,15 +410,16 @@ export async function groupRunsIn(
   const entries = new Map<string, GroupRunEntry[]>([...places.keys()].map((id) => [id, []]));
   if (places.size === 0) return entries;
   const seam = config.external;
-  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { conversation_id: string; agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; asker_id: string | null; external?: unknown }>(
-    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, r.triggered_by, r.group_cause, r.asker_id${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { conversation_id: string; agent_id: string; owner_id: string; lane: Lane; triggered_by: string; group_cause: GroupCause | null; asker_id: string | null; cleared_seq: string | null; external?: unknown }>(
+    `select m.conversation_id, m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.covers_seq, r.lane, r.triggered_by, r.group_cause, r.asker_id, ${clearedAsOfSql("me", "r.finished_at")} as cleared_seq${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
+       join memberships me on me.conversation_id = m.conversation_id and me.principal_id = $2 and me.left_seq is null
        join ${latestInStay("m")} r on true
       where m.conversation_id = any($1::uuid[]) and m.left_seq is null
       order by m.principal_id`,
-    [[...places.keys()]],
+    [[...places.keys()], readerId],
   );
   const standings = new Map(rows.map((row) => [row.agent_id, seam ? parseStanding(row.external) : null]));
   const mine = rows.filter((row) => row.owner_id === readerId);
@@ -435,7 +438,7 @@ export async function groupRunsIn(
     if (again || row.status === "queued" || row.status === "running" || !canReply({ model: null, external: s })) continue;
     const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, row.conversation_id, row.id, s);
     if (eligible !== null) {
-      Object.assign(row, eligible);
+      Object.assign(row, eligible, { cleared_seq: null });
       now[i] = externalRoute(true);
     }
   }
@@ -444,6 +447,8 @@ export async function groupRunsIn(
   const drawing = o.pictures ? await drawingRuns(q, rows.filter((row) => row.status === "running").map((row) => row.id)) : new Set<string>();
   const stopped = await stoppedAfter(q, rows.filter((row) => row.status === "stopped" && (row.owner_id === readerId || row.asker_id === readerId)).map((row) => row.id));
   for (const row of rows) {
+    // (Its line went when the reader cleared the chat it stands in. One that ended since has a line to show, whatever it was to answer.)
+    if (row.cleared_seq !== null && (stopped.get(row.id) ?? Number(row.covers_seq)) <= Number(row.cleared_seq)) continue;
     const owns = row.owner_id === readerId;
     const asked = !owns && row.asker_id === readerId;
     const external = standings.get(row.agent_id) != null;
@@ -482,7 +487,8 @@ async function stoppedAfter(q: Queryable, ids: readonly string[]): Promise<Map<s
 
 /**
  * The latest failed, undismissed reply run of external Agent `agentId` in `conversationId` during its current stay (as `latestInStay`
- * bounds it), older than run `latestId`, that THE evaluator would let its owner `ownerId` retry now (`externalRetry`); null when none.
+ * bounds it), older than run `latestId` and not gone with what its owner `ownerId` cleared there, that THE evaluator would let them retry now
+ * (`externalRetry`); null when none.
  * Only for an external Agent of the reader's (`groupRuns`), never for an in-site one.
  */
 async function eligibleExternalRetry(
@@ -495,14 +501,15 @@ async function eligibleExternalRetry(
   s: ExternalStanding,
 ): Promise<(RunRow & { lane: Lane }) | null> {
   const { rows } = await q.query<RunRow & { lane: Lane }>(
-    `select ${RUN_COLUMNS}, r.lane
+    `select ${RUN_COLUMNS}, r.covers_seq::text as covers_seq, r.lane
        from agent_runs r
        join memberships m on m.conversation_id = r.conversation_id and m.principal_id = r.agent_id and m.left_seq is null
+       join memberships me on me.conversation_id = r.conversation_id and me.principal_id = $4 and me.left_seq is null
       where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.errand_report is null and r.covers_seq > m.joined_seq
-        and r.status = 'failed' and r.dismissed_at is null and r.id <> $3
+        and (r.covers_seq <= ${clearedAsOfSql("me", "r.finished_at")}) is not true and r.status = 'failed' and r.dismissed_at is null and r.id <> $3
         and exists (select 1 from external_run_asks k where k.run_id = r.id)
       order by r.created_at desc, r.id desc`,
-    [agentId, conversationId, latestId],
+    [agentId, conversationId, latestId, ownerId],
   );
   for (const r of rows) if (!("refused" in (await externalRetry(q, ownerId, r.id, s, readLineage(q, seam, r.id))))) return r;
   return null;
@@ -621,22 +628,24 @@ export async function ownedAgentOf(q: Queryable, ownerId: string, conversationId
 /**
  * Those of `conversationIds` that are an Agent conversation of `ownerId`'s, by id: the Agent, and the conversation's newest run (there is
  * at most one active, and it is the newest; null before the first) that serves no errand — an errand's opening in an Agent's own
- * conversation is never shown to its owner (`GET …/run`, errands B4a). One statement, however many are asked for.
+ * conversation is never shown to its owner (`GET …/run`, errands B4a) — null too when what was to be read of it went as they cleared that
+ * conversation (清空聊天记录). One statement, however many are asked for.
  */
 export async function latestOwnRuns(q: Queryable, ownerId: string, conversationIds: readonly string[]): Promise<Map<string, { agentId: string; run: RunRow | null }>> {
   if (conversationIds.length === 0) return new Map();
-  const { rows } = await q.query<RunRow & { conversation_id: string; agent_id: string }>(
+  const { rows } = await q.query<RunRow & { conversation_id: string; agent_id: string; cleared: boolean | null }>(
     `select ac.conversation_id, ac.agent_id, r.*
        from agent_conversations ac
+       left join memberships me on me.conversation_id = ac.conversation_id and me.principal_id = ac.owner_id and me.left_seq is null
        left join lateral (
-         select ${RUN_COLUMNS}, r.covers_seq::text as covers_seq from agent_runs r
+         select ${RUN_COLUMNS}, r.covers_seq::text as covers_seq, (r.covers_seq <= ${clearedAsOfSql("me", "r.finished_at")}) is true as cleared from agent_runs r
           where r.conversation_id = ac.conversation_id and r.errand_id is null
           order by r.created_at desc, r.id desc limit 1
        ) r on true
       where ac.conversation_id = any($1::uuid[]) and ac.owner_id = $2`,
     [conversationIds, ownerId],
   );
-  return new Map(rows.map(({ conversation_id, agent_id, ...run }) => [conversation_id, { agentId: agent_id, run: run.id === null ? null : run }]));
+  return new Map(rows.map(({ conversation_id, agent_id, cleared, ...run }) => [conversation_id, { agentId: agent_id, run: run.id === null || cleared ? null : run }]));
 }
 
 /**

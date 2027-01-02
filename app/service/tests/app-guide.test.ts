@@ -74,6 +74,12 @@ describe("the guide's text", () => {
     expect(missing).not.toContain("转发");
   });
 
+  it("says where a chat is cleared, whose side that is and that it cannot be undone, and no longer that there is no such thing", () => {
+    const [there, missing] = guideText(ON).split(" 没有：");
+    expect(there).toContain("「清空聊天记录」（只清自己这边，找不回来；别人那边还在，Agent 也还记得）");
+    expect(missing).not.toContain("清空");
+  });
+
   it("takes its numbers from where they are kept", () => {
     expect(guideText(ON)).toContain(`不到 ${RECALL_MINUTES} 分钟的消息`);
     expect(guideText(ON)).toContain(`申请删除后 ${DELETION_GRACE_DAYS} 天内`);

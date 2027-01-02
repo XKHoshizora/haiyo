@@ -779,6 +779,12 @@ describe("the owner's 重试 copies the failed run's rows (owner_retry)", () => 
       expect((await groupRuns(t, w.owner.id, w.g, config)).find((e) => e.agentId === w.x.id)).toMatchObject({ state: "unavailable", run: { id: one!.id, retryable: true } });
       // Members are shown what they were (the latest run, done: nothing).
       expect((await groupRuns(t, w.mia.id, w.g, config)).find((e) => e.agentId === w.x.id)).toBeUndefined();
+      // (Nor is the owner, once they cleared the chat after it had failed; cleared before that, it is offered as ever.)
+      const cleared = (at: string) => t.query(`update memberships set cleared_seq = $3, cleared_at = ${at} where conversation_id = $1 and principal_id = $2 and left_seq is null`, [w.g, w.owner.id, r.seq]);
+      await cleared("now()");
+      expect((await groupRuns(t, w.owner.id, w.g, config)).find((e) => e.agentId === w.x.id)).toBeUndefined();
+      await cleared("now() - interval '1 day'");
+      expect((await groupRuns(t, w.owner.id, w.g, config)).find((e) => e.agentId === w.x.id)).toMatchObject({ state: "unavailable", run: { id: one!.id, retryable: true } });
       await retryRun(t, w.owner.id, w.g, one!.id, config);
       expect(await queuedOf(t, w.x.id, w.g)).toMatchObject([{ calls: [first.seq], covers: r.seq, retryOf: offered, asks: [k(first.seq, "owner_retry", w.owner.id)] }]);
     });

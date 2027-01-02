@@ -25,7 +25,7 @@ function activityOf(item, name) {
       if (item.action === "removed") return `${item.by}把${name}移出了「${where}」`;
       return `${item.by}让${name}${item.action === "joined" ? "加入" : "退出"}了「${where}」`;
     case "made":
-      return `在「${where}」${item.for ? `为${item.for}` : ""}${item.action === "picture" ? "画了图" : `写了文件「${item.file}」`}`;
+      return `在「${where}」${item.for ? `为${item.for}` : ""}${item.action === "picture" ? "画了图" : item.file ? `写了文件「${item.file}」` : "写了一个文件"}`;
     case "memory":
       return `在「${where}」${changes[item.operation]}`;
     case "timed":

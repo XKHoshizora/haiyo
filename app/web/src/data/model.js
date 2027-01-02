@@ -392,9 +392,26 @@ function mergeBySeq(held, incoming) {
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 
-/** `wires` without what was recalled or taken out by an operator since they were sent: the words of a message, some of its files, a quote or a source of one. */
+/** How far I cleared a held chat (清空聊天记录): nothing of it up to this seq is mine to see. Below every seq where I never did. */
+const clearedSeqOf = (state, conversationId) => state.conversations[conversationId]?.clearedSeq ?? -Infinity;
+
+/** `m` with everything up to `seq` cleared: a quote of it reads as one of a message I cannot see, and no picture leads to it. */
+function untied(m, seq) {
+  const left = withoutRemovedSources(m, (source) => source.seq <= seq);
+  return left.replyTo?.visible && left.replyTo.seq <= seq ? { ...left, replyTo: { seq: left.replyTo.seq, visible: false } } : left;
+}
+
+/** The messages of `list`, all of one chat, that are left with everything up to `seq` cleared. */
+const leftAfter = (list, seq) => list.filter((m) => m.seq > seq).map((m) => untied(m, seq));
+
+/**
+ * `wires` without what was recalled or taken out by an operator since they were sent: the words of a message, some of its files, a quote or a
+ * source of one. And without the messages I cleared since (`applyCleared`), of which nothing is left at all.
+ */
 export function withoutRemoved(state, wires) {
-  return wires.map(m => {
+  return wires.filter((m) => !(m?.seq <= clearedSeqOf(state, m?.conversationId))).map(m => {
+    const cleared = clearedSeqOf(state, m?.conversationId);
+    if (cleared > 0) m = untied(m, cleared);
     const recalls = state.recalls?.[m?.conversationId];
     const hidden = state.hiddenByOperator?.[m?.conversationId];
     const files = state.hiddenFiles?.[m?.conversationId];
@@ -471,8 +488,8 @@ export const isOffList = (conv, list, state) =>
 // back even when what set it is older than the messages held on this device.
 const groupSeat = (c) => c.type === "group" || c.social?.kind === "group";
 const watchesGroup = (c) => c.myRole === "observer" && groupSeat(c);
-/** Where what can be new to me in a conversation begins: my stay in it, or what was already there when I was given a seat. */
-export const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0);
+/** Where what can be new to me in a conversation begins: my stay in it, what was already there when I was given a seat, or how far I cleared it. */
+export const attentionAfter = (c) => Math.max(c.joinedSeq ?? 0, c.attentionAfterSeq ?? 0, c.clearedSeq ?? 0);
 const asksForAttention = (conv, m, state, read) =>
   m.seq > Math.max(read, attentionAfter(conv)) && countsAsUnread(m, state);
 
@@ -547,7 +564,10 @@ function takeReading(conv, entry, list, state) {
   conv.countedThrough = entry.lastSeq;
   delete conv.recount;
   countArrivals(conv, list, state, entry.lastSeq);
-  if (!watching && conv.readSeq > entry.readSeq) countUnread(conv, list, state);
+  // (An answer from before I cleared the chat counts lines that are not there any more.)
+  const before = (conv.clearedSeq ?? 0) > (entry.clearedSeq ?? 0);
+  if (watching) conv.watchSeq = conv.watchSeq > (conv.clearedSeq ?? 0) ? conv.watchSeq : 0;
+  else if (before || conv.readSeq > entry.readSeq) countUnread(conv, list, state);
 }
 
 /**
@@ -588,6 +608,25 @@ export function applyNoticeSeen(state, conversationId, seq) {
   if (conv?.notice?.seq !== seq) return state;
   return { ...state, conversations: { ...state.conversations, [conversationId]: { ...conv, notice: { ...conv.notice, seen: true } } } };
 }
+
+/** Whether `a` says that I cleared a chat further than `b` does: to a later message, or to the same one again since. (The times are the service's, all of one form.) */
+const clearedFurther = (a, b) =>
+  (a?.clearedSeq ?? 0) > (b?.clearedSeq ?? 0) || (a?.clearedSeq > 0 && a.clearedSeq === b?.clearedSeq && (a.clearedAt ?? "") > (b.clearedAt ?? ""));
+
+/**
+ * How far I cleared the chat and when I last did, as `entry` or the conversation held (`prev`) says, whichever is further (an answer may be from
+ * before), and when the last of that was said (`clearedNewestAt`: the list keeps the chat in its place by it). No key where I never did.
+ */
+function clearedField(prev, entry) {
+  const { clearedSeq, clearedAt, clearedNewestAt } = clearedFurther(prev, entry) ? prev : entry;
+  return Number.isSafeInteger(clearedSeq) && clearedSeq > 0 ? { clearedSeq, clearedAt: clearedAt ?? null, clearedNewestAt: clearedNewestAt ?? null } : {};
+}
+
+/**
+ * Whether whisper `w` went when I cleared its chat `conv`: it stands under a message I cleared, and was there by then. One made since is to be
+ * seen, though nothing may have been said in between; so is every one where nobody says when I did.
+ */
+const wentWithChat = (conv, w) => w.afterSeq <= (conv.clearedSeq ?? -Infinity) && Boolean(conv.clearedAt) && w.createdAt !== null && w.createdAt <= conv.clearedAt;
 
 function metadata(entry) {
   const isGroup = entry.type === "group";
@@ -1000,6 +1039,7 @@ export function applySync(state, sync) {
   for (const entry of sync.conversations) {
     const prev = state.conversations[entry.id];
     if (prev && entry.joinedSeq > prev.joinedSeq) state = applyGone(state, entry.id);
+    state = applyCleared(state, entry.id, entry.clearedSeq, entry.clearedAt, entry.clearedNewestAt);
   }
   const windows = new Map();
   for (const m of sync.messages) {
@@ -1031,16 +1071,19 @@ export function applySync(state, sync) {
     const joins = Boolean(prev) && !complete && incoming.length > 0 && incoming[0].seq <= prev.position + 1;
     const kept = joins ? held : held.filter((m) => inWindow.has(m.seq) || m.seq > entry.lastSeq);
     const list = mergeBySeq(kept, incoming);
+    const cleared = clearedField(prev, entry);
+    const floor = cleared.clearedSeq ?? 0;
     let hasOlder;
     if (complete) hasOlder = false;
     else if (joins && held.length > 0 && held[0].seq < incoming[0].seq) hasOlder = prev.hasOlder;
-    else hasOlder = list.length === 0 || list[0].seq > 1;
+    else hasOlder = (list[0]?.seq ?? entry.lastSeq + 1) > floor + 1;
 
-    const position = advance(list, joins || complete ? Math.max(prev?.position ?? 0, entry.lastSeq) : entry.lastSeq);
+    const position = advance(list, Math.max(floor, entry.lastSeq, joins || complete ? prev?.position ?? 0 : 0));
     const readsInFlight = prev?.readsInFlight ?? 0;
     const conv = {
       ...metadata(entry),
-      lastSeq: entry.lastSeq,
+      ...cleared,
+      lastSeq: Math.max(floor, entry.lastSeq),
       readSeq: entry.readSeq,
       serverReadSeq: entry.readSeq,
       readsInFlight,
@@ -1123,7 +1166,7 @@ export function applySync(state, sync) {
   // The Agent's reply may have come with this snapshot (its push then reads as a duplicate).
   for (const id of new Set([...Object.keys(runs), ...Object.keys(next.groupRuns)])) next = notePosted(next, id, windows.get(id) ?? [], false);
   // (An unsent message of mine the snapshot shows stored is that message: `settleUnsent`.)
-  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleUnsent(next, id);
+  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleUnsent(unquoted(next, id), id);
   return next;
 }
 
@@ -1200,8 +1243,8 @@ function settleUnsent(state, conversationId) {
 /**
  * Applies a `POST /api/sync/catchup` answer: drops the `gone` conversations and appends each
  * conversation's continuation, advancing the position message by message. Within one stay the
- * continuation starts at position + 1; a later start means I was removed and added again while away,
- * so what is held from before it belongs to the earlier stay and is dropped. Leave `joinedSeq` to
+ * continuation starts at position + 1, or after what the answer says I `cleared` meanwhile; a later start means I was removed and
+ * added again while away, so what is held from before it belongs to the earlier stay and is dropped. Leave `joinedSeq` to
  * `/api/sync` (sync.js requests one whenever a stay counter moves): advancing it here would hide the
  * new stay from `applySync`'s `entry.joinedSeq > prev.joinedSeq` check and leave the earlier stay's
  * drafts and failed sends behind.
@@ -1209,6 +1252,7 @@ function settleUnsent(state, conversationId) {
 export function applyCatchup(state, response) {
   let next = state;
   for (const id of response.gone ?? []) next = applyGone(next, id);
+  for (const [id, { seq, at }] of Object.entries(response.cleared ?? {})) next = applyCleared(next, id, seq, at);
   for (const wire of response.messages ?? []) {
     const conv = next.conversations[wire.conversationId];
     if (!conv || wire.seq <= conv.position) continue;
@@ -1224,6 +1268,63 @@ export function applyCatchup(state, response) {
   }
   // My whispers there: the open ones, and those made or answered since the position.
   return { state: putWhispers(next, response.whispers) };
+}
+
+/**
+ * I cleared the chat up to `seq` (清空聊天记录) at `at`, here or on another device of mine: what was said until then is not held any more, nor are
+ * the private lines that stood under it then, and no answer still on its way brings any of it back (`withoutRemoved`, `putWhispers`). Nor is what
+ * tells of a reply to it that failed: whether that one failed since, and so is still to be told of, the service is asked (sync.js). A reply being
+ * written goes on. The position goes along, for what this page had not got to is not to be asked for. The chat's settings, its 群公告, the words
+ * in its composer and its messages not sent yet stay. `newestAt`: when the last of it was said, as the service says; without it, as the lines held
+ * tell. It only ever moves on: to a later message, or under the same one to what came since (`clearedFurther`).
+ */
+export function applyCleared(state, conversationId, seq, at, newestAt) {
+  const conv = state.conversations[conversationId];
+  if (!conv || !clearedFurther({ clearedSeq: seq, clearedAt: at }, conv)) return state;
+  const held = state.messages[conversationId] ?? [];
+  const list = leftAfter(held, seq);
+  const gone = held.filter((m) => m.seq <= seq);
+  const said = gone.findLast((m) => m.kind !== "system")?.createdAt;
+  const updated = {
+    ...conv,
+    clearedSeq: seq,
+    clearedAt: at ?? null,
+    clearedNewestAt: newestAt ?? said ?? conv.clearedNewestAt ?? gone.at(-1)?.createdAt ?? null,
+    position: Math.max(conv.position, seq),
+    lastSeq: Math.max(conv.lastSeq, seq),
+    markedUnread: false,
+    // (Back on the list by a line that goes now: it stays on it.)
+    hiddenSeq: isOffList(conv, held, state) ? conv.hiddenSeq : null,
+  };
+  updated.hasOlder = conv.hasOlder && beginsAt(updated, list) > seq + 1;
+  if (watchesGroup(conv)) updated.watchSeq = conv.watchSeq > seq ? conv.watchSeq : 0;
+  else countUnread(updated, list, state);
+  let next = putConversation(state, updated, list);
+  const win = state.windows[conversationId];
+  const shown = leftAfter(win?.messages ?? [], seq);
+  if (shown.length > 0) next.windows = { ...state.windows, [conversationId]: { ...win, messages: shown, hasOlder: win.hasOlder && shown[0].seq > seq + 1 } };
+  else next = closeWindow(next, conversationId);
+  const whispers = filterValues(state.whispers?.[conversationId] ?? {}, (w) => !wentWithChat(updated, w));
+  next.whispers = Object.keys(whispers).length > 0 ? { ...state.whispers, [conversationId]: whispers } : without(state.whispers ?? {}, conversationId);
+  const takenBack = state.takenBack?.[conversationId];
+  if (takenBack) next.takenBack = { ...state.takenBack, [conversationId]: filterValues(takenBack, (_words, of) => Number(of) > seq) };
+  const run = state.runs[conversationId];
+  // (One that a push told of says what it answers.)
+  if (run?.status === "failed" && !(run.since > seq)) next.runs = { ...state.runs, [conversationId]: null };
+  const slots = state.groupRuns[conversationId];
+  if (slots) next = putGroupSlots(next, conversationId, filterValues(slots, (slot) => slot.state !== "unavailable" && !["failed", "cancelled"].includes(slot.run?.status)));
+  return unquoted(next, conversationId);
+}
+
+/** What is not sent yet in a chat, without its quote of a message I cleared: the service takes no quote of one I cannot see. */
+function unquoted(state, conversationId) {
+  const cleared = clearedSeqOf(state, conversationId);
+  const gone = (seq) => seq !== null && seq <= cleared;
+  let next = gone(stagedOf(state, conversationId).quote) ? setStagedQuote(state, conversationId, null) : state;
+  for (const p of Object.values(next.pending)) {
+    if (p.conversationId === conversationId && gone(p.replyToSeq ?? null)) next = { ...next, pending: { ...next.pending, [p.clientTxn]: { ...p, replyToSeq: null } } };
+  }
+  return next;
 }
 
 /**
@@ -1271,15 +1372,18 @@ export function applyTakenOut(state, conversationId, takenOut = null) {
  * messages already here beyond that answer). Neither is a reason to move the history position.
  */
 export function applyConversation(state, entry) {
+  const held = state.conversations[entry.id];
+  if (!held) return state;
+  if (entry.joinedSeq < held.joinedSeq || entry.seatVersion < held.seatVersion) return state;
+  state = applyCleared(state, entry.id, entry.clearedSeq, entry.clearedAt, entry.clearedNewestAt);
   const prev = state.conversations[entry.id];
-  if (!prev) return state;
-  if (entry.joinedSeq < prev.joinedSeq || entry.seatVersion < prev.seatVersion) return state;
   const readSeq = Math.max(prev.readSeq, entry.readSeq ?? 0);
   const list = state.messages[entry.id] ?? [];
   const peerReadSeq = entry.peerReadSeq == null ? prev.peerReadSeq : Math.max(prev.peerReadSeq ?? 0, entry.peerReadSeq);
   const conv = {
     ...prev,
     ...metadata(entry),
+    ...clearedField(prev, entry),
     createdAt: entry.createdAt ?? prev.createdAt,
     lastSeq: Math.max(prev.lastSeq, entry.lastSeq ?? 0),
     readSeq,
@@ -1328,6 +1432,9 @@ export function applyPrincipals(state, principals) {
 /** The seq a list of this conversation's messages begins with; nothing held begins after the position. */
 const beginsAt = (conv, list) => list[0]?.seq ?? conv.position + 1;
 
+/** Whether there is more to load before `from`, where a page of older messages begins (null: nothing before it, so the page says). */
+const olderLeft = (conv, from) => (from ?? 0) > (conv.clearedSeq ? conv.clearedSeq + 1 : 0);
+
 /** The first seq shown: of the detached window, else of the messages held. An older page is asked for before it. */
 export function shownFrom(state, conversationId) {
   const conv = state.conversations[conversationId];
@@ -1354,7 +1461,7 @@ export function applyOlder(state, conversationId, page, before) {
   let next = applyPrincipals(state, page.principals);
   const lines = withoutOthersPrivate(next, conv.type, page.messages ?? []);
   // (A list may reach further back by now than the page does: whether more is left above it is not the page's to say then.)
-  const joined = (list, hasOlder) => ({ messages: mergeBySeq(list, lines), hasOlder: from < beginsAt(conv, list) ? from > 0 : hasOlder });
+  const joined = (list, hasOlder) => ({ messages: mergeBySeq(list, lines), hasOlder: from < beginsAt(conv, list) ? olderLeft(conv, from) : hasOlder });
   if (mine.held) {
     const { messages, hasOlder } = joined(held, conv.hasOlder);
     next = putConversation(next, { ...conv, hasOlder }, messages);
@@ -1400,7 +1507,9 @@ export function openWindow(state, conversationId, page, { focusSeq, n }) {
   if (!conv) return state;
   const named = applyPrincipals(state, page.principals);
   const messages = mergeBySeq([], withoutOthersPrivate(named, conv.type, page.messages ?? []));
-  const next = settleWindow(named, conv, { n, messages, hasOlder: page.nextBefore !== null && page.nextBefore !== undefined, focusSeq });
+  // (Cleared while it was on its way: there is nothing to show around that place any more.)
+  if (messages.length === 0) return named;
+  const next = settleWindow(named, conv, { n, messages, hasOlder: olderLeft(conv, page.nextBefore), focusSeq });
   return notePosted(next, conversationId, messages, false);
 }
 
@@ -1479,8 +1588,8 @@ export function behindSync(state, sync) {
       const held = state.conversations[entry.id];
       const w = windows.get(entry.id);
       if (!held || !w || isTail(held, state.messages[entry.id] ?? [])) return false;
-      // (A later stay the snapshot names starts anew: `applySync`.)
-      return !(entry.joinedSeq > held.joinedSeq) && w.first > held.position + (w.count < SYNC_WINDOW && !short.has(entry.id) ? 1 : 0);
+      // (A later stay the snapshot names starts anew: `applySync`. What I cleared on another device is not there to be caught up.)
+      return !(entry.joinedSeq > held.joinedSeq) && w.first > Math.max(held.position, entry.clearedSeq ?? 0) + (w.count < SYNC_WINDOW && !short.has(entry.id) ? 1 : 0);
     })
     .map((entry) => entry.id);
 }
@@ -1837,6 +1946,7 @@ export function restoreUnsent(state, { pending: messages, drafts }) {
     if (d.lostFiles > 0) next = setStagedNotice(next, id, lostFilesText(d.lostFiles), d.lostFiles);
     if (d.question !== undefined) next = setReplyTo(next, id, d.question);
   }
+  for (const id of new Set([...messages.map((a) => a.conversationId), ...Object.keys(drafts)])) next = unquoted(next, id);
   return next;
 }
 
@@ -2281,6 +2391,7 @@ export function applyMessageUpdate(state, wire) {
   const held = state.messages[id] ?? [];
   if (wire.removed) return applyRemoved(state, id, wire.seq, wire.recalled === true);
   const [kept] = withoutOthersPrivate(state, state.conversations[id].type, [wire]);
+  if (!kept) return state;
   const list = replaceBySeq(held, kept);
   const win = state.windows[id];
   const shown = win ? replaceBySeq(win.messages, kept) : null;
@@ -2530,7 +2641,7 @@ function answeredWhispers(held, kept) {
 /**
  * `list` put into the held whispers of their conversations (one not held keeps none). A copy of a lower `revision` than the
  * one held never replaces it; of the same revision, an answer is never undone by a copy saying open (the order before
- * revisions were sent).
+ * revisions were sent). One that went when I cleared its chat does not come back.
  */
 function putWhispers(state, list) {
   if (!Array.isArray(list) || list.length === 0) return state;
@@ -2538,7 +2649,8 @@ function putWhispers(state, list) {
   let whispers = before;
   for (const raw of list) {
     const w = whisperOf(raw);
-    if (!w || !state.conversations[w.conversationId]) continue;
+    const conv = state.conversations[w?.conversationId];
+    if (!conv || wentWithChat(conv, w)) continue;
     const held = whispers[w.conversationId]?.[w.id];
     if (held && (w.revision < held.revision || (w.revision === held.revision && held.status !== "open" && w.status === "open"))) continue;
     whispers = { ...whispers, [w.conversationId]: { ...(whispers[w.conversationId] ?? {}), [w.id]: w } };

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { VISIBLE_JOIN } from "../conversations/store.ts";
+import { VISIBLE_JOIN, visibleAfterSql } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { ToolSpec } from "../models/gateway.ts";
@@ -151,7 +151,7 @@ export async function cardsFor(q: Queryable, readers: string[], ids: string[], u
               when a.deleted_at is not null or am.id is null then 'gone' end) as closed,
             (ans.body->>'option')::int as selected, m.created_at as at, ans.created_at as answered, ans.id as aid, ans.seq as answer
        from message_cards c join messages m on m.id=c.message_id
-       join memberships vis on vis.conversation_id=m.conversation_id and vis.principal_id=any($1::uuid[]) and vis.left_seq is null and vis.joined_seq < m.seq
+       join memberships vis on vis.conversation_id=m.conversation_id and vis.principal_id=any($1::uuid[]) and vis.left_seq is null and ${visibleAfterSql("vis")} < m.seq
        join agents a on a.principal_id=c.agent_id
        join principals maker on maker.id=c.agent_id join principals asked on asked.id=c.asked_id
        left join memberships am on am.conversation_id=m.conversation_id and am.principal_id=c.agent_id and am.left_seq is null and am.joined_seq < m.seq

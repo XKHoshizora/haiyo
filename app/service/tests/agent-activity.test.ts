@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RECENT_HEADING } from "../src/agents/activity.ts";
+import { readActivity, RECENT_HEADING } from "../src/agents/activity.ts";
 import { NOTE, NOTE_END } from "../src/agents/runtime/beside.ts";
 import { LEFT_GROUP_TITLE } from "../src/memory/passage.ts";
 import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
@@ -424,6 +424,12 @@ describe("what an Agent did", () => {
     expect(items[1].action).toBe("picture");
     expect(items.every((r: Row) => r.room === "own")).toBe(true);
     expect(JSON.stringify(items).includes("PRIVATE_")).toBe(false);
+    // Once its owner cleared that message, they are told that a file was made there and not which; the Agent knows what it knew.
+    await db.query("update conversations set seq = 15 where id = $1", [own]);
+    expect((await api(app, b, "PUT", `/api/conversations/${own}/cleared`, { seq: 15 })).status).toBe(200);
+    const { file, ...rest } = items[0];
+    expect((await api(app, b, "GET", page(y))).json.items).toEqual([rest, items[1]]);
+    expect((await readActivity(db, { id: y, ownerId: b.id }, { limit: 8 })).items[0]).toEqual({ ...rest, file });
   });
 
   it("shows where and when a note changed without giving its words to the page, the last turn or the tool", async () => {

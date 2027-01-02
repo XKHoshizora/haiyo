@@ -213,7 +213,7 @@ export async function learnedView({ db, config }: Reading, agent: Pick<AgentRow,
   // 怎么跟你说话 (slice 1): only once it has an effect. While it is being observed nothing says it exists: a 对，就这样 that changed nothing
   // would be a lie.
   const { manner, mannerAt } = config.memory.learn;
-  const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent.id, mannerAt) : null;
+  const noticed = manner === "on" && agent.memory ? await mannersShown(db, agent, mannerAt) : null;
   return {
     items: learned.items.map((i) => ({ ...i, at: i.at.toISOString(), updatedAt: i.updatedAt.toISOString() })),
     week: learned.week,

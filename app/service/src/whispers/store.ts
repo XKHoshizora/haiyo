@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { cleanText } from "../agents/runtime/prompt.ts";
 import { DEFAULT_WHISPERS } from "../config.ts";
+import { clearedAsOfSql } from "../conversations/attention.ts";
 import { lockConversation, visibleJoin } from "../conversations/store.ts";
 import { handleOf } from "../principals/store.ts";
 import { attachmentsSql, notReport, type Mention } from "../messages/model.ts";
@@ -16,7 +17,7 @@ import { socialPlaceSql } from "../social/place.ts";
  * conversation's last when it was made (`afterSeq`). So nothing that reads messages (history, sync's messages, catch-up's
  * messages, search, unread, `lastSeq`, the Agent's model context) can ever meet one; the owner alone reads them, through
  * the functions here, by their own id (`owner_id = <reader>` in every statement), and only those of their current stay in
- * the conversation (`after_seq >= joined_seq` of their current membership, the seq the message visibility rule starts at).
+ * the conversation that did not go when they cleared it (`whisperSeenSql`).
  *
  * A whisper is open until its owner answers it (`resolveWhisper`, once), it is 7 days old (`expireWhispers`, the periodic
  * sweep; a `found_elsewhere` one a day, `WHISPERS.elsewhereTtlHours`), its owner or its Agent leaves the conversation
@@ -382,10 +383,31 @@ export async function whispersPointingInto(q: Queryable, conversationId: string,
   return rows.map(toWhisper);
 }
 
-/** `ownerId`'s whispers among `ids`, as stored (a push, an answer: read again in the snapshot its copy is made in). */
+/** SQL: whether whisper `w` went when its owner, whose current stay there is `me`, cleared the chat (清空聊天记录): it stood under what they cleared, and was there by then. */
+const clearedAwaySql = (seat: "me"): string => `((w.after_seq <= ${clearedAsOfSql(seat, "w.created_at")}) is true)`;
+
+/**
+ * SQL: THE rule of which whispers `w` the owner's current stay `me` shows: those from the seq the message visibility rule starts at on that did not go
+ * with what they cleared. One made since stands under a message that is gone, and is theirs to see.
+ */
+export const whisperSeenSql = (seat: "me"): string => `(w.after_seq >= ${seat}.joined_seq and not ${clearedAwaySql(seat)})`;
+
+/** SQL: the whispers `w` of the person $1 in the conversation $2 that their current stay there, `me`, shows. More conditions may follow. */
+const SEEN_HERE = `memberships me join whispers w on w.owner_id = $1 and w.conversation_id = $2 and ${whisperSeenSql("me")}
+      where me.conversation_id = $2 and me.principal_id = $1 and me.left_seq is null`;
+
+/**
+ * `ownerId`'s whispers among `ids`, as stored (a push: read again in the snapshot its copy is made in), without what they cleared from the chat.
+ * (One that expired as they left is pushed when they have no stay there any more.)
+ */
 export async function readWhispers(q: Queryable, ownerId: string, ids: readonly string[]): Promise<Whisper[]> {
   if (ids.length === 0) return [];
-  const { rows } = await q.query<WhisperRow>(`select ${COLUMNS} from whispers where owner_id = $1 and id = any($2::uuid[])`, [ownerId, ids]);
+  const { rows } = await q.query<WhisperRow>(
+    `select ${columns("w")} from whispers w
+      where w.owner_id = $1 and w.id = any($2::uuid[])
+        and not exists (select 1 from memberships me where me.conversation_id = w.conversation_id and me.principal_id = $1 and me.left_seq is null and ${clearedAwaySql("me")})`,
+    [ownerId, ids],
+  );
   return rows.map(toWhisper);
 }
 
@@ -474,9 +496,10 @@ export async function createWhisper(
   if (!conversation) return null;
   // The Agent's row next (the lock order): a delete in flight is waited for, and the insert's checks then see it.
   await t.query("select 1 from agents where principal_id = $1 for share", [w.agentId]);
+  // (When it is made, not when its transaction began: its owner may have cleared the chat in between, and then it came since.)
   const { rows } = await t.query<WhisperRow>(
-    `insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body)
-     select $1::uuid, $2::uuid, $3::uuid, $4::bigint, $5::text, $6::jsonb
+    `insert into whispers (conversation_id, owner_id, agent_id, after_seq, kind, body, created_at)
+     select $1::uuid, $2::uuid, $3::uuid, $4::bigint, $5::text, $6::jsonb, clock_timestamp()
       where exists (select 1 from memberships me where me.conversation_id = $1 and me.principal_id = $2 and me.left_seq is null)
         and not exists (select 1 from conversations sc where sc.id = $1 and ${socialPlaceSql("sc")})
         and exists (
@@ -494,7 +517,8 @@ export async function createWhisper(
  * Whether one more `found_elsewhere` whisper of `ownerId` may be made in `conversationId` for Agent `agentId`'s reply run
  * `runId` (Task 8, agents/tools/elsewhere.ts): not when that reply has made one already (a `found_elsewhere` whisper of the
  * Agent there made since the run began: an Agent has one reply under way there at most), nor while the owner has `openMax`
- * there whose state is open or telling (`liveSql`: a told one, or one with no hit left to read, takes no room). Read once
+ * there to be seen whose state is open or telling (`liveSql`: a told one, or one with no hit left to read, takes no room, nor does one they
+ * cleared). Read once
  * before the lookup's query (so a lookup with no room costs none), and again in the whisper's transaction, under the
  * Agent's row it has locked (so two of one reply are one after the other); it locks nothing itself.
  */
@@ -508,8 +532,7 @@ export async function roomForFoundElsewhere(
     `select exists (select 1 from whispers w join agent_runs r on r.id = $4
                      where w.owner_id = $1 and w.conversation_id = $2 and w.agent_id = $3 and w.kind = 'found_elsewhere'
                        and w.created_at >= coalesce(r.started_at, r.created_at)) as mine,
-            (select count(*)::int from whispers w
-              where w.owner_id = $1 and w.conversation_id = $2 and w.kind = 'found_elsewhere' and ${liveSql("w", ttlHours)}) as open`,
+            (select count(*)::int from ${SEEN_HERE} and w.kind = 'found_elsewhere' and ${liveSql("w", ttlHours)}) as open`,
     [w.ownerId, w.conversationId, w.agentId, w.runId],
   );
   return rows[0]?.mine === false && (rows[0]?.open ?? 0) < openMax;
@@ -627,7 +650,7 @@ export interface WhisperPage {
  * A page of `ownerId`'s whispers in `conversationId`, every status, below `before` (an `afterSeq`; none: from the newest):
  * the newest `limit`, and with them the rest of the whispers at the same place as the last of them, at most
  * `WHISPERS_PER_PLACE` more (a page never splits one place, so `nextBefore` is that place). Only those of the owner's
- * current stay (`after_seq >= joined_seq`). Null — the route's 404, the same as for a conversation that is none — unless
+ * current stay (`whisperSeenSql`). Null — the route's 404, the same as for a conversation that is none — unless
  * `ownerId` is a current member of it and owns an Agent that is one too, or has a whisper of this stay there: decided in one
  * statement, which for anyone not in the conversation stops at the membership, as for an id that is none.
  */
@@ -637,31 +660,29 @@ export async function listWhispers(
   conversationId: string,
   { before, limit }: { before?: number | undefined; limit: number },
 ): Promise<WhisperPage | null> {
-  const allowed = await q.query<{ joined_seq: string }>(
-    `select me.joined_seq from memberships me
+  const allowed = await q.query(
+    `select 1 from memberships me
       where me.conversation_id = $1 and me.principal_id = $2 and me.left_seq is null
         and (exists (select 1 from memberships am join principals p on p.id = am.principal_id
                       where am.conversation_id = $1 and am.left_seq is null and p.owner_id = $2)
-             or exists (select 1 from whispers w where w.owner_id = $2 and w.conversation_id = $1 and w.after_seq >= me.joined_seq))`,
+             or exists (select 1 from whispers w where w.owner_id = $2 and w.conversation_id = $1 and ${whisperSeenSql("me")}))`,
     [conversationId, ownerId],
   );
-  const since = allowed.rows[0]?.joined_seq;
-  if (since === undefined) return null;
+  if (allowed.rowCount === 0) return null;
   const page = await q.query<WhisperRow>(
-    `select ${COLUMNS} from whispers
-      where owner_id = $1 and conversation_id = $2 and after_seq >= $5 and ($3::bigint is null or after_seq < $3::bigint)
-      order by after_seq desc, created_at desc, id desc limit $4`,
-    [ownerId, conversationId, before ?? null, limit, since],
+    `select ${columns("w")} from ${SEEN_HERE} and ($3::bigint is null or w.after_seq < $3::bigint)
+      order by w.after_seq desc, w.created_at desc, w.id desc limit $4`,
+    [ownerId, conversationId, before ?? null, limit],
   );
   if (page.rows.length < limit) return { whispers: page.rows.map(toWhisper), nextBefore: null };
   const place = page.rows.at(-1)!.after_seq;
   const rest = await q.query<WhisperRow>(
-    `select ${COLUMNS} from whispers where owner_id = $1 and conversation_id = $2 and after_seq = $3 order by created_at desc, id desc limit $4`,
+    `select ${columns("w")} from ${SEEN_HERE} and w.after_seq = $3 order by w.created_at desc, w.id desc limit $4`,
     [ownerId, conversationId, place, WHISPERS_PER_PLACE],
   );
   const older = await q.query<{ more: boolean }>(
-    "select exists (select 1 from whispers where owner_id = $1 and conversation_id = $2 and after_seq < $3 and after_seq >= $4) as more",
-    [ownerId, conversationId, place, since],
+    `select exists (select 1 from ${SEEN_HERE} and w.after_seq < $3) as more`,
+    [ownerId, conversationId, place],
   );
   const rows = [...page.rows.filter((r) => r.after_seq !== place), ...rest.rows];
   return { whispers: rows.map(toWhisper), nextBefore: older.rows[0]?.more ? Number(place) : null };
@@ -688,8 +709,7 @@ export async function whispersBehind(
 ): Promise<{ whispers: Whisper[]; last: WhisperPlace | null }> {
   const { rows } = await q.query<WhisperRow & { made: string }>(
     `select ${columns("w")}, ${exactTs("w.created_at")} as made
-       from memberships me join whispers w on w.owner_id = $1 and w.conversation_id = $2 and w.after_seq >= me.joined_seq
-      where me.conversation_id = $2 and me.principal_id = $1 and me.left_seq is null and ($3::bigint is null or w.after_seq < $3::bigint)
+       from ${SEEN_HERE} and ($3::bigint is null or w.after_seq < $3::bigint)
         and ($4::bigint is null or (w.after_seq, w.created_at, w.id) > ($4::bigint, $5::timestamptz, $6::uuid))
       order by w.after_seq, w.created_at, w.id limit $7`,
     [ownerId, conversationId, before, behind?.afterSeq ?? null, behind?.at ?? null, behind?.id ?? null, limit],
@@ -701,7 +721,7 @@ export async function whispersBehind(
 /**
  * `ownerId`'s whispers in each conversation of `from` they are a current member of: the live ones (open; a `found_elsewhere`
  * one open or telling: `liveSql`), and those at or after the seq given for it (sync: the oldest message it returns of that
- * conversation, 0 when it returns all; catch-up: the position), of their current stay there (`after_seq >= joined_seq`) —
+ * conversation, 0 when it returns all; catch-up: the position), of their current stay there (`whisperSeenSql`) —
  * ascending by `afterSeq`, then `createdAt`, conversations in the order of `from`. At most `WHISPERS_PER_ANSWER`: every live
  * one first, then the newest others. What `GET /api/sync` and catch-up carry for the owner alone (whispers/wire.ts).
  */
@@ -718,7 +738,7 @@ export async function whispersFrom(
        select ${columns("w")}, f.ord
          from unnest($2::uuid[], $3::bigint[]) with ordinality as f (id, from_seq, ord)
          join memberships me on me.conversation_id = f.id and me.principal_id = $1 and me.left_seq is null
-         join whispers w on w.owner_id = $1 and w.conversation_id = f.id and w.after_seq >= me.joined_seq
+         join whispers w on w.owner_id = $1 and w.conversation_id = f.id and ${whisperSeenSql("me")}
          cross join lateral (select ${liveSql("w", ttlHours)} as v) live
         where live.v or w.after_seq >= f.from_seq
         order by live.v desc, w.created_at desc, w.id desc limit $4

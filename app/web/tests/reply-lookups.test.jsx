@@ -453,6 +453,26 @@ describe("what a reply looked up", () => {
     expect(texts()).toEqual(["在吗", "这条消息已经看不到了", "你好，我是小助手"]);
   });
 
+  it("a row loaded is out of sight once I clear the chat it is in", async () => {
+    const getMessage = vi.fn(async () => ({ message: wire(G1, 7, ANN, "蜀香在春熙路"), principals: {} }));
+    const app = await openChats({
+      messages: [...BASE, reply(3, { lookups: { search: 1 }, found: [{ conversationId: G1, seq: 7 }] })],
+      groupMessages: [wire(G1, 8, BO, "最新的一条")],
+      api: { getMessage },
+    });
+    await click(within(lookupLine(3)).getByRole("button", { name: "查了 1 次聊天记录" }));
+    const shown = () => lookupLine(3).querySelector(".lookup-rows > li").textContent;
+    expect(shown()).toContain("蜀香在春熙路");
+    const was = app.env.sync;
+    app.env.sync = () => {
+      const all = was();
+      return { ...all, conversations: all.conversations.map((c) => (c.id === G1 ? { ...c, clearedSeq: 8 } : c)), messages: all.messages.filter((m) => m.conversationId !== G1) };
+    };
+    await push(app.transport, { type: "conversation", id: G1 });
+    await flush();
+    expect(shown()).toBe("这条消息已经看不到了");
+  });
+
   it("what a reply cites is a small superscript link where the citation stands (its place beside the text), numbered by the message it points to, that jumps there, here or in another conversation; what only looks like a citation in its text stays the text it is", async () => {
     const listMessages = vi.fn(async (conversationId) => ({ messages: conversationId === G1 ? [wire(G1, 7, ANN, "蜀香在春熙路，周一休息")] : [], nextBefore: null, principals: {} }));
     // "你问过¹，在春熙路²，也许〔m9〕¹。": the same message cited twice has the same number.

@@ -1,6 +1,6 @@
 import { addDays, midnightAfter, siteDay } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
-import { VISIBLE_JOIN } from "../conversations/store.ts";
+import { VISIBLE_IN_ORDER_JOIN, VISIBLE_JOIN, visibleAfterSql } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { forwardedTextSql } from "./forwarded.ts";
 import { firstAddress } from "./links.ts";
@@ -241,7 +241,7 @@ const cardJoin = (also = "", words = CARD_WORDS) => `
        left join lateral (
          select ${words} as words
            from message_cards mc join messages question on question.id=mc.message_id
-          where m.body ? 'card' and question.conversation_id=m.conversation_id and question.seq > vis.joined_seq
+          where m.body ? 'card' and question.conversation_id=m.conversation_id and question.seq > ${visibleAfterSql("vis")}
             and (mc.message_id=m.id or mc.answer_id=m.id)${also}
        ) choice on true`;
 
@@ -251,7 +251,7 @@ const CREATED_AT_TEXT = `to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD"T"
 /**
  * Which messages a search looks at and which of them it may find: parts of its two statements, the one that reads a batch and the one that
  * reads what was found, so that both hold to the same limits. `m` is the message, `vis` the reader's membership (VISIBLE_JOIN: a current
- * member, and nothing from before their joining).
+ * member, and nothing from before their joining or that they cleared).
  */
 interface Range {
   /** The reader first. */
@@ -284,9 +284,10 @@ async function readBatch(deps: SearchDeps, r: Range, bySeq: boolean, asks: Ask[]
       `${r.first}select m.conversation_id as "conversationId", m.seq::text as seq, ${CREATED_AT_TEXT} as "createdAt", m.may,
               case when ${opened} then ${SAID} end as said, case when ${opened} then ${FILE_NAMES} end as files, case when ${opened} then m.words end as card
          from unnest($${n + 1}::uuid[], $${n + 2}::timestamptz[], $${n + 3}::bigint[], $${n + 4}::int[]) as chat (id, at, seq, few)
+         join memberships me on me.conversation_id = chat.id and me.principal_id = $1 and me.left_seq is null
         cross join lateral (
           select m.*, found.may, ${r.cards === "" ? "null::text" : "choice.words"} as words
-            from messages m ${VISIBLE_JOIN}${r.joined}${r.cards}
+            from messages m ${VISIBLE_IN_ORDER_JOIN}${r.joined}${r.cards}
            cross join lateral (select (${r.may}) as may) found
            where m.conversation_id = chat.id and ${bySeq ? "m.seq < chat.seq" : "(m.created_at, m.seq) < (chat.at, chat.seq)"}${r.within}
            order by ${bySeq ? "m.seq desc" : "m.created_at desc, m.seq desc"}
@@ -444,9 +445,9 @@ export async function chatDays(
   for (let day = `${month}-01`; day.startsWith(month); day = addDays(day, 1)) dates.push(day);
   const midnights = [addDays(dates[0]!, -1), ...dates].map((day) => midnightAfter(day, zone));
   return inSearchBudget(deps.db, deps.config.searchStatementTimeoutMs, async (t) => {
-    const member = await t.query<{ first: Date | null }>(
-      `select (select m.created_at from messages m ${VISIBLE_JOIN}${r.cards}
-                where m.conversation_id = me.conversation_id and m.seq > me.joined_seq and ${r.may}
+    const member = await t.query<{ after: string; first: Date | null }>(
+      `select ${visibleAfterSql("me")}::text as after, (select m.created_at from messages m ${VISIBLE_IN_ORDER_JOIN}${r.cards}
+                where m.conversation_id = me.conversation_id and ${r.may}
                 order by m.seq limit 1) as first
          from memberships me
         where me.conversation_id = $${n + 1} and me.principal_id = $1 and me.left_seq is null`,
@@ -458,12 +459,12 @@ export async function chatDays(
          from unnest($${n + 2}::timestamptz[], $${n + 3}::timestamptz[]) with ordinality as day (starts, ends, n)
         cross join lateral (
           select m.seq from messages m ${VISIBLE_JOIN}${r.cards}
-           where m.conversation_id = $${n + 1} and m.created_at >= day.starts and m.created_at < day.ends and ${r.may}
+           where m.conversation_id = $${n + 1} and m.seq > $${n + 4} and m.created_at >= day.starts and m.created_at < day.ends and ${r.may}
            order by m.created_at, m.seq
            limit 1
         ) m
         order by day.n`,
-      [...r.values, conversationId, midnights.slice(0, -1), midnights.slice(1)],
+      [...r.values, conversationId, midnights.slice(0, -1), midnights.slice(1), member.rows[0]!.after],
     );
     const first = member.rows[0]!.first;
     return { days: rows.map((row) => ({ day: dates[Number(row.n) - 1]!, seq: Number(row.seq) })), first: first && siteDay(first, zone).slice(0, 7) };
@@ -728,9 +729,9 @@ function agentRange(readerId: string, o: SearchRowsOptions): Range {
   const may = [findable(!!o.choices), "(m.body -> 'fixed') is distinct from 'true'::jsonb"];
   if (o.from !== null) may.push(o.fromAccount ? `lower(${handleOf("sp")}) = lower(${given(o.from)}::text)` : senderNamed("sp", "m", `${given(o.from)}::text`));
   if (o.alsoVisibleTo) {
-    may.push(`exists (select 1 from memberships ov
-                       where ov.conversation_id = m.conversation_id and ov.principal_id = ${given(o.alsoVisibleTo)}::uuid
-                         and ov.left_seq is null and ov.joined_seq < m.seq)`);
+    may.push(`exists (select 1 from memberships ms
+                       where ms.conversation_id = m.conversation_id and ms.principal_id = ${given(o.alsoVisibleTo)}::uuid
+                         and ms.left_seq is null and ${visibleAfterSql("ms")} < m.seq)`);
   }
   let first = "";
   if (o.answering) {

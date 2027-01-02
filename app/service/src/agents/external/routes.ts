@@ -18,14 +18,14 @@ const idParams = z.object({ id: uuidParam });
 const namedBody = z.object({ calls: z.array(uuidParam) });
 const outcome = z.enum(["queued", "pending", "gone", "expired", "dismissed"]);
 const callResults = z.object({ calls: z.array(z.object({ id: z.string(), outcome, runId: z.string().nullable() })) });
-const callView = z.object({ id: z.string(), seq: z.number(), text: z.string(), at: z.string(), expiresAt: z.string(), retry: z.boolean(), lane: z.enum(["own", "others"]), errand: z.boolean() });
+const callView = z.object({ id: z.string(), seq: z.number(), text: z.string().nullable(), at: z.string(), expiresAt: z.string(), retry: z.boolean(), lane: z.enum(["own", "others"]), errand: z.boolean() });
 const groupView = z.object({
   conversation: z.object({ id: z.string(), type: z.string(), title: z.string().nullable() }),
   sender: z.object({ id: z.string(), displayName: z.string() }).nullable(),
   lane: z.enum(["own", "others"]),
   errand: z.boolean(),
   calls: z.array(callView),
-  firstLine: z.string(),
+  firstLine: z.string().nullable(),
   at: z.string(),
   retry: z.boolean(),
 });
