@@ -6,7 +6,7 @@ import { runAudience, toldSlotOf, type AskedAnswer, type GroupRunState, type Run
 import type { Activity, Delta } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
-import { currentMemberIds, currentMembership, peekConversation } from "../conversations/store.ts";
+import { currentMemberIds, currentMembership, peekConversation, visibleAfterSql } from "../conversations/store.ts";
 import { takenOutOf } from "../conversations/taken-out.ts";
 import type { Db, Queryable } from "../db.ts";
 import type { LookState } from "../agents/look-store.ts";
@@ -315,9 +315,9 @@ export class Hub {
    */
   async pushRemoved(conversationId: string, seq: number, { recalled = false, files }: { recalled?: boolean; files?: string[] } = {}): Promise<void> {
     try {
-      // Only those who could see it (the visibility rule: a membership now, begun before it); one who joined after never had it.
+      // Only those who could see it (the visibility rule: a membership now, begun before it, that did not clear it); one who joined after never had it.
       const { rows } = await this.deps.db.query<{ principal_id: string; saw: boolean; notice: boolean }>(
-        `select ms.principal_id, ms.joined_seq < $2 as saw, coalesce((to_jsonb(c) ->> 'notice_seq')::bigint = $2, false) as notice
+        `select ms.principal_id, ${visibleAfterSql("ms")} < $2 as saw, coalesce((to_jsonb(c) ->> 'notice_seq')::bigint = $2, false) as notice
            from memberships ms join conversations c on c.id = ms.conversation_id where ms.conversation_id = $1 and ms.left_seq is null`,
         [conversationId, seq],
       );

@@ -6,7 +6,7 @@ import { cardsFor, cardText } from "./choices.ts";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { attentionAfterSql } from "../conversations/attention.ts";
-import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
+import { VISIBLE_IN_ORDER_JOIN, VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import { companyOf, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
 import { UNASKED_COLUMNS, unaskedSql } from "../agents/origin.ts";
 import type { Queryable } from "../db.ts";
@@ -1081,7 +1081,7 @@ export async function listMessages(
     `select ${MESSAGE_COLUMNS}${checkDisclose ? LATER_JOINER_DISCLOSE_COLUMN : ""}
        from memberships me
        left join lateral (
-         select m.* from messages m ${VISIBLE_JOIN}
+         select m.* from messages m ${VISIBLE_IN_ORDER_JOIN}
           where m.conversation_id = me.conversation_id and ($3::bigint is null or m.seq < $3::bigint)
           order by m.seq desc limit $4
        ) m on true

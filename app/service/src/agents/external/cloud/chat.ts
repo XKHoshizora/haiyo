@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { VISIBLE_JOIN } from "../../../conversations/store.ts";
+import { STAY_JOIN } from "../../../conversations/store.ts";
 import type { Queryable, Tx } from "../../../db.ts";
 import { MESSAGE_TEXT_MAX } from "../../../messages/send.ts";
 import { attachmentsOf, notReport, type MessageBody } from "../../../messages/model.ts";
@@ -64,7 +64,7 @@ const referenceOf = (runId: string, seqs: readonly number[]): string => `${runId
  */
 async function linesOf(q: Queryable, g: Grant, where: string, params: readonly unknown[]): Promise<Array<Line & { seq: number }>> {
   const { rows } = await q.query<{ seq: string; kind: string; body: MessageBody; created_at: Date }>(
-    `select m.seq::text as seq, m.kind, m.body, m.created_at from messages m ${VISIBLE_JOIN}
+    `select m.seq::text as seq, m.kind, m.body, m.created_at from messages m ${STAY_JOIN}
       where m.conversation_id = $2 and m.sender_id = $1 and m.seq > $3 and m.kind in ('text', 'file', 'forward') and ${notReport("m")} and ${where}`,
     [g.ownerId, g.conversationId, g.sinceSeq, ...params],
   );

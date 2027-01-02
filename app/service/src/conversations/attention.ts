@@ -7,7 +7,11 @@
 export const attentionAfterSql = (seat: "me" | "ms"): string =>
   `greatest(${seat}.joined_seq, (to_jsonb(${seat}) ->> 'attention_after_seq')::bigint)`;
 
-export const unreadAfterSql = (seat: "me" | "ms"): string => `greatest(${seat}.read_seq, ${attentionAfterSql(seat)})`;
+/** The seq up to which this person cleared the chat on their own side (清空聊天记录, 196), read the same way; null: never. Which messages that leaves them is `visibleAfterSql`'s to say (store.ts). */
+export const clearedSeqSql = (seat: "vis" | "me" | "ms"): string => `(to_jsonb(${seat}) ->> 'cleared_seq')::bigint`;
+
+/** (What was cleared is not there to be read: none of it is unread, though the read marker, which the others see, stays where it was.) */
+export const unreadAfterSql = (seat: "me" | "ms"): string => `greatest(${seat}.read_seq, ${attentionAfterSql(seat)}, ${clearedSeqSql(seat)})`;
 
 /** Whether the mentions stored with message `m` name `who` (SQL of an id). Only the ids: the words are never read again. */
 const namesSql = (who: string): string => `m.mentions @> jsonb_build_array(jsonb_build_object('id', ${who}::text))`;

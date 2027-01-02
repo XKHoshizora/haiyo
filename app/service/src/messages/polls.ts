@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { dateWords, personZone } from "../accounts/zone.ts";
 import { instantOf } from "../agents/timers/when.ts";
-import { VISIBLE_JOIN } from "../conversations/store.ts";
+import { STAY_JOIN, VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, clientTxnReused } from "../errors.ts";
 import type { ToolSpec } from "../models/gateway.ts";
@@ -124,7 +124,7 @@ export async function replacePoll(t: Tx, room: string, agent: string, card: Choi
   const changed: string[] = [];
   const old = await openPoll(t, room, agent, card.askedId, true);
   const current = (await t.query(
-    `select 1 from messages m ${VISIBLE_JOIN} join principals p on p.id=m.sender_id
+    `select 1 from messages m ${STAY_JOIN} join principals p on p.id=m.sender_id
       where m.conversation_id=$2 and m.seq=$3 and m.sender_id=$1 and p.kind='human'
         and not ${principalDisabledSql("p")} and m.kind in ('text','file') and m.removed_at is null
         and length(trim(m.body->>'text'))>0`, [card.askedId, room, card.sourceSeq])).rowCount;

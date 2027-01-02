@@ -9,13 +9,21 @@ import { friendChatsCanSend, lockFriendChatAgents } from "../social/friend-chat.
 import { lockPair, orderedPair } from "../social/pair.ts";
 import { reachSql, type Reach, type ReachWhere } from "../social/reach.ts";
 import { accountRefusal, accountStandingSql, blockedByReader, canDirectSend } from "../social/relations.ts";
+import { clearedSeqSql } from "./attention.ts";
 import { appendSystem } from "./system.ts";
+
+/**
+ * SQL: the seq after which the current stay `seat` sees what is said: where the stay began, or, when that is later, how far its person
+ * cleared the chat on their own side (清空聊天记录). An Agent clears nothing, so for an Agent it is where the stay began. Whatever asks by
+ * seq whether somebody can see a message, or what hangs on one, compares with this.
+ */
+export const visibleAfterSql = (seat: "vis" | "me" | "ms"): string => `greatest(${seat}.joined_seq, ${clearedSeqSql(seat)})`;
 
 /**
  * THE visibility rule, and the only place it is written down. Join it onto `messages m`. A message is
  * visible iff the reader has a CURRENT membership (`left_seq is null`) in its conversation that began
- * before it (`joined_seq < seq`). Nothing else grants read access: not an earlier stay, not having sent
- * the message, not quoting it.
+ * before it and did not clear it (`visibleAfterSql`). Nothing else grants read access: not an earlier stay,
+ * not having sent the message, not quoting it.
  *
  * `reader` is the SQL expression holding the reader's principal id: the parameter `$1`, or the column
  * `r.reader_id` for many readers at once. It is spliced into SQL, so its type admits exactly these two
@@ -24,7 +32,7 @@ import { appendSystem } from "./system.ts";
 export type VisibleReader = "$1" | "r.reader_id";
 
 export function visibleJoin(reader: VisibleReader): string {
-  return `join memberships vis on vis.conversation_id = m.conversation_id and vis.principal_id = ${reader} and vis.left_seq is null and vis.joined_seq < m.seq`;
+  return `join memberships vis on vis.conversation_id = m.conversation_id and vis.principal_id = ${reader} and vis.left_seq is null and ${visibleAfterSql("vis")} < m.seq`;
 }
 
 /**
@@ -33,6 +41,24 @@ export function visibleJoin(reader: VisibleReader): string {
  *   select ... from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 ...
  */
 export const VISIBLE_JOIN = visibleJoin("$1");
+
+/**
+ * What was said during the current stay of `$1`, cleared by them or not, joined the same way: never to show them any of it. For where a
+ * chat stands in their list, which clearing leaves as it was, and for an Agent's work with what its owner wrote: they did say it, and only
+ * their own view was cleared.
+ */
+export const STAY_JOIN = "join memberships vis on vis.conversation_id = m.conversation_id and vis.principal_id = $1 and vis.left_seq is null and vis.joined_seq < m.seq";
+
+/**
+ * `VISIBLE_JOIN` for a statement that goes through the messages of a chat one after the other, and has read the current seat of `$1` there
+ * as `me` already: the same rule, its bound taken from that seat. So the index begins behind it — no message that was cleared is looked at,
+ * however many they are — and it is worked out once instead of at every message. (Written as a pair because beside an upper end of the same
+ * `m.seq` the planner takes two ends it does not know for a narrow range, and would sort the whole chat to read one page of it.)
+ */
+export const VISIBLE_IN_ORDER_JOIN = `${STAY_JOIN} and (m.conversation_id, m.seq) > (me.conversation_id, ${visibleAfterSql("me")})`;
+
+/** The same for the messages of the one conversation `$2`, by a statement that has not read the seat of `$1` there. */
+export const VISIBLE_IN_CHAT_JOIN = `${STAY_JOIN} and (m.conversation_id, m.seq) > ($2, (select ${visibleAfterSql("me")} from memberships me where me.conversation_id = $2 and me.principal_id = $1 and me.left_seq is null))`;
 
 export const MAX_GROUP_MEMBERS = 500;
 
