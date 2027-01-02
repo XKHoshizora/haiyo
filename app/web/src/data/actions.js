@@ -2392,6 +2392,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     searchPrincipals: (q, options) => callNaming(() => api.searchPrincipals(q, options), (answer, ticket) => setModel(holdLooks(order, getModel(), searchedEntries(answer), ticket))),
     /** An Agent's card by its id (a group's member, a share link): 404 when it is not to be found by me, whatever the reason. Its look is kept. */
     agentCard: (agentId) => callNaming(() => api.agentCard(agentId), (card, ticket) => setModel(holdLooks(order, getModel(), [card], ticket))),
+    /** A person by their account's id (the link in their QR code): the lookup's answer, 404 as the lookup's. */
+    personCard: (id) => callNaming(() => api.personCard(id)),
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
     openAgentContact: (agentId) => call(() => api.openAgentContact(agentId), (answer) => {
       if (answer.state === "live") request({ social: true, sync: true });

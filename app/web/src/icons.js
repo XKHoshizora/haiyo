@@ -53,6 +53,7 @@ export {
   Play,
   Plus,
   Presentation,
+  QrCode,
   Reply,
   RotateCw,
   Search,

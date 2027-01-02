@@ -47,6 +47,8 @@ export function emptyState(me = null) {
       pane: "list",
       /** The Agent whose card a share link asked for (`/a/<id>`: state/location.js `navAtStart`), or null. */
       agentCard: null,
+      /** The person whose profile a link asked for (`/u/<id>`, as in their QR code), or null. */
+      personCard: null,
     },
     /** Conversations I left on purpose (this session): no notice when a Back arrives at their entry. */
     left: [],

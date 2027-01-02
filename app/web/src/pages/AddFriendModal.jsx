@@ -6,6 +6,7 @@ import { Avatar, Btn, Field, Modal, Reason } from "../ui/primitives.jsx";
 import { accountOf, shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { useAction } from "./useAction.js";
+import { MyQrButton } from "./MyQrCard.jsx";
 import { AgentCard, AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents, usePendingAdds } from "./AgentCard.jsx";
 import { PersonAgents, PersonButton, PersonProfile, PersonRow, whyNot } from "./PersonProfile.jsx";
 
@@ -53,7 +54,7 @@ function LookupModal({ onClose, returnTo }) {
   };
 
   return (
-    <Modal title="添加好友" onClose={onClose} returnTo={returnTo} footer={<Btn onClick={onClose}>完成</Btn>}>
+    <Modal title="添加好友" onClose={onClose} returnTo={returnTo} footer={<>{!text && <MyQrButton className="foot-first" />}<Btn onClick={onClose}>完成</Btn></>}>
       <form onSubmit={search}>
         <Field label="对方的账号名" error={error} hint="输入完整的账号名（不是昵称），例如 ann_li。">
           <input value={text} onChange={(e) => edit(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck="false" data-autofocus />
@@ -200,7 +201,7 @@ function FindModal({ onClose, returnTo }) {
 
   return (
     <OfferedScope marks={marks}>
-      <Modal title="添加好友或 Agent" onClose={onClose} returnTo={returnTo} locked={adding} footer={<Btn disabled={adding} onClick={onClose}>完成</Btn>}>
+      <Modal title="添加好友或 Agent" onClose={onClose} returnTo={returnTo} locked={adding} footer={<>{!text && <MyQrButton className="foot-first" />}<Btn disabled={adding} onClick={onClose}>完成</Btn></>}>
         <div className="find-agent">
           <form onSubmit={find}>
             <Field label="昵称或账号名" error={error} hint="输入昵称或账号名。找不认识的人，要输入对方完整的账号名。">

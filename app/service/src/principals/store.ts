@@ -114,11 +114,20 @@ export interface PublicPrincipal {
  * to (the lookup, a search's exact step) — then with their own 备注名 for that person (`remark`), when they gave one; without it the
  * statement is as it was.
  */
-export async function findByHandle(db: Queryable, handle: string, viewerId?: string): Promise<PublicPrincipal | null> {
+export const findByHandle = (db: Queryable, handle: string, viewerId?: string): Promise<PublicPrincipal | null> => findPerson(db, "handle", handle, viewerId);
+
+/**
+ * The same person by their account's id (their QR code's link), found and answered exactly as by their account name: whoever that does not
+ * find — disabled, leaving, erased, an Agent — is not there by the id either. `id` null (what was asked for is no id): nobody.
+ */
+export const findPersonById = (db: Queryable, id: string | null, viewerId: string): Promise<PublicPrincipal | null> => findPerson(db, "id", id, viewerId);
+
+/** The one statement that finds a person, for `findByHandle` and `findPersonById`. */
+async function findPerson(db: Queryable, by: "handle" | "id", value: string | null, viewerId?: string): Promise<PublicPrincipal | null> {
   const remark = viewerId === undefined ? "" : remarkColumn(await remarksThere(db), "p", "$2::uuid");
   const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null }>(
-    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark} from principals p where p.handle = $1 and p.kind = 'human' and not ${principalDisabledSql("p")}`,
-    remark === "" ? [handle] : [handle, viewerId],
+    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark} from principals p where p.${by} = $1 and p.kind = 'human' and not ${principalDisabledSql("p")}`,
+    remark === "" ? [value] : [value, viewerId],
   );
   const r = rows[0];
   return r ? { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) } : null;

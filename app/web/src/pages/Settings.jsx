@@ -2,6 +2,7 @@ import { pushRegistration, retryPush, watchRegistration } from "../shell/push.js
 import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { ReadFailure } from "./ReadFailure.jsx";
+import { MyQrButton } from "./MyQrCard.jsx";
 import { inShell } from "../shell/bridge.js";
 import { usePushPermission } from "../shell/useShell.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
@@ -423,6 +424,7 @@ function ProfilePage() {
             {account.displayName} @{account.handle}{" "}
             {/* (What a friend types to add me; not known before the first load.) */}
             {state.account?.handle && <Btn small variant="text" aria-label="复制账号名" onClick={copyAction(dispatch, state.account.handle).run}>复制</Btn>}
+            <MyQrButton small variant="text" />
           </p>
         </div>
       </header>
