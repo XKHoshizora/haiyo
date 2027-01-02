@@ -22,7 +22,6 @@ import { finalAt } from "./withdraw.ts";
  * account for good (accounts/erase.ts). The back office shows the request and its date and can do nothing about it.
  */
 
-
 /**
  * The request, in the caller's transaction: the person's row locked, the request's time written (kept if it was there: a second request
  * changes nothing), everything of theirs at work stopped as an operator's disable stops it — their errands ending as an Agent's deletion

@@ -856,7 +856,7 @@ describe("删除账号 (the profile page)", () => {
     expect(box.getByText(/都会被删除/)).toBeTruthy();
     expect(box.getByText(/名字显示为“已注销用户”/)).toBeTruthy();
     expect(box.getByText(/所有设备立刻退出登录/)).toBeTruthy();
-    expect(box.getByText(/14 天内用原来的邮箱和密码登录，就会取消删除/)).toBeTruthy();
+    expect(box.getByText(/14 天内用登录邮箱和密码登录，就会取消删除/)).toBeTruthy();
     expect(dialog().textContent).not.toContain("一切照旧");
     expect(dialog().textContent).toMatch(/托办.*回复.*立即停止/);
     expect(dialog().textContent).toMatch(/恢复账号.*重新发起/);

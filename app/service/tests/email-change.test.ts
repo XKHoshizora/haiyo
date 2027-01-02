@@ -436,6 +436,18 @@ describe("the link to the address that was left", () => {
     expect(await signsIn(a.email, NEW_PASSWORD)).toBe(200);
   });
 
+  it("brings back an account that was asked to be deleted from the new address", async () => {
+    // (The worst that somebody with the password can do: the account's e-mail changed, and then the account given up.)
+    const a = await signUp(app, "given_up");
+    await change(a, "taken@example.test");
+    expect((await api(app, a, "POST", "/api/me/delete", { password: a.password })).status).toBe(200);
+    expect((await reset(await tokenTo(a.email, "email_changed"))).status).toBe(200);
+    const back = await signIn(app, a.email, NEW_PASSWORD);
+    expect(back.statusCode).toBe(200);
+    expect((await api(app, { cookie: cookieHeaderFrom(back.headers["set-cookie"]) }, "GET", "/api/me")).json.email).toBe(a.email);
+    expect((await db.query("select 1 from principals where id = $1 and deletion_requested_at is null", [a.id])).rowCount).toBe(1);
+  });
+
   it("ends a change that still waited for its code", async () => {
     const a = await signUp(app, "pending_too");
     await change(a, "now@example.test");

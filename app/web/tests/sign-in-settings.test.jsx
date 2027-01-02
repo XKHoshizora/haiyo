@@ -91,6 +91,11 @@ describe("更换邮箱", () => {
     expect(confirmEmailChange).toHaveBeenCalledTimes(1);
   });
 
+  it("one that was changed on another device is the one shown as the page opens", async () => {
+    await openProfile({ getMe: async () => ({ ...ME, email: "elsewhere@example.test", emailChangeable: true }) });
+    expect(shownAddress()).toContain("elsewhere@example.test");
+  });
+
   it("where the e-mail cannot be changed, and until the service has said that it can, there is no 更换", async () => {
     for (const getMe of [async () => ({ ...ME, emailChangeable: false }), async () => ME, () => new Promise(() => {})]) {
       await openProfile({ getMe });
@@ -188,6 +193,21 @@ describe("登录的设备", () => {
       ["其他设备", "10月27日用过"],
     ]);
     expect(within(section()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["退出 iPhone · Haiyo 应用", "退出 安卓设备 · Firefox", "退出 其他设备", "退出其他所有设备"]);
+  });
+
+  it("many are folded to the first five; 查看全部 brings the rest, the focus on the first of them; 退出其他所有设备 is in sight either way", async () => {
+    await open([HERE, PHONE, ...Array.from({ length: 38 }, (_, i) => device(`m${i}`, {}))]);
+    expect(lines()).toHaveLength(5);
+    expect(all()).toBeTruthy();
+    await press(within(section()).getByRole("button", { name: "查看全部 40 台设备" }));
+    expect(lines()).toHaveLength(40);
+    expect(document.activeElement).toBe(section().querySelectorAll("li")[5].querySelector("button"));
+    expect(within(section()).queryByRole("button", { name: /^查看全部/ })).toBeNull();
+  });
+
+  it("six are shown as they are", async () => {
+    await open([HERE, PHONE, TABLET, OTHER, device("s5", {}), device("s6", {})]);
+    expect(lines()).toHaveLength(6);
   });
 
   it("signed in only here: nothing to sign out", async () => {

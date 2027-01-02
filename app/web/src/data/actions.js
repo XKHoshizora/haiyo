@@ -2328,11 +2328,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       }),
     /**
      * What `GET /api/me` says of my account and the sync does not. value: `handleAt`, when my handle may change again (an ISO time; null when
-     * it may now), and `emailChangeable`, whether my e-mail can be changed here (not on a site that sends no mail).
+     * it may now), and `emailChangeable`, whether my e-mail can be changed here (not on a site that sends no mail). My e-mail itself is taken
+     * from it too: another device may have changed it since this page's sync.
      */
     loadProfile: () =>
       attempt(() => api.getMe(), {
-        map: (me) => ({ handleAt: typeof me?.handleChangeAvailableAt === "string" ? me.handleChangeAvailableAt : null, emailChangeable: me?.emailChangeable === true }),
+        map: (me) => {
+          if (me?.email) setModel(applyMyEmail(getModel(), me.email));
+          return { handleAt: typeof me?.handleChangeAvailableAt === "string" ? me.handleChangeAvailableAt : null, emailChangeable: me?.emailChangeable === true };
+        },
         text: commonErrorText,
       }),
     /** 更换邮箱: my password, and a code goes to `email`; then the code, and it is my address at once. A refusal's text is `profileErrorText("email")`'s. */

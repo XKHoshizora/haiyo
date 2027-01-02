@@ -140,6 +140,9 @@ const deviceName = ({ system, browser, app }) => [SYSTEMS[system] ?? "其他设�
 /** (A day, never an hour: the service notes the last use once a day.) */
 const lastUse = (device, now) => (device.current ? "这台设备" : device.inUse ? "正在使用" : `${formatDay(Date.parse(device.lastUsedAt), now)}用过`);
 
+/** More devices than this are folded: browsers that forgot me add up, and the ones in use and used last stand first. */
+const FOLDED_DEVICES = 5;
+
 /** 登录的设备: where I am signed in, this one first, each of the others with its 退出. Not asked about: whoever pressed the wrong one signs in again. */
 export function SignedInDevices() {
   const { dispatch, actions } = useStore();
@@ -148,6 +151,9 @@ export function SignedInDevices() {
   const titleId = useId();
   /** The list; null until it is read, false where it could not be. */
   const [devices, setDevices] = useState(null);
+  const [all, setAll] = useState(false);
+  // (One more than that is no reason to fold: the button would take its place.)
+  const shown = devices && (all || devices.length <= FOLDED_DEVICES + 1 ? devices : devices.slice(0, FOLDED_DEVICES));
   const read = useCallback(async () => {
     const res = await actions.loadDevices();
     setDevices(res.ok ? res.value : false);
@@ -155,7 +161,7 @@ export function SignedInDevices() {
   useEffect(() => void read(), [read]);
 
   const section = useRef(null);
-  /** The button last pressed, and which 退出 it is. Once its work is over the focus is on it, or where it was: on the next 退出, else the last, else the heading. */
+  /** The button last pressed, and which 退出 it is (查看全部: the first it brings). Once its work is over the focus is on it, or where it was: on the next 退出, else the last, else the heading. */
   const pressed = useRef(null);
   useEffect(() => {
     if (pressed.current === null || busy !== null) return;
@@ -183,7 +189,7 @@ export function SignedInDevices() {
       {devices === false && <ReadFailure retry={read}>暂时读不到你在哪些设备上登录。</ReadFailure>}
       {devices && (
         <ul className="member-rows people-rows" aria-labelledby={titleId}>
-          {devices.map((device, i) => {
+          {shown.map((device, i) => {
             const name = deviceName(device);
             return (
               <li key={device.id}>
@@ -211,6 +217,18 @@ export function SignedInDevices() {
       )}
       {devices && devices.length > 1 && (
         <div className="stack-actions">
+          {shown.length < devices.length && (
+            <Btn
+              small
+              disabled={busy !== null}
+              onClick={(e) => {
+                pressed.current = { button: e.currentTarget, at: shown.length - 1 };
+                setAll(true);
+              }}
+            >
+              查看全部 {devices.length} 台设备
+            </Btn>
+          )}
           <Btn disabled={busy !== null} onClick={(e) => end(e.currentTarget, 0, actions.endOtherDevices, (d) => d.current, "其他设备都已退出登录")}>退出其他所有设备</Btn>
         </div>
       )}
