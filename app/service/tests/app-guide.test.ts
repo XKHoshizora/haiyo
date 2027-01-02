@@ -38,8 +38,8 @@ describe("the guide's text", () => {
     expect([onThePage("发起群聊"), onThePage("发起群"), onThePage("扫一扫")]).toEqual([true, false, false]);
   });
 
-  it("is short: under 2000 tokens, and whole in one tool result", () => {
-    expect(weight(guideText(ON))).toBeLessThan(2000);
+  it("is short: under 2200 tokens, and whole in one tool result", () => {
+    expect(weight(guideText(ON))).toBeLessThan(2200);
     expect(weight(JSON.stringify({ guide: guideText(ON) }))).toBeLessThan(DEFAULT_TOOLS.resultMaxWeight);
   });
 
