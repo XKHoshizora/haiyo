@@ -3,7 +3,7 @@
 // failed reply's notice centred under its icon, 移除 dropped under a long name, an Agent's status cut to 「可回」, and controls a finger
 // cannot quite reach (the composer's tools, a page's 返回, a dialog's ×, a row's buttons).
 import { describe, expect, it } from "vitest";
-import { parseCss, read, rulesFor, stylesheet } from "./css-rules.js";
+import { parseCss, px, read, rulesFor, stylesheet } from "./css-rules.js";
 
 const rules = stylesheet();
 const others = parseCss(read("src/styles/others.css"));
@@ -14,7 +14,7 @@ const TOUCH = "(pointer: coarse), (max-width: 480px)";
 describe("the account screens", () => {
   it("keep the card's own line under the form 12px from the button, as the links below it are", () => {
     expect(at(".auth-card > p.muted", null)["margin-top"]).toBe("12px");
-    expect(at(".auth-submit", null)["margin-top"]).toBe("12px");
+    expect(at(".btn.auth-submit", null)["margin-top"]).toBe("12px");
     expect(at(".auth-foot", null)["margin-top"]).toBe("12px");
   });
 });
@@ -58,7 +58,7 @@ describe("a line one types in, on a touch screen", () => {
 
   it("a search box's frame is as high as its line, with its border", () => {
     for (const s of [".search", ".chat-search"]) {
-      expect(at(s, TOUCH).height, s).toBe("46px");
+      expect(at(s, TOUCH)["min-height"], s).toBe("46px");
       expect(rulesFor(rules, s, TOUCH)[0].order).toBeGreaterThan(rulesFor(rules, s, null)[0].order);
     }
   });
@@ -77,7 +77,7 @@ describe("my Agents' list", () => {
   const rule = (selector) => merged(others.filter((r) => r.conditions.length === 0 && r.selectors.includes(selector)));
   it("lets a long name give way down to its six characters before its status tag gives any", () => {
     const name = rule(".agent-rows .row-top .row-name");
-    expect(name["min-width"]).toBe("6em");
+    expect(name["min-width"]).toBe("min(6em, 50%)");
     const [, shrink] = name.flex.split(/\s+/).map(Number);
     const [, tagShrink] = rule(".agent-rows .row-top .tag").flex.split(/\s+/).map(Number);
     expect(shrink).toBeGreaterThanOrEqual(100 * tagShrink);
@@ -86,7 +86,7 @@ describe("my Agents' list", () => {
   it("cuts a tag that must give way with an ellipsis: a box of text, its line the tag's height inside its border", () => {
     const tag = rule(".agent-rows .row-top .tag");
     expect(tag).toMatchObject({ display: "inline-block", "text-overflow": "ellipsis", "white-space": "nowrap", overflow: "hidden" });
-    expect(parseFloat(at(".tag", null).height) - 2).toBe(parseFloat(tag["line-height"]));
+    expect(px(at(".tag", null)["min-height"]) - 2).toBe(px(tag["line-height"]));
   });
 });
 
@@ -112,7 +112,7 @@ describe("what a finger presses on a touch screen or a narrow page", () => {
   });
 
   it("reaches the filter pills and a page's tabs at 44px: drawn 34px, a 5px ring above and below, inside the row's own padding (the row scrolls sideways: a ring outside it would be cut and make it scroll)", () => {
-    expect(parseFloat(at(".pills button", null).height)).toBe(34);
+    expect(at(".pills button", null)["min-height"]).toBe("34px");
     expect(at(".pills button::after", TOUCH)).toMatchObject({ content: '""', position: "absolute", inset: "-5px 0" });
     expect(at(".pills button", TOUCH).position).toBe("relative");
     const row = at(".page .pills", TOUCH);

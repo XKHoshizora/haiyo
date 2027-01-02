@@ -12,9 +12,9 @@
 .album-cell { position: relative; display: block; width: 100%; min-width: 0; aspect-ratio: 1; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .album-cell img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .album-cell:focus-visible { outline-offset: -2px; }
-.album-cell.picture-again { padding: 4px; background: var(--surface-solid); font-size: 12px; cursor: pointer; }
+.album-cell.picture-again { padding: 4px; background: var(--surface-solid); font-size: 0.75rem; cursor: pointer; }
 /* A picture an operator took out of the message: its cell stays and says so. Alone in the grid it is a low one. */
-.album-cell[data-removed] { display: grid; place-items: center; padding: 4px; text-align: center; font-size: 12px; color: var(--ink-3); cursor: default; }
+.album-cell[data-removed] { display: grid; place-items: center; padding: 4px; text-align: center; font-size: 0.75rem; color: var(--ink-3); cursor: default; }
 .album-grid[data-cells="1"] > .album-cell[data-removed] { aspect-ratio: 5 / 1; }
 .album-grid > .file-card { max-width: none; min-width: 0; }
 .album-files { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; max-width: 100%; min-width: 0; }
@@ -23,22 +23,22 @@
 .msg.flash .album-grid { outline: 2px solid var(--purple); outline-offset: 2px; }
 /* The asker's ONE quiet line under a reply (design §6.4: what its model looked at of all the files of their messages it covers), above
    the foot's row (time, 回复) in its type, wrapping inside the message's column. */
-.msg-coverage { margin: 0; max-width: 100%; min-width: 0; font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+.msg-coverage { margin: 0; max-width: 100%; min-width: 0; font-size: 0.78125rem; color: var(--ink-3); overflow-wrap: anywhere; }
 @media (pointer: coarse) { .album-cell { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
 /* The first rows of a table an Agent's reply made (design 2026-12-16 §3; ui/TablePreview.jsx), under its file card: as wide as the card
    at most, small type, hairlines only, its own sideways scroll — on a phone the page never scrolls sideways for it. */
 .table-preview { margin: 4px 0 0; max-width: min(360px, 100%); min-width: 0; }
 .table-preview-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); }
 .table-preview-scroll:focus-visible { outline: 2px solid var(--purple); outline-offset: 1px; }
-.table-preview table { border-collapse: collapse; font-size: 12px; line-height: 1.4; color: var(--ink-2); }
+.table-preview table { border-collapse: collapse; font-size: 0.75rem; line-height: 1.4; color: var(--ink-2); }
 .table-preview th, .table-preview td { padding: 3px 8px; white-space: nowrap; max-width: 12em; overflow: hidden; text-overflow: ellipsis; text-align: left; border-bottom: 1px solid var(--line); }
 .table-preview th { font-weight: 600; color: var(--ink); }
 .table-preview tbody tr:last-child td { border-bottom: 0; }
 .table-preview .cell-num { text-align: right; font-variant-numeric: tabular-nums; }
-.table-preview figcaption { margin-top: 2px; font-size: 12px; color: var(--ink-3); }
+.table-preview figcaption { margin-top: 2px; font-size: 0.75rem; color: var(--ink-3); }
 /* The beginning of a Word file or a PDF an Agent's reply made (ui/TablePreview.jsx `DocumentPreview`): as wide as the card, small, its
    lines cut with "…" rather than wrapped, so that it stays a glance. */
-.doc-preview { margin: 4px 0 0; max-width: min(360px, 100%); min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 12px; line-height: 1.5; color: var(--ink-2); }
-.doc-preview-title { display: block; font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-preview { margin: 4px 0 0; max-width: min(360px, 100%); min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-solid); font-size: 0.75rem; line-height: 1.5; color: var(--ink-2); }
+.doc-preview-title { display: block; font-size: 0.78125rem; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-preview p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-preview figcaption { margin-top: 2px; color: var(--ink-3); }

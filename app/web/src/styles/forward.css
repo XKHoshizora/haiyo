@@ -2,17 +2,17 @@
 
 /* A record's card (pages/Forwarded.jsx): whose words they are, its first lines, how many there are; all of it opens it. */
 .record-card { display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: min(320px, 100%); color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.record-title { font-weight: 600; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
-.record-card > span { overflow: hidden; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
-.record-count { margin-top: 5px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--ink-3); }
+.record-title { font-weight: 600; font-size: 0.9375rem; line-height: 1.45; overflow-wrap: anywhere; }
+.record-card > span { overflow: hidden; font-size: 0.84375rem; line-height: 1.5; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.record-count { margin-top: 5px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 0.78125rem; color: var(--ink-3); }
 @media (hover: hover) { .record-card:hover { border-color: var(--purple); } }
 
 /* The opened record: its lines are drawn as in a chat, under the name of who said each. */
 .record-lines { display: flex; flex-direction: column; gap: 18px; margin: 6px 0; padding: 0; list-style: none; }
 .record-line { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
 .record-line > * { max-width: 100%; min-width: 0; }
-.record-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
-.record-head time { font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.record-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+.record-head time { font-size: 0.78125rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 /* (A bubble of a chat gives a long press to its menu; here there is none, and the press selects.) */
 .record-lines .bubble { -webkit-touch-callout: default; -webkit-user-select: text; user-select: text; }
 
@@ -32,7 +32,7 @@
 /* The composer stands there unseen with all that is in it. */
 .composer-place:not([hidden]) { display: contents; }
 .select-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--line); }
-.select-said { flex: 1 1 auto; margin: 0; font-size: 14px; color: var(--ink-2); }
+.select-said { flex: 1 1 auto; margin: 0; font-size: 0.875rem; color: var(--ink-2); }
 @media (max-width: 480px) {
   .select-bar { padding: 8px 12px 10px; }
   .select-said { flex-basis: 100%; }

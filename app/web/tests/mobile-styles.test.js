@@ -32,7 +32,8 @@ describe("what stands under a message that was not sent", () => {
 describe("the first steps of a new account", () => {
   it("a label that has no room on one line goes on to the next inside its button, which grows with it", () => {
     const button = plain(".start-here .start-actions .btn");
-    expect([button["white-space"], button.height, px(button["min-height"])]).toEqual(["normal", "auto", 44]);
+    expect([button["white-space"], button.height, px(button["min-height"])]).toEqual(["normal", undefined, 44]);
+    expect(plain(".btn").height).toBeUndefined();
   });
 });
 
@@ -47,9 +48,9 @@ describe("the Agent form's model is a field among fields", () => {
 
 describe("a text field never makes iOS zoom the page", () => {
   const floor = rules.filter((r) => r.conditions.length === 1 && r.conditions[0] === COARSE && r.decl["font-size"] !== undefined);
-  const covered = (target) => floor.some((r) => r.selectors.some((s) => s.includes(target)) && /^16px\s*!important$/.test(r.decl["font-size"]));
+  const covered = (target) => floor.some((r) => r.selectors.some((s) => s.includes(target)) && /^max\(16px, 1rem\)\s*!important$/.test(r.decl["font-size"]));
 
-  it("one rule under (pointer: coarse) sets 16px on every input, textarea, select, contenteditable and the composer's mirror", () => {
+  it("one rule under (pointer: coarse) sets 16px, or more where 字号 is larger, on every input, textarea, select, contenteditable and the composer's mirror", () => {
     for (const target of ["input", "textarea", "select", ".composer-mirror", "[contenteditable"]) expect(covered(target), target).toBe(true);
     // Not behind a width: an iPad is as much a touch screen as a phone.
     for (const r of floor) expect(r.conditions).toEqual([COARSE]);
@@ -227,7 +228,7 @@ describe("the widths are one number each", () => {
 });
 
 describe("the touch floor cannot shrink a field", () => {
-  it("no rule of the stylesheet sizes a field above 16px (the floor sets 16px: a larger authored size would be lost)", () => {
+  it("no rule of the stylesheet sizes a field above 16px (the floor sets 16px at 标准: a larger authored size would be lost)", () => {
     const fields = rules.filter((r) => r.selectors.some((s) => /(^|[\s>])(input|textarea|select)\b|\.composer-mirror|-input\b/.test(s)));
     for (const r of fields) if (px(r.decl["font-size"]) !== null) expect(px(r.decl["font-size"]), r.selectors.join(", ")).toBeLessThanOrEqual(16);
   });
@@ -492,7 +493,8 @@ describe("F, D: one gutter, a tab bar of the usual height", () => {
   });
 
   it("D: the tab bar is the usual 50px of controls (its home-indicator room is its own bottom padding), and its items keep 44px targets", () => {
-    expect(merged(rulesFor(rules, ":root", PHONE))["--tabbar"]).toBe("50px");
+    // (Its words' part grows with 字号; 16px at 标准.)
+    expect(merged(rulesFor(rules, ":root", PHONE))["--tabbar"]).toBe("calc(34px + 1rem)");
     expect(phone(".rail").padding).toBe("0");
     expect(phone(".rail")["padding-bottom"]).toBe("env(safe-area-inset-bottom)");
     expect(phone(".rail-item")["min-height"]).toBe("44px");

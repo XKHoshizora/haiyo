@@ -790,7 +790,7 @@ describe("its controls", () => {
     expect(rulesFor(rules, ".msg-memory.errand-row", null).some((r) => r.decl["padding-left"] === "54px" && r.decl["align-self"] === "stretch")).toBe(true);
     expect(rulesFor(rules, ".errand-row > .errand-face", null).some((r) => r.decl.width === "min(calc((100% + 54px) * 0.72), 760px)")).toBe(true);
     expect(rulesFor(rules, ".errand-row > .errand-face", "(max-width: 860px)").some((r) => r.decl.width === "min(calc((100% + 54px) * 0.82), 760px)")).toBe(true);
-    expect(rulesFor(rules, ".errand-opening", null).some((r) => r.decl["white-space"] === "pre-wrap" && r.decl["font-size"] === "16px")).toBe(true);
+    expect(rulesFor(rules, ".errand-opening", null).some((r) => r.decl["white-space"] === "pre-wrap" && r.decl["font-size"] === "1rem")).toBe(true);
     // The footer never wraps its controls under its state; the countdown's figures keep their width.
     expect(rulesFor(rules, ".errand-foot", null).some((r) => r.decl.display === "flex" && !("flex-wrap" in r.decl))).toBe(true);
     expect(rulesFor(rules, ".errand-foot-actions", null).some((r) => r.decl.flex === "none")).toBe(true);

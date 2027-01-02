@@ -9,22 +9,22 @@
 .display-card[aria-busy] { width: 280px; }
 .display-card :is(.rating-list, .layer-list) { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0; margin: 0; list-style: none; }
 .display-card :is(.rating-list, .layer-list) > li { margin: 0; }
-.display-card small, .display-note { display: block; font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+.display-card small, .display-note { display: block; font-size: 0.8125rem; line-height: 1.5; color: var(--ink-3); }
 .display-note { margin-top: 12px; }
 .display-card b, .display-card strong { font-weight: 600; }
 
 .rating-list { gap: 14px; }
 .rating-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .rating-row b { min-width: 0; }
-.rating-row span { flex: none; font-size: 14px; color: var(--ink-2); }
+.rating-row span { flex: none; font-size: 0.875rem; color: var(--ink-2); }
 .rating-track { height: 7px; margin: 6px 0 4px; border-radius: 4px; overflow: hidden; background: rgba(var(--mist-rgb), 0.14); }
 .rating-track i { display: block; height: 100%; border-radius: inherit; }
-.rating-list small { font-size: 13.5px; }
+.rating-list small { font-size: 0.84375rem; }
 
 /* Five characters for the dimension and three short headings fit the phone bubble. Extra columns
    scroll inside the card. Table cells have the same measure inside and outside Markdown. */
 .display-card .md-table { margin: 0; }
-.display-card table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 14px; line-height: 20px; }
+.display-card table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 0.875rem; line-height: 1.25rem; }
 .display-card table :is(th, td) {
   min-width: 0; padding: 7px 4px; border: 0; background: none;
   text-align: center; white-space: normal; vertical-align: top;
@@ -46,7 +46,7 @@
 .layer-row[data-main] .layer-box { border-color: var(--purple-text); background: rgba(var(--purple-rgb), 0.08); }
 .layer-box strong { display: block; }
 .layer-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.layer-chips span { flex: 1 1 72px; min-width: 0; font-size: 13px; background: rgba(var(--purple-rgb), 0.13); border-radius: 7px; padding: 4px 6px; }
+.layer-chips span { flex: 1 1 72px; min-width: 0; font-size: 0.8125rem; background: rgba(var(--purple-rgb), 0.13); border-radius: 7px; padding: 4px 6px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .display-card [data-grow] .rating-track i { animation: rating-grow 0.7s ease-out both; transform-origin: left; }

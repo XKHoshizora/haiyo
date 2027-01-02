@@ -4,7 +4,7 @@
 .others-limit-sentence p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; line-height: 1.5; }
 .others-unit { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .others-number {
-  width: 5.5em; max-width: 100%; height: 36px; padding: 0 10px; box-sizing: border-box; text-align: center;
+  width: 5.5em; max-width: 100%; min-height: 36px; padding: 0 10px; box-sizing: border-box; text-align: center;
   border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-solid);
 }
 .others-number:focus { border-color: var(--focus); }
@@ -27,18 +27,20 @@
 /* A touch screen, or a phone: every control of these pages is a 44px target. */
 @media (pointer: coarse), (max-width: 480px) {
   .others-use .btn, .others-use .back, .others-notice .btn, .others-notice .text-link, .others-usage .text-link { min-height: 44px; }
-  .others-number { height: 44px; }
+  .others-number { min-height: 44px; }
   /* (The form's selects, 43px tall elsewhere: the two thinking levels sit among 44px fields.) */
   .select-trigger { min-height: 44px; }
 }
 
 /* When my day for others is used up: said once, above the list (the number is one for all my Agents). */
 .others-reached { color: var(--warn); font-weight: 600; }
-/* An Agent's name in my list is never squeezed to two characters by the tags beside it: it keeps room for six (and still ends in … when
-   longer). Down to those six it is the name that gives way (a status cut to 「可回」 beside a long name read as broken); only a name already at
-   six leaves a tag to give way, and then with an ellipsis (a box of text, not a flex box: only a box of text draws one). */
-.agent-rows .row-top .row-name { flex: 0 1000 auto; min-width: 6em; }
-.agent-rows .row-top .tag { display: inline-block; line-height: 19px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* An Agent's name in my list is never squeezed to two characters by the tags beside it: it keeps room for six, or half the line where
+   字号 makes six more than that (and still ends in … when longer). Down to those six it is the name that gives way (a status cut to
+   「可回」 beside a long name read as broken; the number is this large because a sixtieth of a pixel taken from the tag already cuts it);
+   only a name already at six leaves a tag to give way, and then with an ellipsis (a box of text, not a flex box: only a box of text
+   draws one). */
+.agent-rows .row-top .row-name { flex: 0 100000 auto; min-width: min(6em, 50%); }
+.agent-rows .row-top .tag { display: inline-block; line-height: 1.1875rem; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The one-time notice on a narrow screen: its button under the text, not a column squeezed beside it. */
 @media (max-width: 480px) {
   .others-notice .notice { flex-wrap: wrap; }

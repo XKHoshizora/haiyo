@@ -18,7 +18,7 @@
 .agent-found { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; min-width: 0; }
 .agent-found-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .agent-found-intro { margin-top: 2px; overflow-wrap: anywhere; }
-.social-disclosure { padding: 10px 12px; border-radius: 10px; background: var(--purple-soft); color: var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.social-disclosure { padding: 10px 12px; border-radius: 10px; background: var(--purple-soft); color: var(--ink); font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
 .agent-found-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ───────── the contacts page's Agent rows */
@@ -33,11 +33,11 @@
 /* ───────── the social chat: who watches, said in the chat column and wrapping inside it */
 .social-note {
   margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--purple-soft); color: var(--ink-2);
-  font-size: 14px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; min-width: 0;
+  font-size: 0.875rem; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; min-width: 0;
 }
 
 /* ───────── under my Agent's reply in a social conversation: what it could refer to of my notes (ring 1b), folded as the lookup line is */
-.shown-notes { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; min-width: 0; }
+.shown-notes { font-size: 0.75rem; color: var(--ink-3); overflow-wrap: anywhere; min-width: 0; }
 .shown-notes-toggle {
   display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; color: inherit; cursor: pointer;
   text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--line-strong); text-underline-offset: 3px;
@@ -58,16 +58,16 @@
 /* 最近学到的 (pages/LearnedStrip.jsx): the two headings under the notes, how it speaks to me and what it only noticed. */
 .memory-room > .learned-scope { margin-top: 8px; }
 .found-nothing { margin-top: 12px; }
-.learned-strip h4 { margin: 14px 0 8px; font-size: 14px; color: var(--ink-2); }
+.learned-strip h4 { margin: 14px 0 8px; font-size: 0.875rem; color: var(--ink-2); }
 /* 自述 (pages/SelfText.jsx): its paragraph at the top of the 资料 tab, and what is done with it. */
 .self-strip .memory-head h3 { margin-top: 4px; }
-.memory-room > .self-text { margin: 4px 0 10px; font-size: 16px; line-height: 1.7; overflow-wrap: anywhere; }
+.memory-room > .self-text { margin: 4px 0 10px; font-size: 1rem; line-height: 1.7; overflow-wrap: anywhere; }
 .self-new { display: inline-flex; margin: 0 4px 0 2px; vertical-align: 2px; }
 .self-strip > .self-lines { margin-top: 6px; }
 .self-actions { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 /* What an Agent learned, mentioned in passing (pages/LearnedWeek.jsx): its words are a bubble like any it says; under it the notes they rest on, quiet and folded. */
 .learned-week-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.learned-week-items { margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.learned-week-items { margin: 0; padding: 0; list-style: none; font-size: 0.875rem; line-height: 1.5; color: var(--ink-2); }
 @media (pointer: coarse), (max-width: 480px) { .learned-week .card-actions .btn { min-height: 44px; } }
 .shown-note-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; flex: 1 1 100%; min-width: 0; }
 .shown-note-edit input { flex: 1 1 12em; min-width: 0; }
@@ -97,7 +97,7 @@
   background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
 .member-open .member-body { min-width: 0; }
-.member-open .member-body > .muted { display: block; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.member-open .member-body > .muted { display: block; font-size: 0.8125rem; color: var(--ink-2); overflow-wrap: anywhere; }
 @media (hover: hover) { .member-open:hover strong { color: var(--purple-dark); } }
 .person-sheet .member-rows li { border-bottom: 0; padding-left: 0; padding-right: 0; }
 .person-sheet .reason { margin-top: 0; }
@@ -128,7 +128,7 @@
 /* Its rhythm (2026-11-30, tightened): 12px over the head, 14px at the sides, head → body 6, body → chips 8, chips → bar or footer 10,
    bar → footer 6, and the footer the card's last row with 10px under it. */
 .errand-face {
-  box-sizing: border-box; min-width: 0; padding: 12px 14px 10px; border-radius: 12px; text-align: left; overflow-wrap: anywhere; font-size: 14px;
+  box-sizing: border-box; min-width: 0; padding: 12px 14px 10px; border-radius: 12px; text-align: left; overflow-wrap: anywhere; font-size: 0.875rem;
   background: rgba(var(--glass-rgb), 0.78); border: 1px solid var(--line); box-shadow: var(--shadow-hairline);
 }
 .errand-face:focus-visible { outline-offset: 2px; }
@@ -136,20 +136,20 @@
 .poll-option { display: grid; min-width: 0; gap: 5px; }
 .poll-button.btn {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; position: relative; isolation: isolate; overflow: hidden;
-  gap: 8px; height: auto; min-height: 44px; padding: 8px 10px; text-align: left; white-space: normal; color: var(--ink);
+  gap: 8px; min-height: 44px; padding: 8px 10px; text-align: left; white-space: normal; color: var(--ink);
   background: var(--surface-solid); border: 1px solid var(--line); font-variant-numeric: tabular-nums;
 }
 .poll-button.btn[aria-pressed="true"] { border-color: var(--purple); font-weight: 600; }
 .poll-button.btn:disabled { opacity: 1; cursor: default; }
 .poll-bar { position: absolute; inset: 0 auto 0 0; background: rgba(var(--purple-rgb), .16); z-index: -1; }
 .poll-label { overflow-wrap: anywhere; min-width: 0; }
-.poll-count { flex: none; font-size: 13px; }
+.poll-count { flex: none; font-size: 0.8125rem; }
 .poll-people, .poll-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .poll-meta { justify-content: space-between; }
-.poll-people { grid-column: 1 / -1; flex-wrap: nowrap; height: 20px; min-width: 0; }
+.poll-people { grid-column: 1 / -1; flex-wrap: nowrap; min-height: 20px; min-width: 0; }
 .poll-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .poll-faces { flex: none; }
-.poll-people, .poll-names { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.poll-people, .poll-names { color: var(--ink-2); font-size: 0.75rem; overflow-wrap: anywhere; }
 .poll-names summary { cursor: pointer; min-height: 44px; line-height: 44px; min-width: 44px; }
 .poll-faces { display: inline-flex; padding-left: 4px; }
 .poll-face { margin-left: -4px; box-shadow: 0 0 0 1px var(--surface-solid); border-radius: 50%; }
@@ -157,10 +157,10 @@
 .choice-who { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .choice-who .poll-button, .choice-who .errand-head { align-items: center; }
 .choice-who .errand-who-2 { font-weight: 400; }
-.choice-buttons .btn { flex: 1 1 auto; height: auto; min-height: 38px; padding: 7px 12px; white-space: normal; overflow-wrap: anywhere; }
+.choice-buttons .btn { flex: 1 1 auto; min-height: 38px; padding: 7px 12px; white-space: normal; overflow-wrap: anywhere; }
 .choice-buttons .btn:disabled { opacity: 1; color: var(--ink-3); background: var(--surface-solid); }
 .choice-buttons .btn[aria-pressed="true"] { color: var(--on-accent); background: var(--purple); border-color: var(--purple); }
-.choice-picked small { display: inline-block; margin-left: 8px; font-size: 12px; border: 1px solid currentColor; border-radius: 5px; padding: 0 4px; }
+.choice-picked small { display: inline-block; margin-left: 8px; font-size: 0.75rem; border: 1px solid currentColor; border-radius: 5px; padding: 0 4px; }
 @media (pointer: coarse), (max-width: 480px) {
   .choice-buttons .btn { min-height: 44px; min-width: 44px; }
 }
@@ -169,22 +169,22 @@
 .errand-head-face, .errand-head-icon { flex: none; display: inline-flex; }
 .errand-head-icon { width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 50%; background: var(--purple-soft); color: var(--purple-dark); }
 .errand-who { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
-.errand-who-1 { font-size: 15px; font-weight: 500; color: var(--ink); line-height: 1.35; }
-.errand-who-2 { font-size: 13px; color: var(--ink-3); line-height: 1.4; }
+.errand-who-1 { font-size: 0.9375rem; font-weight: 500; color: var(--ink); line-height: 1.35; }
+.errand-who-2 { font-size: 0.8125rem; color: var(--ink-3); line-height: 1.4; }
 .errand-head:not(.errand-head-wrap) .errand-who-1, .errand-head:not(.errand-head-wrap) .errand-who-2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .errand-head-wrap { align-items: flex-start; }
 /* The body: the words at a bubble's size and colour, no box of their own; never sent, they are quiet. */
 .errand-body { margin: 6px 0 0; }
-.errand-opening { margin: 0; font-size: 16px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; }
+.errand-opening { margin: 0; font-size: 1rem; line-height: 1.55; color: var(--ink); white-space: pre-wrap; }
 .errand-opening-unsent { color: var(--ink-3); }
-.errand-received-body { font-size: 16px; line-height: 1.55; color: var(--ink); }
-.errand-drafting { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: var(--ink-3); font-size: 14px; }
+.errand-received-body { font-size: 1rem; line-height: 1.55; color: var(--ink); }
+.errand-drafting { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: var(--ink-3); font-size: 0.875rem; }
 .errand-drafting .dots { flex: none; }
 /* The chips: one a kind of note, only when there is any; each opens the note list. */
 .errand-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .errand-chip {
   position: relative; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 10px;
-  background: var(--purple-tint); color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer;
+  background: var(--purple-tint); color: var(--ink-2); font: inherit; font-size: 0.78125rem; cursor: pointer;
 }
 .errand-chip > svg { flex: none; }
 .errand-chip[aria-expanded="true"] { background: var(--purple-soft); color: var(--purple-dark); }
@@ -204,10 +204,12 @@
    stay on one line with the full countdown; narrower, the countdown ends in an ellipsis rather than the row wrapping. */
 /* Its controls are drawn compact — a button at `.btn-sm`'s 30px (at the card's 14px type), 查看对话 at its text's own height — and take
    no room for their 44px touch target (below: an invisible box over each, as the chips do). */
-.errand-foot .btn { position: relative; height: 30px; padding: 0 12px; border-radius: 8px; }
+.errand-foot .btn { position: relative; padding: 0 12px; border-radius: 8px; }
+/* (It gives way to the 40px of a button on touch, styles.css.) */
+:where(.errand-foot) .btn { min-height: 30px; }
 .errand-foot .text-link, .errand-line .text-link { position: relative; min-height: 0; }
 .errand-foot-end { justify-content: flex-end; }
-.errand-foot-state { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+.errand-foot-state { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--ink-3); font-size: 0.8125rem; line-height: 1.45; }
 .errand-foot-actions { flex: none; display: flex; align-items: center; gap: 8px; }
 .errand-countdown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .errand-sent { display: flex; align-items: center; gap: 4px; }
@@ -218,25 +220,25 @@
 /* The one-time hint under the first held card, closed with its ×. */
 .errand-hint {
   box-sizing: border-box; display: flex; align-items: flex-start; gap: 6px; padding: 8px 12px; border-radius: 12px;
-  background: var(--purple-soft); color: var(--ink-2); font-size: 13px; line-height: 1.5;
+  background: var(--purple-soft); color: var(--ink-2); font-size: 0.8125rem; line-height: 1.5;
 }
 /* (The icon and the × sit on the first line, 19.5px; the × is drawn at 24px and is a 44px target all the same, below.) */
 .errand-hint-icon { flex: none; margin-top: 2px; color: var(--purple-dark); }
 .errand-hint .errand-first { flex: 1 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .errand-hint-close { flex: none; position: relative; width: 24px; height: 24px; border-radius: 6px; }
-.errand-notes { margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--line-strong); font-size: 13px; }
-.errand-note-group > p { margin: 6px 0 2px; font-size: 12px; }
+.errand-notes { margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--line-strong); font-size: 0.8125rem; }
+.errand-note-group > p { margin: 6px 0 2px; font-size: 0.75rem; }
 .errand-note-rows { margin: 0; padding: 0; list-style: none; }
 .errand-note { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 4px 0; min-width: 0; }
 .errand-note-text { flex: 1 1 12em; min-width: 0; color: var(--ink-2); line-height: 1.5; }
 .errand-note .field-msg { flex: 1 1 100%; margin: 0; }
 /* The vault card (W2): its head (the lock, the lead, the question while one is asked), each note with 说 / 不说 beside it, then the footer:
    都不说 / 都说 at the right, or that it lapsed. */
-.errand-vault-notes { margin: 6px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.errand-vault-notes { margin: 6px 0 0; padding: 0; list-style: none; font-size: 0.875rem; }
 .errand-vault-notes .errand-note-text { color: var(--ink); }
 .errand-vault-actions { display: inline-flex; gap: 6px; flex: none; }
 /* A report (W3): the system's 转述 label (a link to S), then the Agent's text as plain text, its line breaks kept. */
-.errand-report-label { margin: 0 0 4px; font-size: 12.5px; color: var(--ink-2); }
+.errand-report-label { margin: 0 0 4px; font-size: 0.78125rem; color: var(--ink-2); }
 .errand-report-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* B's card (W5): the head (who came, on whose behalf), the body line while it is open, then how it is and 查看对话. */
 .errand-received-state { overflow-wrap: anywhere; }
@@ -272,4 +274,4 @@
   .agent-friend-offer .btn, .agent-friends .btn, .friend-chat-bar .btn { min-height: 44px; }
 }
 
-.contact-handle { display: block; overflow-wrap: anywhere; font-size: 13px; }
+.contact-handle { display: block; overflow-wrap: anywhere; font-size: 0.8125rem; }

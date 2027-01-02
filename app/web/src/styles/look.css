@@ -43,7 +43,7 @@
 
 /* 举报这张形象 in the viewer's dark bar: a plain text button there. */
 .viewer .viewer-text-btn {
-  flex: none; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--viewer-ink-2); font: inherit; font-size: 13px; cursor: pointer;
+  flex: none; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--viewer-ink-2); font: inherit; font-size: 0.8125rem; cursor: pointer;
 }
 @media (hover: hover) { .viewer .viewer-text-btn:hover { background: var(--viewer-hover); color: var(--viewer-ink); } }
 /* (On the narrowest phones such a bar has no room for who and when beside its buttons: they stand over them.) */
@@ -57,7 +57,7 @@
 .look-field { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .look-field > p { margin: 0; }
 .look-field .look-picture { width: 150px; }
-.look-progress { display: flex; align-items: center; gap: 10px; width: min(260px, 100%); font-size: 13px; color: var(--ink-2); }
+.look-progress { display: flex; align-items: center; gap: 10px; width: min(260px, 100%); font-size: 0.8125rem; color: var(--ink-2); }
 .look-progress-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--purple-soft); overflow: hidden; }
 .look-progress-bar > span { display: block; height: 100%; background: var(--purple); transition: width 0.2s ease-out; }
 @media (prefers-reduced-motion: reduce) { .look-progress-bar > span { transition: none; } }

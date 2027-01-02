@@ -105,8 +105,9 @@
   --font-sans: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   font-family: var(--font-sans);
   color: var(--ink);
-  font-size: 14px;
   line-height: 1.5;
+  /* (No size of words here: the root's is the browser's own, times the step of 字号 (ui/textSize.js), and every size in these sheets is a share
+     of it. A height that goes with a word is a share of it too, or a least height; faces, icons and the space between things stay in px.) */
 }
 
 /* The dark theme: chosen (外观 › 深色, `data-theme="dark"`), or the system's while it is followed (跟随系统: no `data-theme`, the
@@ -322,6 +323,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
   margin: 0;
+  font-size: 0.875rem;
   /* A word longer than its line (a name of forty letters, a group's of sixty) breaks there, wherever it stands. A box in a row that has to shrink for
      one as well says `anywhere` itself. */
   overflow-wrap: break-word;
@@ -336,13 +338,16 @@ body {
 h1, h2, h3, p, ul, ol, dl, dd, figure, blockquote { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* (A hint longer than its field ends in "…".) */
+input:placeholder-shown { text-overflow: ellipsis; }
 /* A tap is a tap: no wait for a second one (double-tap zoom), on everything that can be pressed. */
 button, a, [role="button"], [role="tab"], [role="option"], label, summary, select { touch-action: manipulation; }
-/* iOS zooms the page when a field under 16px is focused, and stays zoomed. On a touch screen every text field is at least 16px
-   (the desktop sizes below stay); one rule for all, so a new field cannot slip under. The composer's mirror lays out like its box. */
+/* iOS zooms the page when a field under 16px is focused, and stays zoomed. On a touch screen every text field is at least 16px, at the smaller
+   字号 too, and larger with the larger ones (the desktop sizes below stay); one rule for all, so a new field cannot slip under. The composer's
+   mirror lays out like its box. */
 @media (pointer: coarse) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]),
-  textarea, select, [contenteditable]:not([contenteditable="false"]), .composer-mirror { font-size: 16px !important; }
+  textarea, select, [contenteditable]:not([contenteditable="false"]), .composer-mirror { font-size: max(16px, 1rem) !important; }
 }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
@@ -395,14 +400,15 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 .rail-nav { flex: 1; margin-top: 8px; }
 .rail-item {
   border: 0; background: none; border-radius: 12px; padding: 9px 2px 7px; display: flex; flex-direction: column;
-  align-items: center; gap: 3px; font-size: 13px; color: var(--ink);
+  align-items: center; gap: 3px; font-size: 0.8125rem; color: var(--ink);
 }
 @media (hover: hover) { .rail-item:hover { background: rgba(var(--glass-rgb), 0.5); } }
 .rail-item.active { background: var(--purple-tint); color: var(--purple-dark); font-weight: 600; }
 .rail-icon { position: relative; display: grid; place-items: center; height: 30px; }
+/* (On an icon: as it grows with its number it goes up and to the right, so that the icon is still seen.) */
 .badge {
-  position: absolute; top: -6px; right: -12px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px;
-  background: var(--badge-bg); color: var(--on-accent); font-size: 12px; font-weight: 600; display: grid; place-items: center; line-height: 1;
+  position: absolute; top: calc(2px - 0.5rem); right: max(-26px, 20px - 2rem); min-width: 1.1875rem; height: 1.1875rem; padding: 0 0.3125rem; border-radius: 0.625rem;
+  background: var(--badge-bg); color: var(--on-accent); font-size: 0.75rem; font-weight: 600; display: grid; place-items: center; line-height: 1;
 }
 .badge.inline { position: static; flex: none; }
 .watch-dot { flex: none; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--ink-3); }
@@ -416,54 +422,57 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
   width: var(--side); flex: none; border-left: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.5);
   display: flex; flex-direction: column; min-height: 0;
 }
-.empty-main { margin: auto; color: var(--ink-3); font-size: 16px; }
+.empty-main { margin: auto; color: var(--ink-3); font-size: 1rem; }
 /* A new account's empty list or main pane (pages/StartHere.jsx): one short line and the two next steps, centred. In a list where two panes show,
    the list keeps its line and the main pane has the buttons (said once). */
 .start-here { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 32px 20px; text-align: center; }
-.start-here .start-line { color: var(--ink-2); font-size: 15px; }
+.start-here .start-line { color: var(--ink-2); font-size: 0.9375rem; }
 .start-actions { display: flex; flex-direction: column; gap: 10px; width: min(280px, 100%); }
 /* (Zoomed until little width is left, a label goes on to a next line and the button grows with it.) */
-.start-here .start-actions .btn { height: auto; min-height: 44px; padding-block: 8px; font-size: 15px; white-space: normal; }
+.start-here .start-actions .btn { min-height: 44px; padding-block: 8px; font-size: 0.9375rem; white-space: normal; }
 @media (min-width: 861px) { .start-here.in-list .start-actions { display: none; } }
 
 /* ───────── list column */
 .list-head { padding: 14px 20px 10px; }
-.brand-name { font-size: 20px; font-weight: 600; letter-spacing: 0.2px; }
+.brand-name { font-size: 1.25rem; font-weight: 600; letter-spacing: 0.2px; }
 .list-title { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
-.list-title h1 { font-size: 26px; font-weight: 700; }
-.list-note { padding: 0 20px 10px; color: var(--ink-3); font-size: 13px; }
+.list-title h1 { font-size: 1.625rem; font-weight: 700; }
+.list-note { padding: 0 20px 10px; color: var(--ink-3); font-size: 0.8125rem; }
 .search {
-  margin: 0 20px 12px; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: 10px;
+  margin: 0 20px 12px; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px;
   background: rgba(var(--glass-rgb), 0.6); border: 1px solid var(--line); color: var(--ink-2);
 }
-.search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 15px; }
+.search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 0.9375rem; }
 .search:focus-within { border-color: var(--focus); }
 .pills { display: flex; flex-shrink: 0; gap: 6px; padding: 0 20px 12px; overflow-x: auto; }
 .pills button {
-  flex: none; white-space: nowrap; border: 0; background: none; height: 34px; padding: 0 20px; border-radius: 17px; font-size: 15px; color: var(--ink-2);
+  flex: none; white-space: nowrap; border: 0; background: none; min-height: 34px; padding: 0 20px; border-radius: 17px; font-size: 0.9375rem; color: var(--ink-2);
 }
 @media (hover: hover) { .pills button:hover { background: rgba(var(--glass-rgb), 0.55); } }
 .pills button.active { background: var(--purple-soft); color: var(--purple-dark); font-weight: 700; }
 .rows { flex: 1; overflow-y: auto; padding: 0 0 12px; }
 /* A row that asks for no attention (a deleted Agent's: its history stays readable): present, but quieter than the live ones. */
 .row.quiet .row-name, .row.quiet .avatar { opacity: 0.6; }
-.row-more { width: 100%; padding: 12px 20px; border: 0; background: none; text-align: left; font-size: 14px; color: var(--ink-3); }
+.row-more { width: 100%; padding: 12px 20px; border: 0; background: none; text-align: left; font-size: 0.875rem; color: var(--ink-3); }
 .row-more[aria-expanded="true"]::after { content: " ▾"; }
 .row-more[aria-expanded="false"]::after { content: " ▸"; }
-.rows-label { padding: 8px 20px 4px; font-size: 12px; color: var(--ink-3); }
-.rows-note { padding: 10px 20px; font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+.rows-label { padding: 8px 20px 4px; font-size: 0.75rem; color: var(--ink-3); }
+.rows-note { padding: 10px 20px; font-size: 0.8125rem; line-height: 1.5; color: var(--ink-3); }
 /* 「你被移出了…」 (pages/TakenOut.jsx): one quiet line over the chats, its 知道了 at the end of it. */
 :is(.taken-out, .notify-line) { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 4px; color: var(--ink-2); }
 :is(.taken-out, .notify-line) span { min-width: 0; overflow-wrap: anywhere; }
 :is(.taken-out, .notify-line) .btn { flex: none; }
 /* 「有新消息时提醒我」 (pages/BrowserNotifications.jsx): over the chats, tinted as the notices in a chat are; its words take what the presses leave. */
-.notify-bar { flex: none; gap: 4px; margin: 0 20px 8px; padding: 4px 4px 4px 14px; border-radius: 10px; background: rgba(var(--banner-rgb), 0.5); font-size: 14px; line-height: 1.5; }
+.notify-bar { flex: none; gap: 4px; margin: 0 20px 8px; padding: 4px 4px 4px 14px; border-radius: 10px; background: rgba(var(--banner-rgb), 0.5); font-size: 0.875rem; line-height: 1.5; }
 .notify-bar span { flex: 1; }
 /* A setting asked in the list itself (通知里显示什么): its answers each a 44 px target, wrapping at 360 px. */
 .rows-setting { padding: 2px 20px 10px; }
 .rows-setting .checks { margin: 0; gap: 0; }
 .rows-setting .checks label { min-height: 44px; }
 .rows-setting .checks input { flex: none; }
+/* 字号 (pages/TextSizeSetting.jsx): its steps in one line that wraps, and under them two lines of a chat at the size chosen. */
+.rows-setting .level-boxes { flex-direction: row; gap: 0 14px; }
+.text-size-sample { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 6px; }
 .rows-empty { padding: 28px 20px; color: var(--ink-3); text-align: center; }
 /* A list that is still loading (ui/primitives.jsx ListSkeleton): still rows of a row's own size and a label's, so the real ones take their place
    without moving anything. Quiet shapes in the line colour; no shimmer. */
@@ -492,11 +501,13 @@ li:last-child > .row.slim { box-shadow: none; }
 .row.active { background: var(--purple-tint); border-left-color: var(--purple); }
 .row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .row-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.row-name { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row-top time { margin-left: auto; flex: none; font-size: 14px; color: var(--ink-2); }
+.row-name { font-size: 1rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-top time { margin-left: auto; flex: none; font-size: 0.875rem; color: var(--ink-2); }
 .row-sub { display: flex; align-items: center; gap: 8px; }
 .row-draft { color: var(--danger-row); }
-.row-preview, .row-account { flex: 1; min-width: 0; font-size: 14px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-preview, .row-account { flex: 1; min-width: 0; font-size: 0.875rem; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* (What a settings page is about is read whole.) */
+.row-preview.row-note { white-space: normal; }
 
 /* (Who said a line that was found: cut short, so that the words found are in sight beside a long name.) */
 .hit-sender { display: inline-block; max-width: 5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
@@ -519,8 +530,8 @@ li:last-child > .row.slim { box-shadow: none; }
 .group-avatar.n4 .avatar:nth-child(4) { right: 0; bottom: 0; }
 
 .tag {
-  display: inline-flex; align-items: center; gap: 3px; flex: none; height: 21px; padding: 0 8px; border-radius: 7px;
-  font-size: 12.5px; font-weight: 500; white-space: nowrap; vertical-align: middle;
+  display: inline-flex; align-items: center; gap: 3px; flex: none; min-height: 21px; padding: 0 8px; border-radius: 7px;
+  font-size: 0.78125rem; font-weight: 500; white-space: nowrap; vertical-align: middle;
   background: var(--pending-bg); color: var(--tag-ink); border: 1px solid rgba(var(--purple-rgb), 0.25);
 }
 .tag-solid { background: var(--tag-solid-bg); color: var(--on-accent); border-color: transparent; }
@@ -531,19 +542,19 @@ li:last-child > .row.slim { box-shadow: none; }
 /* A tag that acts (模型不可用 for the owner: opens where the model is chosen). */
 button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 @media (hover: hover) { button.tag:hover { filter: brightness(0.96); } }
-.identity-line { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; overflow-wrap: anywhere; }
-.owner { color: var(--ink-2); font-size: 14px; }
+.identity-line { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 1rem; overflow-wrap: anywhere; }
+.owner { color: var(--ink-2); font-size: 0.875rem; }
 
 /* ───────── buttons */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 16px;
-  border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.75); font-size: 14px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 16px;
+  border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.75); font-size: 0.875rem;
   font-weight: 500; white-space: nowrap;
 }
 /* An anchor made a button: the browser's link blue and underline are not part of a button (a lower specificity than the variants, which set their own colour). */
 :where(a).btn { color: inherit; text-decoration: none; }
 @media (hover: hover) { .btn:hover:not(:disabled) { background: var(--surface-solid); } }
-.btn-sm { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 8px; }
+.btn-sm { min-height: 30px; padding: 0 11px; font-size: 0.8125rem; border-radius: 8px; }
 /* On a touch screen a button, the two quiet triggers of a chat and the × that ends a line (a chat's search, 表情, a line of 关于你, the bar over the chats) keep their size and
    take a finger's 44px each way: an invisible reach round what is drawn smaller, as far as it is short of that, and none round what is not. */
 @media (pointer: coarse), (max-width: 480px) {
@@ -573,7 +584,7 @@ button.tag { font-family: inherit; line-height: inherit; cursor: pointer; }
 /* ───────── text links (navigation): the one style of a plain link outside rendered Markdown */
 .text-link {
   display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; margin: 0 -6px; border-radius: 6px;
-  color: var(--purple-dark); text-decoration: none; font-size: 13px; font-weight: 500;
+  color: var(--purple-dark); text-decoration: none; font-size: 0.8125rem; font-weight: 500;
 }
 @media (pointer: coarse), (max-width: 480px) { .text-link { min-height: 44px; } }
 .text-link:visited { color: var(--purple-dark); }
@@ -618,10 +629,26 @@ svg.model-brand { color: var(--ink-3); }
   --ams-blue: var(--focus); --ams-warning: var(--warn); --ams-warning-ink: var(--warn-ink); --ams-tab: var(--surface-solid); --ams-pane: var(--surface-solid);
   --ams-shadow: var(--shadow-pop); --ams-lift: var(--shadow-boxed);
 }
+/* Its sizes are px, and its file is the owner's: the same sizes here in rem, so that its words grow with the page's (字号) and what holds them
+   with them. Its icons, its tabs and the levels' slider keep theirs. Each selector outweighs the component's own. */
+.model-select .ams .ams-popup, .model-select .ams button, .model-select .ams input { font-size: 0.8125rem; line-height: 1.25rem; }
+.model-select .ams .ams-trigger { height: auto; min-height: 32px; }
+.model-select .ams .ams-small { font-size: 0.75rem; line-height: 1rem; }
+.model-select .ams .ams-head { height: auto; min-height: 32px; }
+.model-select .ams .ams-note { line-height: 1.21875rem; }
+.model-select .ams .ams-badge { height: auto; min-height: 20px; }
+.model-select .ams .ams-pill { height: auto; min-height: 24px; font-size: 0.75rem; line-height: 1rem; }
+.model-select .ams .ams-popup:not(.ams-sheet) .ams-pane .ams-list { height: 10.25rem; }
+.model-select .ams .ams-sheet .ams-sheet-header { font-size: 1rem; }
+.model-select .ams .ams-sheet :is(.ams-sheet-provider, .ams-current) { font-size: 0.875rem; }
+.model-select .ams .ams-sheet .ams-row { font-size: 0.9375rem; }
+.model-select .ams .ams-sheet .ams-pill { min-height: 34px; font-size: 0.8125rem; }
+.model-select .ams .ams-sheet .ams-empty { font-size: 0.875rem; line-height: 1.25rem; }
+.model-select .ams .ams-sheet :is(.ams-note, .ams-ends) { font-size: 0.8125rem; }
 /* The page's decoration of its open menu (pages/ModelSelect.jsx `decorate`; each piece a stop-gap for what the selector cannot be told yet):
    wider than its 320 px beside its button, for the marks; each row's marks as icons, after the name and its level pill, with their legend
    under the list; a disabled row's reason in full; a thin thumb at the list's right while it can scroll; the gear. */
-.model-select .ams-popup.ams-multi:not(.ams-sheet) { width: 400px; }
+.model-select .ams-popup.ams-multi:not(.ams-sheet) { width: 25rem; }
 .model-select .ams-list { container: model-list / inline-size; }
 .model-select .ams-row:has(.model-marks) .ams-text { min-width: 10em; }
 /* The level's words are what its button is for: the name gives way to them, never they to the name. */
@@ -633,8 +660,8 @@ svg.model-brand { color: var(--ink-3); }
 .model-select .model-mark-ability .model-mark-text { display: var(--mark-word, none); }
 /* The selector's pane can be much narrower than the screen. Where a row cannot hold the name floor, the widest level and every mark, the marks get
    their own line, with the radio and effort control staying beside the name. In a wide pane each
-   extra column needs another word's width on both halves before we switch from icons to words. */
-@container model-list (max-width: 459px) {
+   extra column needs another word's width on both halves before we switch from icons to words. (In rem: what has to fit is words.) */
+@container model-list (max-width: 28.6875rem) {
   .model-select .ams-row:has(.model-marks) {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; row-gap: 4px;
   }
@@ -644,20 +671,20 @@ svg.model-brand { color: var(--ink-3); }
   .model-select .ams-row:has(.model-marks) .ams-pill { grid-area: 1 / 3; max-width: none; }
   .model-select .model-marks { grid-area: 2 / 2 / 3 / -1; justify-content: start; }
 }
-@container model-list (min-width: 360px) {
+@container model-list (min-width: 22.5rem) {
   .model-select .model-marks[data-columns="1"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
 }
-@container model-list (min-width: 440px) {
+@container model-list (min-width: 27.5rem) {
   .model-select .model-marks[data-columns="2"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
 }
-@container model-list (min-width: 520px) {
+@container model-list (min-width: 32.5rem) {
   .model-select .model-marks[data-columns="3"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
 }
-@container model-list (min-width: 600px) {
+@container model-list (min-width: 37.5rem) {
   .model-select .model-marks[data-columns="4"] { --mark-track: 4.2em; --mark-word: inline; --mark-icon: none; }
 }
 .model-select .model-mark svg, .model-select .model-legend svg { width: 13px; height: 13px; color: inherit; }
-.model-select .model-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+.model-select .model-legend { flex: none; display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--line); font-size: 0.75rem; color: var(--ink-3); }
 .model-select .model-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .model-select .ams-row[aria-disabled="true"] .ams-text > .ams-small { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .model-select .ams-pane { position: relative; }
@@ -688,14 +715,14 @@ svg.model-brand { color: var(--ink-3); }
 .model-select .ams-sheet .model-select-manage { left: auto; bottom: auto; right: 2px; top: 2px; width: 44px; height: 44px; border-radius: 11px; }
 .select-trigger {
   display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 9px 12px; border-radius: 9px; text-align: left;
-  border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 15px; color: var(--ink);
+  border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 0.9375rem; color: var(--ink);
 }
 /* In a form the model picker is a field among fields: its button is framed, as wide and as high as the plain Select's beside it. */
 .field > .model-select { display: flex; }
 .field > .model-select .ams { display: flex; flex: 1; }
 .field > .model-select .ams-trigger {
   width: 100%; height: auto; min-height: 41px; padding: 9px 12px; border-radius: 9px; justify-content: space-between;
-  border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 15px; font-weight: 400;
+  border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); font-size: 0.9375rem; font-weight: 400;
 }
 .select-trigger .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Nothing chosen: the button reads its placeholder, muted. */
@@ -724,18 +751,18 @@ svg.model-brand { color: var(--ink-3); }
    background cannot hide it): a list never ends on a row boundary looking complete. */
 @media (forced-colors: active) { .select-list[data-more] { border-bottom: 1px solid CanvasText; } }
 .select-list[data-more]::after { content: ""; display: block; position: sticky; bottom: 0; height: 18px; margin-top: -18px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--more-shade)); }
-.select-option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 8px; border-radius: 8px; font-size: 14px; cursor: pointer; }
+.select-option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 8px; border-radius: 8px; font-size: 0.875rem; cursor: pointer; }
 .select-option.active { background: var(--purple-tint); }
 .select-option .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-option[aria-selected="true"] .select-label { color: var(--purple-dark); font-weight: 600; }
 .select-option[aria-disabled="true"] { cursor: not-allowed; color: var(--ink-3); }
 .model-check { flex: none; display: grid; place-items: center; width: 14px; color: var(--purple); }
 /* Why an option cannot be chosen. */
-.model-reason { flex: none; font-size: 12px; }
+.model-reason { flex: none; font-size: 0.75rem; }
 /* The marks (src/ui/ModelMarks.jsx) on a page's rows (the provider pages): money and the abilities, each as its word. The picker shares its tracks above. */
-.model-marks { flex: none; display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11.5px; }
+.model-marks { flex: none; display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 0.71875rem; }
 .model-mark {
-  display: inline-flex; align-items: center; justify-content: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11.5px; line-height: 18px;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 18px; padding: 0 6px; border-radius: 5px; font-size: 0.71875rem; line-height: 1.125rem;
   white-space: nowrap; background: rgba(var(--gray-rgb), 0.12); color: var(--ink-2);
 }
 .model-mark-icon { display: none; flex: none; }
@@ -762,7 +789,7 @@ svg.model-brand { color: var(--ink-3); }
     padding: 10px 10px calc(10px + var(--sheet-inset, env(safe-area-inset-bottom))); border: 0; border-radius: 16px 16px 0 0;
     box-shadow: var(--shadow-sheet); animation: model-sheet-in 0.18s ease-out;
   }
-  .select-option { min-height: 44px; font-size: 15px; }
+  .select-option { min-height: 44px; font-size: 0.9375rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .select-pop, .select-pop.up, .model-scrim { animation: none; }
@@ -778,8 +805,8 @@ svg.model-brand { color: var(--ink-3); }
 .app[data-keyboard] .chat { padding-bottom: 0; }
 .chat-head { display: flex; align-items: center; gap: 14px; padding: 12px 22px 10px; }
 .chat-title { flex: 1; min-width: 0; }
-.chat-title h2 { font-size: 23px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-title p { font-size: 15px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-title h2 { font-size: 1.4375rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-title p { font-size: 0.9375rem; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-title .chat-sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A group's people and Agents: an icon and a number each, a thin divider between; one line, the muted colour that passes contrast, digits of one width. */
 .head-counts { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; white-space: nowrap; font-variant-numeric: tabular-nums; vertical-align: middle; }
@@ -789,12 +816,12 @@ svg.model-brand { color: var(--ink-3); }
 @media (max-width: 420px) { .head-counts { gap: 5px; } .head-count { gap: 2px; } .head-count svg { width: 12px; height: 12px; } }
 .chat-head-actions { display: flex; gap: 10px; align-items: center; }
 .chat-search {
-  margin: 0 22px 8px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 10px;
+  margin: 0 22px 8px; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; border-radius: 10px;
   background: rgba(var(--glass-rgb), 0.7); border: 1px solid var(--line);
 }
 .chat-search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; }
 .chat-search { flex-shrink: 0; }
-.chat-search > span { flex: none; font-size: 12px; }
+.chat-search > span { flex: none; font-size: 0.75rem; }
 .chat-search .icon-btn { width: 28px; height: 28px; flex: none; }
 /* 群公告 over the messages until it is opened or closed (pages/GroupNotice.jsx): one line of it, the whole in a dialog. */
 .group-notice {
@@ -803,28 +830,28 @@ svg.model-brand { color: var(--ink-3); }
 }
 .group-notice-open {
   flex: 1; min-width: 0; min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none;
-  color: inherit; font: inherit; font-size: 14px; text-align: start; cursor: pointer;
+  color: inherit; font: inherit; font-size: 0.875rem; text-align: start; cursor: pointer;
 }
 .group-notice-open > strong { flex: none; }
 .group-notice-open > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-notice .icon-btn { width: 28px; height: 28px; flex: none; }
 .notice-words { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.notice-words + .muted { margin: 6px 0 0; font-size: 13px; }
+.notice-words + .muted { margin: 6px 0 0; font-size: 0.8125rem; }
 .notice-words + .muted + .stack-actions { margin-top: 10px; }
 .vis-banner {
   margin: 0 22px 6px; min-height: 40px; padding: 8px 14px; border-radius: 10px; background: rgba(var(--banner-rgb), 0.5);
-  display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; text-align: center;
+  display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 0.9375rem; text-align: center;
 }
 .notice {
   display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: 10px; margin: 8px 0;
-  background: rgba(var(--glass-rgb), 0.65); border: 1px solid var(--line); font-size: 14px;
+  background: rgba(var(--glass-rgb), 0.65); border: 1px solid var(--line); font-size: 0.875rem;
 }
 .chat > .notice { margin: 0 22px 6px; }
 /* The network is gone (ui/NetLine.jsx): one thin line from side to side, under the header of the list or of a phone's chat. */
-.net-line { flex: none; margin: 0; padding: 4px 16px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; line-height: 1.5; text-align: center; }
+.net-line { flex: none; margin: 0; padding: 4px 16px; background: var(--warn-bg); color: var(--warn-ink); font-size: 0.8125rem; line-height: 1.5; text-align: center; }
 .notice svg { flex: none; margin-top: 2px; }
 .notice-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.notice-sub { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.notice-sub { display: block; color: var(--ink-2); font-size: 0.8125rem; margin-top: 2px; }
 .notice-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .notice-pause { background: rgba(var(--banner-rgb), 0.6); border-color: rgba(var(--purple-rgb), 0.25); }
 .notice-warn { background: var(--warn-bg); border-color: rgba(var(--warn-rgb), 0.3); color: var(--warn-ink); }
@@ -846,13 +873,13 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    Round where it has nothing new to say. */
 .first-new { position: relative; z-index: 3; flex: none; height: 0; }
 .first-new button {
-  position: absolute; top: 8px; right: 26px; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 18px;
-  border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--purple-text); box-shadow: var(--shadow-pop); font-size: 14px; white-space: nowrap;
+  position: absolute; top: 8px; right: 26px; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 18px;
+  border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--purple-text); box-shadow: var(--shadow-pop); font-size: 0.875rem; white-space: nowrap;
 }
 .first-new-down button { top: auto; bottom: 8px; }
 .first-new-round button { justify-content: center; width: 36px; padding: 0; }
 @media (pointer: coarse), (max-width: 480px) {
-  .first-new button { right: 12px; height: 44px; border-radius: 22px; }
+  .first-new button { right: 12px; min-height: 44px; border-radius: 22px; }
   .first-new-round button { width: 44px; }
 }
 .msg { display: flex; gap: 14px; align-items: flex-start; max-width: 100%; }
@@ -862,16 +889,16 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    so everything below a bubble is capped at the column.) */
 .msg-main > * { max-width: 100%; min-width: 0; }
 .msg.mine .msg-main { align-items: flex-end; }
-.msg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; overflow-wrap: anywhere; }
+.msg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.9375rem; overflow-wrap: anywhere; }
 .msg-meta strong { font-weight: 700; }
 .bubble {
-  padding: 9px 15px; border-radius: 12px; font-size: 16px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+  padding: 9px 15px; border-radius: 12px; font-size: 1rem; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
   background: rgba(var(--glass-rgb), 0.78); border: 1px solid var(--line); box-shadow: var(--shadow-hairline);
 }
 .msg.mine .bubble { background: var(--bubble-mine); border-color: transparent; }
 /* A reply's quote, never a blockquote in the message's Markdown. Give the speaker the whole first line even on a phone:
    beside a long preview the name could be squeezed down to one letter per line. The padding belongs to the button too. */
-.bubble > blockquote { margin-bottom: 6px; font-size: 13.5px; color: var(--ink-2); }
+.bubble > blockquote { margin-bottom: 6px; font-size: 0.84375rem; color: var(--ink-2); }
 .bubble > blockquote > :is(button, span) {
   display: block; width: 100%; padding: 4px 9px; border: 0; border-left: 3px solid var(--purple); border-radius: 6px;
   background: rgba(var(--glass-rgb), 0.5); text-align: start; white-space: inherit;
@@ -879,21 +906,21 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .bubble > blockquote > button > strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bubble > blockquote > button > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 /* (It wraps: why a message was not sent, with 重试 and 删除 beside it, is longer than a narrow phone's line.) */
-.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 18px; font-size: 12.5px; color: var(--ink-3); }
+.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 18px; font-size: 0.78125rem; color: var(--ink-3); }
 .receipt, .failed { display: inline-flex; align-items: center; gap: 3px; }
 .failed { color: var(--danger); font-weight: 600; }
 /* What can be done with a message not sent goes on to the next line together, and only where one line cannot hold it (a narrow phone, enlarged) one
    under the other. */
 .msg-offers { display: inline-flex; flex-wrap: wrap; gap: 10px; }
-.desk-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; }
+.desk-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; font-size: 0.75rem; }
 .desk-line button { color: var(--purple-text); padding: 6px 8px; font: inherit; background: none; border: none; cursor: pointer; }
 .desk-line button:disabled { opacity: .55; cursor: wait; }
 .msg-action {
-  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 6px; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 4px; min-height: 20px; padding: 0 8px; border-radius: 6px; font-size: 0.75rem;
   border: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.7); opacity: 0;
 }
 /* 复制 under an Agent's answer: always in sight, so quieter than 回复, and no taller than the line it stands in. */
-.msg-copy { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0; border: 0; background: none; font-size: 12px; color: inherit; white-space: nowrap; }
+.msg-copy { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 18px; padding: 0; border: 0; background: none; font-size: 0.75rem; color: inherit; white-space: nowrap; }
 @media (hover: hover) { .msg-copy:hover { color: var(--purple-text); } }
 /* (A finger's 44px: most of it goes down, where to the next message nothing is pressed, for over it may stand what is pressed itself. The folded
    line of a reply's pages, or of a note it used, right over it reaches 13px under itself, and 用量 of a picture not made is as tall as a finger
@@ -915,8 +942,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 @media (pointer: coarse) {
   /* (Not drawn, but still there for a keyboard on a touch device: it shows when it has the focus.) */
   .msg-foot { position: relative; }
-  .msg-action { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; opacity: 0; }
-  .msg-action:focus-visible { position: static; width: auto; height: 20px; padding: 0 8px; margin: 0; clip: auto; border: 1px solid var(--line); opacity: 1; }
+  .msg-action { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; opacity: 0; }
+  .msg-action:focus-visible { position: static; width: auto; height: auto; min-height: 20px; padding: 0 8px; margin: 0; clip: auto; border: 1px solid var(--line); opacity: 1; }
   .bubble, .attachment-image, .attachment-media, .file-card, .table-preview, .chart-preview, .doc-preview, .diagram-file, .proposal-card, .choice-card, .errand-question, .msg-picture-note, .record-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
 /* The menu of a bubble, and of a chat's row. Its max-width and max-height are the message list's (ui/BubbleMenu.jsx `menuLimits`): a longer one (an album's
@@ -929,11 +956,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .bubble-menu[data-flipped] { animation-name: model-pop-up; }
 .bubble-menu button {
   width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: 8px;
-  text-align: left; font-size: 16px; flex-shrink: 0;
+  text-align: left; font-size: 1rem; flex-shrink: 0;
 }
 .bubble-menu button svg { flex-shrink: 0; }
 /* The message's time in full, over its items: quiet, never one of them. */
-.bubble-menu-note { margin: 0; padding: 6px 12px 4px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.bubble-menu-note { margin: 0; padding: 6px 12px 4px; font-size: 0.75rem; color: var(--ink-3); white-space: nowrap; }
 .bubble-menu button span { min-width: 0; padding-block: 8px; overflow-wrap: anywhere; }
 .bubble-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; background: var(--purple-tint); }
 .bubble-menu button:disabled { color: var(--ink-3); }
@@ -941,11 +968,11 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 @media (prefers-reduced-motion: reduce) { .bubble-menu { animation: none; } }
 .msg-system { align-self: center; text-align: center; max-width: 78%; overflow-wrap: anywhere; }
 /* A conversation's time line (version B, as WeChat): centred, quiet, before the first message shown and after a pause. */
-.msg-time { align-self: center; font-size: 12px; line-height: 18px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.msg-time { align-self: center; font-size: 0.75rem; line-height: 1.5; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 /* A notice in the timeline (a failed reply's line) reads like every other notice: its text from its icon's side, not centred under it. */
 .msg-system .notice { text-align: start; }
 .msg-system > span {
-  display: inline-block; padding: 4px 12px; border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); color: var(--ink-2); font-size: 13px;
+  display: inline-block; padding: 4px 12px; border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); color: var(--ink-2); font-size: 0.8125rem;
 }
 /* 重新编辑 behind 「你撤回了一条消息」: a word of the line; a finger has its 44px all the same. */
 .msg-again { position: relative; margin-left: 8px; padding: 0; border: 0; background: none; font: inherit; font-weight: 500; color: var(--purple-dark); white-space: nowrap; }
@@ -953,7 +980,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 @media (hover: hover) { .msg-again:hover { text-decoration: underline; text-underline-offset: 3px; } }
 @media (pointer: coarse), (max-width: 480px) { .msg-again::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); } }
 /* An Agent's conversation: a new topic's divider, the folded thinking, a proposal's persona */
-.msg-divider { align-self: stretch; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; }
+.msg-divider { align-self: stretch; display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 0.8125rem; }
 .msg-divider::before, .msg-divider::after { content: ""; flex: 1; height: 1px; background: var(--line-strong); }
 
 /* Tidying the earlier conversation (pages/GistDivider.jsx). A line of its own between two messages, with room above
@@ -963,7 +990,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    The rails grow out from the words, never by sizing the list. */
 .gist-divider {
   position: relative; display: flex; align-items: center; gap: 8px; flex: 0 0 24px; margin: 6px 0;
-  color: var(--ink-3); font-size: 12px; line-height: 1; pointer-events: none;
+  color: var(--ink-3); font-size: 0.75rem; line-height: 1; pointer-events: none;
 }
 .gist-rail { flex: 1; height: 1px; background: var(--line-strong); position: relative; overflow: hidden; transform-origin: right; }
 .gist-words + .gist-rail { transform-origin: left; }
@@ -1008,16 +1035,16 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* What my Agent remembered: a small closed chip that opens to the lines (and 撤销), or a card asking first */
 .msg-memory { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 78%; }
 .memory-chip {
-  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border: 0; border-radius: 10px; font: inherit; font-size: 13px;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border: 0; border-radius: 10px; font: inherit; font-size: 0.8125rem;
   background: rgba(var(--glass-rgb), 0.5); color: var(--ink-2); cursor: pointer;
 }
 .memory-chip[aria-expanded="true"] svg { transform: rotate(180deg); }
-.memory-detail { width: min(420px, 100%); padding: 8px 12px; border-radius: 12px; background: rgba(var(--glass-rgb), 0.85); border: 1px solid var(--line); font-size: 13.5px; text-align: left; }
+.memory-detail { width: min(420px, 100%); padding: 8px 12px; border-radius: 12px; background: rgba(var(--glass-rgb), 0.85); border: 1px solid var(--line); font-size: 0.84375rem; text-align: left; }
 .memory-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .memory-lines .tag { margin-left: 6px; }
 /* Under a merge's line: the notes it joined, set in and quieter */
-.memory-lines .memory-merged { margin-top: -2px; padding-left: 1.2em; font-size: 12.5px; color: var(--ink-3); }
-.memory-foot, .memory-hint { margin: 6px 0 0; font-size: 13px; }
+.memory-lines .memory-merged { margin-top: -2px; padding-left: 1.2em; font-size: 0.78125rem; color: var(--ink-3); }
+.memory-foot, .memory-hint { margin: 6px 0 0; font-size: 0.8125rem; }
 /* What was asked for and not done: under the lines of what was */
 .memory-foot + .memory-not-kept { margin-top: 8px; }
 .memory-card { width: min(420px, 100%); }
@@ -1025,19 +1052,19 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-whisper { align-self: center; display: flex; flex-direction: column; align-items: center; max-width: 78%; }
 .whisper {
   width: min(420px, 100%); padding: 8px 12px; border-radius: 12px; border: 1px dashed var(--line-strong);
-  background: var(--purple-tint); font-size: 13.5px; text-align: left; overflow-wrap: anywhere;
+  background: var(--purple-tint); font-size: 0.84375rem; text-align: left; overflow-wrap: anywhere;
 }
-.whisper-head { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 12px; color: var(--ink-3); }
+.whisper-head { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 0.75rem; color: var(--ink-3); }
 .whisper-text { margin: 4px 0 0; white-space: pre-wrap; }
 /* What a found_elsewhere whisper found, before its buttons: where · who · when, then the text (a long one folded) */
 .whisper-hits { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .whisper-hit { padding: 6px 8px; border-radius: 8px; background: var(--surface); }
-.whisper-hit-meta { margin: 0; font-size: 12px; color: var(--ink-3); }
+.whisper-hit-meta { margin: 0; font-size: 0.75rem; color: var(--ink-3); }
 .whisper-hit-text { margin: 2px 0 0; white-space: pre-wrap; }
 .whisper-hit-text.folded { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.whisper-hit-more { margin-top: 2px; padding: 0; border: 0; background: none; color: var(--purple-text); font-size: 12px; cursor: pointer; }
+.whisper-hit-more { margin-top: 2px; padding: 0; border: 0; background: none; color: var(--purple-text); font-size: 0.75rem; cursor: pointer; }
 .whisper-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.whisper-done > span { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.whisper-done > span { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; }
 /* A found_elsewhere whisper folded to its one line (the line opens it), and opened: 收起 beside 只有你能看到 */
 .whisper.whisper-folded { padding: 0; }
 .whisper-summary {
@@ -1047,9 +1074,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .whisper-summary > span { flex: 1; min-width: 0; }
 .whisper-summary > svg { flex: none; color: var(--ink-3); }
 .whisper-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.whisper-fold { flex: none; padding: 0; border: 0; background: none; color: var(--purple-text); font-size: 12px; cursor: pointer; }
+.whisper-fold { flex: none; padding: 0; border: 0; background: none; color: var(--purple-text); font-size: 0.75rem; cursor: pointer; }
 /* Above its buttons, once its told reply posted nothing */
-.whisper-failed { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-2); }
+.whisper-failed { margin: 8px 0 0; font-size: 0.78125rem; color: var(--ink-2); }
 /* A phone: an opened one takes at most about half the screen; what it found scrolls inside it, the rest stays in view. */
 @media (max-width: 480px) {
   .whisper.whisper-open { max-height: 50dvh; display: flex; flex-direction: column; box-sizing: border-box; }
@@ -1059,49 +1086,49 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* The chat list: a conversation with whispers waiting for me */
 .whisper-dot { flex: none; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--purple); }
 /* The memory palace: a room's open entries as bordered rows, the vault block set apart under them. A row wraps (text, then its actions) on a phone. */
-.memory-stale { margin: 4px 0; font-size: 13px; }
+.memory-stale { margin: 4px 0; font-size: 0.8125rem; }
 /* What was typed over a note that is gone: its words, and the two things to do with them */
 .memory-orphan { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
 .memory-orphan p { margin: 0 0 8px; }
 .memory-switches { margin: 0; padding: 0; border: 0; min-width: 0; }
 /* Under 记忆, when it is turned back on: whether to look back at what was said while it was off */
 .memory-catch-up { margin: 4px 0 12px; padding: 10px 12px; max-width: var(--field-w); border-radius: 12px; border: 1px solid var(--line); background: rgba(var(--glass-rgb), 0.7); }
-.memory-catch-up p { margin: 0 0 8px; font-size: 14px; }
+.memory-catch-up p { margin: 0 0 8px; font-size: 0.875rem; }
 .memory-catch-up .card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .memory-room { margin: 4px 0 22px; max-width: var(--field-w); }
 .memory-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .memory-head h3 { margin: 18px 0 4px; }
-.memory-room > p { margin: 0 0 8px; font-size: 13px; }
+.memory-room > p { margin: 0 0 8px; font-size: 0.8125rem; }
 .memory-add { margin: 8px 0; }
 .memory-add-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.memory-add-vault { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.memory-add-vault { display: inline-flex; gap: 6px; align-items: center; font-size: 0.8125rem; color: var(--ink-2); white-space: nowrap; }
 .memory-add-line input, .memory-body input {
-  flex: 1; min-width: 0; height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(var(--glass-rgb), 0.78); font: inherit; color: var(--ink);
+  flex: 1; min-width: 0; min-height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(var(--glass-rgb), 0.78); font: inherit; color: var(--ink);
 }
 .memory-add-line > input { flex: 1 1 160px; }
-.memory-add-line .memory-add-vault input { flex: none; width: auto; height: auto; padding: 0; margin: 0; }
+.memory-add-line .memory-add-vault input { flex: none; width: auto; min-height: 0; padding: 0; margin: 0; }
 .memory-add-line input:focus, .memory-body input:focus { border-color: var(--focus); background: var(--surface-solid); outline: 0; }
 .memory-rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .memory-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(var(--glass-rgb), 0.5); }
 .memory-body { flex: 1 1 200px; min-width: 0; }
 .memory-body form { display: flex; }
 .memory-text { margin: 0; overflow-wrap: anywhere; }
-.memory-source { margin: 2px 0 0; font-size: 12.5px; }
+.memory-source { margin: 2px 0 0; font-size: 0.78125rem; }
 /* A tag may name people (可以告诉 小林、…): a long one takes a second line. */
-.memory-source .tag { margin-left: 8px; height: auto; min-height: 21px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.memory-source .tag { margin-left: 8px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .memory-actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; max-width: 100%; }
 .memory-vault { margin-top: 18px; padding: 10px 12px 12px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--purple-tint); }
-.memory-vault h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
+.memory-vault h4 { margin: 0 0 8px; font-size: 0.875rem; color: var(--ink-2); }
 .memory-row[hidden] { display: none; }
 .memory-vault .memory-row { background: rgba(var(--glass-rgb), 0.7); }
 .memory-vault .memory-rows:empty { display: none; }
 .memory-permits { margin: 18px 0; }
 /* Its search is as wide as the notes under it (in the lists it keeps their margins). */
 .memory-room .search, .modal-body .search { margin: 0 0 12px; }
-.memory-permits h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
+.memory-permits h4 { margin: 0 0 8px; font-size: 0.875rem; color: var(--ink-2); }
 /* What I said over two messages stands on two lines. */
 .memory-permits .memory-said { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
-.thinking { font-size: 13px; color: var(--ink-2); }
+.thinking { font-size: 0.8125rem; color: var(--ink-2); }
 .thinking > summary { width: fit-content; cursor: pointer; }
 /* Folded until the reader opens it, its header is the only way in: a 44px target on a touch screen or a narrow one, that
    takes no room (the header stays its one line). The target reaches up from the header's lower edge, over the gap and
@@ -1120,7 +1147,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .proposal-about-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .proposal-about-row input { flex: 1; min-width: 0; }
 /* Under a reply of my own Agent: which model and thinking level it used (and what it cost, when that is shown). */
-.msg-via { display: flex; align-items: center; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.msg-via { display: flex; align-items: center; font-size: 0.75rem; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-via .lab-logo { margin-right: 4px; }
 /* 复制 ends that line in a chat between two. On a phone a long name of a model gives way to it and to the level, and is cut. */
 .msg-via-row { display: flex; align-items: flex-end; gap: 10px; }
@@ -1128,7 +1155,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .msg-via-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 @media (max-width: 480px) { .msg-via-name { max-width: calc(100vw - 224px); } }
 /* Under a reply that looked things up: one quiet line, which opens the words and the messages found when there are any. */
-.msg-lookups { font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.msg-lookups { font-size: 0.75rem; color: var(--ink-3); overflow-wrap: anywhere; }
 .msg-lookups > button {
   padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
   text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--line-strong); text-underline-offset: 3px;
@@ -1144,14 +1171,14 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   display: inline-block; padding: 0 2px; border: 0; background: none; font: inherit; color: var(--purple-dark); cursor: pointer;
 }
 .cite > button > span {
-  font-size: 11px; vertical-align: top; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px;
+  font-size: 0.6875rem; vertical-align: top; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px;
 }
 @media (hover: hover) { .cite > button:hover > span { text-decoration-style: solid; } }
 .lookup-rows { margin: 4px 0 0; padding: 0; list-style: none; border-left: 3px solid var(--line-strong); }
 /* 备注名 on a card (pages/RemarkRow.jsx): one settings-style row under the name, set off by the list's own lines; their own name under a
    large 备注名 a little smaller than the name. */
 .remark-rows { width: 100%; margin: 4px 0 10px; padding: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.remark-real { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.remark-real { margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
 .lookup-rows > li.muted { padding: 6px 12px; }
 /* A web page a reply cites (`webCites`, pages/WebSources.jsx): the same superscript, a link that opens the page — its
    number alone, in a bordered box, which is all that tells it apart from a message's (both can read 2). The box is 16px
@@ -1163,20 +1190,20 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
   display: inline-block; padding: 0 2px; color: var(--purple-dark); text-decoration: none; border-radius: 4px; white-space: nowrap;
 }
 .cite-link > span {
-  display: inline-block; min-width: 16px; padding: 0 3px; border: 1px solid var(--purple); border-radius: 4px;
-  font-size: 11px; line-height: 14px; vertical-align: top; text-align: center; font-variant-numeric: tabular-nums;
+  display: inline-block; min-width: 1rem; padding: 0 3px; border: 1px solid var(--purple); border-radius: 4px;
+  font-size: 0.6875rem; line-height: 0.875rem; vertical-align: top; text-align: center; font-variant-numeric: tabular-nums;
 }
 .cite-link:focus-visible > span { border-color: var(--purple-dark); }
 @media (hover: hover) { .cite-link:hover > span { border-color: var(--purple-dark); } }
 .cite-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* The web pages a reply was handed, under its lookup line: quiet numbered rows, each its title and the address's real host. */
-.web-sources { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--ink-3); max-width: 100%; min-width: 0; }
+.web-sources { margin: 0; padding: 0; list-style: none; font-size: 0.75rem; color: var(--ink-3); max-width: 100%; min-width: 0; }
 .web-sources > li { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 /* (Up to 20 rows: the numbers' column is two digits wide, so the titles of rows 10 and after start where the others do.) */
 .web-source-n { flex: none; min-width: max(1.2em, 2ch); text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-3); }
 /* Dense: one line a row (--source-row), nothing between rows — a list of links, not a column of standalone controls
    (docs/dev/lane-rules.md): each link is as long as its row, so the target is long, and no row reaches into another. */
-.web-sources .text-link { flex: 1 1 auto; font-size: 12px; font-weight: 400; min-width: 0; max-width: 100%; min-height: var(--source-row); gap: 6px; margin: 0; }
+.web-sources .text-link { flex: 1 1 auto; font-size: 0.75rem; font-weight: 400; min-width: 0; max-width: 100%; min-height: var(--source-row); gap: 6px; margin: 0; }
 .web-sources .text-link:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; text-decoration: none; }
 .web-source-title, .web-source-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; unicode-bidi: isolate; }
 .web-source-title { flex: 0 1 auto; }
@@ -1188,7 +1215,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .sources-toggle > svg { flex: none; opacity: 0.7; transition: transform 0.15s ease; }
 .sources-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
 /* Opened, right under the line: the words it searched for (its owner only), then the pages. */
-.sources-block { --source-row: 28px; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
+.sources-block { --source-row: 28px; font-size: 0.75rem; color: var(--ink-3); overflow-wrap: anywhere; }
 @media (pointer: coarse), (max-width: 480px) { .sources-block { --source-row: 32px; } }
 /* (The words: a line of the rows' rhythm, starting where the titles do.) */
 .sources-block > .lookup-words { display: flex; align-items: center; min-height: var(--source-row); margin: 0; padding-left: calc(max(1.2em, 2ch) + 12px); }
@@ -1226,7 +1253,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* A deleted Agent's model where a live one's is switched (its conversation's header, the details panel): a plain label. */
 .head-model { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .reply-points { margin-top: 24px; }
-.reply-points .muted { margin-top: 4px; font-size: 13.5px; }
+.reply-points .muted { margin-top: 4px; font-size: 0.84375rem; }
 .dots { display: inline-flex; gap: 4px; padding: 5px 0; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); animation: blink 1.2s infinite; }
 .dots i:nth-child(2) { animation-delay: 0.2s; }
@@ -1240,9 +1267,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md { white-space: normal; overflow-wrap: break-word; overflow-x: auto; overflow-y: hidden; padding: 4px; margin: -4px; }
 .md :is(p, ul, ol, blockquote, .md-code, .md-table, .katex-display, hr, .diagram) { margin: 0 0 8px; }
 .md :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 6px; font-weight: 700; line-height: 1.4; }
-.md :is(h1, h2) { font-size: 18px; }
-.md h3 { font-size: 17px; }
-.md :is(h4, h5, h6) { font-size: 16px; }
+.md :is(h1, h2) { font-size: 1.125rem; }
+.md h3 { font-size: 1.0625rem; }
+.md :is(h4, h5, h6) { font-size: 1rem; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child, .md li > :last-child { margin-bottom: 0; }
 .md ul { list-style: disc; padding-left: 1.4em; }
@@ -1267,12 +1294,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md code { font-family: Consolas, monospace; font-size: 0.875em; padding: 1px 5px; border-radius: 5px; background: rgba(var(--mist-rgb), 0.12); }
 .md-code { position: relative; }
 .md pre, .diagram pre {
-  margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; tab-size: 4; font-size: 13.5px; line-height: 1.5;
+  margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; tab-size: 4; font-size: 0.84375rem; line-height: 1.5;
   border-radius: 8px; border: 1px solid var(--line); background: rgba(var(--mist-rgb), 0.07);
 }
 .md pre code { padding: 0; border-radius: 0; background: none; font-size: inherit; }
 .diagram pre code { font-family: Consolas, monospace; }
-.md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
+.md-copy { position: absolute; top: 6px; right: 6px; min-height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 /* None of them is the message's words: a selection that goes over one does not take it. */
 .cite, .md-copy, .msg-copy, .diagram-tools .btn { -webkit-user-select: none; user-select: none; }
 .md-code:focus-within .md-copy { opacity: 1; }
@@ -1299,12 +1326,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .pills { scroll-padding-inline: 72px; }
 .pills:is([data-cut="before"], [data-cut="both"]) { --cut-before: 72px; }
 .pills:is([data-cut="after"], [data-cut="both"]) { --cut-after: 72px; }
-.md table { border-collapse: collapse; font-size: 14px; line-height: 1.45; }
+.md table { border-collapse: collapse; font-size: 0.875rem; line-height: 1.45; }
 .md :is(th, td) { min-width: 5em; padding: 5px 10px; border: 1px solid var(--line-strong); text-align: left; vertical-align: top; }
 .md th { background: rgba(var(--purple-soft-rgb), 0.45); font-weight: 600; white-space: nowrap; }
 /* A superscript of the Markdown tree; a reply's citation (`.cite`) is a box of its own (above), never this. */
 .md sup:not(.cite) { font-size: 0.75em; line-height: 0; }
-.md .footnotes { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.md .footnotes { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 0.8125rem; color: var(--ink-2); }
 .md .katex-display { padding: 2px 0; overflow-x: auto; overflow-y: hidden; }
 /* (A bubble is as wide as its content: an equation's number follows it instead of being placed over its right end.) */
 .md .katex-display > .katex > .katex-html > .katex-tag { position: static; margin-left: 1.5em; }
@@ -1316,7 +1343,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md pre .md-grow { white-space: inherit; }
 .md + span:not(.md-note) { display: block; margin-top: 8px; }
 /* Under an Agent's text shown plain because it was too complex to render */
-.md-note { display: block; margin-top: 6px; font-size: 12.5px; color: var(--ink-3); white-space: normal; }
+.md-note { display: block; margin-top: 6px; font-size: 0.78125rem; color: var(--ink-3); white-space: normal; }
 /* Highlighted code: a few colours of the palette */
 .md :is(.hljs-keyword, .hljs-built_in, .hljs-selector-tag, .hljs-type) { color: var(--purple-dark); }
 .md :is(.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class) { color: var(--pending); }
@@ -1347,8 +1374,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .diagram-open[data-waiting] { background: rgba(var(--mist-rgb), 0.07); cursor: default; }
 .diagram-open img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
 .diagram-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.diagram-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink-2); }
-.diagram-note { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); }
+.diagram-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; color: var(--ink-2); }
+.diagram-note { margin: 6px 0 0; font-size: 0.78125rem; color: var(--ink-3); }
 /* Where Mermaid measures and draws, off-screen and hidden, while a diagram is being drawn (ui/mermaidRender.js); nothing is shown from it. */
 .diagram-stage { position: fixed; top: 0; left: -10000px; width: 800px; visibility: hidden; pointer-events: none; }
 
@@ -1363,7 +1390,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 @media (max-width: 860px) { .attachment-image { max-width: min(280px, calc(0.574 * (100vw - 24px))); } }
 .attachment-image .image-open:focus-visible { outline-offset: -2px; }
 /* A picture that did not load, in the box it has: the words that ask for it again. */
-.picture-again { display: block; width: 100%; aspect-ratio: 3 / 2; padding: 8px; border: 0; background: var(--surface-solid); color: var(--ink-2); font: inherit; font-size: 13px; line-height: 1.5; text-align: center; cursor: pointer; }
+.picture-again { display: block; width: 100%; aspect-ratio: 3 / 2; padding: 8px; border: 0; background: var(--surface-solid); color: var(--ink-2); font: inherit; font-size: 0.8125rem; line-height: 1.5; text-align: center; cursor: pointer; }
 .picture-again:focus-visible { outline-offset: -2px; }
 /* Pictures in chat (ui/PictureWait.jsx, ui/AiImageLoader.jsx): the box a picture being drawn waits in — a picture's frame, the drawing's
    loader filling it (the owner's AiImageLoader: its own black frame, with the box's corners) — and its stage line under it (the reply's
@@ -1389,19 +1416,20 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    above the frame, the component centres 创作失败 (and 重新生成) on the arrow — here they stand in one row under it, as with its header
    the button does (a 3:2 card at 360 px is 129 px high: a row clears the arrow, a column would not). */
 .picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail { align-content: flex-end; padding-bottom: 8%; }
-.picture-stage { margin: 0; font-size: 12.5px; color: var(--ink-3); }
+.picture-stage { margin: 0; font-size: 0.78125rem; color: var(--ink-3); }
 /* The status line of a reply at work (ui/AiTypingIndicator.jsx): the owner's indicator in the page's colours — its words in the muted
    text colour (as the line always was), the sheen crossing them in the page's purple — and the seconds of 正在思考… N 秒 (or of a
    picture being drawn) after it, plain, in figures of one width so the line does not shiver as they change. */
-.typing-status { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; vertical-align: middle; }
+.typing-status { display: inline-flex; flex-wrap: wrap; align-items: center; max-width: 100%; min-width: 0; vertical-align: middle; }
 .typing-host { display: inline-flex; min-width: 0; }
-.typing-indicator.ati-root { color: var(--ink-3); --ati-dim: var(--ink-3); --ati-bright: var(--purple-dark); }
+/* (Its size is the component's, in px on the element itself; here the same in rem: a bubble's words, and under a picture (`wave`) smaller.) */
+.typing-indicator.ati-root { font-size: 1rem !important; color: var(--ink-3); --ati-dim: var(--ink-3); --ati-bright: var(--purple-dark); }
 /* The line under a picture being drawn (`wave`): its letters rise in the muted text colour the line always had. */
-.typing-indicator.typing-wave.ati-root { --ati-bright: var(--ink-3); }
+.typing-indicator.typing-wave.ati-root { font-size: 0.8125rem !important; --ati-bright: var(--ink-3); }
 .typing-after { color: var(--ink-3); font-weight: 500; line-height: 1.3; white-space: pre; font-variant-numeric: tabular-nums; }
 .card {
   padding: 12px 14px; border-radius: 12px; background: rgba(var(--glass-rgb), 0.85); border: 1px solid var(--line-strong);
-  width: min(520px, 100%); font-size: 14px; text-align: left;
+  width: min(520px, 100%); font-size: 0.875rem; text-align: left;
 }
 .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
@@ -1433,7 +1461,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .attachment-media video { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .attachment-media :focus-visible { outline-offset: -2px; }
 .attachment-media audio { display: block; width: 100%; min-width: 0; max-width: 100%; }
-.attachment-media .media-meta { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; font-size: 13px; }
+.attachment-media .media-meta { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; font-size: 0.8125rem; }
 .attachment-media .media-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-media .media-save { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--purple-dark); text-decoration: none; min-height: 32px; }
 @media (max-width: 860px) { .attachment-media { max-width: min(280px, calc(0.574 * (100vw - 24px))); } }
@@ -1449,9 +1477,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .upload-progress { display: block; width: 100%; height: 6px; margin-top: 6px; accent-color: var(--purple); }
 .chat.dropping { outline: 2px dashed var(--purple); outline-offset: -6px; }
 .mini-kv div { display: flex; gap: 10px; padding: 3px 0; }
-.mini-kv dt { flex: none; width: 76px; color: var(--ink-3); }
+.mini-kv dt { flex: none; width: 4.75rem; color: var(--ink-3); }
 .mini-kv dd { flex: 1; }
-.reason { display: flex; align-items: flex-start; gap: 6px; color: var(--ink-2); font-size: 13px; margin: 4px 0; }
+.reason { display: flex; align-items: flex-start; gap: 6px; color: var(--ink-2); font-size: 0.8125rem; margin: 4px 0; }
 .reason svg { flex: none; margin-top: 3px; }
 
 .quick-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 22px 0; }
@@ -1481,7 +1509,7 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
    grows with them from the least height (`--least`, what its upper edge was dragged to) to the greatest, and scrolls inside past that. */
 .composer textarea, .composer-mirror {
   grid-area: 1 / 1; min-width: 0; max-height: min(360px, 42dvh);
-  font: inherit; font-size: 16px; line-height: 1.5; padding: 12px 14px; border: 1px solid transparent; border-radius: 12px;
+  font: inherit; font-size: 1rem; line-height: 1.5; padding: 12px 14px; border: 1px solid transparent; border-radius: 12px;
   white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; letter-spacing: normal; tab-size: 8;
   scrollbar-gutter: stable; scrollbar-width: thin;
 }
@@ -1523,20 +1551,20 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 .mention-card {
   position: fixed; z-index: 50; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(280px, calc(100vw - 16px));
   padding: 10px 12px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-picker); font-size: 13px; color: var(--ink);
+  box-shadow: var(--shadow-picker); font-size: 0.8125rem; color: var(--ink);
 }
 .mention-card-body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .mention-card-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.mention-card-name strong { font-size: 15px; overflow-wrap: anywhere; }
+.mention-card-name strong { font-size: 0.9375rem; overflow-wrap: anywhere; }
 .mention-card-handle { color: var(--ink-3); overflow-wrap: anywhere; }
-.mention-card .owner { font-size: 13px; }
+.mention-card .owner { font-size: 0.8125rem; }
 .mention .sr-only { user-select: none; }
 /* A mention drawn as my 备注名 (ui/MentionCard.jsx `MentionChip`): a selection skips the name drawn and takes their own instead, which is
    drawn nowhere — copied or dragged text never carries a 备注名. */
 .mention .mention-shown { -webkit-user-select: none; user-select: none; }
 .mention .mention-copied { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.btn.send { height: 48px; min-width: 86px; font-size: 17px; border-radius: 12px; }
-.composer-hint { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.btn.send { min-height: 48px; min-width: 86px; font-size: 1.0625rem; border-radius: 12px; }
+.composer-hint { margin-top: 4px; font-size: 0.75rem; color: var(--ink-2); }
 .emoji-picker, .mention-picker { position: absolute; z-index: 45; bottom: calc(100% + 8px); left: 0; background: var(--picker-bg); border: 1px solid var(--line-strong); box-shadow: var(--shadow-picker); border-radius: 14px; padding: 10px; }
 .emoji-picker { width: min(300px, calc(100vw - 100px)); }
 /* Design 3 (`?kbd=3`): fixed, placed by ui/abovePlacement.js: its bottom 8px above its anchor, at most as high as the room between the chat's header and
@@ -1545,45 +1573,46 @@ html[data-kbd="3"] :is(.emoji-picker, .mention-picker) { position: fixed; top: 0
 html[data-kbd="3"] .emoji-picker { max-height: var(--above-room, none); overflow-y: auto; display: flex; flex-direction: column; }
 html[data-kbd="3"] .emoji-picker > * { flex: none; }
 html[data-kbd="3"] .emoji-picker > .emoji-grid { flex: 0 1 auto; min-height: 0; }
-.emoji-heading { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+.emoji-heading { display: flex; align-items: center; justify-content: space-between; font-size: 0.875rem; }
 .emoji-heading .icon-btn { width: 24px; height: 24px; }
-.emoji-tabs { display: flex; gap: 4px; padding: 6px 0; }
-.emoji-tabs button { border: 0; background: transparent; border-radius: 7px; padding: 4px 6px; font-size: 12px; }
+.emoji-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 0; }
+.emoji-tabs button { border: 0; background: transparent; border-radius: 7px; padding: 4px 6px; font-size: 0.75rem; white-space: nowrap; }
 .emoji-tabs button[aria-selected="true"] { background: var(--purple-soft); color: var(--purple-dark); }
-.emoji-grid { display: grid; grid-template-columns: repeat(6,1fr); gap: 3px; max-height: min(240px,32dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
-.emoji-grid button { border: 0; background: transparent; border-radius: 8px; font-size: 24px; min-height: 36px; padding: 3px; }
+/* (Six in a line, or as many as there is room for where 字号 makes them wider.) */
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(2.25rem, (100% - 15px) / 6), 1fr)); gap: 3px; max-height: min(240px,32dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+.emoji-grid button { border: 0; background: transparent; border-radius: 8px; font-size: 1.5rem; min-height: 36px; padding: 3px; }
 .emoji-grid button:focus-visible { background: var(--purple-soft); }
 @media (hover: hover) { .emoji-grid button:hover { background: var(--purple-soft); } }
 .mention-picker { width: min(340px,100%); max-height: min(300px,36dvh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; padding: 6px; }
 html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%)); max-height: min(300px, 36dvh, var(--above-room, 300px)); }
-.mention-heading { padding: 4px 6px 7px; font-size: 12px; color: var(--ink-2); }
-.mention-heading small { display: block; font-size: 11px; color: var(--ink-3); }
+.mention-heading { padding: 4px 6px 7px; font-size: 0.75rem; color: var(--ink-2); }
+.mention-heading small { display: block; font-size: 0.6875rem; color: var(--ink-3); }
 .mention-picker button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
 .mention-picker button span { min-width: 0; }
-.mention-picker button strong { display: block; font-size: 14px; }
-.mention-picker button small { display: block; font-size: 11px; color: var(--ink-3); }
+.mention-picker button strong { display: block; font-size: 0.875rem; }
+.mention-picker button small { display: block; font-size: 0.6875rem; color: var(--ink-3); }
 .mention-picker button[aria-selected="true"] { background: var(--purple-soft); }
 @media (hover: hover) { .mention-picker button:hover { background: var(--purple-soft); } }
-.mention-empty { padding: 12px 6px; font-size: 13px; color: var(--ink-3); }
+.mention-empty { padding: 12px 6px; font-size: 0.8125rem; color: var(--ink-3); }
 .reply-chip {
   display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 3px 4px 3px 12px; border-radius: 8px;
-  background: rgba(var(--purple-soft-rgb), 0.55); border-left: 3px solid var(--purple); font-size: 13px;
+  background: rgba(var(--purple-soft-rgb), 0.55); border-left: 3px solid var(--purple); font-size: 0.8125rem;
 }
 .reply-chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply-chip .icon-btn { width: 26px; height: 26px; }
 
 /* ───────── pages (profile, contacts, agents, settings) */
 .page { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 12px 26px 0; }
-.back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 6px 8px 6px 0; font-size: 15px; }
+.back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 6px 8px 6px 0; font-size: 0.9375rem; }
 /* (A page's 返回 is a 44px target for a finger: 35px drawn otherwise.) */
 @media (pointer: coarse), (max-width: 480px) { .back { min-height: 44px; } }
 @media (hover: hover) { .back:hover { color: var(--purple-dark); } }
 .profile-head { display: flex; align-items: center; gap: 22px; padding: 10px 0 14px; flex-wrap: wrap; }
-.profile-head h2 { font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.profile-head h2 { font-size: 1.5rem; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
 /* The title column keeps a sensible width (12em, or the row when that is narrower) and takes what is left; the actions wrap to a row of their own
    when there is no room beside it (a title with no minimum was shrunk to one letter a line). */
 .profile-head > div:not(.head-actions) { flex: 1 1 12em; min-width: min(12em, 100%); }
-.eyebrow { font-size: 18px; font-weight: 700; color: var(--ink-2); }
+.eyebrow { font-size: 1.125rem; font-weight: 700; color: var(--ink-2); }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 /* On a phone the three of my own Agent's page fill one row, 360px wide as well; where they do not fit, no row is left ragged. */
 @media (max-width: 480px) { .agent-detail .head-actions .btn { flex: 1 1 auto; padding-inline: 10px; } }
@@ -1599,13 +1628,13 @@ html[data-kbd="3"] .mention-picker { width: min(340px, var(--above-width, 100%))
   .pills button::after { content: ""; position: absolute; inset: -5px 0; }
 }
 .page-body { flex: 1; overflow-y: auto; padding: 6px 4px 0 0; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
-.page-body h3, .side-body h3 { font-size: 17px; font-weight: 700; margin: 18px 0 8px; }
-.lead { font-size: 16px; margin: 10px 0; }
+.page-body h3, .side-body h3 { font-size: 1.0625rem; font-weight: 700; margin: 18px 0 8px; }
+.lead { font-size: 1rem; margin: 10px 0; }
 .member-rows li, .rel-rows li {
   display: flex; align-items: center; gap: 14px; padding: 9px 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
 }
 .member-body { flex: 1; min-width: min(180px, 100%); display: flex; flex-direction: column; overflow-wrap: anywhere; }
-.member-body small, .member-body p { font-size: 13px; color: var(--ink-2); }
+.member-body small, .member-body p { font-size: 0.8125rem; color: var(--ink-2); }
 .member-body > .tag { align-self: flex-start; }
 .member-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 /* A model row of the provider form: 高级 / 移除 stay beside the name when the panel opens; an open 高级 is shown pressed, its panel inset. */
@@ -1623,16 +1652,16 @@ form.page-body .member-rows { max-width: var(--field-w); }
   .member-rows li:has(.model-panel) > .member-body { flex: 1 1 100%; }
 }
 /* The provider form's 各接口地址 toggle: folded, it names up to four interfaces, and wraps inside the form (a button keeps one line at a fixed height otherwise). */
-.btn.interfaces-toggle { height: auto; min-height: 30px; padding-top: 5px; padding-bottom: 5px; max-width: 100%; white-space: normal; flex-wrap: wrap; justify-content: flex-start; text-align: start; }
+.btn.interfaces-toggle { min-height: 30px; padding-top: 5px; padding-bottom: 5px; max-width: 100%; white-space: normal; flex-wrap: wrap; justify-content: flex-start; text-align: start; }
 .interfaces-summary { min-width: 0; overflow-wrap: anywhere; }
 /* A row of actions under a field (帮我起草 and the persona's count, 测试连接): what sits beside a button is centred on it. */
 .field > .member-actions { align-items: center; }
 .kv { border-top: 1px solid var(--line); margin: 8px 0; }
-.kv-row { display: flex; gap: 16px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.kv-row { display: flex; gap: 16px; padding: 9px 4px; border-bottom: 1px solid var(--line); font-size: 0.9375rem; }
 .kv-row dt { flex: none; width: 190px; font-weight: 600; }
 /* (Lines stay lines: a persona is written in them.) */
 .kv-row dd { flex: 1; min-width: 0; white-space: pre-line; }
-.check { display: inline-flex; align-items: center; gap: 10px; font-size: 16px; }
+.check { display: inline-flex; align-items: center; gap: 10px; font-size: 1rem; }
 .check input, .checks input { width: 18px; height: 18px; accent-color: var(--purple); flex: none; }
 .stack-actions { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .member-rows + .stack-actions { margin-top: 14px; }
@@ -1643,8 +1672,8 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .row-actions > .muted { flex: 1 1 100%; margin: 0; }
 /* 接入外部 Agent (ConnectAgent.jsx): the one command — wrapped, never a sideways scroll, selected whole by one tap — and the six digits
    the owner compares with the ones on the computer. */
-.connect-command { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--purple-tint); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
-.connect-digits { margin: 4px 0 0; font-size: 34px; font-weight: 700; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
+.connect-command { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--purple-tint); font-size: 0.84375rem; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.connect-digits { margin: 4px 0 0; font-size: 2.125rem; font-weight: 700; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
 /* The plugin page's own chat, one ticked box: its line wraps beside the box, the box on the first line. */
 .connect-owner-chat { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0; max-width: var(--field-w); cursor: pointer; overflow-wrap: anywhere; }
 .connect-owner-chat input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--purple); flex: none; }
@@ -1664,7 +1693,7 @@ form.page-body .member-rows { max-width: var(--field-w); }
    and last, apart, 解除好友 and 拉黑 as plain words (each still asks first). */
 .contact-main { margin: 6px 0 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .contact-main.rel-rows { display: block; }
-.btn.contact-go { min-width: 220px; height: 46px; font-size: 16px; gap: 8px; }
+.btn.contact-go { min-width: 220px; min-height: 46px; font-size: 1rem; gap: 8px; }
 @media (max-width: 640px) { .contact-main > .btn.contact-go, .ask-friend > .btn.contact-go { align-self: stretch; width: 100%; } }
 /* A friend request (pages/AskFriend.jsx): the field for a sentence over its button; in a dialog's row, under the name and in line with the dialog's own
    fields. On the card the sentence is whole, a line of its own under who asks. */
@@ -1672,11 +1701,11 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .ask-friend > .field { width: 100%; margin: 0; }
 .member-actions:has(> .ask-friend) { flex: 1 1 100%; }
 .member-rows li:has(> .member-actions > .ask-friend) { padding-left: 0; padding-right: 0; }
-.request-note { flex: 1 1 100%; min-width: 0; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.request-note { flex: 1 1 100%; min-width: 0; margin: 0; font-size: 0.9375rem; overflow-wrap: anywhere; }
 .request-note + .member-actions:empty { display: none; }
 .contact-quiet { margin-top: 28px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; }
 .contact-quiet > p { margin: 4px 0 2px; }
-.quiet-action { min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }
+.quiet-action { min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 0.9375rem; color: var(--ink-2); text-align: left; }
 .quiet-action.quiet-danger { color: var(--danger); }
 .quiet-action:disabled { opacity: 0.5; }
 @media (hover: hover) { .quiet-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; } }
@@ -1707,31 +1736,31 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   min-width: 0; padding: 6px 16px 10px; box-sizing: border-box;
   border: 1px solid var(--line); border-radius: var(--radius); background: rgba(var(--glass-rgb), 0.8); box-shadow: var(--shadow-card);
 }
-.form-card > .form-card-title { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; font-size: 17px; font-weight: 700; }
+.form-card > .form-card-title { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; font-size: 1.0625rem; font-weight: 700; }
 .form-card-icon { flex: none; color: var(--purple); }
-.form-card-sub { font-size: 13px; color: var(--ink-3); }
+.form-card-sub { font-size: 0.8125rem; color: var(--ink-3); }
 .form-later > p + p { margin-top: 2px; }
 .form-first .notice { margin-bottom: 10px; }
-.form-more > summary { width: fit-content; padding: 6px 0; cursor: pointer; font-size: 14px; color: var(--ink-3); }
+.form-more > summary { width: fit-content; padding: 6px 0; cursor: pointer; font-size: 0.875rem; color: var(--ink-3); }
 /* A setting card's heading: plain in two columns; in one column its button — the whole row, a 44px target, the title over a one-line
    summary of what is set (cut with an ellipsis), the chevron at the right pointing up while the card is open. */
-.form-card > .form-card-head { display: flex; align-items: center; min-height: 44px; margin: 2px 0 0; font-size: 17px; font-weight: 700; }
+.form-card > .form-card-head { display: flex; align-items: center; min-height: 44px; margin: 2px 0 0; font-size: 1.0625rem; font-weight: 700; }
 .form-card-toggle {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; min-height: 44px; padding: 4px 0;
   border: 0; background: none; font: inherit; color: inherit; text-align: left;
 }
 .form-card-label { display: flex; flex-direction: column; min-width: 0; }
-.form-card-summary { font-size: 13px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.form-card-summary { font-size: 0.8125rem; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .form-card-chevron { flex: none; color: var(--ink-2); transition: transform 0.15s; }
 .form-card-toggle[aria-expanded="true"] .form-card-chevron { transform: rotate(180deg); }
 .form-card-body > .field:first-child { margin-top: 2px; }
 /* What happens once it is made: quiet text under the left column's cards. */
-.form-note { padding: 0 4px; font-size: 13px; color: var(--ink-3); max-width: var(--field-w); }
+.form-note { padding: 0 4px; font-size: 0.8125rem; color: var(--ink-3); max-width: var(--field-w); }
 /* A switch row: the label and its hint on the left, the switch at the right of the label; a hairline between two switch rows. */
 .switch-row { gap: 2px; margin: 0; padding: 12px 0; }
 .form-card .switch-row { border-top: 1px solid var(--line); }
 .form-card-body > .switch-row:first-child, .form-card .field:not(.switch-row) + .switch-row { border-top: 0; }
-.switch-row > .check { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; font-weight: 600; }
+.switch-row > .check { display: flex; justify-content: space-between; gap: 16px; font-size: 0.9375rem; font-weight: 600; }
 .switch-row > .field-hint { padding-right: 56px; }
 .switch-row > .check input[role="switch"], .side-choices > .check input[role="switch"] {
   order: 1; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 12px; cursor: pointer;
@@ -1747,26 +1776,26 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 @media (forced-colors: active) { .switch-row > .check input[role="switch"], .side-choices > .check input[role="switch"] { -webkit-appearance: auto; appearance: auto; width: 18px; height: 18px; } }
 /* My own choices for a chat, beside it: a line each, its switch at the right, as the settings have them. */
 .side-choices { margin-top: 14px; border-block: 1px solid var(--line); }
-.side-choices > .check { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; font-size: 15px; }
+.side-choices > .check { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; font-size: 0.9375rem; }
 .side-choices > .check + .check { border-top: 1px solid var(--line); }
 .side-choices + .kv { border-top: 0; margin-top: 0; }
 .appellation-rows .member-body > input, .appellation-rows .member-body > .select-trigger { margin-top: 6px; }
-.field label, .field-label { font-weight: 600; font-size: 14px; }
+.field label, .field-label { font-weight: 600; font-size: 0.875rem; }
 .field input, .field select, .field textarea {
-  padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); outline: none; font-size: 15px;
+  padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line-strong); background: rgba(var(--glass-rgb), 0.8); outline: none; font-size: 0.9375rem;
 }
 .field textarea { resize: vertical; min-height: 80px; max-height: 40dvh; }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--focus); background: var(--surface-solid); }
-.field-hint { font-size: 13px; color: var(--ink-3); }
-.field-msg { font-size: 13px; color: var(--danger); font-weight: 600; }
+.field-hint { font-size: 0.8125rem; color: var(--ink-3); }
+.field-msg { font-size: 0.8125rem; color: var(--danger); font-weight: 600; }
 .field-error input, .field-error textarea { border-color: var(--danger); }
 /* On a touch screen a line one types in, and a choice among the fields, are a finger's 44px high: one rule for all, so a new field cannot slip under. */
 @media (pointer: coarse), (max-width: 480px) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]),
   select, .select-trigger, .field > .model-select .ams-trigger { min-height: 44px; }
-  .search, .chat-search { height: 46px; }
+  .search, .chat-search { min-height: 46px; }
 }
-.readonly { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 15px; }
+.readonly { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 0.9375rem; }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; max-width: var(--field-w); flex-wrap: wrap; }
 .form-actions .reason { margin-right: auto; }
 /* The live line by the buttons (pages/AgentForm.jsx): what holds the form back, one line each. Never hidden, also when empty
@@ -1795,14 +1824,14 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 .checks { border: 0; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
 .checks legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
-.checks label { display: flex; align-items: center; gap: 10px; font-size: 15px; overflow-wrap: anywhere; }
+.checks label { display: flex; align-items: center; gap: 10px; font-size: 0.9375rem; overflow-wrap: anywhere; }
 /* (A plain space parts it from the name before it, so that on a line of its own it stands under the name.) */
 .checks small, .social-checklist small { color: var(--ink-3); }
 /* The five level boxes: one row that wraps, each a 44 px target. */
 .level-boxes { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .level-boxes label { min-width: 44px; min-height: 44px; white-space: nowrap; }
 .model-panel .level-boxes label span { flex: none; }
-.checks > .tools-unknown { margin: -4px 0 0 26px; font-size: 13px; }
+.checks > .tools-unknown { margin: -4px 0 0 26px; font-size: 0.8125rem; }
 /* (Boxes one under another have no room for a reach round them: on touch each of the rows is a finger tall itself.) */
 @media (pointer: coarse), (max-width: 480px) {
   .checks { gap: 0; }
@@ -1816,12 +1845,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 /* ───────── side panels */
 .side { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 10px 20px; border-bottom: 1px solid var(--line); }
-.side-head h2 { font-size: 19px; font-weight: 700; }
+.side-head h2 { font-size: 1.1875rem; font-weight: 700; }
 .side-body { flex: 1; overflow-y: auto; padding: 12px 20px 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
-.side-hero { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 12px; font-size: 17px; overflow-wrap: anywhere; }
-.side-hero > .muted { font-size: 14px; }
+.side-hero { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0 12px; font-size: 1.0625rem; overflow-wrap: anywhere; }
+.side-hero > .muted { font-size: 0.875rem; }
 .side-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
-.side-list .identity-line { font-size: 14.5px; gap: 6px; }
+.side-list .identity-line { font-size: 0.90625rem; gap: 6px; }
 /* 群资料's members (pages/GroupMembers.jsx): faces, five to a line (fewer where the page is magnified), each with what it is on its lower edge and its name on one line; 添加 and 移出
    stand among them, drawn as empty places. A page wide enough for more has more to a line. */
 .members-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 8px; }
@@ -1836,11 +1865,11 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 .tile-face { position: relative; flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; }
 .tile-face > .tag {
-  position: absolute; bottom: -5px; left: 50%; transform: translateX(-50%); height: 16px; padding: 0 5px; border-radius: 8px; border: 0;
-  font-size: 11px; line-height: 16px; box-shadow: 0 0 0 1.5px var(--surface-solid);
+  position: absolute; bottom: -5px; left: 50%; transform: translateX(-50%); min-height: 1rem; padding: 0 5px; border-radius: 8px; border: 0;
+  font-size: 0.6875rem; line-height: 1rem; box-shadow: 0 0 0 1.5px var(--surface-solid);
 }
 .tile-face > .tag-agent { background: linear-gradient(var(--pending-bg), var(--pending-bg)), var(--surface-solid); }
-.tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); }
+.tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78125rem; line-height: 1.35; color: var(--ink-2); }
 .tile-act { border: 1.5px dashed var(--line-strong); color: var(--ink-2); }
 @media (hover: hover) {
   .member-tile:hover .tile-name { color: var(--purple-dark); }
@@ -1866,16 +1895,16 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .my-agents-here .member-open { gap: 12px; }
 .side .member-rows .member-body { min-width: 0; }
 .side .member-rows li > :is(.member-open, .member-body) { flex: 1 1 96px; }
-.side .member-body > .muted { font-size: 13px; color: var(--ink-2); }
-.side .member-actions { align-items: center; font-size: 13px; color: var(--ink-2); }
+.side .member-body > .muted { font-size: 0.8125rem; color: var(--ink-2); }
+.side .member-actions { align-items: center; font-size: 0.8125rem; color: var(--ink-2); }
 .side .member-actions:has(> :nth-child(3)) { flex: 1 1 100%; padding-left: 48px; }
 .side .member-actions:has(> :nth-child(3)) > .model-select { flex: 1 1 100%; }
 .side .member-actions > .model-select { margin-left: -10px; }
 /* (A button with a long name in it goes on to a second line, inside the panel.) */
-.side .member-actions > .btn { height: auto; min-height: 30px; max-width: 100%; padding-top: 4px; padding-bottom: 4px; white-space: normal; overflow-wrap: anywhere; }
+.side .member-actions > .btn { min-height: 30px; max-width: 100%; padding-top: 4px; padding-bottom: 4px; white-space: normal; overflow-wrap: anywhere; }
 .side .kv + .stack-actions { margin-top: 18px; }
-.side .kv-row { flex-direction: column; gap: 2px; font-size: 14px; }
-.side .kv-row dt { width: auto; color: var(--ink-3); font-weight: 500; font-size: 13px; }
+.side .kv-row { flex-direction: column; gap: 2px; font-size: 0.875rem; }
+.side .kv-row dt { width: auto; color: var(--ink-3); font-weight: 500; font-size: 0.8125rem; }
 
 /* ───────── modal & toast */
 .modal-backdrop {
@@ -1894,12 +1923,12 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .notice-actions > .icon-btn { width: 44px; height: 44px; }
 }
 /* (A title may be a person's name, forty letters without a space: it wraps, and the × keeps its place.) */
-.modal-head h2 { min-width: 0; font-size: 19px; font-weight: 700; overflow-wrap: anywhere; }
-.modal-body { min-height: 0; padding: 4px 22px 14px; overflow-y: auto; overscroll-behavior: contain; font-size: 15px; }
+.modal-head h2 { min-width: 0; font-size: 1.1875rem; font-weight: 700; overflow-wrap: anywhere; }
+.modal-body { min-height: 0; padding: 4px 22px 14px; overflow-y: auto; overscroll-behavior: contain; font-size: 0.9375rem; }
 /* A second list in a dialog (添加成员: 我的 Agent under the friends). */
-.modal-body h3 { font-size: 15px; font-weight: 600; margin: 16px 0 2px; overflow-wrap: anywhere; }
+.modal-body h3 { font-size: 0.9375rem; font-weight: 600; margin: 16px 0 2px; overflow-wrap: anywhere; }
 .modal-foot { display: flex; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 12px 22px 18px; }
-.modal-foot .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
+.modal-foot .btn { max-width: 100%; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
 /* (What takes something away stands apart from the two that close the dialog.) */
 .modal-foot .foot-first { margin-inline-end: auto; }
 /* 我的二维码 (pages/MyQrCard.jsx): who it is, the code, what to do with it, in one middle line; its two buttons share the foot. The code's black
@@ -1907,16 +1936,16 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .modal:has(> .modal-body > .my-qr) { width: min(400px, 100%); }
 .modal:has(> .modal-body > .my-qr) > .modal-foot > .btn { flex: 1; }
 .my-qr { display: flex; flex-direction: column; align-items: center; padding-top: 4px; text-align: center; }
-.my-qr > strong { max-width: 100%; margin-top: 10px; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.my-qr > strong { max-width: 100%; margin-top: 10px; font-size: 1.125rem; line-height: 1.35; overflow-wrap: anywhere; }
 .my-qr-code { display: block; max-width: 100%; height: auto; margin: 16px 0 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
 .modal-wide { width: min(640px, 100%); }
-.modal-steady { height: 640px; }
+.modal-steady { height: 40rem; }
 .modal-steady > .modal-body { flex: 1; }
 /* A line about what is chosen, over the buttons. */
-.modal-steady > .modal-foot > p { flex: 1 1 100%; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.modal-steady > .modal-foot > p { flex: 1 1 100%; margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
 /* 选择文字 (pages/PickWords.jsx): a message's words at their bubble's size, to select from — which a bubble on a touch screen lets nobody do. */
 .pick-words {
-  font-size: 16px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; cursor: text;
+  font-size: 1rem; line-height: 1.55; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; cursor: text;
   -webkit-touch-callout: default; -webkit-user-select: text; user-select: text;
 }
 .pick-words .mention { cursor: text; }
@@ -1929,13 +1958,13 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .sync-tools .search { flex: 1; min-width: 0; margin: 0; }
 .sync-tools > .btn { flex: none; }
 .sync-name { overflow-wrap: anywhere; }
-.sync-name .muted { font-size: 13px; }
+.sync-name .muted { font-size: 0.8125rem; }
 .sync-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 3px; }
 /* The 未收录 tag beside the marks is drawn like a mark (one system of chips). */
-.sync-tags .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11.5px; line-height: 18px; }
+.sync-tags .tag { display: inline-flex; align-items: center; min-height: 18px; padding: 0 6px; border-radius: 5px; font-size: 0.71875rem; line-height: 1.125rem; }
 .sync-rows li { padding: 7px 2px; gap: 10px; }
 .sync-rows .member-actions { align-items: center; }
-.sync-added { font-size: 13px; }
+.sync-added { font-size: 0.8125rem; }
 .sync-others { margin-top: 10px; }
 .sync-failed { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 /* The toast stands at the top, inside the safe areas, centred between them: clear of the end of every page (the newest message, the
@@ -1945,7 +1974,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   display: flex; justify-content: center; pointer-events: none;
 }
 .toast {
-  max-width: 560px; margin: 0; padding: 10px 18px; border-radius: 12px; background: var(--toast-bg); color: var(--toast-ink); font-size: 14px; box-shadow: var(--shadow-toast);
+  max-width: 560px; margin: 0; padding: 10px 18px; border-radius: 12px; background: var(--toast-bg); color: var(--toast-ink); font-size: 0.875rem; box-shadow: var(--shadow-toast);
 }
 /* 撤销: the one part of it that takes a tap, a finger's size without making the toast taller. */
 .toast-undo { pointer-events: auto; margin: -12px -14px -12px 8px; padding: 12px 14px; border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
@@ -1975,7 +2004,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   :root { --rail: 60px; }
   .only-mobile { display: inline-flex !important; }
   .rail { padding-top: 12px; gap: 10px; }
-  .rail-item { font-size: 11px; }
+  .rail-item { font-size: 0.6875rem; }
   /* One column on a phone, no panel of its own: the list is drawn straight on the page, so nothing makes an edge under the status bar (the shell's top
      padding is the page background all the way). */
   .list-col { flex: 1; width: auto; border-right: 0; background: none; }
@@ -1990,27 +2019,30 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .chat-head-actions { flex: none; justify-content: flex-end; gap: 0; }
   .chat-head-actions .icon-btn.boxed { background: none; border-color: transparent; box-shadow: none; }
   .chat-head-actions .icon-btn.boxed[aria-pressed="true"] { background: var(--purple-soft); }
-  .chat-title p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .chat-title p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.8125rem; }
   /* The whole picture is scaled as one box (direct children only: a composite's members must keep the places its own rules give them). */
   .chat-head > .avatar, .chat-head > .group-avatar { transform: scale(0.8); margin: -6px; }
-  .chat-title h2 { font-size: 18px; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+  .chat-title h2 { font-size: 1.125rem; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   .icon-btn.boxed { width: 44px; height: 44px; }
   .messages { padding: 8px 12px; }
   .msg-main { max-width: 82%; }
   .vis-banner, .chat > .notice, .chat-search, .group-notice { margin-left: 12px; margin-right: 12px; }
   .composer, .quick-bar { padding-left: 12px; padding-right: 12px; }
-  .composer textarea, .composer-mirror { font-size: 14px; padding: 12px; }
-  .btn.send { min-width: 68px; font-size: 16px; }
+  .composer textarea, .composer-mirror { font-size: 0.875rem; padding: 12px; }
+  /* (Its hint is one line: a second one would stand half under the edge, or make the empty box as tall as the room its messages had.) */
+  .composer textarea:placeholder-shown { text-overflow: ellipsis; }
+  .composer textarea::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn.send { min-width: 68px; font-size: 1rem; }
   .page { padding: 10px 20px 0; }
   .page > .profile-head, .page > .back { flex-shrink: 0; }
-  .page .pills button { padding: 0 12px; font-size: 13px; }
+  .page .pills button { padding: 0 12px; font-size: 0.8125rem; }
   .profile-head { gap: 12px; }
-  .profile-head h2 { font-size: 20px; }
+  .profile-head h2 { font-size: 1.25rem; }
   .member-rows .member-body, .rel-rows .member-body { min-width: 0; flex-basis: 120px; }
   /* (The same where the face and the name are one button: a long name wraps inside it, and 移除 stays beside it instead of dropping under it.) */
   .member-rows .member-open { flex-basis: 120px; }
   .member-actions { max-width: 100%; }
-  .stack-actions .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
+  .stack-actions .btn { max-width: 100%; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
   .card-head { flex-wrap: wrap; }
   .notice { flex-wrap: wrap; }
   .notice-body { flex-basis: 150px; min-width: 0; }
@@ -2041,15 +2073,13 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 @media (max-width: 239px) {
   .row-top { flex-wrap: wrap; }
   .row-top .row-name { flex: 1 0 100%; }
-  /* (Its hint, wrapped, made an empty box as tall as the room its messages had.) */
-  .composer textarea::placeholder { white-space: nowrap; }
 }
 /* A phone on its side has no height for the mark over the rail: without it the last entry (设置) is whole. */
 @media (min-width: 641px) and (max-height: 430px) { .rail .brand-mark { display: none; } }
 
 /* ───────── a phone: the rail becomes the tab bar along the bottom (AppShell.jsx shows it on the top-level lists only) */
 @media (max-width: 640px) {
-  :root { --rail: 0px; --tabbar: 50px; }
+  :root { --rail: 0px; --tabbar: calc(34px + 1rem); }
   .app { flex-direction: column; }
   .rail {
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; width: 100%; flex: none; align-items: stretch;
@@ -2058,14 +2088,14 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   .rail-nav, .rail-bottom { display: contents; }
   .rail-item {
     min-height: 44px; height: var(--tabbar); justify-content: center; gap: 2px; padding: 4px 2px; border-radius: 0;
-    font-size: 11px; color: var(--ink-2); flex-direction: column;
+    font-size: 0.6875rem; color: var(--ink-2); flex-direction: column;
   }
   .rail-item.active { background: none; color: var(--purple-dark); }
   .rail-icon { height: 26px; }
   /* My Agent's own conversation: the header's second line is its model alone (it is changed there); 你的 Agent · 专属会话 and the dot give way,
      rather than both being cut to fragments (「你的 Age… · 演…」). */
   .chat-title p:has(> .model-select, > .head-model) > :is(.chat-sub, .head-dot) { display: none; }
-  .badge { right: -10px; }
+  .badge { right: max(-26px, 22px - 2rem); }
   .side-col { left: 0; }
 }
 
@@ -2085,13 +2115,13 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   background: var(--surface-solid); box-shadow: var(--shadow-auth);
 }
 .auth-head { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; margin-bottom: 14px; }
-.auth-head h1 { font-size: 22px; font-weight: 700; }
+.auth-head h1 { font-size: 1.375rem; font-weight: 700; }
 .auth-form { display: flex; flex-direction: column; gap: 4px; }
 .auth-form .field { max-width: none; }
 /* The first field that is wrong is brought up with its name above it, not with its box at the very edge of the screen. */
 .auth-form input { scroll-margin-block: 48px; }
 .auth-card .notice { margin: 6px 0; }
-.auth-submit { width: 100%; height: 44px; margin-top: 12px; font-size: 16px; }
+.btn.auth-submit { width: 100%; min-height: 44px; margin-top: 12px; font-size: 1rem; }
 .auth-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 /* A line of the card's own under the form (注册's 「已经注册过？…」): the same 12px from the button as the links below it, not touching it. */
 .auth-card > p.muted { margin-top: 12px; }
@@ -2104,7 +2134,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 
 /* An Agent's account name in the create form: my handle and the dot, fixed, then the name part's box (family names). */
 .handle-input { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.handle-input .handle-prefix { color: var(--ink-3); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+.handle-input .handle-prefix { color: var(--ink-3); font-size: 0.9375rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
 .handle-input input { flex: 1; min-width: 0; }
 
 /* ───────── the public pages (src/legal/): linked under every account screen; the terms and the privacy policy confirmed with two boxes
@@ -2115,7 +2145,7 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 }
 /* Settings › 关于: rows that are links (a new tab), looking like the buttons around them. */
 .rows a.row { color: inherit; text-decoration: none; }
-.check-field .check { align-items: flex-start; font-size: 15px; font-weight: 400; line-height: 1.5; cursor: pointer; }
+.check-field .check { align-items: flex-start; font-size: 0.9375rem; font-weight: 400; line-height: 1.5; cursor: pointer; }
 .check-field .check input { margin: 2px 0 0; }
 @media (pointer: coarse), (max-width: 480px) { .check-field .check { min-height: 44px; padding: 10px 0; box-sizing: border-box; } }
 /* What a box needs, or what it means, under its sentence (past the box and its gap). */
@@ -2127,19 +2157,19 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .legal-top { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 4px 0 12px; }
-.legal-brand { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink); text-decoration: none; font-size: 18px; font-weight: 700; }
+.legal-brand { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink); text-decoration: none; font-size: 1.125rem; font-weight: 700; }
 .legal-lang { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: rgba(var(--glass-rgb), 0.6); border: 1px solid var(--line); }
-.legal-lang button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 9px; background: none; font-size: 14px; color: var(--ink-2); }
+.legal-lang button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 9px; background: none; font-size: 0.875rem; color: var(--ink-2); }
 .legal-lang button[aria-pressed="true"] { background: var(--purple-soft); color: var(--purple-dark); font-weight: 700; }
 @media (pointer: coarse) { .legal-lang button { min-height: 44px; } }
 .legal-doc {
   padding: 24px 24px 28px; border-radius: 16px; background: var(--surface-solid); box-shadow: var(--shadow-doc);
-  font-size: 16px; line-height: 1.7; overflow-wrap: break-word;
+  font-size: 1rem; line-height: 1.7; overflow-wrap: break-word;
 }
-.legal-doc h1 { font-size: 26px; line-height: 1.3; font-weight: 700; }
-.legal-version { margin-top: 4px; font-size: 14px; color: var(--ink-3); }
-.legal-doc h2 { font-size: 19px; line-height: 1.4; font-weight: 700; margin: 26px 0 6px; }
-.legal-doc h3 { font-size: 17px; font-weight: 700; margin: 18px 0 4px; }
+.legal-doc h1 { font-size: 1.625rem; line-height: 1.3; font-weight: 700; }
+.legal-version { margin-top: 4px; font-size: 0.875rem; color: var(--ink-3); }
+.legal-doc h2 { font-size: 1.1875rem; line-height: 1.4; font-weight: 700; margin: 26px 0 6px; }
+.legal-doc h3 { font-size: 1.0625rem; font-weight: 700; margin: 18px 0 4px; }
 .legal-doc p { margin: 10px 0; }
 .legal-doc ul { list-style: disc; padding-left: 1.4em; margin: 8px 0; }
 .legal-doc li { margin: 6px 0; }
@@ -2151,19 +2181,19 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .help-region > span { color: var(--ink-2); white-space: nowrap; }
 .help-region .select-trigger { flex: 0 1 220px; }
 .help-line { margin: 16px 0; padding-top: 14px; border-top: 1px solid var(--line); }
-.legal-doc .help-line h2 { margin: 0; font-size: 17px; }
+.legal-doc .help-line h2 { margin: 0; font-size: 1.0625rem; }
 .legal-doc .help-line p { margin: 4px 0; }
 .help-number { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; min-height: 44px; }
-.legal-doc .help-number a { display: inline-flex; align-items: center; min-height: 44px; font-size: 22px; font-weight: 700; text-decoration: none; }
-.help-number span { font-size: 15px; color: var(--ink-2); }
-.legal-doc .help-source { font-size: 14px; color: var(--ink-3); }
+.legal-doc .help-number a { display: inline-flex; align-items: center; min-height: 44px; font-size: 1.375rem; font-weight: 700; text-decoration: none; }
+.help-number span { font-size: 0.9375rem; color: var(--ink-2); }
+.legal-doc .help-source { font-size: 0.875rem; color: var(--ink-3); }
 .legal-nav { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 20px; padding: 14px 0 4px; }
 /* Japanese in Japanese letterforms: the app's own stack starts with Chinese fonts. */
 .legal-page :lang(ja) { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", system-ui, sans-serif; }
 .legal-page :lang(ja) :lang(zh) { font-family: var(--font-sans); }
 @media (max-width: 480px) {
   .legal-doc { padding: 20px 16px 24px; border-radius: 14px; }
-  .legal-doc h1 { font-size: 23px; }
+  .legal-doc h1 { font-size: 1.4375rem; }
 }
 
 /* ───────── image viewer (ui/ImageViewer.jsx): a dialog over a dark backdrop, the picture fitted to the window */
@@ -2178,17 +2208,17 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
   flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 12px;
   padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
 }
-.viewer-meta { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 14px; }
-.viewer-meta time { color: var(--viewer-ink-3); font-size: 13px; }
+.viewer-meta { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 0.875rem; }
+.viewer-meta time { color: var(--viewer-ink-3); font-size: 0.8125rem; }
 .file-name .sr-only { user-select: none; -webkit-user-select: none; }
 .viewer-who { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viewer-name { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--viewer-ink-2); font-size: 13px; }
-.viewer-count { flex: none; font-size: 13px; color: var(--viewer-ink-2); font-variant-numeric: tabular-nums; }
+.viewer-name { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--viewer-ink-2); font-size: 0.8125rem; }
+.viewer-count { flex: none; font-size: 0.8125rem; color: var(--viewer-ink-2); font-variant-numeric: tabular-nums; }
 .viewer-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .viewer .viewer-btn { width: 44px; height: 44px; color: var(--viewer-ink); text-decoration: none; }
 @media (hover: hover) { .viewer .viewer-btn:hover:not(:disabled) { background: var(--viewer-hover); } }
 /* 下载原图 says what it is: a labelled pill (原图 2.7 MB), as tall to the finger as its icon neighbours (44px) though drawn 30px. */
-.viewer-original-btn { flex: none; position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; margin: 0 4px; border: 1px solid var(--viewer-line); border-radius: 15px; color: var(--viewer-ink); font-size: 13px; white-space: nowrap; text-decoration: none; font-variant-numeric: tabular-nums; }
+.viewer-original-btn { flex: none; position: relative; display: inline-flex; align-items: center; min-height: 30px; padding: 0 12px; margin: 0 4px; border: 1px solid var(--viewer-line); border-radius: 15px; color: var(--viewer-ink); font-size: 0.8125rem; white-space: nowrap; text-decoration: none; font-variant-numeric: tabular-nums; }
 .viewer-original-btn::before { content: ""; position: absolute; inset: -7px 0; }
 button.viewer-original-btn { background: none; }
 @media (hover: hover) { .viewer-original-btn:hover { background: var(--viewer-hover); } }
@@ -2226,7 +2256,7 @@ button.viewer-original-btn { background: none; }
 .avatar-stage:active { cursor: grabbing; }
 .avatar-stage:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .avatar-stage-picture { position: absolute; display: block; max-width: none; pointer-events: none; }
-.avatar-stage-note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--stage-ink); font-size: 14px; }
+.avatar-stage-note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--stage-ink); font-size: 0.875rem; }
 /* The circle is a hole in a dimming shadow; the square's corners outside it are the dimmed part. */
 .avatar-frame { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--stage-ring); box-shadow: 0 0 0 100vmax var(--stage-dim); pointer-events: none; }
 .avatar-zoom { display: flex; align-items: center; gap: 8px; width: var(--stage-row, min(280px, calc(100vw - 96px))); margin: 0 auto; }

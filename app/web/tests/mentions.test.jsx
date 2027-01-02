@@ -818,7 +818,7 @@ describe("the composer: a mention picked from the @ list is a tag meaning the on
   it("phone width: the tags' layer follows the box's own type and padding there", () => {
     const css = readFileSync("src/styles.css", "utf8");
     const mobile = css.slice(css.indexOf("@media (max-width: 860px)"));
-    expect(mobile).toMatch(/\.composer textarea,\s*\.composer-mirror\s*\{[^}]*font-size: 14px;[^}]*padding: 12px;/);
+    expect(mobile).toMatch(/\.composer textarea,\s*\.composer-mirror\s*\{[^}]*font-size: 0\.875rem;[^}]*padding: 12px;/);
     expect(css).toMatch(/\.composer textarea,\s*\.composer-mirror\s*\{/);
   });
 });
