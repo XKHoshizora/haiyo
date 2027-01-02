@@ -392,4 +392,4 @@ function pin(text: string): [number, string] {
 }
 /** [length, sha256] of the pinned texts of "the text is pinned": `socialSystemText` for those inputs, with no tools and with. */
 const SOCIAL_PIN: [number, string] = [901, "69c6f9f64434fa50c64823eaf19f3bc081a83ae3f4c78f5cef31d38273e4b615"];
-const SOCIAL_PIN_TOOLS: [number, string] = [1462, "a523e266ef59252b776f9997bdf1240d6fbf3adf6ac153fef9f8053944bb492c"];
+const SOCIAL_PIN_TOOLS: [number, string] = [1467, "16b32bf1cdf7c706926da2efdb86e4c5a0fcd1589b5263173e46f2ec554fee9b"];

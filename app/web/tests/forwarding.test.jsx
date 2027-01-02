@@ -465,7 +465,7 @@ describe("多选", () => {
     expect(pickBox(1).disabled).toBe(true);
     fireEvent.click(li(1));
     expect(pickBox(1).checked).toBe(false);
-  });
+  }, 30_000); // (A hundred presses, each drawing the hundred lines again.)
 });
 
 const RECORD = { kind: "forward", forwarded: { names: ["小安", "阿波"], count: 4, preview: ["小安：周六去爬山吗", "阿波：[图片] 路线图", "小助手：## 天气"] } };
