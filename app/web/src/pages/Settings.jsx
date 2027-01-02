@@ -23,6 +23,7 @@ import { ProvidersPage } from "./Providers.jsx";
 import { UsagePage } from "./Usage.jsx";
 import { OthersUsePage } from "./OthersUse.jsx";
 import { AppearanceSetting } from "./AppearanceSetting.jsx";
+import { TextSizeSetting } from "./TextSizeSetting.jsx";
 import { ChevronLeft, ChevronRight } from "../icons.js";
 import { useOneColumn } from "../ui/pointer.js";
 import { undoDeletionText } from "../auth/deletion.js";
@@ -62,7 +63,7 @@ function SettingsRow({ name, note, onOpen, href, current = false }) {
     <>
       <span className="row-body">
         <span className="row-name">{name}</span>
-        <span className="row-preview">{note}</span>
+        <span className="row-preview row-note">{note}</span>
       </span>
       <ChevronRight className="row-chevron" size={18} aria-hidden="true" />
     </>
@@ -207,6 +208,7 @@ export function SettingsList() {
           </>
         )}
         <AppearanceSetting />
+        <TextSizeSetting />
         {/* (In one column no profile page is open beside this list: the way out of the account is here.) */}
         {oneColumn && signOut && (
           <li>

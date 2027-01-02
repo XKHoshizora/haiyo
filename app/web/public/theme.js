@@ -1,4 +1,5 @@
-// Two things that must be there before the app is: its appearance, and, below it, what happens when the app's own files do not come.
+// Three things that must be there before the app is: its appearance, the size of its words, and, below them, what happens when the app's own
+// files do not come.
 //
 // Haiyo's appearance before the first paint: the choice kept by this browser (外观, src/ui/theme.js; the key haiyo.theme), else the
 // system's. A classic script of its own (index.html loads it before the styles; the page allows no inline script). It does what
@@ -27,6 +28,17 @@
   if (color) color.setAttribute("content", resolved === "dark" ? "#121020" : "#f1effd");
   var scheme = document.querySelector('meta[name="color-scheme"]');
   if (scheme) scheme.setAttribute("content", resolved);
+})();
+
+// The size of its words: the step kept by this browser (字号, src/ui/textSize.js; the key haiyo.text-size), 标准 when there is none. Here as
+// well, so that the page never opens in one size and jumps to another; tests/text-size.test.jsx holds the two equal.
+(function () {
+  try {
+    var size = { small: "90%", large: "115%", larger: "130%", largest: "150%" }[window.localStorage.getItem("haiyo.text-size")];
+    if (size) document.documentElement.style.fontSize = size;
+  } catch (e) {
+    // (A blocked storage: 标准.)
+  }
 })();
 
 // The app's script or styles did not come: a line that dropped, or a page kept from before a deployment, which asks for files that are gone.
