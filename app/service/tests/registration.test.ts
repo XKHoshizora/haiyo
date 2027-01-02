@@ -183,8 +183,8 @@ describe("registering an e-mail that already has an account", () => {
     expect(await inviteState(code)).toEqual({ usedBy: null, used: false });
     const [notice, ...more] = await notices(owner.email);
     expect(more).toEqual([]);
-    expect(notice!.subject).toBe("有人尝试用你的邮箱注册 Haiyo");
-    expect(notice!.html).toContain("有人尝试用你的邮箱注册");
+    expect(notice!.subject).toBe("有人想把你的邮箱用在另一个 Haiyo 账号上");
+    expect(notice!.html).toContain("有人想用你的邮箱");
     expect(notice!.body.split("\n")).toEqual(expect.arrayContaining(["http://localhost:5173/signin", "http://localhost:5173/forgot"]));
     // No verification mail: nothing was created.
     expect(await count("select count(*) n from mail_outbox where kind = 'verify_email' and recipient = $1", [owner.email])).toBe(1);

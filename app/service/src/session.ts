@@ -4,6 +4,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 import { noteTimeZone } from "./accounts/zone.ts";
 import { authCall } from "./auth/auth.ts";
+import { mayChangeEmail } from "./auth/email-change.ts";
 import type { Queryable } from "./db.ts";
 import { AppError } from "./errors.ts";
 import { acceptanceFields, assertCurrentVersions, LEGAL_VERSIONS, recordAcceptance, termsAccepted } from "./legal.ts";
@@ -189,6 +190,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
             memoryLanguage: z.enum(MEMORY_LANGUAGE_CODES).nullable(),
             notificationDetail: z.enum(NOTIFICATION_DETAILS),
             handleChangeAvailableAt: z.string().nullable(),
+            emailChangeable: z.boolean(),
             termsRequired: z.boolean(),
             termsAccepted: z.boolean(),
           }),
@@ -205,6 +207,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       const accepted = await termsAccepted(db, p.id);
       return {
         ...(await accountView(app.deps, p)),
+        // Whether the page offers 「更换」 beside their sign-in e-mail (auth/email-change.ts).
+        emailChangeable: await mayChangeEmail(app.deps, p.id),
         // Whether the site asks for them at all (`LEGAL.required`): false, and nobody is asked, whatever `termsAccepted` says.
         termsRequired: config.legal.required,
         termsAccepted: accepted,

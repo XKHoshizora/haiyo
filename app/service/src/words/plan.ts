@@ -146,6 +146,8 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "verification", columns: ["id", "identifier", "value"], act: "step", lock: "stays, because a reset link in it is a hash (auth/reset-links.ts) and the rest is ids and codes", why: "their links go (step: login)" },
   { table: "provider_endpoints", columns: ["base_url"], act: "step", lock: MODEL, why: "goes with its provider (cascade)" },
   // ── Rows that go whole
+  { table: "email_changes", columns: ["new_email", "old_email"], act: "whole", lock: "stays, because it is the sign-in address", why: "the address they changed to, and the one they left" },
+  { table: "email_changes", columns: ["code_hash", "undo_link"], act: "whole", lock: HASH, why: "the code of a change, and the link that takes it back" },
   { table: "owner_notes", columns: ["text"], act: "whole", lock: "locked", why: "what their Agents remember of them, the vault included" },
   { table: "agent_notes", columns: ["text"], act: "whole", lock: "locked", why: "what an Agent remembers for itself" },
   { table: "agent_manners", columns: ["text"], act: "whole", lock: "locked", why: "how they want to be spoken to" },

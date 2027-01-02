@@ -23,12 +23,17 @@ export interface ExistingAccount {
 const ACCOUNT_BY_EMAIL = `
   select u.id as "userId", u.email, u."emailVerified" as verified, p.id as "principalId"
     from "user" u left join principals p on p.auth_user_id = u.id
-   where u.email = $1
-     for update of u`;
+   where u.email = $1`;
 
 /** The account registered under `email` (Better Auth stores e-mails lower-cased), its user row locked; or null. */
 export async function findAccountByEmail(t: Tx, email: string): Promise<ExistingAccount | null> {
-  const { rows } = await t.query<ExistingAccount>(ACCOUNT_BY_EMAIL, [email.toLowerCase()]);
+  const { rows } = await t.query<ExistingAccount>(`${ACCOUNT_BY_EMAIL} for update of u`, [email.toLowerCase()]);
+  return rows[0] ?? null;
+}
+
+/** The same, its user row only read: for an account that may turn out to be somebody else's (`clearAddress`). */
+export async function readAccountByEmail(q: Queryable, email: string): Promise<ExistingAccount | null> {
+  const { rows } = await q.query<ExistingAccount>(ACCOUNT_BY_EMAIL, [email.toLowerCase()]);
   return rows[0] ?? null;
 }
 
@@ -74,4 +79,18 @@ export async function removeUnverifiedAccount(t: Tx, account: ExistingAccount): 
   const deleted = await t.query(`delete from "user" where id = $1 and not "emailVerified"`, [account.userId]);
   if (deleted.rowCount !== 1) throw refuse("its auth user is gone or verified");
   return [...affected];
+}
+
+/**
+ * Room at an address for the account of `userId`, which is about to take it: an account there whose e-mail was never verified is removed, as
+ * a registration removes one. The caller holds the address (`lockAccountEmail`) and then its own user row. Whom to tell once it has
+ * committed; null when somebody's verified account is there, and nothing was changed.
+ * Only the row of an account that goes is locked: two people who take each other's address at once would wait for each other for good.
+ */
+export async function clearAddress(t: Tx, email: string, userId: string): Promise<string[] | null> {
+  const there = await readAccountByEmail(t, email);
+  if (there === null || there.userId === userId) return [];
+  if (there.verified) return null;
+  const account = await findAccountByEmail(t, email);
+  return account === null ? [] : removeUnverifiedAccount(t, account);
 }

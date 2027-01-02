@@ -16,6 +16,7 @@ import { gatewayCeilingMs, loadConfig, type Config } from "./config.ts";
 import { createDb, DEFAULT_ACQUIRE_TIMEOUT_MS, type Db } from "./db.ts";
 import { ANSWER_FLOOR, type AnswerFloor } from "./auth/answer-floor.ts";
 import { createAuth, createSessionEvents, registerAuthRoutes, type Auth, type SessionEvents } from "./auth/auth.ts";
+import { registerEmailChangeRoutes } from "./auth/email-change-routes.ts";
 import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
 import { errSerializer } from "./log-errors.ts";
@@ -113,7 +114,7 @@ import { addressKey, clientIp, perPrincipalLimit } from "./limits.ts";
 import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
-import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
+import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, mailDelivered, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
 import { publishSite } from "./site-config.ts";
 import { publishSiteNumbers } from "./site-numbers.ts";
 import { createSlots } from "./slots.ts";
@@ -402,8 +403,8 @@ export interface BuildOptions {
  * - the web search's counts of site days more than a week old are deleted (agents/tools/web/hold.ts `sweepSearchDays`);
  * - unverified accounts whose verification link has expired are removed with their invite note, at most 100 a run
  *   (auth/invites.ts `sweepExpiredSignups`; the count is logged, nothing else);
- * - mail rows queued 30 days ago (but one still to be delivered) and Better Auth's expired `verification` rows (reset links) are
- *   deleted (auth/mailer.ts `sweepMail`; the counts are logged, nothing else);
+ * - mail rows queued 30 days ago (but one still to be delivered), Better Auth's expired `verification` rows (reset links) and changes of a
+ *   sign-in e-mail whose time is over are deleted (auth/mailer.ts `sweepMail`; the counts are logged, nothing else);
  * - sign-in rows past their expiry are deleted (auth/session-sweep.ts; the count is logged, nothing else).
  * (The phones of expired sessions are swept on the push's own timer, src/push/notify.ts: not here, so that turning this one
  * off never keeps them.)
@@ -1407,6 +1408,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerRegistrationRoutes(app, perMinute, answerFloor);
   registerAuthRoutes(app, config.rateLimitScale, answerFloor);
   registerSessionRoutes(app);
+  registerEmailChangeRoutes(app, answerFloor);
   registerDeletionRoutes(app);
   registerMyDataRoutes(app);
   registerPrincipalRoutes(app);
@@ -1532,14 +1534,13 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
         response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), attachmentMaxBytes: z.number().int(), webPushKey: z.string(), minWebBuild: z.number().int().optional() }) },
       },
     },
-    // `mailDelivered`: whether a mail queued now goes out. Asked for its key at each reading, as the sender does: with none anywhere
-    // every mail waits (`site_key_missing`, above), and a page saying one was sent would leave a person looking for it.
+    // `mailDelivered`: whether a mail queued now goes out (site-keys.ts), asked at each reading, as the sender asks for its key.
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
     // `attachmentsPerMessage`: the switch `ATTACHMENTS_PER_MESSAGE` (1 or 10; design 2026-12-01 §3, step 1) — what the album route
     // (messages/routes.ts) takes. A web tab reads it on every sync connect and on any refusal of the album route.
     // A tab older than the first build that understands taps (3) or pictures (2) reloads at load and reconnect.
     async () => ({
-      mailDelivered: config.mailMode === "resend" && siteKeys.siteKey("mail") !== null,
+      mailDelivered: mailDelivered(config),
       termsRequired: config.legal.required,
       attachmentsPerMessage: config.attachmentsPerMessage,
       attachmentMaxBytes: config.attachmentMaxBytes,

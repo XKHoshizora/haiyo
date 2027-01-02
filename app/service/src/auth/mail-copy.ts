@@ -4,6 +4,9 @@ import { renderMailHtml } from "./mail-html.ts";
 /** How long each mailed link works; Better Auth's `expiresIn` settings (auth.ts) and the mail text both read these. */
 export const VERIFY_EMAIL_TTL_SECONDS = 24 * 60 * 60;
 export const RESET_PASSWORD_TTL_SECONDS = 60 * 60;
+/** How long the code works that is mailed to a new sign-in e-mail, and the link back that is mailed to the one before (email-change.ts). */
+export const EMAIL_CODE_TTL_SECONDS = 10 * 60;
+export const EMAIL_UNDO_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /** A mail is two parts that say the same: the plain text (`body`) and an HTML version (`html`, src/auth/mail-html.ts). */
 export interface MailCopy {
@@ -19,8 +22,9 @@ const IGNORE_LINE = "如果这不是你本人的操作，请忽略这封邮件�
  */
 const NOT_REGISTERED_LINE = `如果你没有注册 ${PRODUCT_NAME}，请不要点击链接，直接忽略这封邮件。`;
 
-/** "24 小时", "1 小时", "30 分钟": the lifetime in the unit people say it in. */
+/** "7 天", "24 小时", "1 小时", "30 分钟": the lifetime in the unit people say it in. */
 function validFor(seconds: number): string {
+  if (seconds > 86400 && seconds % 86400 === 0) return `${seconds / 86400} 天`;
   if (seconds % 3600 === 0) return `${seconds / 3600} 小时`;
   if (seconds % 60 === 0) return `${seconds / 60} 分钟`;
   return `${seconds} 秒`;
@@ -46,18 +50,18 @@ export function verifyEmailMail(url: string): MailCopy {
   };
 }
 
-/** To the owner of a verified account, when someone tries to register its address again (nothing was changed). */
+/** To the owner of a verified account, when someone tries to register its address again or to change to it (nothing was changed). */
 export function registrationAttemptMail(signInLink: string, resetLink: string): MailCopy {
-  const subject = `有人尝试用你的邮箱注册 ${PRODUCT_NAME}`;
-  const news = `刚刚有人尝试用这个邮箱注册 ${PRODUCT_NAME}。`;
-  const nothing = "这个邮箱已经有账号了，所以没有创建新账号，你的账号也没有任何变化。";
+  const subject = `有人想把你的邮箱用在另一个 ${PRODUCT_NAME} 账号上`;
+  const news = `刚刚有人想用这个邮箱注册 ${PRODUCT_NAME}，或者把自己账号的登录邮箱换成它。`;
+  const nothing = "这个邮箱已经有账号了，所以没有成功，你的账号也没有任何变化。";
   return {
     subject,
     body: ["你好，", `${news}${nothing}`, "如果是你本人，请直接登录：", signInLink, "如果忘记了密码，可以在这里重置：", resetLink, IGNORE_LINE].join("\n"),
     html: renderMailHtml({
       title: subject,
       preheader: news,
-      heading: "有人尝试用你的邮箱注册",
+      heading: "有人想用你的邮箱",
       paragraphs: [news, nothing, "如果是你本人，请直接登录。"],
       button: { label: "去登录", url: signInLink },
       links: [{ lead: "如果忘记了密码，可以在这里重置：", url: resetLink }],
@@ -125,6 +129,50 @@ export function resetPasswordMail(link: string): MailCopy {
       ...(link ? { fallbackUrl: link } : {}),
       lifetime,
       notYou: IGNORE_LINE,
+    }),
+  };
+}
+
+/** To the new address of a change of sign-in e-mail: the code that shows its reader owns it (email-change-routes.ts). */
+export function emailCodeMail(code: string): MailCopy {
+  const subject = `更换 ${PRODUCT_NAME} 登录邮箱的验证码`;
+  const asked = `有人要把 ${PRODUCT_NAME} 账号的登录邮箱换成这个邮箱。`;
+  const lifetime = `验证码 ${validFor(EMAIL_CODE_TTL_SECONDS)}内有效。`;
+  return {
+    subject,
+    body: ["你好，", `${asked}请在更换邮箱的页面填上这个验证码：`, code, lifetime, IGNORE_LINE].join("\n"),
+    html: renderMailHtml({ title: subject, preheader: asked, heading: `验证码：${code}`, paragraphs: [asked, "请在更换邮箱的页面填上这个验证码。"], lifetime, notYou: IGNORE_LINE }),
+  };
+}
+
+/** "n***@example.com": enough for its owner to know it by, not enough for anybody else to write to. */
+const shownInPart = (email: string): string => `${[...email][0]}***${email.slice(email.lastIndexOf("@"))}`;
+
+/**
+ * To the address an account was signed in with until now: that it is another one, and the link that changes it back (`undoLink`;
+ * email-change.ts). Null: no way back from here, because this change was itself a way back.
+ */
+export function emailChangedMail(newEmail: string, undoLink: string | null): MailCopy {
+  const subject = `你的 ${PRODUCT_NAME} 登录邮箱已更换`;
+  const news = `你的 ${PRODUCT_NAME} 账号的登录邮箱已换成 ${shownInPart(newEmail)}。`;
+  if (undoLink === null) {
+    const left = "这个邮箱不再用来登录这个账号。";
+    return { subject, body: ["你好，", news, left].join("\n"), html: renderMailHtml({ title: subject, preheader: news, heading: "登录邮箱已更换", paragraphs: [news], notYou: left }) };
+  }
+  const lifetime = `链接 ${validFor(EMAIL_UNDO_TTL_SECONDS)}内有效，且只能使用一次。`;
+  const yours = "如果是你本人操作的，不用理会这封邮件。";
+  return {
+    subject,
+    body: ["你好，", news, "不是你本人操作的话，点下面的链接换回来，并设置新密码：", undoLink, lifetime, yours].join("\n"),
+    html: renderMailHtml({
+      title: subject,
+      preheader: news,
+      heading: "登录邮箱已更换",
+      paragraphs: [news, "不是你本人操作的话，点下面的按钮换回来，并设置新密码。"],
+      button: { label: "换回来", url: undoLink },
+      fallbackUrl: undoLink,
+      lifetime,
+      notYou: yours,
     }),
   };
 }

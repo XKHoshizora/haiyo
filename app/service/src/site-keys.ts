@@ -195,6 +195,12 @@ export function siteKey(config: WithSiteKeys & Partial<KeyConfig>, slot: string)
 }
 
 /**
+ * Whether a mail queued now goes out: the site sends mail, and the sender finds a key for it. With none anywhere every mail waits, and a
+ * page that says one was sent would leave a person looking for it.
+ */
+export const mailDelivered = (config: WithSiteKeys & Partial<KeyConfig>): boolean => config.mailMode === "resend" && siteKey(config, "mail") !== null;
+
+/**
  * What an engine built once at start is given for its key (web search, the picture engines): where to read it at EACH call (revision 2
  * §3: none keeps the key it was built with), or — a test's engine, a script's — the key itself.
  */

@@ -153,6 +153,20 @@ it("a receipt of which a part did not open keeps its ids and loses that part: it
 });
 
 describe("everything they owned goes", () => {
+  it("a change of their sign-in e-mail, with the address they left and the link back to it", async () => {
+    const p = await person();
+    const link = `reset-password:${randomUUID()}`;
+    await db.query(`insert into verification (id, identifier, value, "expiresAt") select gen_random_uuid()::text, $2, auth_user_id, now() + interval '7 days' from principals where id = $1`, [p.id, link]);
+    await db.query("insert into email_changes (principal_id, old_email, new_email, changed_at, undo_link) values ($1, 'left@example.test', $2, now(), $3)", [p.id, p.email, link]);
+    await db.query("insert into email_changes (principal_id, new_email, code_hash, code_until) values ($1, 'next@example.test', 'a hash', now() + interval '10 minutes')", [p.id]);
+    expect((await del(p)).status).toBe(200);
+    await due(p.id);
+    await eraseDue(deps());
+    expect(await erased(p.id)).toBe(true);
+    expect((await db.query("select 1 from email_changes")).rowCount).toBe(0);
+    expect((await db.query("select 1 from verification where identifier = $1", [link])).rowCount).toBe(0);
+  });
+
   it("their Agent's chat to the last notice (the vault's lines in it: BLOCK 3), and a group only they and their Agents were in, its files held for the sweep (BLOCK 4)", async () => {
     const p = await person();
     const x = (await mustCreateAgent(people, p)) as { id: string; conversationId: string };

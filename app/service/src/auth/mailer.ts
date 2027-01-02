@@ -1,8 +1,11 @@
 import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
-import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS } from "./mail-copy.ts";
+import { sweepEmailChanges } from "./email-change.ts";
+import { EMAIL_CODE_TTL_SECONDS, EMAIL_UNDO_TTL_SECONDS, RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS } from "./mail-copy.ts";
 
 /**
+ * `email_code` and `email_changed`: to the new address of a change of sign-in e-mail, and to the one before (email-change-routes.ts), each
+ * a kind of its own so that nothing else uses up its hourly cap.
  * `operator_setup` and `operator_notice`: the back office's operators (src/admin/mail.ts), never a person. `account_disabled` and
  * `account_restored`: a person whose account an operator disabled, and restored (src/admin/commands/people.ts). `report_received`: the site's owners, told of a new report
  * (src/admin/report-notice.ts).
@@ -11,6 +14,8 @@ export type MailKind =
   | "verify_email"
   | "reset_password"
   | "registration_attempt"
+  | "email_code"
+  | "email_changed"
   | "operator_setup"
   | "operator_notice"
   | "admin_checkpoint"
@@ -29,6 +34,8 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   verify_email: VERIFY_EMAIL_TTL_SECONDS,
   reset_password: RESET_PASSWORD_TTL_SECONDS,
   registration_attempt: 24 * 60 * 60,
+  email_code: EMAIL_CODE_TTL_SECONDS,
+  email_changed: EMAIL_UNDO_TTL_SECONDS,
   // An operator's setup link lives as long as a reset link (§2d: "the life of a reset link").
   operator_setup: RESET_PASSWORD_TTL_SECONDS,
   operator_notice: 24 * 60 * 60,
@@ -157,7 +164,8 @@ export async function deleteInBatches(q: Queryable, sql: string, params: unknown
  * One run of the mail's retention (on the changes' sweep, app.ts `changeSweep`): rows of `mail_outbox` queued `MAIL_KEEP_DAYS` days
  * ago are deleted — every one but a mail still to be delivered (queued, to deliver, not past its expiry: none is, a mail's link
  * lives a week at most, so this only waits for the sender to close it) —, and so are Better Auth's `verification` rows past their
- * `expiresAt` (a reset link's, which nothing reads once it has expired: Better Auth refuses it). Bounded work, oldest first. A last letter
+ * `expiresAt` (a reset link's, which nothing reads once it has expired: Better Auth refuses it), and what is kept of changes of a sign-in
+ * e-mail (email-change.ts). Bounded work, oldest first. A last letter
  * no sender closes (`outbox` mode, or a site that stopped sending) loses its address here when its time is over.
  * Returns the counts (the caller logs them; nothing else).
  */
@@ -174,5 +182,6 @@ export async function sweepMail(q: Queryable, now: Date = new Date(), limits: { 
     limits,
   );
   const links = await deleteInBatches(q, `delete from verification where id in (select id from verification where "expiresAt" < $1::timestamptz order by "expiresAt" limit $2)`, [now], limits);
+  await sweepEmailChanges(q, now);
   return { mails, links };
 }

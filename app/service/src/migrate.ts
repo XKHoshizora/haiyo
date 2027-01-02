@@ -197,6 +197,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "178's Down REFUSES, saying how many and changing nothing, while any stored words are locked, as 177's does. Otherwise it drops the index a search goes back through a chat by and makes the four indexes over words again, and it writes the words of every question with buttons beside its message once more (message_cards.search_text), for the search from before it. Until it is undone that search finds no such question and reads slowly. No message is changed. It must be undone before 177.",
   "177_words_locked":
     "177's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 177 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 176.",
+  "194_email_changes":
+    "194's Down drops the table email_changes, after deleting the links it names from verification. A change of sign-in e-mail (更换登录邮箱) that waits for its code has to be asked for again, and every link that would have changed an e-mail back within its 7 days is refused for good. Every account keeps the e-mail it has now. Undo before 193.",
   "193_group_notice":
     "193's Down drops conversations.notice_seq and memberships.notice_seen_seq. Every group is without a notice (群公告); the messages they were published in stay in their chats, and a creator can publish again once 193 is back. Nothing else changes. Undo before 192.",
   "192_browser_push":

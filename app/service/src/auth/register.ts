@@ -43,10 +43,11 @@ export const registerBody = z.object({
 const ATTEMPT_NOTICE_INTERVAL = "1 hour";
 
 /**
- * Tells the owner of a verified account that someone tried to register its address; at most once per
- * ATTEMPT_NOTICE_INTERVAL per address (the caller holds the address's lock, so two attempts cannot both send).
+ * Tells the owner of a verified account that someone tried to register its address, or to make it their own account's
+ * (email-change-routes.ts); at most once per ATTEMPT_NOTICE_INTERVAL per address (the caller holds the address's lock, so two
+ * attempts cannot both send).
  */
-async function noticeRegistrationAttempt(t: Tx, account: ExistingAccount, appOrigin: string, policy: MailPolicy): Promise<void> {
+export async function noticeRegistrationAttempt(t: Tx, account: Pick<ExistingAccount, "email">, appOrigin: string, policy: MailPolicy): Promise<void> {
   const recent = await t.query(
     `select 1 from mail_outbox
       where recipient = $1 and kind = 'registration_attempt' and created_at > now() - $2::interval limit 1`,

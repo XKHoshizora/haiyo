@@ -127,6 +127,7 @@ export const ERASURE_PLAN: readonly ErasureEntry[] = [
   { column: "demo_principals.principal_id", act: "delete", why: OWN },
   { column: "direct_pairs.a_id", act: "keep", why: "a direct chat stays readable for the other person" },
   { column: "direct_pairs.b_id", act: "keep", why: "as above" },
+  { column: "email_changes.principal_id", act: "delete", why: "a change of their sign-in e-mail, and the address they left" },
   { column: "errand_deliveries.agent_id", act: "keep", why: "an errand with another owner is theirs too" },
   { column: "errand_deliveries.owner_id", act: "keep", why: "as above" },
   { column: "errand_instructions.matched_id", act: "keep", why: "as above" },
