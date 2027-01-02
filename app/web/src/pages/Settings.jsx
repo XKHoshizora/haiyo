@@ -1,5 +1,5 @@
 import { pushRegistration, retryPush, watchRegistration } from "../shell/push.js";
-import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { PRODUCT_NAME } from "../brand.js";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { inShell } from "../shell/bridge.js";
@@ -17,6 +17,7 @@ import { ListHeader } from "./ChatList.jsx";
 import { NotifySetting, useWebPush } from "./BrowserNotifications.jsx";
 import { BlockModal } from "./BlockModal.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
+import { ChangeEmail, SignedInDevices } from "./SignInSettings.jsx";
 import { ProvidersPage } from "./Providers.jsx";
 import { UsagePage } from "./Usage.jsx";
 import { OthersUsePage } from "./OthersUse.jsx";
@@ -266,27 +267,17 @@ function NameForm({ account }) {
 }
 
 /**
- * My account name (账号名), changed once a year (`PATCH /api/me {handle}`, Task N): my Agents' full handles follow it. When it
- * may change again is read from `GET /api/me` when the page opens and after a change (`loadHandleChange`); while the
+ * My account name (账号名), changed once a year (`PATCH /api/me {handle}`, Task N): my Agents' full handles follow it. `availableAt`: when it
+ * may change again, as the page read it (`setAvailableAt` where a refusal says it); it is read again after a change (`reload`). While the
  * service says a date the box is locked and the date is shown. Unread or unreadable: no date, and the service decides.
  * Refusals (`这个名字已经有人用了`, the year not up) are shown under the box, never toasted.
  */
-function HandleForm({ account }) {
+function HandleForm({ account, availableAt, setAvailableAt, reload }) {
   const { dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const [handle, setHandle] = useState(account.handle);
   const [error, setError] = useState("");
-  const [availableAt, setAvailableAt] = useState(null);
   useEffect(() => setHandle(account.handle), [account.handle]);
-  useEffect(() => {
-    let live = true;
-    actions.loadHandleChange().then((res) => {
-      if (live && res.ok) setAvailableAt(res.value);
-    });
-    return () => {
-      live = false;
-    };
-  }, [actions]);
   const day = availableAt === null ? null : dayText(availableAt);
   const waiting = day !== null;
   const unchanged = handle === account.handle;
@@ -306,8 +297,7 @@ function HandleForm({ account }) {
       return;
     }
     dispatch({ type: "toast", text: "账号名已更新" });
-    const next = await actions.loadHandleChange();
-    if (next.ok) setAvailableAt(next.value);
+    await reload();
   };
 
   return (
@@ -416,6 +406,13 @@ function ProfilePage() {
   // (Before the first load there is no account yet: the page shows what the people table knows.)
   const self = entity(state, ME);
   const account = state.account ?? { displayName: self?.displayName ?? "", handle: String(self?.handle ?? "").replace(/^@/, ""), email: "" };
+  /** What the service says of my account as the page opens (data/actions.js `loadProfile`). */
+  const [told, setTold] = useState({ handleAt: null, emailChangeable: false });
+  const read = useCallback(async () => {
+    const res = await actions.loadProfile();
+    if (res.ok) setTold(res.value);
+  }, [actions]);
+  useEffect(() => void read(), [read]);
   return (
     <section className="page" aria-label="设置">
       <BackButton />
@@ -433,10 +430,9 @@ function ProfilePage() {
         <h3>头像</h3>
         <AvatarEditor upload={actions.uploadAvatar} errorText={(e) => profileErrorText("avatar", e)} />
         <NameForm account={account} />
-        <HandleForm account={account} />
+        <HandleForm account={account} availableAt={told.handleAt} setAvailableAt={(handleAt) => setTold((was) => ({ ...was, handleAt }))} reload={read} />
         <h3>账号</h3>
-        <KV rows={[["邮箱", account.email ?? ""]]} />
-        <p className="muted">邮箱不能修改。</p>
+        <KV rows={[["邮箱", <>{account.email ?? ""}{told.emailChangeable && <> <ChangeEmail /></>}</>]]} />
         {signOut && (
           <div className="stack-actions row-actions">
             <Btn onClick={() => navigate("/forgot")}>修改密码</Btn>
@@ -450,6 +446,7 @@ function ProfilePage() {
             <DeleteAccount />
           </div>
         )}
+        <SignedInDevices />
       </div>
     </section>
   );

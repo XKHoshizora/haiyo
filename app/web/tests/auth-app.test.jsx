@@ -962,15 +962,32 @@ describe("forgot and reset password", () => {
   });
 
   it("修改密码, signed in: the same page by its own name, my address already in its box; the way back is into the app", async () => {
-    const api = fakeApi({ getMe: vi.fn(async () => ({ ...ANN, email: "ann@x.com" })) });
+    // (Changed since this page was loaded, on another device: what the account has now is read as the page opens.)
+    const api = fakeApi({ getMe: vi.fn(async () => ({ ...ANN, email: "ann.new@x.com" })).mockResolvedValueOnce({ ...ANN, email: "ann@x.com" }) });
     at("/forgot");
     mount(api);
     await screen.findByRole("heading", { name: "修改密码" });
-    expect(screen.getByLabelText("邮箱").value).toBe("ann@x.com");
+    await waitFor(() => expect(screen.getByLabelText("邮箱").value).toBe("ann.new@x.com"));
     expect(screen.getByRole("link", { name: "进入应用" })).toBeTruthy();
     submit("发送重置邮件");
     await screen.findByRole("heading", { name: "请查收邮箱" });
-    expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "ann@x.com" });
+    expect(api.requestPasswordReset).toHaveBeenCalledWith({ email: "ann.new@x.com" });
+  });
+
+  it("修改密码: an address that could not be read, or is read after I typed one, leaves the box as it is", async () => {
+    const reading = deferred();
+    const api = fakeApi({ getMe: vi.fn(() => reading.promise).mockResolvedValueOnce(ANN) });
+    at("/forgot");
+    mount(api);
+    await screen.findByRole("heading", { name: "修改密码" });
+    typeInto("邮箱", "typed@x.com");
+    await act(async () => reading.resolve({ ...ANN, email: "ann@x.com" }));
+    expect(screen.getByLabelText("邮箱").value).toBe("typed@x.com");
+    cleanup();
+    at("/forgot");
+    mount(fakeApi({ getMe: vi.fn(async () => Promise.reject(new ApiError(0, "network_error"))).mockResolvedValueOnce(ANN) }));
+    await screen.findByRole("heading", { name: "修改密码" });
+    expect(screen.getByLabelText("邮箱").value).toBe("");
   });
 
   it.each([outApi, fakeApi])("forgot: when the page could not learn whether the site sends mail, it promises none and names the other way", async (createApi) => {
@@ -1022,7 +1039,7 @@ describe("forgot and reset password", () => {
     cleanup();
     at("/forgot");
     mount(outApi(noMail));
-    await screen.findByText("输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。");
+    await screen.findByText("输入登录用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。");
   });
 
   it("forgot: rate_limited is shown instead", async () => {
@@ -1064,6 +1081,28 @@ describe("forgot and reset password", () => {
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
     await screen.findByRole("button", { name: "登录" });
     expect([place(), window.history.length]).toEqual(["/signin", entries]);
+  });
+
+  it("reset by the link that changes the e-mail back: the address to sign in with from now on is named", async () => {
+    at("/reset-password?token=tok-back");
+    mount(outApi({ resetPassword: vi.fn(async () => ({ status: true, email: "old@x.com", disconnected: true })) }));
+    await screen.findByRole("button", { name: "重置密码" });
+    typeInto("新密码", "a-long-new-password");
+    submit("重置密码");
+    await screen.findByText("密码已重置，请用新密码登录。登录邮箱已换回 old@x.com，请用它登录。之前连接的电脑和助手也已断开，登录后需要重新连接。");
+  });
+
+  it("…whose address is another account's by now: says what to do first, and the same link is sent again after it", async () => {
+    const resetPassword = vi.fn(async () => ({ status: true, email: "old@x.com" })).mockRejectedValueOnce(new ApiError(400, "email_taken"));
+    at("/reset-password?token=tok-back");
+    mount(outApi({ resetPassword }));
+    await screen.findByRole("button", { name: "重置密码" });
+    typeInto("新密码", "a-long-new-password");
+    submit("重置密码");
+    await screen.findByText(/先登录那个账号，把它换成别的邮箱，再来用这个链接/);
+    submit("重置密码");
+    await screen.findByText(/登录邮箱已换回 old@x.com/);
+    expect(resetPassword.mock.calls.map(([body]) => body.token)).toEqual(["tok-back", "tok-back"]);
   });
 
   it("reset done where I am signed in: its page stays though the reset ended that session, and is not found again after going elsewhere", async () => {

@@ -1,5 +1,5 @@
 import { useMounted } from "../ui/lifecycle.js";
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { PRODUCT_NAME, titled } from "../brand.js";
 import { BrandMark, Btn, Field, Notice, TextLink, focusInvalid } from "../ui/primitives.jsx";
 import { fieldOf, messageFor, needsRegistration, verifyMessage } from "./errors.js";
@@ -75,6 +75,8 @@ function useAuthForm({ initial, rules: fieldRules, submit, noMail = false }) {
     setValues((v) => ({ ...v, [name]: value }));
     setErrors((current) => (current[name] ? { ...current, [name]: undefined } : current));
   };
+  /** Puts `value` in a box nobody has typed in yet. */
+  const fill = useCallback((name, value) => setValues((v) => (v[name] === "" ? { ...v, [name]: value } : v)), []);
   const bind = (name) => ({ name, value: values[name], onChange: (e) => set(name, e.target.value) });
   /** A checkbox's props (its value is true or false). */
   const bindCheck = (name) => ({ name, checked: values[name] === true, onChange: (e) => set(name, e.target.checked) });
@@ -107,7 +109,7 @@ function useAuthForm({ initial, rules: fieldRules, submit, noMail = false }) {
     }
   };
 
-  return { values, errors, formError, busy, set, bind, bindCheck, onSubmit, formRef };
+  return { values, errors, formError, busy, set, fill, bind, bindCheck, onSubmit, formRef };
 }
 
 /**
@@ -391,18 +393,25 @@ export function Verify({ api, error, signedIn }) {
   );
 }
 
-/** The way to a new password, by a link in a mail: 忘记密码, and 修改密码 for whoever is signed in (`email`: theirs, in the box already). */
-export function Forgot({ api, signedIn, email: mine = "" }) {
+/**
+ * The way to a new password, by a link in a mail: 忘记密码, and 修改密码 for whoever is signed in, their address in the box already — read as
+ * the page opens: it may have been changed since they signed in, here or on another device.
+ */
+export function Forgot({ api, signedIn }) {
   const [sent, setSent] = useState(false);
   const mailDelivered = useMailDelivered(api);
   const form = useAuthForm({
-    initial: { email: mine },
+    initial: { email: "" },
     rules: { email: rules.email },
     submit: async ({ email }) => {
       await api.requestPasswordReset({ email: email.trim() });
       setSent(true);
     },
   });
+  const { fill } = form;
+  useEffect(() => {
+    if (signedIn) api.getMe().then((me) => fill("email", me?.email ?? ""), () => {});
+  }, [api, signedIn, fill]);
   const footer = signedIn ? <Link to="/">进入应用</Link> : <Link to="/signin">回到登录</Link>;
   if (sent) {
     return (
@@ -421,7 +430,7 @@ export function Forgot({ api, signedIn, email: mine = "" }) {
   return (
     <AuthCard
       title={signedIn ? "修改密码" : "忘记密码"}
-      lead={mailDelivered === false ? "输入注册时用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : signedIn && mailDelivered ? "设置新密码的链接会发到你的邮箱。" : "输入注册时用的邮箱。"}
+      lead={mailDelivered === false ? "输入登录用的邮箱。这个站点不发送邮件，提交后请向管理员索取重置链接。" : signedIn && mailDelivered ? "设置新密码的链接会发到你的邮箱。" : "输入登录用的邮箱。"}
       footer={footer}
     >
       <FormBody form={form} submitLabel="发送重置邮件">
@@ -458,7 +467,7 @@ export function ResetPassword({ api, signedIn, done, onDone, onSignIn }) {
   if (done) {
     return (
       <AuthCard title="密码已重置" footer={<Link to="/signin" go={onSignIn} primary>去登录</Link>}>
-        <Notice tone="ok">密码已重置，请用新密码登录。{done.disconnected ? "之前连接的电脑和助手也已断开，登录后需要重新连接。" : null}</Notice>
+        <Notice tone="ok">密码已重置，请用新密码登录。{done.email ? `登录邮箱已换回 ${done.email}，请用它登录。` : null}{done.disconnected ? "之前连接的电脑和助手也已断开，登录后需要重新连接。" : null}</Notice>
       </AuthCard>
     );
   }

@@ -43,6 +43,7 @@ import {
   searchedEntries,
   applyGroupRun,
   applyModels,
+  applyMyEmail,
   applyMyHandle,
   applyMyName,
   applyNewerInWindow,
@@ -2325,9 +2326,23 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         after: (stored) => calledNow(realId(ME), applyMyHandle(getModel(), stored)),
         text: (error) => profileErrorText("handle", error),
       }),
-    /** value: when my handle may change again (an ISO time), or null when it may now (`GET /api/me`). */
-    loadHandleChange: () =>
-      attempt(() => api.getMe(), { map: (me) => (typeof me?.handleChangeAvailableAt === "string" ? me.handleChangeAvailableAt : null), text: commonErrorText }),
+    /**
+     * What `GET /api/me` says of my account and the sync does not. value: `handleAt`, when my handle may change again (an ISO time; null when
+     * it may now), and `emailChangeable`, whether my e-mail can be changed here (not on a site that sends no mail).
+     */
+    loadProfile: () =>
+      attempt(() => api.getMe(), {
+        map: (me) => ({ handleAt: typeof me?.handleChangeAvailableAt === "string" ? me.handleChangeAvailableAt : null, emailChangeable: me?.emailChangeable === true }),
+        text: commonErrorText,
+      }),
+    /** 更换邮箱: my password, and a code goes to `email`; then the code, and it is my address at once. A refusal's text is `profileErrorText("email")`'s. */
+    askEmailChange: (email, password) => attempt(() => api.askEmailChange(email, password), { text: (error) => profileErrorText("email", error) }),
+    confirmEmailChange: (code) =>
+      attempt(() => api.confirmEmailChange(code), { map: (res) => res.email, after: (email) => setModel(applyMyEmail(getModel(), email)), text: (error) => profileErrorText("email", error) }),
+    /** 登录的设备: value the list, this one first (api/routes.js). */
+    loadDevices: () => attempt(() => api.listDevices(), { map: (res) => res.devices, text: commonErrorText }),
+    endDevice: (id) => attempt(() => api.endDevice(id), { text: commonErrorText }),
+    endOtherDevices: () => attempt(() => api.endOtherDevices(), { text: commonErrorText }),
     /**
      * 删除账号 with my password: value when it becomes final (an ISO time). Every session of mine has ended with it: the caller signs out
      * here too. A refusal's text is `profileErrorText("delete")`'s (`wrong_password`).

@@ -30,9 +30,20 @@ export const deleteAccount = (password) => request("POST", "/api/me/delete", { p
 export const mayDownloadMyData = () => request("GET", "/api/me/data");
 /** The zip itself, made while it is sent: for the browser to save, never for `request`. */
 export const MY_DATA_URL = "/api/me/data.zip";
+/**
+ * Changing the address I sign in with: a code goes to the new one → {ok: true}, the same whoever has that address (403 wrong_password,
+ * 400 same_email), and the code makes the change → {email} (400 wrong_code).
+ */
+export const askEmailChange = (email, password) => request("POST", "/api/me/email", { email, password });
+export const confirmEmailChange = (code) => request("POST", "/api/me/email/confirm", { code });
+/** Where I am signed in, this one first → {devices: [{id, current, system, browser, app, inUse, lastUsedAt}]}. */
+export const listDevices = () => request("GET", "/api/me/devices");
+/** Signs one of the others out (404 when it is not, any more), or all of them. */
+export const endDevice = (id) => request("DELETE", `/api/me/devices/${seg(id)}`);
+export const endOtherDevices = () => request("POST", "/api/me/devices/end-others");
 export const verifyEmail = (token) => request("GET", withQuery("/api/auth/verify-email", { token }));
 export const requestPasswordReset = (body) => request("POST", "/api/auth/request-password-reset", body); // {email, redirectTo?}
-export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token} → {status, disconnected?}
+export const resetPassword = (body) => request("POST", "/api/auth/reset-password", body); // {newPassword, token} → {status, disconnected?, email?: the address it changed back to}; 400 email_taken
 /**
  * No session needed. The page learns whether mail is delivered and terms are required, how many attachments a message
  * can carry, the file size limit in bytes, and the key a browser's notifications are registered with (`webPushKey`).
