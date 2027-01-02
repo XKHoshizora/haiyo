@@ -207,10 +207,14 @@ export function MemberList({ conv, title, onPick = null, onOpen, beside = null, 
   });
   return (
     <Modal title={title} steady={many} footer={footer} onClose={onClose}>
-      {/* (On a touch screen the box waits for a tap: the keyboard would cover the names.) */}
-      {many && <SearchField value={query} onChange={setQuery} label="搜索成员" focused={!touch} />}
-      {/* (Said as the chat's head says it: nobody is labelled a person.) */}
-      {both && <Pills options={[["all", "全部"], ["person", `${ids.length - agents} 人`], ["agent", `${agents} 个 Agent`]]} value={kind} onChange={setKind} label="看哪些成员" />}
+      {many && (
+        <div className="member-tools">
+          {/* (On a touch screen the box waits for a tap: the keyboard would cover the names.) */}
+          <SearchField value={query} onChange={setQuery} label="搜索成员" focused={!touch} />
+          {/* (Said as the chat's head says it: nobody is labelled a person.) */}
+          {both && <Pills options={[["all", "全部"], ["person", `${ids.length - agents} 人`], ["agent", `${agents} 个 Agent`]]} value={kind} onChange={setKind} label="看哪些成员" />}
+        </div>
+      )}
       {shown.length === 0 && <p className="muted" role="status">没有匹配的成员</p>}
       <ul className="member-rows people-rows member-list">
         {shown.map((id) => {

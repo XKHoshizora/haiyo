@@ -6,7 +6,7 @@
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, mailLink, mintInvite, newIdentity } from "./support/accounts.mjs";
 import { addApi, agentApi, groupApi, hanTag } from "./support/tools.mjs";
-import { chatPane, goTo, listRow, openAgentDetail, rail } from "./support/app.mjs";
+import { chatPane, goTo, listRow, memberFace, openAgentDetail, rail } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
 import { judgeStub } from "./support/judge-stub.mjs";
 import { integShot as shot } from "./support/shots.mjs";
@@ -137,7 +137,7 @@ test("a group's member is a button of its own: the Agent's card by its id, and t
   await listRow(bo.page, group.title).first().click();
   await chatPane(bo.page, group.title).getByRole("button", { name: "群资料" }).click();
   const page = bo.page.getByRole("region", { name: "群资料" });
-  const member = (name) => page.locator(".member-rows li").filter({ hasText: name }).getByRole("button").filter({ hasText: name });
+  const member = (name) => memberFace(page, name).getByRole("button");
   await expect(member(open.name)).toBeVisible();
   await tall(member(open.name));
   expect(await noSideways(bo.page)).toBe(true);

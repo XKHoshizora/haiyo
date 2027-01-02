@@ -174,12 +174,32 @@ export async function addMemberUi(page, title, name) {
   await closeGroupProfile(page, title, profile);
 }
 
-/** 群资料 → the member named `name` → 移除 → 确认移除 (the creator only). */
+/** The face on an open 群资料 whose name is exactly `name`. */
+export const memberFace = (profile, name) => profile.locator(".member-grid li").filter({ has: profile.page().getByText(name, { exact: true }) });
+
+/** 群资料 → 查看全部: the dialog that lists everybody in the group. */
+export async function openEverybody(page, profile) {
+  await profile.getByRole("button", { name: /^查看全部/ }).click();
+  const list = page.getByRole("dialog", { name: /^群成员/ });
+  await expect(list).toBeVisible();
+  return list;
+}
+
+/** 群资料 → 移出 → the member named `name`: the question about them (the creator only). The list stays open under it, for the next one. */
+export async function askToTakeOut(page, profile, name) {
+  const list = page.getByRole("dialog", { name: "移出成员" });
+  if (!(await list.isVisible())) await profile.getByRole("button", { name: "移出成员" }).click();
+  await list.getByRole("button", { name: `移出${name}`, exact: true }).click();
+  return page.getByRole("dialog", { name: `移出${name}` });
+}
+export const closeTakeOut = (page) => page.getByRole("dialog", { name: "移出成员" }).getByRole("button", { name: "完成" }).click();
+
+/** 群资料 → 移出 → the member named `name` → 确认移出 (the creator only). */
 export async function removeMemberUi(page, title, name) {
   const profile = await openGroupProfile(page, title);
-  await profile.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "移除" }).click();
-  await page.getByRole("dialog", { name: `移除${name}` }).getByRole("button", { name: "确认移除" }).click();
+  await (await askToTakeOut(page, profile, name)).getByRole("button", { name: "确认移出" }).click();
   await expect(page.getByRole("status").filter({ hasText: `已将${name}移出群聊` })).toBeVisible();
+  await closeTakeOut(page);
   await closeGroupProfile(page, title, profile);
 }
 
