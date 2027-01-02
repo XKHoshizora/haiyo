@@ -2359,7 +2359,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), uuid()))),
     // social
     lookupPrincipal: (handle) => callNaming(() => api.lookupPrincipal(handle)),
-    sendFriendRequest: (handle) => call(() => api.sendFriendRequest(handle), () => request({ social: true }), staleSocial),
+    sendFriendRequest: (handle, note) => call(() => api.sendFriendRequest(handle, ...(note ? [note] : [])), () => request({ social: true }), staleSocial),
     acceptFriendRequest: (requestId) =>
       call(
         () => api.acceptFriendRequest(requestId),

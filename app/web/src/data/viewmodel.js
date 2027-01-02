@@ -2139,7 +2139,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
   const relations = {};
   const blocks = [];
   if (social) {
-    const request = (r, status) => ({ status, at: formatAt(timeOf(r.createdAt), now), requestId: r.id, createdAt: r.createdAt, expiresAt: r.expiresAt });
+    const request = (r, status) => ({ status, at: formatAt(timeOf(r.createdAt), now), requestId: r.id, createdAt: r.createdAt, expiresAt: r.expiresAt, ...(r.note ? { note: r.note } : {}) });
     for (const f of social.friends) relations[`${ME}|${f.id}`] = { status: "established" };
     for (const r of social.outgoing) relations[`${ME}|${r.principal.id}`] = request(r, "pending");
     for (const r of social.incoming) relations[`${r.principal.id}|${ME}`] = request(r, "incoming");

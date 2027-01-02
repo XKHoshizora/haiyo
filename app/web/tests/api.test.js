@@ -101,6 +101,7 @@ const table = [
   ["agentCard", () => routes.agentCard(ID), "GET", `/api/principals/agent-card/${ID}`, undefined],
   ["getSocial", () => routes.getSocial(), "GET", "/api/social", undefined],
   ["sendFriendRequest", () => routes.sendFriendRequest("bob"), "POST", "/api/friend-requests", { handle: "bob" }],
+  ["sendFriendRequest (with a sentence)", () => routes.sendFriendRequest("bob", "你好"), "POST", "/api/friend-requests", { handle: "bob", note: "你好" }],
   ["getFriendRequest", () => routes.getFriendRequest(ID), "GET", `/api/friend-requests/${ID}`, undefined],
   ["acceptFriendRequest", () => routes.acceptFriendRequest(ID), "POST", `/api/friend-requests/${ID}/accept`, undefined],
   ["rejectFriendRequest", () => routes.rejectFriendRequest(ID), "POST", `/api/friend-requests/${ID}/reject`, undefined],

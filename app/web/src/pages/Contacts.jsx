@@ -33,6 +33,7 @@ import { StartHere } from "./StartHere.jsx";
 import { ListHeader, SearchBox } from "./ChatList.jsx";
 import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AddFriendModal } from "./AddFriendModal.jsx";
+import { AskFriend } from "./AskFriend.jsx";
 import { useAction, useNow } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { FaceButton } from "./FaceButton.jsx";
@@ -67,20 +68,11 @@ export function addressBookEmpty(state) {
 
 /** 添加好友 (重新添加, when I asked and it lapsed): asks this person to be my friend. On their card, and over a chat with somebody who is no friend any more. */
 function AddFriendBtn({ id, ...rest }) {
-  const { state, dispatch, actions } = useStore();
-  const { busy, run } = useAction();
-  /** Asked, and not in the list of requests yet: pressed once more it would only be refused. */
-  const [asked, setAsked] = useState(false);
-  const ask = async () => {
-    const res = await run("apply", () => actions.sendFriendRequest(entity(state, id).handle.replace(/^@/, "")), (e) => friendErrorText("sendRequest", e));
-    if (!res.ok) return;
-    setAsked(true);
-    dispatch({ type: "toast", text: "好友申请已发送" });
-  };
+  const { state } = useStore();
   return (
-    <Btn variant="primary" {...rest} disabled={rest.disabled || asked || busy !== null} onClick={ask}>
-      <UserPlus size={16} aria-hidden="true" /> {busy !== null ? "发送中…" : requestWith(state, id)?.mine ? "重新添加" : "添加好友"}
-    </Btn>
+    <AskFriend key={id} person={{ id, handle: entity(state, id).handle.replace(/^@/, "") }} icon={<UserPlus size={16} aria-hidden="true" />} {...rest}>
+      {requestWith(state, id)?.mine ? "重新添加" : "添加好友"}
+    </AskFriend>
   );
 }
 
@@ -91,7 +83,7 @@ export function FriendAgain({ id }) {
   const rel = relationOf(state, id, now);
   // (Before friends and requests are read nothing is known of a request.)
   if (!state.socialLoaded || rel === "friend" || iBlocked(state, id)) return null;
-  if (rel === null) return <AddFriendBtn id={id} small />;
+  if (rel === null) return <AddFriendBtn id={id} plain small />;
   if (rel === "outgoing") return <Tag tone={REL.outgoing[1]}>{REL.outgoing[0]}</Tag>;
   return <Btn small variant="primary" onClick={() => dispatch({ type: "nav", patch: { section: "contacts", contactId: id, pane: "main" } })}>查看好友申请</Btn>;
 }
@@ -176,8 +168,8 @@ export function ContactsList() {
                 </span>
                 <span className="row-sub">
                   <span className="row-preview">
-                    {/* (A lapsed one says so once, in its tag.) */}
-                    {r.kind === "incoming" ? "申请添加你为好友" : "你发起的申请"}{lapsed(r) ? "" : ` · ${expiryText(r.expiresAt, now, r.createdAt)}`}
+                    {/* (What somebody wrote to me stands for the rest. A lapsed one says so once, in its tag.) */}
+                    {r.kind === "incoming" && r.note ? r.note : `${r.kind === "incoming" ? "申请添加你为好友" : "你发起的申请"}${lapsed(r) ? "" : ` · ${expiryText(r.expiresAt, now, r.createdAt)}`}`}
                   </span>
                 </span>
               </span>
@@ -317,6 +309,7 @@ export function ContactCard() {
                 <p className="muted">{lapsed ? request.at : `${request.at} · ${expiryText(request.expiresAt, now, request.createdAt)}`}</p>
               </div>
               {lapsed ? <Tag tone="muted">{LAPSED}</Tag> : <Tag tone={REL[rel][1]}>{REL[rel][0]}</Tag>}
+              {request.note && <p className="request-note">{request.mine ? `你写的：${request.note}` : request.note}</p>}
               <div className="member-actions">
                 {rel === "outgoing" && (
                   <Btn small disabled={busy !== null} onClick={() => go("withdraw", () => actions.withdrawFriendRequest(request.requestId), "withdraw", "已撤回申请")}>
@@ -340,7 +333,7 @@ export function ContactCard() {
         {!rel && (
           <div className="contact-main">
             {!lapsed && <p className="muted">你们现在不是好友。</p>}
-            <AddFriendBtn id={id} className="contact-go" disabled={Boolean(applyReason)} reason={applyReason} />
+            <AddFriendBtn id={id} className="contact-go" reason={applyReason} />
             <Reason>{applyReason}</Reason>
           </div>
         )}

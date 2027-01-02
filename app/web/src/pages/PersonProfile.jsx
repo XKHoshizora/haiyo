@@ -5,12 +5,11 @@
 import React, { useEffect, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ReadFailure } from "./ReadFailure.jsx";
-import { friendErrorText } from "../data/errorTexts.js";
 import { ME } from "../data/identities.js";
 import { accountOf, isAgent, nameOf, shownNameOf } from "../state/selectors.js";
 import { accountLine, dealtWith, directConvWith, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
-import { useAction } from "./useAction.js";
+import { AskFriend } from "./AskFriend.jsx";
 import { BlockAndReport, BlockModal } from "./BlockModal.jsx";
 import { AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents } from "./AgentCard.jsx";
 import { FaceButton } from "./FaceButton.jsx";
@@ -40,23 +39,18 @@ export function openPersonChat(state, dispatch, actions, id) {
 }
 
 /**
- * The one thing to do with `person` ({id, handle}): 发消息 with a friend, as on their card in the address book; 发送好友申请 to anyone else.
+ * The one thing to do with `person` ({id, handle}): 发消息 with a friend, as on their card in the address book; 发送好友申请 to anyone else,
+ * with the field for a sentence over it (AskFriend.jsx).
  * Disabled, with the reason as its title, when it cannot be done (the caller shows `whyNot` under it). `action`: the `useAction()` of the
  * dialog it is in, when one action at a time is the dialog's (the add dialog's 查找 waits for it too). `onOpen()`: the chat opens (the
  * dialogs it is in close).
  */
 export function PersonButton({ person, action, onOpen }) {
   const { state, actions, dispatch } = useStore();
-  const own = useAction();
-  const { busy, run } = action ?? own;
   const reason = whyNot(state, person);
-  const send = async () => {
-    const res = await run("send", () => actions.sendFriendRequest(person.handle), (e) => friendErrorText("sendRequest", e));
-    if (res.ok) dispatch({ type: "toast", text: "好友申请已发送" });
-  };
   if (relationOf(state, person.id) === "friend") {
     return (
-      <Btn small variant="primary" disabled={Boolean(reason) || busy !== null} reason={reason} onClick={() => {
+      <Btn small variant="primary" disabled={Boolean(reason) || Boolean(action?.busy)} reason={reason} onClick={() => {
         onOpen();
         openPersonChat(state, dispatch, actions, person.id);
       }}>
@@ -65,9 +59,9 @@ export function PersonButton({ person, action, onOpen }) {
     );
   }
   return (
-    <Btn small variant="primary" disabled={Boolean(reason) || busy !== null} reason={reason} onClick={send}>
-      {busy === "send" ? "发送中…" : "发送好友申请"}
-    </Btn>
+    <AskFriend key={person.id} person={person} action={action} reason={reason} small>
+      发送好友申请
+    </AskFriend>
   );
 }
 
