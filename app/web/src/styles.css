@@ -1894,6 +1894,13 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .modal-foot .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; padding-top: 8px; padding-bottom: 8px; }
 /* (What takes something away stands apart from the two that close the dialog.) */
 .modal-foot .foot-first { margin-inline-end: auto; }
+/* 我的二维码 (pages/MyQrCard.jsx): who it is, the code, what to do with it, in one middle line; its two buttons share the foot. The code's black
+   and white are the drawing's own, in both themes; only the thin edge round its white is the page's. */
+.modal:has(> .modal-body > .my-qr) { width: min(400px, 100%); }
+.modal:has(> .modal-body > .my-qr) > .modal-foot > .btn { flex: 1; }
+.my-qr { display: flex; flex-direction: column; align-items: center; padding-top: 4px; text-align: center; }
+.my-qr > strong { max-width: 100%; margin-top: 10px; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.my-qr-code { display: block; max-width: 100%; height: auto; margin: 16px 0 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); }
 .modal-wide { width: min(640px, 100%); }
 .modal-steady { height: 640px; }
 .modal-steady > .modal-body { flex: 1; }

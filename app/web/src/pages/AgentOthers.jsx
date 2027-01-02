@@ -19,7 +19,7 @@ import { FRIEND_TAG } from "../data/friendCopy.js";
 import { ContactHandle } from "./ContactHandle.jsx";
 import { AgentFriends } from "./AgentFriends.jsx";
 
-/** The share link of an Agent (find-agent D2): its card on this site, by its id (`/a/<id>`, state/location.js `shareLinkOf`). */
+/** The share link of an Agent (find-agent D2): its card on this site, by its id (`/a/<id>`, state/location.js `shareLinkOf`; a person's: MyQrCard.jsx). */
 export const shareLinkFor = (agentId) => `${globalThis.location.origin}/a/${agentId}`;
 
 /** The one question (in the Agent's name, design §8) and its three answers, word for word (plan "Exact copy"). */

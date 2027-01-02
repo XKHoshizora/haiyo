@@ -117,7 +117,7 @@ export const APP_CLASSES = new Set(
   list-col list-head list-note list-title lookup-rows lookup-words main-col md md-code md-copy md-grow md-host md-link md-note md-plain md-table md-text
   member-actions member-body member-open member-rows member-grid member-tile member-list member-tools members-head my-agents-here tile-face tile-name tile-act people-rows contact-main contact-go contact-quiet quiet-action quiet-danger start-here start-line start-actions in-list row-skeleton rows-skeleton sk-face sk-lines mention-copied mention-empty mention-heading mention-picker mention-shown menu menu-anchor messages mine
   mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-steady modal-wide model-panel msg msg-action msg-again msg-copy msg-divider msg-foot msg-lookups msg-main msg-meta msg-offers msg-time msg-via msg-via-name msg-via-row
-  msg-system muted n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
+  msg-system muted my-qr my-qr-code n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
   order-list owner pad page page-body persona-card pick-words picture-again pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows remark-real remark-rows reply-chip reply-points row row-account row-actions row-body
   row-name row-preview hit-sender row-sub row-top rows rows-empty rows-label rows-note rows-setting run-status screen screen-bar screen-body screen-human search send

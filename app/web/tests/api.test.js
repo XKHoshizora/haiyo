@@ -99,6 +99,7 @@ const table = [
   ["searchPrincipals (exact)", () => routes.searchPrincipals("@ann_li", { exact: true }), "GET", "/api/principals/search?q=%40ann_li&exact=1", undefined],
   ["searchPrincipals (not exact)", () => routes.searchPrincipals("ann", { exact: false }), "GET", "/api/principals/search?q=ann", undefined],
   ["agentCard", () => routes.agentCard(ID), "GET", `/api/principals/agent-card/${ID}`, undefined],
+  ["personCard", () => routes.personCard(ID), "GET", `/api/principals/person-card/${ID}`, undefined],
   ["getSocial", () => routes.getSocial(), "GET", "/api/social", undefined],
   ["sendFriendRequest", () => routes.sendFriendRequest("bob"), "POST", "/api/friend-requests", { handle: "bob" }],
   ["getFriendRequest", () => routes.getFriendRequest(ID), "GET", `/api/friend-requests/${ID}`, undefined],

@@ -1661,8 +1661,10 @@ describe("session lifecycle", () => {
   });
 });
 
-describe("a share link opened signed out (find-agent D3): its page after the sign-in, the sign-up and the terms", () => {
-  const LINK = "/a/00000000-0000-4000-8000-0000000000b6";
+describe.each([
+  ["an Agent's", "/a/00000000-0000-4000-8000-0000000000b6"],
+  ["a person's, as in their QR code", "/u/00000000-0000-4000-8000-0000000000a7"],
+])("a share link (%s) opened signed out (find-agent D3): its page after the sign-in, the sign-up and the terms", (_whose, LINK) => {
   const signInApi = (over) => fakeApi({ getMe: vi.fn().mockRejectedValueOnce(SIGNED_OUT()).mockResolvedValue(ANN), ...over });
   const signIn = async () => {
     typeInto("邮箱", "ann@x.com");

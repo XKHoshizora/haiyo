@@ -30,6 +30,7 @@ import { ContactsList, ContactCard } from "./pages/Contacts.jsx";
 import { AgentsList, AgentMain } from "./pages/Agents.jsx";
 import { SettingsList, SettingsMain } from "./pages/Settings.jsx";
 import { SharedAgent } from "./pages/AgentCard.jsx";
+import { SharedPerson } from "./pages/SharedPerson.jsx";
 import { StartHere } from "./pages/StartHere.jsx";
 import { AddFriendModal } from "./pages/AddFriendModal.jsx";
 import { useNow } from "./pages/useAction.js";
@@ -407,8 +408,9 @@ export default function Shell() {
       <PickWordsHost />
       <ForwardHost />
       <NewTopicHost />
-      {/* A share link's Agent (`/a/<id>`): its card over the list (pages/AgentCard.jsx). */}
+      {/* A share link's Agent (`/a/<id>`) or person (`/u/<id>`): the card or the profile over the list. */}
       <SharedAgent />
+      <SharedPerson />
       <RefetchLapsed />
       <IconNumber />
       <ReadNotifications />

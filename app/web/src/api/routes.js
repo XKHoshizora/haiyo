@@ -86,6 +86,8 @@ export const searchPrincipals = (q, { exact = false, signal } = {}) =>
  * minute it shares with the search's suggestions.
  */
 export const agentCard = (agentId) => request("GET", `/api/principals/agent-card/${seg(agentId)}`);
+/** A person by their account's id (the link in their QR code, `/u/<id>`) → `lookupPrincipal`'s answer, its 404 and its 30 a minute. */
+export const personCard = (id) => request("GET", `/api/principals/person-card/${seg(id)}`);
 
 // ───────── social
 export const getSocial = () => request("GET", "/api/social");
