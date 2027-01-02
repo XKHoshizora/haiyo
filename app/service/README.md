@@ -5679,7 +5679,7 @@ picked, and the message that would carry it is refused.
 ```jsonc
 {
   "friends":   [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0 }],   // by handle
-  "incoming":  [{ "id": "<request id>", "principal": { "id", "handle", "displayName", "avatarVersion" }, "createdAt": "…", "expiresAt": "…" }],
+  "incoming":  [{ "id": "<request id>", "principal": { "id", "handle", "displayName", "avatarVersion" }, "createdAt": "…", "expiresAt": "…", "note"?: "…" }],
   "outgoing":  [ /* the same shape; principal is the recipient */ ],             // both newest first
   "blocked":   [{ "id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent" }],     // whom you blocked, by handle (an Agent by its full handle; a deleted Agent is not listed)
   "blockedBy": []                                                                                  // always empty (pages opened before 2026-12-24 read it)
@@ -5689,11 +5689,14 @@ picked, and the message that would carry it is refused.
 `incoming` and `outgoing` are the requests that can still be answered, and for 7 days after its deadline
 (`LAPSED_SHOWN_DAYS`) one nobody answered: its `expiresAt` is past, the client reads 已过期 and offers to ask again. Such a
 one is listed for both only while it is the last request between the two, and not to somebody who blocked the other; it
-counts in no number. Refetch on a `social` push.
+counts in no number. `note` is the sentence its sender wrote with it, for the two of them alone; absent when there is none.
+Refetch on a `social` push.
 
 #### `POST /api/friend-requests`
 
-*Session: required.* Body: `handle` (as for lookup). → 201 `{"id": "<request id>"}`. The request expires after
+*Session: required.* Body: `handle` (as for lookup), and optionally `note`: one line of at most 50 characters
+(`REQUEST_NOTE_MAX`; the rule of a 备注名, white space alone is as none) that both read in `GET /api/social`, locked like a
+message's words, never in a push, and not to be changed once sent. → 201 `{"id": "<request id>"}`. The request expires after
 three days (`REQUEST_TTL_HOURS`).
 
 - Errors: 404 `not_found` (no such handle), 400 `invalid_request` (yourself), 403 `blocked` (you blocked them), 403
@@ -8337,7 +8340,7 @@ same counters. It carries `{"aps": {"alert": {"title": "Haiyo", "body": "<body>"
 "requests", "badge"?: <n>}, "path": "/contacts", "c": "00000000-0000-0000-0000-000000000000"}` with
 `apns-collapse-id: requests`. A shell reading only `c` forwards the nil UUID as a chat path. The web recognises it as
 the requests list, including links to Agent friendships. The body by the person's choice (above): `none` —
-「你有新的申请」; `full` and `sender` (a request has no words of its own) — of the newest
+「你有新的申请」; `full` and `sender` (alike: the sentence sent with a friend request is not in it) — of the newest
 request it stands for that still waits for them, read when it is sent (`push/alert.ts` `requestAlert`), what their own list
 shows of it: a friend request 「{name} 想加你为好友」, an add of one of their Agents 「{name} 想加你的 {Agent}」 (the subject, a
 person or an Agent, by the reader's 备注名 for it when they gave one, else its display name). None still waiting: 「你有新的申请」.

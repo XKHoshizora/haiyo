@@ -4,7 +4,7 @@ import { z } from "zod";
 import { announceEnded } from "../agents/group-leave.ts";
 import { personEndingsOn } from "../errands/person-reach.ts";
 import { socialConversationsBetween } from "./agent-contacts.ts";
-import { uuidParam } from "../schemas.ts";
+import { requestNote, uuidParam } from "../schemas.ts";
 import type { Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
@@ -40,6 +40,7 @@ const requestEntry = z.object({
   principal: publicPrincipal,
   createdAt: z.string(),
   expiresAt: z.string(),
+  note: z.string().optional(),
 });
 const ok = z.object({ ok: z.literal(true) });
 const empty = z.object({});
@@ -108,6 +109,7 @@ export function registerSocialRoutes(app: FastifyInstance): void {
             .max(100)
             .transform((s) => s.toLowerCase())
             .pipe(z.string().regex(HANDLE_PATTERN)),
+          note: requestNote.optional(),
         }),
         response: { 201: z.object({ id: z.string() }) },
       },
@@ -120,7 +122,7 @@ export function registerSocialRoutes(app: FastifyInstance): void {
       if (!target) throw new AppError(404, "not_found");
       if (target.id === me.id) throw new AppError(400, "invalid_request");
       // A refusal (already friends, a request pending either way, a block) is thrown by `run`: past it, this call made the request.
-      const r = await run(req, (t) => sendRequest(t, me.id, target.id), () => [me.id, target.id]);
+      const r = await run(req, (t) => sendRequest(t, me.id, target.id, req.body.note ?? null), () => [me.id, target.id]);
       // After the commit: the recipient's phone is told someone waits for their answer (src/push/notify.ts; never waited for).
       app.push.requestWaiting({ friendRequestId: r.id });
       return reply.code(201).send({ id: r.id });

@@ -158,6 +158,7 @@ export const WORDS_PLAN: readonly WordsEntry[] = [
   { table: "persona_proposals", columns: ["persona", "intro", "field", "appellation", "about", "kept_appellation", "not_kept"], act: "whole", lock: "locked", why: "a draft of what an Agent is, for its owner alone" },
   { table: "agent_appellations", columns: ["appellation"], act: "whole", lock: "locked", why: "what an Agent calls somebody" },
   { table: "contact_remarks", columns: ["remark"], act: "whole", lock: "locked", why: "what somebody calls a contact, for themselves alone" },
+  { table: "friend_requests", columns: ["note"], act: "whole", lock: "locked", why: "what was written with a friend request, for the two of them alone" },
   { table: "tell_permits", columns: ["called", "matter", "words"], act: "whole", lock: "locked", why: "whom their Agents may tell what, in their words" },
   { table: "agent_timers", columns: ["what", "said"], act: "whole", lock: "locked", why: "what a timer is to do, in the words it was asked with" },
   { table: "agent_timers", columns: ["what_mac"], act: "whole", lock: HASH, why: "as its words" },

@@ -1665,7 +1665,15 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .contact-main { margin: 6px 0 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .contact-main.rel-rows { display: block; }
 .btn.contact-go { min-width: 220px; height: 46px; font-size: 16px; gap: 8px; }
-@media (max-width: 640px) { .contact-main > .btn.contact-go { align-self: stretch; width: 100%; } }
+@media (max-width: 640px) { .contact-main > .btn.contact-go, .ask-friend > .btn.contact-go { align-self: stretch; width: 100%; } }
+/* A friend request (pages/AskFriend.jsx): the field for a sentence over its button; in a dialog's row, under the name and in line with the dialog's own
+   fields. On the card the sentence is whole, a line of its own under who asks. */
+.ask-friend { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.ask-friend > .field { width: 100%; margin: 0; }
+.member-actions:has(> .ask-friend) { flex: 1 1 100%; }
+.member-rows li:has(> .member-actions > .ask-friend) { padding-left: 0; padding-right: 0; }
+.request-note { flex: 1 1 100%; min-width: 0; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.request-note + .member-actions:empty { display: none; }
 .contact-quiet { margin-top: 28px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; }
 .contact-quiet > p { margin: 4px 0 2px; }
 .quiet-action { min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 15px; color: var(--ink-2); text-align: left; }

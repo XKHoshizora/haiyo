@@ -62,17 +62,23 @@ export function displayName(value) {
 }
 
 /**
- * A 备注名 as the service counts it (its `remarkName`): the display-name rule with at most 30 code points — except that an empty box, or
- * white space alone, is fine: it removes the 备注名.
+ * One line that may be left empty, as the service counts it (its `lineOrNone`): the display-name rule with at most `max` code points —
+ * except that an empty box, or white space alone, is fine. `what`: how the sentences name it.
  */
-export function remarkName(value) {
+function lineOrNone(value, what, max) {
   const v = value.replace(STRIPPED_FORMAT, "").trim();
   if (!v) return "";
-  if (LINE_BREAKING.test(v)) return "备注名只能是一行";
-  if (!VISIBLE_CHARACTER.test(v)) return "备注名需要包含看得见的文字";
-  if ([...v].length > 30) return "备注名最多 30 个字";
+  if (LINE_BREAKING.test(v)) return `${what}只能是一行`;
+  if (!VISIBLE_CHARACTER.test(v)) return `${what}需要包含看得见的文字`;
+  if ([...v].length > max) return `${what}最多 ${max} 个字`;
   return "";
 }
+
+/** A 备注名; an empty one removes it. */
+export const remarkName = (value) => lineOrNone(value, "备注名", 30);
+
+/** The sentence sent with a friend request; an empty one is none. */
+export const requestNote = (value) => lineOrNone(value, "这句话", 50);
 
 /** An Agent's name as the service counts it: the display-name rule with 1-20 code points. */
 export function agentName(value) {

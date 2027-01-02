@@ -92,19 +92,23 @@ test("spec §7.1: sign up, verify, reset, befriend, chat both ways; history surv
   await signInUi(bo.page, boId);
   await expect(rail(bo.page)).toBeVisible();
 
-  // Ann finds Bo by account name and asks; Bo accepts (both pages live, no reload).
+  // Ann finds Bo by account name and asks, with a sentence; Bo reads it in the list and on the card, and accepts (both pages live, no reload).
+  const words = `我是上次一起爬山的 Ann ${uniq()}`;
   await goTo(ann.page, "通讯录");
   await ann.page.getByRole("button", { name: "添加好友" }).click();
   const add = ann.page.getByRole("dialog", { name: "添加好友" });
   await add.getByLabel("对方的账号名").fill(boId.handle);
   await add.getByRole("button", { name: "查找" }).click();
   await expect(add.getByRole("list", { name: "查找结果" })).toContainText(boId.displayName);
+  await add.getByLabel("附一句话（选填）").fill(words);
   await add.getByRole("button", { name: "发送好友申请" }).click();
   await expect(ann.page.getByRole("status").filter({ hasText: "好友申请已发送" })).toBeVisible();
   await add.getByRole("button", { name: "完成" }).click();
 
   await goTo(bo.page, "通讯录");
+  await expect(listRow(bo.page, annId.displayName)).toContainText(words);
   await listRow(bo.page, annId.displayName).click();
+  await expect(bo.page.getByRole("region", { name: "联系人卡片" })).toContainText(words);
   await bo.page.getByRole("button", { name: "同意" }).click();
   await expect(bo.page.getByRole("status").filter({ hasText: `已添加${annId.displayName}为好友` })).toBeVisible();
 

@@ -19,9 +19,9 @@ const withStatus = (state, status, mine) =>
 
 /** Ids of my friends, in the service's order (by account name). */
 export const friendIds = (state) => withStatus(state, "established", true).map((f) => f.id);
-/** Requests sent to me: {id (the sender), requestId, createdAt, expiresAt, at}. */
+/** Requests sent to me: {id (the sender), requestId, createdAt, expiresAt, at, note? (the sentence sent with it)}. */
 export const incomingRequests = (state) => withStatus(state, "incoming", false);
-/** Requests I sent: {id (the recipient), requestId, createdAt, expiresAt, at}. */
+/** Requests I sent: {id (the recipient), requestId, createdAt, expiresAt, at, note?}. */
 export const outgoingRequests = (state) => withStatus(state, "pending", true);
 
 /** "friend" | "incoming" | "outgoing" | null: how the person stands to me at `now`. A request past its deadline is nothing between us any more. */

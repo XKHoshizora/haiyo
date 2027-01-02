@@ -44,7 +44,7 @@ export function onSnapshot<T>(db: Db, fn: (t: Tx) => Promise<T>): Promise<T> {
   });
 }
 
-/** The tables this process has found there (`tableThere`). */
+/** The tables this process has found there (`tableThere`), and the columns (`columnThere`, as `table.column`). */
 const found = new Set<string>();
 
 /**
@@ -57,6 +57,17 @@ export async function tableThere(q: Queryable, table: string): Promise<boolean> 
   const { rows } = await q.query<{ there: boolean }>("select to_regclass($1) is not null as there", [table]);
   if (rows[0]?.there === true) found.add(table);
   return found.has(table);
+}
+/** The same of a column, for code that writes it and also runs on a schema from before it. (One that only reads it says `to_jsonb(row) ->> 'column'`.) */
+export async function columnThere(q: Queryable, table: string, column: string): Promise<boolean> {
+  const name = `${table}.${column}`;
+  if (found.has(name)) return true;
+  const { rows } = await q.query<{ there: boolean }>(
+    "select exists (select 1 from pg_attribute where attrelid = to_regclass($1) and attname = $2 and not attisdropped) as there",
+    [table, column],
+  );
+  if (rows[0]?.there === true) found.add(name);
+  return found.has(name);
 }
 export const forgetTables = (): void => found.clear();
 

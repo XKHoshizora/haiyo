@@ -95,17 +95,27 @@ export const agentName = visibleName(AGENT_NAME_MAX);
 /** A group's title, on creation and renaming: the display-name rule (`visibleName`), 1–60. */
 export const groupTitle = visibleName(60);
 
+/**
+ * One line that may be left empty: the display-name rule (`visibleName`, 1–`max`) — format characters removed, trimmed, one line, something
+ * visible — except that an empty box or white space alone is null.
+ */
+const lineOrNone = (max: number) =>
+  z
+    .string()
+    .transform((s) => s.replace(STRIPPED_FORMAT_CHARS, "").trim())
+    .pipe(z.union([z.literal("").transform(() => null), visibleName(max)]));
+
 /** The most characters (code points) a 备注名 has (docs/design/2026-12-09-remark-names.md). Held here alone: the column has no length (migration 177). */
 export const REMARK_MAX = 30;
 
-/**
- * A 备注名 as typed (`PUT /api/principals/:id/remark`): the display-name rule (`visibleName`, 1–`REMARK_MAX`) — format characters
- * removed, trimmed, one line, something visible — except that an empty box or white space alone is null: the remark is removed.
- */
-export const remarkName = z
-  .string()
-  .transform((s) => s.replace(STRIPPED_FORMAT_CHARS, "").trim())
-  .pipe(z.union([z.literal("").transform(() => null), visibleName(REMARK_MAX)]));
+/** A 备注名 as typed (`PUT /api/principals/:id/remark`). Null: the remark is removed. */
+export const remarkName = lineOrNone(REMARK_MAX);
+
+/** The most characters (code points) of the sentence sent with a friend request (docs/design/2027-01-02-friend-request-note-and-qr-card.md). Held here alone. */
+export const REQUEST_NOTE_MAX = 50;
+
+/** That sentence as typed (`POST /api/friend-requests`). Null: as if none was written. */
+export const requestNote = lineOrNone(REQUEST_NOTE_MAX);
 
 /**
  * Bidi overrides and isolates (U+202A–U+202E, U+2066–U+2069): in a message they reorder what others see

@@ -125,8 +125,13 @@ export async function readFacts(deps: FastifyInstance["deps"], me: Principal) {
 }
 export type Facts = Awaited<ReturnType<typeof readFacts>>;
 
-/** A friend request, as 通讯录 says it: when it was sent, and whether nobody answered in time. */
-const asked = (r: RequestEntry, now: Date) => ({ ...person(r.principal), at: r.createdAt, ...(Date.parse(r.expiresAt) < now.getTime() ? { lapsed: true } : {}) });
+/** A friend request, as 通讯录 says it: when it was sent, the sentence sent with it, and whether nobody answered in time. */
+const asked = (r: RequestEntry, now: Date) => ({
+  ...person(r.principal),
+  at: r.createdAt,
+  ...(r.note === undefined ? {} : { note: r.note }),
+  ...(Date.parse(r.expiresAt) < now.getTime() ? { lapsed: true } : {}),
+});
 const person = (p: { displayName: string; handle: string; remark?: string }) => ({ name: p.remark ?? p.displayName, ...(p.remark === undefined ? {} : { ownName: p.displayName }), handle: p.handle });
 
 export interface Chat {

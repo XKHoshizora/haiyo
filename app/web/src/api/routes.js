@@ -91,7 +91,8 @@ export const personCard = (id) => request("GET", `/api/principals/person-card/${
 
 // ───────── social
 export const getSocial = () => request("GET", "/api/social");
-export const sendFriendRequest = (handle) => request("POST", "/api/friend-requests", { handle });
+/** `note`: the sentence that goes with it, or nothing. */
+export const sendFriendRequest = (handle, note) => request("POST", "/api/friend-requests", { handle, note });
 export const getFriendRequest = (id) => request("GET", `/api/friend-requests/${seg(id)}`);
 export const acceptFriendRequest = (id) => request("POST", `/api/friend-requests/${seg(id)}/accept`);
 export const rejectFriendRequest = (id) => request("POST", `/api/friend-requests/${seg(id)}/reject`);

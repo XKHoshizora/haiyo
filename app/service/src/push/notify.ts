@@ -642,7 +642,7 @@ const REQUEST_PUSH: PushKind<RequestTarget> = {
   key: () => REQUESTS_COLLAPSE_ID,
   collapseId: () => REQUESTS_COLLAPSE_ID,
   payload: (_t, badge) => requestPushPayload(undefined, badge),
-  // A request has no words of its own: `full` and `sender` say the same (push/alert.ts `requestAlert`).
+  // `full` and `sender` say the same: what was written with a friend request is read in the app (push/alert.ts `requestAlert`).
   alert: (db, _read, t) => requestAlert(db, t.principalId, t.requests),
   withAlert: (_t, alert, badge) => requestPushPayload(alert, badge),
   absorb(out, later) {

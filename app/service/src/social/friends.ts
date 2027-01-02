@@ -1,11 +1,12 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { appendDirectNotice, ensureDirect } from "../conversations/store.ts";
-import type { Queryable, Tx } from "../db.ts";
+import { columnThere, type Queryable, type Tx } from "../db.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
 import { remarkColumn, remarkOf, remarksThere } from "../principals/remarks.ts";
 import { handleOf, type PublicPrincipal } from "../principals/store.ts";
 import { endUnreachable } from "../errands/person-reach.ts";
+import { didOpen } from "../words/lock.ts";
 import { endGrants, withPersonEndings } from "./agent-contacts.ts";
 import { lockPair, orderedPair } from "./pair.ts";
 import { areFriends, blockBetween } from "./relations.ts";
@@ -72,7 +73,8 @@ async function blockCode(t: Tx, actor: string, other: string): Promise<"blocked"
   return block === null ? null : block.blocker === actor.toLowerCase() ? "blocked" : "refused";
 }
 
-export async function sendRequest(t: Tx, fromId: string, toId: string): Promise<Outcome<{ id: string }>> {
+/** `note`: the sentence sent with it (schemas.ts `requestNote`), which only these two read; null: none. It cannot be changed afterwards. */
+export async function sendRequest(t: Tx, fromId: string, toId: string, note: string | null = null): Promise<Outcome<{ id: string }>> {
   await lockPair(t, fromId, toId);
   // A person an operator disabled (停用账号) is not there for new contact (B34 review B5): as one nobody has.
   if (!(await ownerActive(t, toId))) return { ok: false, code: "not_found" };
@@ -87,10 +89,12 @@ export async function sendRequest(t: Tx, fromId: string, toId: string): Promise<
   );
   const pending = await t.query(`select 1 from friend_requests where status = 'pending' and ${SAME_PAIR}`, [fromId, toId]);
   if ((pending.rowCount ?? 0) > 0) return { ok: false, code: "request_pending" };
+  // (A schema from before the note, 195, still takes the request: without the sentence.)
+  const noted = note !== null && (await columnThere(t, "friend_requests", "note"));
   const { rows } = await t.query<{ id: string }>(
-    `insert into friend_requests (from_id, to_id, expires_at)
-     values ($1, $2, now() + make_interval(hours => $3)) returning id`,
-    [fromId, toId, REQUEST_TTL_HOURS],
+    `insert into friend_requests (from_id, to_id, expires_at${noted ? ", note" : ""})
+     values ($1, $2, now() + make_interval(hours => $3)${noted ? ", $4" : ""}) returning id`,
+    [fromId, toId, REQUEST_TTL_HOURS, ...(noted ? [note] : [])],
   );
   return { ok: true, id: rows[0]!.id };
 }
@@ -218,6 +222,8 @@ export interface RequestEntry {
   principal: PublicPrincipal;
   createdAt: string;
   expiresAt: string;
+  /** The sentence sent with it, when there is one. */
+  note?: string;
 }
 
 export interface SocialView {
@@ -231,7 +237,7 @@ export interface SocialView {
 }
 
 type PRow = { id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null };
-type RRow = PRow & { rid: string; created_at: Date; expires_at: Date };
+type RRow = PRow & { rid: string; created_at: Date; expires_at: Date; note: string | null };
 
 const pub = (r: PRow): PublicPrincipal => ({ id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) });
 const entry = (r: RRow): RequestEntry => ({
@@ -239,6 +245,8 @@ const entry = (r: RRow): RequestEntry => ({
   principal: pub(r),
   createdAt: r.created_at.toISOString(),
   expiresAt: r.expires_at.toISOString(),
+  // (One whose words did not open is left out: 重新添加 would offer the sentence that says so as what they wrote.)
+  ...(r.note !== null && didOpen(r.note) ? { note: r.note } : {}),
 });
 
 /**
@@ -256,7 +264,7 @@ export async function socialView(db: Queryable, me: string): Promise<SocialView>
   );
   // (Both ways in one statement: one that lapsed and the one asked in its place are never listed together.)
   const requests = await db.query<RRow & { mine: boolean }>(
-    `select r.id as rid, r.from_id = $1 as mine, r.created_at, r.expires_at, p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark}
+    `select r.id as rid, r.from_id = $1 as mine, r.created_at, r.expires_at, to_jsonb(r) ->> 'note' as note, p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark}
        from friend_requests r join principals p on p.id = case when r.from_id = $1 then r.to_id else r.from_id end
       where (r.from_id = $1 or r.to_id = $1) and (
         (r.status = 'pending' and r.expires_at >= now())
