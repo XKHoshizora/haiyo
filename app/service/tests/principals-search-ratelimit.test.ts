@@ -22,6 +22,16 @@ describe("search rate limits", () => {
     expect((await search(b, a.handle, true)).status).toBe(200);
   });
 
+  it("a person by their id is a lookup too: the same 30, found or not, malformed or not", async () => {
+    const [a, b] = [await signUp(app, "gina"), await signUp(app, "hugo")];
+    const person = (who: Actor, id: string) => api(app, who, "GET", `/api/principals/person-card/${id}`);
+    for (let i = 1; i <= 15; i++) expect((await lookup(a, b.handle)).status).toBe(200);
+    for (let i = 1; i <= 15; i++) expect((await person(a, [b.id, "6a0d4c2e-1b3f-4a5e-9c7d-8e9f0a1b2c3d", "abc"][i % 3]!)).status).toBe(i % 3 ? 404 : 200);
+    expect(await person(a, b.id)).toEqual(LIMITED);
+    expect(await lookup(a, b.handle)).toEqual(LIMITED);
+    expect((await person(b, a.id)).status).toBe(200);
+  });
+
   it("the suggestions have 120 a minute of their own; the lookup and the exact step are not counted there", async () => {
     const [a, b] = [await signUp(app, "carol"), await signUp(app, "dave")];
     for (let i = 1; i <= 120; i++) expect([i, (await search(a, i % 3 ? "da" : ""))]).toEqual([i, { status: 200, json: { circle: [] } }]);

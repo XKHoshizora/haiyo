@@ -651,6 +651,8 @@ describe("fuzz", () => {
       "GET /api/principals/search",
       "GET /api/principals/agent-card/:id",
       "GET /api/principals/agent-card/*",
+      "GET /api/principals/person-card/:id",
+      "GET /api/principals/person-card/*",
       "PUT /api/me/avatar",
       "POST /api/friend-requests/:id/accept",
       "DELETE /api/conversations/:id/members/:principalId",

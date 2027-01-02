@@ -1664,7 +1664,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/auth/sign-in/email` | 10 per client address + e-mail, and 60 per client address; and 10 failed attempts (401) per e-mail in 10 minutes from any address (429 `sign_in_locked` `{"availableAt"}`; see the route) | address (+ e-mail, trimmed and lower-cased); e-mail |
 | `POST /api/auth/request-password-reset` | 10 per client address + e-mail, and 60 per client address (counters of its own) | address (+ e-mail) |
 | `GET /api/auth/verify-email` | 10 per client address + the e-mail the link names, and 60 per client address (counters of its own) | address (+ e-mail) |
-| `GET /api/principals/lookup` + `GET /api/principals/search` with `exact=1` | 30 together | principal |
+| `GET /api/principals/lookup` + `GET /api/principals/person-card/:id` + `GET /api/principals/search` with `exact=1` | 30 together | principal |
 | `GET /api/principals/search` without `exact` (the suggestions typed along) + `GET /api/principals/agent-card/:id` | 120 together | principal |
 | `GET /api/usage` | 60 | principal |
 | `GET /api/models` | 120 | principal |
@@ -5554,7 +5554,7 @@ read (to tell its type), never the whole file. `Content-Length` is only sent for
   owner or the Agent, the switch is on and the caller is not its owner. 404 `not_found` — also for a handle a person gave up
   (Handles), an Agent's name part and every Agent that is not discoverable, exactly as for one nobody has (the answer never says why).
 - Limit: 30 per minute, found or not (the limit is what stops probing for handles), together with the explicit step of
-  `GET /api/principals/search` (`exact=1`).
+  `GET /api/principals/search` (`exact=1`) and with `GET /api/principals/person-card/:id`.
 - Unchanged by the search below: existing callers keep it as it is.
 
 #### `GET /api/principals/search`
@@ -5617,6 +5617,20 @@ string that is no id — any string is taken, also one over the router's 100-cha
 
 The same route for an id the router would not take as `:id` (over 100 characters, or with a `/`): the same checks and the same
 answer, 404 `not_found`.
+
+#### `GET /api/principals/person-card/:id`
+
+*Session: required.* A person by their account's id: what their QR code's link `APP_ORIGIN/u/<account id>` opens (the web client's
+page takes it, as `/a/*`). The id and not the account name, because an account name may change once a year and a printed code stays as
+it is. 200 `{"id", "handle", "displayName", "avatarVersion", "remark"?}`, the lookup's answer for that person byte for byte (also for
+yourself, also when a block lies either way): the id tells nobody more than the account name does, and a friend request is still
+theirs to accept. 404 `not_found` for whoever the lookup would not find — an account that is disabled, leaving or erased — and
+exactly the same for an id that does not exist, an Agent's id and a string that is no id (any string is taken, as on the route of
+an Agent's card above). Whatever `SOCIAL.enabled` says. Limit: the lookup's 30 per minute, together with it, found or not.
+
+#### `GET /api/principals/person-card/*`
+
+The same route for an id the router would not take as `:id`, as for an Agent's card: 404 `not_found`.
 
 #### `PUT /api/principals/:id/remark`
 

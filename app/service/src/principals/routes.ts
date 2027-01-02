@@ -19,7 +19,7 @@ import { onSnapshot } from "../db.ts";
 import { remarkShape } from "../messages/principals.ts";
 import { setRemark } from "./remarks.ts";
 import { circleOf, exactMatch, findAgentCard } from "./search.ts";
-import { AGENT_HANDLE_PATTERN, changeHandle, findAgentByHandle, findAvatarSubject, findByHandle, HANDLE_PATTERN, swapAvatarKey, updateDisplayName } from "./store.ts";
+import { AGENT_HANDLE_PATTERN, changeHandle, findAgentByHandle, findAvatarSubject, findByHandle, findPersonById, HANDLE_PATTERN, swapAvatarKey, updateDisplayName } from "./store.ts";
 
 // (`remark`: the caller's own 备注名 for a person or an Agent found, only when they gave one — principals/remarks.ts.)
 const publicPrincipal = z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), ...remarkShape });
@@ -227,11 +227,11 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
   // The card by id (D1), in the suggestions' budget (F8). Any string is taken and a string that is no id is read as SQL null: the
   // same one statement and the same 404 as a missing id (F5). The wildcard twin takes the id the router's parameter limit (100
   // characters) would otherwise refuse with 414 before any route (or a path with a slash): the same handler, the same answer.
+  const idOf = (given: string): string | null => uuidParam.safeParse(given).data ?? null;
   const answerCard = async (req: FastifyRequest, given: string): Promise<z.infer<typeof agentCard>> => {
     const me = await requirePrincipal(req);
     await suggestLimit(req, me.id);
-    const id = uuidParam.safeParse(given);
-    const found = await findAgentCard(db, id.success ? id.data : null, me.id, app.deps.config);
+    const found = await findAgentCard(db, idOf(given), me.id, app.deps.config);
     if (!found) throw notFound();
     return found;
   };
@@ -242,6 +242,20 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
   api.get("/api/principals/agent-card/*", { preValidation: socialGate, schema: { params: z.object({ "*": z.string() }), ...cardSchema } }, (req) =>
     answerCard(req, req.params["*"]),
   );
+
+  // A person by their account's id: what their QR code's link holds (`/u/<id>`; docs/design/2027-01-02-friend-request-note-and-qr-card.md),
+  // for an account name changes and a printed code does not. It tells no more than the account name does, so it is the lookup's: its
+  // answer, its budget, its one 404 — and no part of Agent social (no `socialGate`). Any string is taken, as for an Agent's card above.
+  const answerPerson = async (req: FastifyRequest, given: string): Promise<z.infer<typeof publicPrincipal>> => {
+    const me = await requirePrincipal(req);
+    await lookupLimit(req, me.id);
+    const found = await findPersonById(db, idOf(given), me.id);
+    if (!found) throw notFound();
+    return found;
+  };
+  const personSchema = { querystring: z.object({}), response: { 200: publicPrincipal } };
+  api.get("/api/principals/person-card/:id", { schema: { params: z.object({ id: z.string() }), ...personSchema } }, (req) => answerPerson(req, req.params.id));
+  api.get("/api/principals/person-card/*", { schema: { params: z.object({ "*": z.string() }), ...personSchema } }, (req) => answerPerson(req, req.params["*"]));
 
   // 备注名 (docs/design/2026-12-09-remark-names.md): the caller's own private name for someone whose card they can open, a person or
   // another person's Agent (principals/remarks.ts `setRemark` decides who). `remark` cleaned as a display name is (schemas.ts

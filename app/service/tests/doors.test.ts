@@ -153,6 +153,7 @@ type Row = readonly [status: number, request?: Request, options?: Options];
 const DOORS: Record<string, Row> = {
   // People.
   "GET /api/principals/agent-card/:id": [200, { id: the.openAgent }, { by: "mate" }],
+  "GET /api/principals/person-card/:id": [200, { id: the.named }, { but: all(200, "whoever has a person's id finds them, as by their account name; an Agent's id finds nobody") }],
   "PUT /api/principals/:id/remark": [200, { id: the.named, remark: "x" }, { but: all(200, "whoever has a person's id may note a name for them, seen by nobody else") }],
   "GET /api/principals/:id/avatar": [200, { id: the.named }, { but: all(200, "a person's picture is for everybody signed in, an Agent's for whoever shares a conversation with it") }],
   "POST /api/friend-requests/:id/accept": [200],
@@ -358,6 +359,7 @@ const NOT_ASKED: Record<string, string> = {
   "POST /api/auth/*": "the sign-in library's own pages",
   "POST /api/admin/auth/*": "the sign-in library's own pages",
   "GET /api/principals/agent-card/*": "the answer for what is no id at all",
+  "GET /api/principals/person-card/*": "the same",
   "GET /api/push/avatar/:kind/:id/:exp/:sig": "fetched by a phone without a session: the signature decides (tests/push-avatar-link.test.ts)",
   "POST /api/connector/pair/status": "signed: tests/external/pairing.test.ts, \"status is answered only to the claimed key\"",
   "POST /api/connector/chat/read": "signed: tests/external/owner-chat.test.ts, \"another connection's Agent, another owner's Agent\"",
