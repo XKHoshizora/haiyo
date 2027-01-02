@@ -280,8 +280,8 @@ describe("present: the phone's own session has a socket", () => {
     expect(Date.now() - t0).toBeLessThan(PRESENCE_PROBE_MS - 500);
   });
 
-  test("no push after a read, recall, sign-out or token move during the phone check", async () => {
-    for (const meanwhile of ["read", "recalled", "signed out", "moved"] as const) {
+  test("no push after a read, recall, clearing of the chat, sign-out or token move during the phone check", async () => {
+    for (const meanwhile of ["read", "recalled", "cleared", "signed out", "moved"] as const) {
       requests().length = 0;
       app.push.flush();
       const a = await signUp(app, `mean_a_${meanwhile.replace(" ", "_")}`);
@@ -296,13 +296,14 @@ describe("present: the phone's own session has a socket", () => {
       // During the 3 s the phone's socket is asked:
       if (meanwhile === "recalled") expect((await api(app, a, "POST", `/api/conversations/${conversationId}/messages/${sent.json.message.seq}/recall`, {})).status).toBe(200);
       if (meanwhile === "read") expect((await api(app, b, "POST", `/api/conversations/${conversationId}/read`, { seq: sent.json.message.seq })).status).toBe(200);
+      if (meanwhile === "cleared") expect((await api(app, b, "PUT", `/api/conversations/${conversationId}/cleared`, { seq: sent.json.message.seq })).status).toBe(200);
       if (meanwhile === "signed out") expect((await api(app, b, "POST", "/api/auth/sign-out", {})).status).toBe(200);
       if (meanwhile === "moved") expect((await api(app, other, "POST", "/api/push/devices", { token, env: "production" })).status).toBe(200);
       await app.push.idle();
       expect([meanwhile, requests().length]).toEqual([meanwhile, 0]);
       expect([meanwhile, app.push.flush()]).toMatchObject([meanwhile, { sent: 0, stale: 1 }]);
     }
-  }, 40_000); // (Four times the 3 s of an unanswered ping, and twelve sign-ups.)
+  }, 40_000); // (Five times the 3 s of an unanswered ping, and fifteen sign-ups.)
 
   test("a read during the ping cancels only the first banner", async () => {
     const a = await signUp(app, "newer_a");

@@ -9,6 +9,7 @@ import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { agentProfileShape, remarkShape } from "../messages/principals.ts";
 import { groupTitle, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
+import { clearChat } from "./clear.ts";
 import type { Change } from "./events.ts";
 import { addMember, assertMayChangeAvatar, createGroup, groupAvatarKey, handOverGroup, joinGroup, removeMember, renameGroup, swapGroupAvatar } from "./groups.ts";
 import { clearNotice } from "./notice.ts";
@@ -104,6 +105,21 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
     async (req) => {
       const me = await choose(req, req.params.id, "hidden_seq", req.body.seq);
       app.push.badgeMayHaveChanged(me.id, me.sessionId);
+      return { ok: true as const };
+    },
+  );
+
+  // (The seq is the newest the page had: what was said since is still to be seen. My whispers elsewhere may point at what is gone for me now.)
+  api.put(
+    "/api/conversations/:id/cleared",
+    { schema: { params: idParams, querystring: empty, body: z.strictObject({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }), response: { 200: ok } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      const { id } = req.params;
+      await clearChat(db, me.id, id, req.body.seq);
+      conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [me.id] }] }, req.log);
+      app.push.badgeMayHaveChanged(me.id, me.sessionId);
+      app.realtime.pushWhispersPointingInto(me.id, id);
       return { ok: true as const };
     },
   );

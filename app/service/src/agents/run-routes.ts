@@ -73,7 +73,7 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     const running = [...found.values()].flatMap(({ run }) => (run?.status === "running" ? [run.id] : []));
     const drawing = app.agentPort.ledger ? await drawingRuns(q, running) : new Set<string>();
     const answers = new Map<string, z.infer<typeof ownAnswer>>();
-    for (const [id, { agentId, run }] of found) {
+    for (const [id, { agentId, clearedSeq, run }] of found) {
       // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now, and never once a new topic began after it.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) answers.set(id, { run: null });
       else if (run.status === "failed") {
@@ -82,7 +82,9 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       }
       else {
         const stopped = run.status === "stopped" && typeof run.covers_seq === "string";
-        answers.set(id, { run: toWireRun(run, undefined), ...(drawing.has(run.id) ? { activity: "image" as const } : {}), ...(stopped ? { after: Number(run.covers_seq) } : {}) });
+        // (One that was to answer something its owner cleared left its line there.)
+        if (stopped && Number(run.covers_seq) <= clearedSeq) answers.set(id, { run: null });
+        else answers.set(id, { run: toWireRun(run, undefined), ...(drawing.has(run.id) ? { activity: "image" as const } : {}), ...(stopped ? { after: Number(run.covers_seq) } : {}) });
       }
     }
     return answers;
