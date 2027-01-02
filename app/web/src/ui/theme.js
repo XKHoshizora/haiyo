@@ -8,6 +8,7 @@
 // src/vendor/hoshizora-design: their theme is the nearest `.light` / `.dark`), and the browser's own colours: <meta name="theme-color">
 // (the page's ground, styles.css `--page-bg`) and <meta name="color-scheme">.
 import { useSyncExternalStore } from "react";
+import { keptChoice, readKept } from "./keptChoice.js";
 
 /** Where the choice is kept (public/theme.js reads the same key). */
 export const THEME_KEY = "haiyo.theme";
@@ -18,29 +19,10 @@ export const SYSTEM_DARK = "(prefers-color-scheme: dark)";
 /** The page's ground in each theme (styles.css `--page-bg`; tests/theme.test.jsx keeps them equal): the browser's bar takes it. */
 export const THEME_COLOR = { light: "#f1effd", dark: "#121020" };
 
-const valid = (choice) => (THEME_CHOICES.includes(choice) ? choice : "system");
+const THEME = { key: THEME_KEY, choices: THEME_CHOICES, usual: "system" };
 
-/** The stored choice; `system` when there is none, it is not one of the three, or the storage cannot be read. */
-export function readChoice(storage) {
-  try {
-    const saved = storage?.getItem(THEME_KEY);
-    return saved === "light" || saved === "dark" ? saved : "system";
-  } catch {
-    return "system";
-  }
-}
-
-/** Keeps `choice` (`system` is kept as nothing); false when the storage refuses it (the page still shows the choice). */
-export function writeChoice(storage, choice) {
-  try {
-    if (choice === "system") storage.removeItem(THEME_KEY);
-    else storage.setItem(THEME_KEY, choice);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
+/** The stored choice (`system` when there is none that can be used). */
+export const readChoice = (storage) => readKept(storage, THEME);
 /** The theme drawn: the choice, or the system's while it is followed. */
 export const resolveTheme = (choice, systemDark) => (choice === "system" ? (systemDark ? "dark" : "light") : choice);
 
@@ -55,65 +37,28 @@ export function applyTheme(doc, choice, resolved) {
   doc.querySelector('meta[name="color-scheme"]')?.setAttribute("content", resolved);
 }
 
-/** The window's localStorage, or null where reading it throws (a blocked storage). */
-function storageOf(win) {
-  try {
-    return win.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The theme of one window: `get()` the current `{choice, resolved}` (the same object until it changes), `set(choice)`, `subscribe(fn)`
  * (returns its undo), `stop()` (lets the window go). The system's changes are followed while the choice is `system`; a choice made in
- * another tab of this browser is taken (its `storage` event).
+ * another tab of this browser is taken (ui/keptChoice.js).
  */
 export function createTheme(win = window) {
-  const doc = win.document;
-  const storage = storageOf(win);
   const media = typeof win.matchMedia === "function" ? win.matchMedia(SYSTEM_DARK) : null;
-  let choice = readChoice(storage);
-  let snapshot = null;
-  const listeners = new Set();
-
-  const update = () => {
+  const kept = keptChoice(win, THEME, (choice) => {
     const resolved = resolveTheme(choice, media?.matches === true);
-    applyTheme(doc, choice, resolved);
-    if (!snapshot || snapshot.choice !== choice || snapshot.resolved !== resolved) {
-      snapshot = { choice, resolved };
-      for (const listener of [...listeners]) listener();
-    }
-  };
-  const onSystem = () => update();
-  const onStorage = (event) => {
-    if (event.key !== null && event.key !== THEME_KEY) return;
-    choice = readChoice(storage);
-    update();
-  };
+    applyTheme(win.document, choice, resolved);
+    return { choice, resolved };
+  });
+  const onSystem = () => kept.redraw();
   media?.addEventListener?.("change", onSystem);
-  win.addEventListener("storage", onStorage);
-  update();
-
   return {
-    get: () => snapshot,
-    set(next) {
-      choice = valid(next);
-      if (storage) writeChoice(storage, choice);
-      update();
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    ...kept,
     stop() {
       media?.removeEventListener?.("change", onSystem);
-      win.removeEventListener("storage", onStorage);
-      listeners.clear();
+      kept.stop();
     },
   };
 }
-
 let current = null;
 
 /** Starts (or starts again) the page's theme; main.jsx, before the first render. */
