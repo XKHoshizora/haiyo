@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { namedIn } from "../../../shared/plain-name.mjs";
 import { PRODUCT_NAME } from "../brand.js";
 import { useStore } from "../data/store.jsx";
-import { accountNames, agentPaused, quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, TYPE_LABEL, otherMember } from "../state/selectors.js";
+import { accountNames, agentPaused, quiet, convTitle, draftLines, entity, lastPreview, listedConvs, listUnread, messageGone, TYPE_LABEL, otherMember } from "../state/selectors.js";
 import { isGroupConv, isSocialConv, pictureConv } from "../state/social.js";
 import { ConvAvatar, IconBtn, LoadingRow, Tag } from "../ui/primitives.jsx";
 import { isEscape } from "../ui/keys.js";
@@ -171,7 +171,7 @@ export function ChatList({ shown = true }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   // Below the local matches: the messages that contain the text (searched at the service, in every conversation I am in).
-  const search = useMessageSearch(query, (term, before, signal) => actions.searchAll({ q: term, before, signal }), { scope: "all", rowOf: chatOf, recalls: state.recalls, shown });
+  const search = useMessageSearch(query, (term, before, signal) => actions.searchAll({ q: term, before, signal }), { scope: "all", rowOf: chatOf, gone: (m) => messageGone(state, m.conversationId, m.seq), shown });
   const hits = useMemo(() => search.hits.map((m) => searchHitView(m, { meId: state.account?.id ?? null, now: Date.now() })), [search.hits, state.account?.id]);
   const jumpTo = useJumpTo();
   const [menu, setMenu] = useState(false);

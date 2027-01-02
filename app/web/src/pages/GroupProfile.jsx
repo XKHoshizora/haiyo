@@ -8,6 +8,7 @@ import { groupTakesChanges, pictureConv } from "../state/social.js";
 import { useUp } from "../state/appHistory.js";
 import { ConvAvatar, Btn, Field, KV, focusInvalid } from "../ui/primitives.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
+import { ClearChat } from "./ClearChat.jsx";
 import { GroupMembers, begunWithAgents } from "./GroupMembers.jsx";
 import { HandOverModal, LeaveModal, heirsOf } from "./GroupModals.jsx";
 import { GroupNotice } from "./GroupNotice.jsx";
@@ -149,13 +150,12 @@ export function GroupProfile({ conv }) {
           ["谁能看到这里的消息", watchers.length ? `群成员，还有旁观的${watchers.join("、")}` : "群成员"],
         ]}
       />
-      {!watching && (
-        <div className="stack-actions">
-          {/* 举报 (migration 150): this group — the store's report dialog (ReportModal.jsx). */}
-          <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "group", conversationId: conv.id, title: conv.title ?? "" } })}>举报</Btn>
-          <Leave conv={conv} />
-        </div>
-      )}
+      <div className="stack-actions">
+        {/* 举报 (migration 150): this group — the store's report dialog (ReportModal.jsx). */}
+        {!watching && <Btn onClick={() => dispatch({ type: "report/open", target: { kind: "group", conversationId: conv.id, title: conv.title ?? "" } })}>举报</Btn>}
+        <ClearChat conv={conv} />
+        {!watching && <Leave conv={conv} />}
+      </div>
     </SidePanel>
   );
 }

@@ -5,6 +5,7 @@ import { iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn }
 import { Avatar, ConvAvatar, IdentityLine, Btn, Tag, KV } from "../ui/primitives.jsx";
 import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
+import { ClearChat } from "./ClearChat.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { ReportModal } from "./ReportModal.jsx";
 import { NewTopic } from "./AgentChatBits.jsx";
@@ -102,6 +103,7 @@ export function DetailsPanel({ conv }) {
         {visitorOf && <Btn variant={iBlocked(state, visitorOf) ? "ghost" : "danger"} onClick={() => setSocialDialog("block")}>{iBlocked(state, visitorOf) ? "解除拉黑" : "拉黑"}</Btn>}
         {visitorOf && <Btn onClick={() => setSocialDialog("leave")}>移除</Btn>}
         {watchedAgent && <Btn onClick={() => go({ section: "agents", agentId: watchedAgent, agentView: "detail", agentTab: "others" })}>管理这个 Agent</Btn>}
+        <ClearChat conv={conv} />
       </div>
       {blockOpen && <BlockModal target={other} onClose={() => setBlockOpen(false)} />}
       {socialDialog === "report" && visitorOf && <ReportModal agentId={visitorOf} onClose={() => setSocialDialog(null)} />}

@@ -202,6 +202,17 @@ describe("reading clears", () => {
     expect(standing()).toEqual([D2]);
   });
 
+  it("one of a message I cleared goes, also when I cleared the chat on another device; one of a later message stays", async () => {
+    let cleared = {};
+    const app = await open({ permission: "granted", sync: () => syncOf([direct(D1, ANN, { lastSeq: 3, readSeq: 1, ...cleared }), direct(D2, BO, { lastSeq: 9, readSeq: 9 })], cleared.clearedSeq ? [] : [wire(D1, 3, ANN, "在吗")]) });
+    shown({ tag: D1, seq: 3, path: `/chat/${D1}` });
+    shown({ tag: D1, seq: 4, path: `/chat/${D1}` });
+    cleared = { clearedSeq: 3 };
+    await push(app.transport, { type: "conversation", id: D1 });
+    await flush();
+    expect(browser.shown.map((n) => n.data.seq)).toEqual([4]);
+  });
+
   it("one of a recalled message goes, unread as it is, also when it is shown after the recall was heard; the next one's stays", async () => {
     const app = await open({ permission: "granted" });
     shown({ tag: D1, seq: 90, path: `/chat/${D1}` });
