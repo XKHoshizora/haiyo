@@ -109,6 +109,7 @@ async function plant(who: Actor, other: Actor, room: string, word: string) {
   await db.query("insert into agent_manner_lines (manner_id, message_id, score) values ($1, $2, 1)", [manner, line]);
   await db.query("insert into agent_appellations (agent_id, principal_id, appellation) values ($1, $2, $3)", [agent.id, other.id, w("appellation")]);
   await db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, $3)", [who.id, other.id, w("remark")]);
+  await db.query("insert into friend_requests (from_id, to_id, expires_at, note) values ($1, $2, now() + interval '1 day', $3)", [who.id, other.id, w("asking")]);
   await db.query("insert into tell_permits (owner_id, person_id, called, matter, words, created_at) values ($1, $2, 'x', $3, $4, now())", [who.id, other.id, w("matter"), w("permitwords")]);
   await db.query(
     `insert into agent_timers (agent_id, owner_id, conversation_id, n, rule, what, said, state, next_at) values ($1, $2, $3, 1, '{"repeat":"daily","time":"08:00"}', $4, $5, 'on', now() + interval '1 day')`,
@@ -161,7 +162,7 @@ async function plant(who: Actor, other: Actor, room: string, word: string) {
     alone,
     errand,
     shown: [
-      ..."agent persona intro field callsowner title said file toagent answer thinking vaultnote note agentnote heard manner mannerline appellation remark matter permitwords".split(" "),
+      ..."agent persona intro field callsowner title said file toagent answer thinking vaultnote note agentnote heard manner mannerline appellation remark asking matter permitwords".split(" "),
       ..."reminder look provider whisper opening week draft draftintro changeline ofitself ofitselfbyme".split(" "),
     ].map(w),
     never: "remindersaid address changeops summary report lookreport ledger subject mail waiting picture key mark undelivered ofitselfout".split(" ").map(w),
@@ -210,7 +211,7 @@ describe("what is in the zip", () => {
     const planted = `agents.persona agents.owner_appellation messages.body attachments.name conversations.title owner_notes.text agent_notes.text agent_manners.text lesson_digests.text memory_changes.ops
       conversation_summaries.text persona_proposals.persona persona_proposals.intro agent_appellations.appellation contact_remarks.remark tell_permits.called tell_permits.matter tell_permits.words agent_timers.what
       agent_timers.said agent_looks.description whispers.body image_generations.subject agent_hearsay.text agent_reports.note look_reports.note errands.opening_text errand_reports.text errand_marks.record
-      external_waiting_notices.text mail_outbox.body mail_outbox.subject agent_self_lines.text`.split(/\s+/);
+      external_waiting_notices.text mail_outbox.body mail_outbox.subject agent_self_lines.text friend_requests.note`.split(/\s+/);
     // Read by nobody through the app, or only as part of a row above.
     const parts = `agent_runs.errand_basis agent_runs.timed errand_extensions.held_text errand_extensions.held_cited attachments.made attachments.preview admin_operations.receipt mail_outbox.html conversation_summaries.items
       persona_proposals.field persona_proposals.appellation persona_proposals.about persona_proposals.kept_appellation persona_proposals.not_kept external_desk_jobs.command`.split(/\s+/);
@@ -376,6 +377,19 @@ describe("each thing as the app shows it today", () => {
     const files = await download(me);
     expect(data(files).requests.received.map((r: { handle: string; lapsed?: boolean }) => [r.handle, r.lapsed ?? false])).toEqual([[now.handle, false], [late.handle, true]]);
     expect([...files.values()].join("\n").split("已过期").length - 1).toBe(1);
+  });
+
+  it("the sentence sent with a friend request is in the data of both, and in nobody else's", async () => {
+    const [me, asker, other] = [await person("noted"), await person("asker"), await person("other")];
+    const ask = (from: Actor, to: Actor, note?: string) => api(app, from, "POST", "/api/friend-requests", { handle: to.handle, ...(note ? { note } : {}) });
+    expect((await ask(asker, me, "我是<b>小陈</b>，上次见过")).status).toBe(201);
+    expect((await ask(me, other)).status).toBe(201);
+    const [mine, theirs, neither] = [await download(me), await download(asker), await download(other)];
+    expect(data(mine).requests.received).toMatchObject([{ handle: asker.handle, note: "我是<b>小陈</b>，上次见过" }]);
+    expect("note" in data(mine).requests.sent[0]).toBe(false);
+    expect(data(theirs).requests.sent).toMatchObject([{ handle: me.handle, note: "我是<b>小陈</b>，上次见过" }]);
+    for (const files of [mine, theirs]) expect([...files.values()].join("\n")).toContain("我是&lt;b&gt;小陈&lt;/b&gt;，上次见过");
+    expect([...neither.values()].join("\n")).not.toContain("上次见过");
   });
 
   it("who left and erased their account is called so from the first line on, also in what was written long before they said or did anything", async () => {

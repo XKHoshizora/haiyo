@@ -280,7 +280,7 @@ async function mentionedNames(q: Queryable, conversationId: string, readerId: st
 export type AlertRequest = { friendRequestId: string } | { agentId: string; subjectId: string } | { friendshipId: string };
 
 /**
- * What a request's push says to `readerId` at `full` or `sender` (the two are the same: a request has no words of its own), read NOW,
+ * What a request's push says to `readerId` at `full` or `sender` (the two are the same: what was written with a friend request is not in it), read NOW,
  * of the newest of `requests` that still waits for that reader — under the conditions the push's own re-check reads (notify.ts
  * `waitingSql`: not withdrawn, answered, expired, nor across a block) and the reader's own lists show:
  *  - a friend request (通讯录's 「申请添加你为好友」, the asker named): 「{name} 想加你为好友」;
