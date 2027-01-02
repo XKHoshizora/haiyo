@@ -9,18 +9,22 @@ import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, sendApi, uniq } from "./support/accounts.mjs";
 import {
   agentMessagesWith,
+  askToTakeOut,
   chatPane,
+  closeGroupProfile,
+  closeTakeOut,
   composer,
   createAgentUi,
   createGroupUi,
-  closeGroupProfile,
   expectStored,
   goTo,
   greetingSettled,
+  memberFace,
   messageList,
   messagesWith,
   openAgentDetail,
   openChat,
+  openEverybody,
   openGroupProfile,
   rail,
   runStatusLine,
@@ -89,8 +93,9 @@ const replyingRow = (chat, agentName) => messageList(chat).locator("li.streaming
 const unavailableLine = (chat) => messageList(chat).locator("li.run-unavailable");
 const haltButton = (chat) => chat.getByRole("button", { name: "让 Agent 停下" });
 
-/** The row of 群资料's member list whose name is exactly `name`. */
-const memberRow = (page, profile, name) => profile.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+/** The line, in `list` (everybody, or my own Agents on 群资料), whose name is exactly `name`. */
+const memberRow = (page, list, name) => list.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+const myAgentsHere = (profile) => profile.locator(".my-agents-here");
 
 /** Waits `ms`, then: the model was called exactly `n` times in all (nothing more was started). */
 async function noMoreCalls(page, n, ms = 2500) {
@@ -100,7 +105,7 @@ async function noMoreCalls(page, n, ms = 2500) {
 
 // --- 1. adding one's own Agent ---------------------------------------------------------------------------------------
 
-test("an owner adds their own Agent from 添加成员 (我的 Agent); the member list shows it as an Agent with its owner and intro, to the owner and to a member", async ({ people }) => {
+test("an owner adds their own Agent from 添加成员 (我的 Agent); the members show it as an Agent with its owner, to the owner and to a member", async ({ people }) => {
   const { ann, bo, cy } = await trio(people);
   const name = `查查${uniq(4)}`;
   const intro = "帮大家查资料";
@@ -126,26 +131,25 @@ test("an owner adds their own Agent from 添加成员 (我的 Agent); the member
   await dialog.getByRole("button", { name: "完成" }).click();
   await expect(dialog).toBeHidden();
 
-  // The owner's list: the Agent tag, 主人：你, its intro and field; its owner may take it out.
-  const mine = memberRow(ann.page, profile, name);
-  await expect(mine).toContainText("Agent");
-  await expect(mine).toContainText("主人：你");
-  await expect(mine).toContainText(`${intro} · ${field}`);
-  await expect(mine.getByRole("button", { name: "移除" })).toBeVisible();
+  // The owner's page: the Agent among the faces, with its tag, and under 我的 Agent, where its owner may take it out.
+  await expect(memberFace(profile, name)).toContainText("Agent");
+  await expect(memberRow(ann.page, myAgentsHere(profile), name).getByRole("button", { name: "移出" })).toBeVisible();
   await expect(profile).toContainText("共 4 位成员");
   await closeGroupProfile(ann.page, title, profile);
   await expect(notices(annChat, `你邀请${name}加入了群聊`)).toHaveCount(1);
 
-  // The member's: the join notice, then the same row — whose it is, by the owner's name.
+  // The member's: the join notice, then everybody — whose it is, by the owner's name.
   await expect(notices(boChat, `${ann.displayName}邀请${name}加入了群聊`)).toHaveCount(1);
   const boProfile = await openGroupProfile(bo.page, title);
-  const theirs = memberRow(bo.page, boProfile, name);
+  // Bo is neither its owner nor the group's creator.
+  await expect(boProfile.getByRole("button", { name: /移出/ })).toHaveCount(0);
+  await shot(bo.page, "group-members");
+  const everybody = await openEverybody(bo.page, boProfile);
+  const theirs = memberRow(bo.page, everybody, name);
   await expect(theirs).toContainText("Agent");
   await expect(theirs).toContainText(`主人：${ann.displayName}`);
-  await expect(theirs).toContainText(`${intro} · ${field}`);
-  // Bo is neither its owner nor the group's creator.
-  await expect(theirs.getByRole("button", { name: "移除" })).toHaveCount(0);
-  await shot(bo.page, "group-members");
+  await expect(everybody.getByRole("button", { name: /移出/ })).toHaveCount(0);
+  await shot(bo.page, "group-members-all");
 });
 
 // --- 2. calling it with @ ---------------------------------------------------------------------------------------------
@@ -314,10 +318,13 @@ test("a member never receives the Agent's persona, its model or its thinking: no
     return secrets.filter((s) => html.includes(s));
   };
   expect(await onPage(), "in the conversation").toEqual([]);
-  // 群资料, the one page about the group: the Agent's row (its public face) and nothing more.
+  // 群资料, the one page about the group: the Agent's face and its line among everybody, and nothing more.
   const profile = await openGroupProfile(bo.page, title);
-  await expect(memberRow(bo.page, profile, agent.name)).toContainText("一个说话简短的助手");
+  await expect(memberFace(profile, agent.name)).toBeVisible();
+  const everybody = await openEverybody(bo.page, profile);
+  await expect(memberRow(bo.page, everybody, agent.name)).toContainText("主人：");
   expect(await onPage(), "in 群资料").toEqual([]);
+  await everybody.getByRole("button", { name: "关闭" }).click();
   await closeGroupProfile(bo.page, title, profile);
   // The @ picker.
   await composer(boChat).click();
@@ -500,8 +507,8 @@ test("the owner (the group's creator) leaves: the Agent leaves with them, both n
   await expect(notices(boChat, `${ann.displayName}退出了群聊`)).toHaveCount(1);
   const boProfile = await openGroupProfile(bo.page, title);
   await expect(boProfile).toContainText("共 2 位成员");
-  await expect(memberRow(bo.page, boProfile, agent.name)).toHaveCount(0);
-  await expect(memberRow(bo.page, boProfile, ann.displayName)).toHaveCount(0);
+  await expect(memberFace(boProfile, agent.name)).toHaveCount(0);
+  await expect(memberFace(boProfile, ann.displayName)).toHaveCount(0);
   await closeGroupProfile(bo.page, title, boProfile);
   await shot(bo.page, "group-owner-left");
 
@@ -511,35 +518,38 @@ test("the owner (the group's creator) leaves: the Agent leaves with them, both n
   await expect(replyingRow(boChat, agent.name)).toHaveCount(0);
 });
 
-test("an Agent is taken out by the group's creator (not its owner here); a member who is neither has no 移除 for it", async ({ people }) => {
+test("an Agent is taken out by the group's creator (not its owner here); a member who is neither has no 移出 for it", async ({ people }) => {
   // Cy creates the group, with Ann and Bo; Ann adds her Agent.
   const [cy, ann, bo] = await people.friendsOf(["Cy", "Ann", "Bo"]);
   const agent = await agentApi(ann, { name: `外援${uniq(4)}`, persona: "你是测试用的助手。" });
   const { id: groupId, title } = await groupApi(cy, [ann, bo]);
   await addApi(ann, groupId, agent.id);
 
-  // Bo, neither its owner nor the creator: no 移除 at all.
+  // Bo, neither its owner nor the creator: no 移出 at all.
   const boChat = await openChat(bo.page, title);
   const boProfile = await openGroupProfile(bo.page, title);
-  await expect(memberRow(bo.page, boProfile, agent.name)).toContainText(`主人：${ann.displayName}`);
-  await expect(boProfile.getByRole("button", { name: "移除" })).toHaveCount(0);
-  // Ann, its owner (not the creator): 移除 on her Agent only.
+  await expect(memberFace(boProfile, agent.name)).toContainText("Agent");
+  await expect(boProfile.getByRole("button", { name: /移出/ })).toHaveCount(0);
+  const everybody = await openEverybody(bo.page, boProfile);
+  await expect(memberRow(bo.page, everybody, agent.name)).toContainText(`主人：${ann.displayName}`);
+  await expect(everybody.getByRole("button", { name: /移出/ })).toHaveCount(0);
+  await everybody.getByRole("button", { name: "关闭" }).click();
+  // Ann, its owner (not the creator): 移出 on her Agent only.
   await openChat(ann.page, title);
   const annProfile = await openGroupProfile(ann.page, title);
-  await expect(memberRow(ann.page, annProfile, agent.name).getByRole("button", { name: "移除" })).toBeVisible();
-  await expect(annProfile.getByRole("button", { name: "移除" })).toHaveCount(1);
+  await expect(memberRow(ann.page, myAgentsHere(annProfile), agent.name).getByRole("button", { name: "移出" })).toBeVisible();
+  await expect(annProfile.getByRole("button", { name: /移出/ })).toHaveCount(1);
 
   // Cy, the creator, takes it out.
   await openChat(cy.page, title);
   const cyProfile = await openGroupProfile(cy.page, title);
-  await memberRow(cy.page, cyProfile, agent.name).getByRole("button", { name: "移除" }).click();
-  const confirm = cy.page.getByRole("dialog", { name: `移除${agent.name}` });
+  const confirm = await askToTakeOut(cy.page, cyProfile, agent.name);
   await expect(confirm).toContainText(`${agent.name}将不再在这个群里回复`);
-  await confirm.getByRole("button", { name: "确认移除" }).click();
+  await confirm.getByRole("button", { name: "确认移出" }).click();
   await expect(cy.page.getByRole("status").filter({ hasText: `已将${agent.name}移出群聊` })).toBeVisible();
-  await expect(memberRow(cy.page, cyProfile, agent.name)).toHaveCount(0);
+  await expect(memberRow(cy.page, cy.page.getByRole("dialog", { name: "移出成员" }), agent.name)).toHaveCount(0);
 
-  await expect(memberRow(bo.page, boProfile, agent.name)).toHaveCount(0);
+  await expect(memberFace(boProfile, agent.name)).toHaveCount(0);
   await closeGroupProfile(bo.page, title, boProfile);
   await expect(notices(boChat, `${cy.displayName}将${agent.name}移出了群聊`)).toHaveCount(1);
 });
@@ -555,15 +565,15 @@ test("the creator takes out a person and leaves their Agent: the person watches,
   await openChat(cy.page, title);
   const profile = await openGroupProfile(cy.page, title);
   const ask = async () => {
-    await memberRow(cy.page, profile, ann.displayName).getByRole("button", { name: "移除" }).click();
-    const dialog = cy.page.getByRole("dialog", { name: `移除${ann.displayName}` });
+    const dialog = await askToTakeOut(cy.page, profile, ann.displayName);
     await expect(dialog).toContainText(`${ann.displayName}（@${ann.handle}）的 Agent（${agent.name}）也在群里，要一起移出吗？`);
     return dialog;
   };
   await (await ask()).getByRole("button", { name: `只移出${ann.displayName}，Agent 留下` }).click();
   await expect(cy.page.getByRole("status").filter({ hasText: `已将${ann.displayName}移出群聊` })).toBeVisible();
-  await expect(memberRow(cy.page, profile, ann.displayName)).toHaveCount(0);
-  await expect(memberRow(cy.page, profile, agent.name)).toBeVisible();
+  await closeTakeOut(cy.page);
+  await expect(memberFace(profile, ann.displayName)).toHaveCount(0);
+  await expect(memberFace(profile, agent.name)).toBeVisible();
 
   // Ann keeps the chat, may write in it, and reads how to come back instead of a button that would do it.
   const note = annChat.getByTestId("social-note");
@@ -578,12 +588,13 @@ test("the creator takes out a person and leaves their Agent: the person watches,
   const add = cy.page.getByRole("dialog", { name: "添加成员" });
   await add.getByRole("listitem").filter({ hasText: ann.displayName }).getByRole("button", { name: "添加", exact: true }).click();
   await add.getByRole("button", { name: "完成" }).click();
-  await expect(memberRow(cy.page, profile, ann.displayName)).toBeVisible();
+  await expect(memberFace(profile, ann.displayName)).toBeVisible();
   await expect(note).toHaveCount(0);
 
   // The first answer takes the Agent too, and with it the chat.
   await (await ask()).getByRole("button", { name: "连同 Agent 一起移出" }).click();
-  await expect(memberRow(cy.page, profile, agent.name)).toHaveCount(0);
+  await closeTakeOut(cy.page);
+  await expect(memberFace(profile, agent.name)).toHaveCount(0);
   await expect(annChat).toHaveCount(0);
 });
 
@@ -606,7 +617,7 @@ test("deleting the Agent on its page takes it out of the group: a member sees it
   await expect(notices(boChat, `${agent.name}退出了群聊`)).toHaveCount(1);
   const profile = await openGroupProfile(bo.page, title);
   await expect(profile).toContainText("共 3 位成员");
-  await expect(memberRow(bo.page, profile, agent.name)).toHaveCount(0);
+  await expect(memberFace(profile, agent.name)).toHaveCount(0);
 });
 
 // --- 8. the day's other changes ---------------------------------------------------------------------------------------
@@ -904,8 +915,8 @@ test.describe("a group of Agents", () => {
     // Ann made the group: a guest with no Agent here is taken out with one confirmation.
     // (The page is still there, beside the chat.)
     await expect(annChat.getByRole("button", { name: "群成员（3）" })).toBeVisible();
-    await about.getByRole("button", { name: `移出${bo.displayName}` }).click();
-    await ann.page.getByRole("dialog", { name: `移除${bo.displayName}` }).getByRole("button", { name: "确认移除" }).click();
+    await (await askToTakeOut(ann.page, about, bo.displayName)).getByRole("button", { name: "确认移出" }).click();
+    await closeTakeOut(ann.page);
     await expect(annChat.getByRole("button", { name: "群成员（2）" })).toBeVisible();
     await expect(boChat).toHaveCount(0);
   });
@@ -927,7 +938,7 @@ test.describe("a group of Agents", () => {
     const about = await openGroupProfile(ann.page, title);
     for (const [width, height] of [[1280, 860], [390, 844], [320, 640]]) {
       await ann.page.setViewportSize({ width, height });
-      for (const name of [`让${mine.name}先停下`, `让${mine.name}退出`, `移出${his.name}`]) {
+      for (const name of [`让${mine.name}先停下`, `让${mine.name}退出`]) {
         const within = await about.getByRole("button", { name, exact: true }).evaluate((button) => {
           const [box, side] = [button, button.closest(".side")].map((el) => el.getBoundingClientRect());
           return { left: box.left - side.left, right: side.right - box.right, words: button.scrollWidth - button.clientWidth };
@@ -936,6 +947,16 @@ test.describe("a group of Agents", () => {
         expect(within.right, `${name} at ${width}`).toBeGreaterThanOrEqual(0);
         expect(within.words, `the words of ${name} at ${width}`).toBeLessThanOrEqual(0);
       }
+      // Everybody, to take somebody out: the control stays beside the long name, inside the dialog.
+      await about.getByRole("button", { name: "移出成员" }).click();
+      const list = ann.page.getByRole("dialog", { name: "移出成员" });
+      const room = await list.getByRole("button", { name: `移出${his.name}`, exact: true }).evaluate((button) => {
+        const [box, name, sheet] = [button, button.closest("li").querySelector("strong"), button.closest('[role="dialog"]')].map((el) => el.getBoundingClientRect());
+        return { beside: box.left - name.right, right: sheet.right - box.right };
+      });
+      expect(room.beside, `移出 beside the name at ${width}`).toBeGreaterThanOrEqual(0);
+      expect(room.right, `移出 in the dialog at ${width}`).toBeGreaterThanOrEqual(0);
+      await closeTakeOut(ann.page);
     }
   });
 });

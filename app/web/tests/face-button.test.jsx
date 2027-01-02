@@ -99,7 +99,7 @@ describe("a face that opens large", () => {
     expect(await tapFace("小助手", document.querySelector(".profile-head"))).toBe(avatarUrl(AG1, 1));
   });
 
-  it("a group's own picture in 群资料, a member's on the sheet the list opens; never in the rows, nor the members' faces put together", async () => {
+  it("a group's own picture in 群资料, a member's on the sheet their face there opens; never on the small ones, nor the members' faces put together", async () => {
     const avatarChosen = chosen(avatarUrl(BO, 1), avatarUrl(AG1, 1));
     await open({ avatarChosen, groupPicture: 3 });
     await openRow("周末小组");
@@ -108,7 +108,7 @@ describe("a face that opens large", () => {
     expect(avatarChosen).not.toHaveBeenCalled();
     expect(await tapFace("周末小组", document.querySelector(".side-hero"))).toBe(`/api/conversations/${G1}/avatar?v=3`);
     for (const [id, name] of [[BO, "阿波"], [AG1, "小助手"]]) {
-      await click(within(document.querySelector(".side-col")).getByText(name).closest("button"));
+      await click(within(document.querySelector(".member-grid")).getByText(name).closest("button"));
       expect(await tapFace(name, dialog())).toBe(avatarUrl(id, 1));
       await click(within(dialog()).getByRole("button", { name: "关闭" }));
     }

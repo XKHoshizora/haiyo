@@ -692,6 +692,26 @@ describe("removing members", () => {
     expect(inSide().getByText("共 2 位成员")).toBeTruthy();
   });
 
+  it("one found by the search and taken out of thirteen: the search stays, with its words to clear, for the twelve left", async () => {
+    const mates = Array.from({ length: 11 }, (_, i) => ({ ...PRINCIPALS.find((p) => p.id === ANN), id: `00000000-0000-4000-8000-2${String(i).padStart(11, "0")}`, handle: `p${i}`, displayName: `同学${i + 1}` }));
+    const of = (left) => () => syncOf([group(G1, { members: [MEMBER(ME_ID, true), MEMBER(ANN), ...left.map((p) => MEMBER(p.id))], lastSeq: 1, readSeq: 1 })], [wire(G1, 1, ANN, "大家好")], [...PRINCIPALS, ...mates]);
+    const removeMember = vi.fn(async () => {
+      env.sync = of(mates.slice(0, 10));
+      return { ok: true };
+    });
+    const { env } = await openApp({ sync: of(mates), social: social(), api: { removeMember } });
+    await openProfile();
+    await openTakeOut();
+    const search = () => within(document.querySelector(".modal-steady")).getByLabelText("搜索成员");
+    fireEvent.change(search(), { target: { value: "同学11" } });
+    await askOut("同学11");
+    await click(topButton("确认移出"));
+    expect(removeMember).toHaveBeenCalledWith(G1, mates[10].id);
+    expect([listedNames(), search().value]).toEqual([[], "同学11"]);
+    fireEvent.change(search(), { target: { value: "" } });
+    expect(listedNames()).toHaveLength(12);
+  });
+
   it("查看全部 shows them without it until 移出成员 is pressed; 完成 goes back to the list", async () => {
     await openApp({ sync: baseSync, social: social() });
     await openProfile();

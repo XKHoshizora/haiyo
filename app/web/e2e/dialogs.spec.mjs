@@ -111,7 +111,7 @@ test("the chats', contacts' and groups' dialogs at 402 px: inert page, focus in 
   const picture = chatPane(page, bo.displayName).locator("button[data-image]").first();
   await contract(page, { open: () => picture.click(), dialog: page.getByRole("dialog", { name: "风景.png" }), opener: picture, shot: "dialog-viewer-402", tabs: 4 });
 
-  // 添加成员, 移除, 退出群聊, on 群资料.
+  // 添加成员, 群成员, 移出成员, 退出群聊, on 群资料.
   await home(page);
   const group = await openChat(page, title);
   await group.getByRole("button", { name: "群资料" }).click();
@@ -119,8 +119,10 @@ test("the chats', contacts' and groups' dialogs at 402 px: inert page, focus in 
   await expect(profile).toBeVisible();
   const addMember = profile.getByRole("button", { name: "添加成员" });
   await contract(page, { open: () => addMember.click(), dialog: page.getByRole("dialog", { name: "添加成员" }), opener: addMember, shot: "dialog-add-member-402" });
-  const remove = profile.getByRole("listitem").filter({ hasText: cy.displayName }).getByRole("button", { name: "移除" });
-  await contract(page, { open: () => remove.click(), dialog: page.getByRole("dialog", { name: `移除${cy.displayName}` }), opener: remove, shot: "dialog-remove-member-402" });
+  const all = profile.getByRole("button", { name: /^查看全部/ });
+  await contract(page, { open: () => all.click(), dialog: page.getByRole("dialog", { name: /^群成员/ }), opener: all, shot: "dialog-members-402" });
+  const out = profile.getByRole("button", { name: "移出成员" });
+  await contract(page, { open: () => out.click(), dialog: page.getByRole("dialog", { name: "移出成员" }), opener: out, shot: "dialog-take-out-402" });
   const leave = profile.getByRole("button", { name: "退出群聊", exact: true });
   await contract(page, { open: () => leave.click(), dialog: page.getByRole("dialog", { name: `退出群聊「${title}」` }), opener: leave, shot: "dialog-leave-402" });
 
@@ -148,16 +150,30 @@ test("a dialog's own action never leaves the focus on <body>; Forward onto a clo
   const page = ann.page;
   const onBody = () => page.evaluate(() => document.activeElement === document.body);
 
-  // 移除 › 确认移除: the member's row and its 移除 go; the focus stays on the page.
+  // 移出成员 › 移出 › 确认移出: the question over the list, closed by Esc, leaves the list and the focus on what asked it; answered, the member's
+  // line and its 移出 go, and the focus stays in the list.
   const group = await openChat(page, title);
   await group.getByRole("button", { name: "群资料" }).click();
   const profile = page.getByRole("region", { name: "群资料" });
-  const remove = profile.getByRole("listitem").filter({ hasText: cy.displayName }).getByRole("button", { name: "移除" });
+  await profile.getByRole("button", { name: "移出成员" }).click();
+  const list = page.getByRole("dialog", { name: "移出成员" });
+  const remove = list.getByRole("button", { name: `移出${cy.displayName}`, exact: true });
+  const asked = page.getByRole("dialog", { name: `移出${cy.displayName}` });
   await remove.focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("dialog", { name: `移除${cy.displayName}` }).getByRole("button", { name: "确认移除" }).click();
-  await expect(profile.getByRole("listitem").filter({ hasText: cy.displayName })).toHaveCount(0);
-  expect(await onBody(), "移除: the focus is not on <body>").toBe(false);
+  await expect(asked).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(asked).toBeHidden();
+  await expect(list).toBeVisible();
+  expect(await focused(remove), "the focus is back on 移出").toBe(true);
+  await page.keyboard.press("Enter");
+  await asked.getByRole("button", { name: "确认移出" }).click();
+  await expect(remove).toHaveCount(0);
+  await expect(list).toBeVisible();
+  expect(await focusIn(list), "移出: the focus is in the list").toBe(true);
+  await list.getByRole("button", { name: "完成" }).click();
+  await expect(list).toBeHidden();
+  expect(await onBody(), "移出成员 closed: the focus is not on <body>").toBe(false);
 
   // 退出群聊, asked once, takes a member to the list, with focus on it.
   await profile.getByRole("button", { name: "退出群聊", exact: true }).click();
