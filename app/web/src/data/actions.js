@@ -49,6 +49,7 @@ import {
   applyNewerInWindow,
   applyOlder,
   applyCatchup,
+  applyCleared,
   applyPosted,
   applyMessageUpdate,
   applyPrincipals,
@@ -81,6 +82,7 @@ import {
   unreadBelow,
   forgetCuts,
   forgetShownNote,
+  holdsGroupRuns,
   isUnsure,
   waitsForNetwork,
   markFailed,
@@ -110,6 +112,7 @@ import {
   setUploadProgress,
   shownFrom,
   stayOf,
+  withoutRemoved,
 } from "./model.js";
 
 /** Hits per page of either search (the service's default). */
@@ -1301,12 +1304,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     const token = tokenFor(conversationId);
     try {
       const page = await pageBefore(conversationId, seq + JUMP_AFTER, JUMP_WINDOW);
-      const found = !staleness(token) && has(page.messages ?? []);
-      const whispers = found ? await whispersBefore(conversationId, seq + JUMP_AFTER, page.messages[0].seq, token) : [];
+      // (As it is now: I may have cleared the chat since it was asked for, and again while its private lines were.)
+      const found = () => has(withoutRemoved(getModel(), page.messages ?? []));
+      const whispers = !staleness(token) && found() ? await whispersBefore(conversationId, seq + JUMP_AFTER, page.messages[0].seq, token) : [];
       const why = staleness(token);
       if (why) return { ok: false, error: dropped(why) };
       if (jumps.get(conversationId) !== n) return { ok: false, error: dropped("superseded") };
-      if (!found) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
+      if (!found()) return { ok: false, error: { code: "not_found", reason: null, status: 404 } };
       setModel(named(applyWhispers(openWindow(getModel(), conversationId, page, { focusSeq: seq, n }), whispers), page.principals, page.asked));
       return { ok: true };
     } catch (err) {
@@ -1380,8 +1384,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   let unsentNotice = null;
 
   /**
-   * The seq a chat is taken off the list at: the newest message of it here when it was asked. What is said after that is news, and is not taken off
-   * with the rest. My own message can be here before the ones ahead of it (its answer came before their pushes): those are fetched first, so
+   * The seq a chat is taken off the list, or cleared, at: the newest message of it here when it was asked. What is said after that is news, and does
+   * not go with the rest. My own message can be here before the ones ahead of it (its answer came before their pushes): those are fetched first, so
    * that nothing goes unseen.
    */
   async function shownThrough(conversationId) {
@@ -2545,6 +2549,18 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /** 不显示该聊天 (`hidden` false: back on the list). */
     setHidden: (conversationId, hidden) =>
       call(async () => api.setHidden(conversationId, hidden ? await shownThrough(conversationId) : null), () => request({ conversation: conversationId }), staleConversation(conversationId)),
+    /**
+     * 清空聊天记录: nothing said in the chat up to the newest line here is mine to see any more, on any device of mine; nobody else's view changes,
+     * and it cannot be undone. Which replies there are still to be told of is read again with the chat.
+     */
+    clearChat: (conversationId) => {
+      let through;
+      return call(async () => api.clearChat(conversationId, (through = await shownThrough(conversationId))), () => {
+        setModel(applyCleared(getModel(), conversationId, through));
+        const type = getModel().conversations[conversationId]?.type;
+        request({ conversation: conversationId, run: type === "agent" ? conversationId : null, groupRuns: holdsGroupRuns(type) ? conversationId : null });
+      }, staleConversation(conversationId));
+    },
     seenTakenOut: (conversationId) => call(() => api.seenTakenOut(conversationId), () => setModel(applyTakenOut(getModel(), conversationId))),
     renameGroup: (conversationId, title) =>
       call(() => api.renameGroup(conversationId, title), () => request({ conversation: conversationId }), staleConversation(conversationId)),

@@ -166,6 +166,8 @@ export const setPin = (conversationId, pinned) => request("PUT", `/api/conversat
 export const setUnread = (conversationId, unread) => request("PUT", `/api/conversations/${seg(conversationId)}/unread`, { unread });
 /** `seq`: the newest one known here; null puts the chat back on the list. */
 export const setHidden = (conversationId, seq) => request("PUT", `/api/conversations/${seg(conversationId)}/hidden`, { seq });
+/** `seq`: the newest one known here; nothing of the chat up to it is mine to see any more, on any device. It cannot be undone. */
+export const clearChat = (conversationId, seq) => request("PUT", `/api/conversations/${seg(conversationId)}/cleared`, { seq });
 export const markRead = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/read`, { seq });
 
 // ───────── push devices (the iOS app's shell: shell/push.js; a browser: shell/webPush.js)

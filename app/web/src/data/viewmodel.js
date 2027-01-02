@@ -2054,7 +2054,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     // Choose after folding in my pending sends. Taking the later of the two clocks (my device's and the service's) could
     // date my pending message by a different message altogether. An empty conversation still has its creation time.
     const last = rowMessage(messages);
-    const activity = timeOf(last?.createdAt) ?? timeOf(conv.createdAt) ?? 0;
+    // (One I cleared stays where its last message had it.)
+    const activity = timeOf(last?.createdAt) ?? timeOf(conv.clearedNewestAt) ?? timeOf(conv.createdAt) ?? 0;
     ranking.push({ id: conv.id, pinned: conv.pinned === true, activity, index: conv.syncIndex ?? 0 });
     // The reply in progress: its run (none while its state is unknown), and its streamed text as one bubble while it
     // runs and its message has not come (never both: the stored message replaces the bubble).
@@ -2076,7 +2077,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       type: direct ? "human" : agentChat ? "agent" : socialChat && !(agentGroup && conv.myRole === "speaker") ? "social" : "group",
       ...(socialChat ? { social: conv.social ?? null, errand: conv.errand ?? null, errandThread } : {}),
       agentId: conv.agentId ?? null,
-      ...(agentChat && conv.gistAt ? { gistAt: conv.gistAt } : {}),
+      // (Not in what I cleared: there is no line there for it to stand after.)
+      ...(agentChat && conv.gistAt > (conv.clearedSeq ?? 0) ? { gistAt: conv.gistAt } : {}),
       agent: conv.agent ?? null,
       run,
       // (`cut`, `reasoningCut`: the run streamed more than is kept of its text, of its thinking.)
@@ -2115,6 +2117,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       hasNew: conv.watchSeq > conv.readSeq,
       readSeq: conv.readSeq,
       lastSeq: conv.lastSeq,
+      /** How far I cleared it (清空聊天记录): nothing up to there is in sight, wherever it was read before. */
+      ...(conv.clearedSeq ? { clearedSeq: conv.clearedSeq } : {}),
       peerReadSeq: conv.peerReadSeq,
       hasOlder: conv.hasOlder,
       /** Only its newest line or few came with the list: the others are read when it is opened. */

@@ -475,7 +475,10 @@ export function start(
       need.sync = true;
       return;
     }
+    const cleared = getModel().conversations[id].clearedSeq;
     setModel(applyConversation(getModel(), entry));
+    // Cleared on another device of mine: which replies there are still to be told of, the service says anew.
+    if (getModel().conversations[id].clearedSeq !== cleared) askForChat(id);
     if (unknownMembers(getModel(), id).length > 0) need.sync = true;
     // Errands (integration part 2, seam 4): a conversation announced changed that holds an errand card still offering something has its
     // cards fetched again (the card itself may not have been pushed: a state change announces the conversation). Nothing for any other.
