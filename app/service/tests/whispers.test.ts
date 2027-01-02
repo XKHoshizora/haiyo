@@ -264,7 +264,7 @@ describe("the owner learns of it", () => {
             get: (o, p) =>
               p === "query"
                 ? async (text: unknown, params?: unknown) => {
-                    if (typeof text === "string" && /from whispers where owner_id = \$1 and id = any/.test(text)) await held;
+                    if (typeof text === "string" && /from whispers w\s+where w\.owner_id = \$1 and w\.id = any/.test(text)) await held;
                     return o.query(text, params);
                   }
                 : Reflect.get(o, p),

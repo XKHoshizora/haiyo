@@ -8,8 +8,8 @@ import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/pri
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
 import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
 import { directRefusal, directStandingSql, toldRefusal, type DirectStanding } from "../social/relations.ts";
-import { waitingSql, whispersFrom, whispersSinceSql } from "../whispers/store.ts";
-import { attentionAfterSql, clearedSeqSql, markedUnreadSql, mutedSql, removedSql } from "../conversations/attention.ts";
+import { waitingSql, whisperSeenSql, whispersFrom } from "../whispers/store.ts";
+import { attentionAfterSql, clearedAtSql, clearedSeqSql, markedUnreadSql, mutedSql, removedSql } from "../conversations/attention.ts";
 import { noticeSeenSql, noticeSql, noticeWords, type NoticeRow } from "../conversations/notice.ts";
 import { takenOutSql, type TakenOut } from "../conversations/taken-out.ts";
 import { offListSeqSql, readingSql, unreadTotalSql, type Reading } from "./unread.ts";
@@ -100,10 +100,12 @@ export interface SyncConversation {
   /** I took the chat off my list (不显示该聊天) when it had come to this seq. Only while it is off it: until something is said there, or a notice comes that counts as unread. */
   hiddenSeq?: number;
   /**
-   * I cleared the chat up to this seq (清空聊天记录), for good: a client drops what it holds at it and before it. `clearedNewestAt`: when the
-   * last of it was sent. The chat keeps that place in my list until something is said there again.
+   * I cleared the chat up to this seq (清空聊天记录), for good: a client drops what it holds at it and before it. `clearedAt`: when I last did,
+   * for what takes no seq and may have come since under the last of it, a whisper of mine. `clearedNewestAt`: when that last one was sent. The
+   * chat keeps that place in my list until something is said there again.
    */
   clearedSeq?: number;
+  clearedAt?: string;
   clearedNewestAt?: string;
   /** 群公告, for everybody there, whoever joined later and whoever only watches too: the message it was published in, what it says, and whether I have seen it. */
   notice?: { seq: number; text: string; at: string; seen?: true };
@@ -180,10 +182,10 @@ export interface CatchUp {
   /** The 500-message cap cut the response short: ask again with the advanced positions. */
   more: boolean;
   /**
-   * Of the conversations the caller cleared (清空聊天记录) past the position asked from: up to which seq. What follows begins behind it, and a
-   * client that did not know takes the jump for that and not for messages it missed. Only when there are any.
+   * Of the conversations the caller cleared (清空聊天记录) past the position asked from: up to which seq, and when they last did, as the entries say
+   * it. What follows begins behind it, and a client that did not know takes the jump for that and not for messages it missed. Only when there are any.
    */
-  cleared?: Record<string, number>;
+  cleared?: Record<string, { seq: number; at?: string }>;
   /**
    * How far each conversation was read (its last seq), for src/mydata/; the route's answer leaves it out. The last of `messages` does not
    * say it: a row this reader is sent nothing of (somebody else's card) was read too.
@@ -312,6 +314,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
     marked_unread: boolean;
     hidden_seq: string | null;
     cleared_seq: string | null;
+    cleared_at: Date | null;
     cleared_newest_at: Date | null;
     notice: NoticeRow | null;
     notice_seen: string;
@@ -354,7 +357,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             me.joined_seq, coalesce((to_jsonb(me) ->> 'seat_version')::integer, 1) as seat_version,
             ${attentionAfterSql("me")} as attention_after_seq, ${mutedSql("me")} as muted, ${PINNED} as pinned, ${removedSql("me")} as removed,
             ${markedUnreadSql("me")} as marked_unread, ${offListSeqSql(config)} as hidden_seq,
-            ${clearedSeqSql("me")} as cleared_seq, ${clearedNewestAtSql} as cleared_newest_at,
+            ${clearedSeqSql("me")} as cleared_seq, ${clearedAtSql("me")} as cleared_at, ${clearedNewestAtSql} as cleared_newest_at,
             ${noticeSql("c")} as notice, ${noticeSeenSql("me")} as notice_seen,
             ${all ? "" : `(${readingSql(config)}) as reading,`}
             (select jsonb_agg(jsonb_build_object('id', ms.principal_id, 'role', ms.role) order by ms.joined_seq, ms.id)
@@ -366,7 +369,7 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
             -- told nor telling, with a hit left to read: whispers/store.ts), and nobody else's (owner_id is the reader).
             (select count(*) from whispers w
               where w.owner_id = $1 and w.conversation_id = c.id and ${waitingSql("w", ttlHours)}
-                and w.after_seq >= ${whispersSinceSql("me")}) as whispers
+                and ${whisperSeenSql("me")}) as whispers
        from memberships me
        join conversations c on c.id = me.conversation_id
        left join lateral (
@@ -438,7 +441,13 @@ async function readMine(t: Tx, me: string, config: Pick<Config, "whispers" | "so
       ...(c.pinned ? { pinned: true as const } : {}),
       ...(c.marked_unread ? { markedUnread: true as const } : {}),
       ...(c.hidden_seq !== null ? { hiddenSeq: Number(c.hidden_seq) } : {}),
-      ...(c.cleared_seq !== null ? { clearedSeq: Number(c.cleared_seq), ...(c.cleared_newest_at ? { clearedNewestAt: c.cleared_newest_at.toISOString() } : {}) } : {}),
+      ...(c.cleared_seq !== null
+        ? {
+            clearedSeq: Number(c.cleared_seq),
+            ...(c.cleared_at ? { clearedAt: c.cleared_at.toISOString() } : {}),
+            ...(c.cleared_newest_at ? { clearedNewestAt: c.cleared_newest_at.toISOString() } : {}),
+          }
+        : {}),
       ...(notice !== null ? { notice: { seq: c.notice!.seq, text: notice, at: new Date(c.notice!.at).toISOString(), ...(Number(c.notice_seen) >= c.notice!.seq ? { seen: true as const } : {}) } } : {}),
       ...(watching ? { watchSeq: reading?.latest ?? 0 } : {}),
       ...(c.type === "direct" && c.peer_read_seq !== null ? { peerReadSeq: Number(c.peer_read_seq) } : {}),
@@ -658,8 +667,8 @@ export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string,
     // visible messages follow the position (counted up to one past the cap: enough to know whether more remain).
     // Nothing more is looked at for the others, so an id you are not in costs the same whether it exists, is
     // busy, or not.
-    const backlog = await t.query<{ id: string; missed: string; cleared: string | null; whispered: boolean }>(
-      `select p.id, missed.n as missed, case when ${clearedSeqSql("me")} > p.after then ${clearedSeqSql("me")} end as cleared, exists (select 1 from whispers w where w.owner_id = $1) as whispered
+    const backlog = await t.query<{ id: string; missed: string; cleared: string | null; cleared_at: Date | null; whispered: boolean }>(
+      `select p.id, missed.n as missed, case when ${clearedSeqSql("me")} > p.after then ${clearedSeqSql("me")} end as cleared, ${clearedAtSql("me")} as cleared_at, exists (select 1 from whispers w where w.owner_id = $1) as whispered
          from unnest($2::uuid[], $3::bigint[]) with ordinality as p (id, after, ord)
          join memberships me on me.conversation_id = p.id and me.principal_id = $1 and me.left_seq is null
          cross join lateral (
@@ -679,7 +688,7 @@ export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string,
     // The caller's own whispers there: the open ones, and those at or after the position (made or answered meanwhile).
     const found = await whispersFrom(t, me, (backlog.rows[0]!.whispered ? mine : []).map(({ id }) => ({ conversationId: id, seq: positions.get(id)! })), config.whispers.elsewhereTtlHours);
     const whispers = found.length > 0 ? { whispers: await wireWhispers(t, found, wireOptions(config)) } : {};
-    const behind = backlog.rows.flatMap((r) => (r.cleared === null ? [] : [[r.id, Number(r.cleared)] as const]));
+    const behind = backlog.rows.flatMap((r) => (r.cleared === null ? [] : [[r.id, { seq: Number(r.cleared), ...(r.cleared_at ? { at: r.cleared_at.toISOString() } : {}) }] as const]));
     const cleared = behind.length > 0 ? { cleared: Object.fromEntries(behind) } : {};
     const take = allot(mine, CATCHUP_MAX_MESSAGES);
     const more = mine.some((b) => b.missed > take.get(b.id)!);
@@ -695,7 +704,7 @@ export async function catchUp(db: Db, me: string, positions: ReadonlyMap<string,
             order by m.seq limit p.take
          ) m
         order by p.ord, m.seq`,
-      [me, wanted.map((b) => b.id), wanted.map((b) => Math.max(positions.get(b.id)!, cleared.cleared?.[b.id] ?? 0)), wanted.map((b) => take.get(b.id)!)],
+      [me, wanted.map((b) => b.id), wanted.map((b) => Math.max(positions.get(b.id)!, cleared.cleared?.[b.id]?.seq ?? 0)), wanted.map((b) => take.get(b.id)!)],
     );
     const readTo = new Map(rows.map((r) => [r.conversation_id, Number(r.seq)]));
     return { messages: await toWireFor(t, me, rows.map(toStored), config), gone, more, readTo, ...cleared, ...whispers };

@@ -112,15 +112,22 @@ export function registerConversationRoutes(app: FastifyInstance, agentGroupChang
   // (The seq is the newest the page had: what was said since is still to be seen. My whispers elsewhere may point at what is gone for me now.)
   api.put(
     "/api/conversations/:id/cleared",
-    { schema: { params: idParams, querystring: empty, body: z.strictObject({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }), response: { 200: ok } } },
+    {
+      schema: {
+        params: idParams,
+        querystring: empty,
+        body: z.strictObject({ seq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }),
+        response: { 200: ok.extend({ clearedSeq: z.number(), clearedAt: z.string() }) },
+      },
+    },
     async (req) => {
       const me = await requirePrincipal(req);
       const { id } = req.params;
-      await clearChat(db, me.id, id, req.body.seq);
+      const cleared = await clearChat(db, me.id, id, req.body.seq);
       conversations.publish({ messages: [], conversations: [{ conversationId: id, principalIds: [me.id] }] }, req.log);
       app.push.badgeMayHaveChanged(me.id, me.sessionId);
       app.realtime.pushWhispersPointingInto(me.id, id);
-      return { ok: true as const };
+      return { ok: true as const, ...cleared };
     },
   );
 

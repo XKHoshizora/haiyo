@@ -1285,14 +1285,14 @@ describe("fix round 1", () => {
       expect((await api(app, w.owner, "GET", `/api/conversations/${w.g}/whispers`)).status).toBe(200);
       const listed = snapshotOf(readsHits);
       expect(listed?.[0]).toMatch(/repeatable read/);
-      expect(listed!.some((s) => /from whispers/.test(s) && /order by after_seq desc/.test(s))).toBe(true);
+      expect(listed!.some((s) => /join whispers w/.test(s) && /order by w\.after_seq desc/.test(s))).toBe(true);
       expect(listed!.some((s) => /left join agent_runs r/.test(s))).toBe(true);
       txs.length = 0;
       app.realtime.pushWhisper({ id: whisper!.id, ownerId: w.owner.id });
       await socket.waitFor((e) => e.type === "whisper" && e.whisper.id === whisper!.id);
       const pushed = snapshotOf(readsHits);
       expect(pushed?.[0]).toMatch(/repeatable read/);
-      expect(pushed!.some((s) => /from whispers where owner_id = \$1 and id = any/.test(s))).toBe(true);
+      expect(pushed!.some((s) => /from whispers w\s+where w\.owner_id = \$1 and w\.id = any/.test(s))).toBe(true);
       txs.length = 0;
       expect((await api(app, w.owner, "POST", `/api/whispers/${whisper!.id}/accept`)).status).toBe(200);
       // An answer's own copy is read in the answer's transaction, after what it wrote (the told reply it queued: telling),

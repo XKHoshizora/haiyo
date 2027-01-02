@@ -6,7 +6,7 @@ import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { insertMessage, type MessageBody, type StoredMessage } from "../src/messages/model.ts";
 import { namedMessage } from "../src/push/alert.ts";
 import { unreadTotal } from "../src/sync/unread.ts";
-import { createWhisper } from "../src/whispers/store.ts";
+import { createWhisper, roomForFoundElsewhere, whispersBehind, type WhisperBody, type WhisperKind } from "../src/whispers/store.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
@@ -23,10 +23,14 @@ const { blobs } = useProbeBlobs("af-clear-");
 const { app, db } = useApp({ blobs, env: { ...SITE_ENV, CHAT_CHOICES: "on", RATE_LIMIT_SCALE: "1000" }, config: SOCIAL_ON, agentWorker: false });
 afterEach(closeAllSockets);
 
-type Entry = { id: string; lastSeq: number; readSeq: number; joinedSeq?: number; clearedSeq?: number; clearedNewestAt?: string; unread: number; markedUnread?: true; whispers?: number; peerReadSeq?: number; notice?: { seq: number; text: string } };
+type Entry = { id: string; lastSeq: number; readSeq: number; joinedSeq?: number; clearedSeq?: number; clearedAt?: string; clearedNewestAt?: string; unread: number; markedUnread?: true; whispers?: number; peerReadSeq?: number; notice?: { seq: number; text: string } };
 type Wire = { conversationId: string; seq: number; text?: string; replyTo?: { seq: number; visible: boolean; text?: string }; attachment?: { id: string } };
 const on = (chat: string) => `/api/conversations/${chat}`;
-const clear = async (who: Actor, chat: string, seq: number, status = 200) => expect((await api(app, who, "PUT", `${on(chat)}/cleared`, { seq })).status).toBe(status);
+const clear = async (who: Actor, chat: string, seq: number, status = 200): Promise<{ clearedSeq: number; clearedAt: string }> => {
+  const r = await api(app, who, "PUT", `${on(chat)}/cleared`, { seq });
+  expect(r.status).toBe(status);
+  return r.json;
+};
 const call = async (who: Actor, method: "POST" | "PUT", url: string, body: unknown, status = 201) => {
   const r = await api(app, who, method, url, body);
   expect(r.status, `${url} ${JSON.stringify(r.json)}`).toBe(status);
@@ -59,6 +63,18 @@ const seqs = (r: { status: number; json: { messages: Wire[] } }): number[] | num
 const page = async (who: Actor, chat: string, query = "limit=100") => seqs(await api(app, who, "GET", `${on(chat)}/messages?${query}`));
 const found = async (who: Actor, chat: string, query: Record<string, string>) => seqs(await api(app, who, "GET", `${on(chat)}/search?${new URLSearchParams({ limit: "50", ...query })}`));
 const status = async (who: Actor, url: string) => (await app.inject({ method: "GET", url, headers: { cookie: who.cookie } })).statusCode;
+const whisperTo = async (me: Actor, agentId: string, chat: string, text: string, kind: WhisperKind = "memory", detail?: WhisperBody["detail"]): Promise<string> =>
+  (await db.tx((t) => createWhisper(t, { conversationId: chat, ownerId: me.id, agentId, kind, body: { text, actions: ["tell", "dismiss"], ...(detail === undefined ? {} : { detail }) } })))!.id;
+/** `me`'s whispers of `chat`, everywhere they read them: the list (a page of one), loading the app, connecting again, their own data, and the number on the chat. */
+async function whispersSeen(me: Actor, chat: string) {
+  const listed = (await api(app, me, "GET", `${on(chat)}/whispers?limit=1`)).json as { whispers: Array<{ text: string }>; nextBefore: number | null };
+  const synced = (await sync(me)).whispers as Array<{ text: string }> | undefined;
+  const caught = (await api(app, me, "POST", "/api/sync/catchup", { positions: { [chat]: 0 } })).json.whispers as Array<{ text: string }> | undefined;
+  const data = (await whispersBehind(db, me.id, chat, { behind: null, before: null, limit: 10 })).whispers;
+  const [all, ...others] = [data.map((w) => w.body.text), (synced ?? []).map((w) => w.text), (caught ?? []).map((w) => w.text)];
+  for (const other of others) expect(other).toEqual(all);
+  return { listed: listed.whispers.map((w) => w.text), older: listed.nextBefore !== null, all, count: (await entry(me, chat)).whispers ?? 0 };
+}
 
 it("everything a person reads of a chat begins after what they cleared, and is as it was for whoever joined with them", async () => {
   const [me, twin, maker] = [await signUp(app, "clear_me"), await signUp(app, "clear_twin"), await signUp(app, "clear_maker")];
@@ -75,7 +91,7 @@ it("everything a person reads of a chat begins after what they cleared, and is a
   const removed = await say(maker, chat, "旧事收回");
   await call(maker, "POST", `${on(chat)}/messages/${removed}/recall`, {}, 200);
   const newest = removed;
-  await clear(me, chat, newest);
+  const { clearedAt } = await clear(me, chat, newest);
   const after = [await say(maker, chat, "新的旧事"), await say(maker, chat, "回你", { replyToSeq: old.words })];
   const before = [old.words, old.mine, old.picture.seq, old.file.seq];
 
@@ -138,7 +154,7 @@ it("everything a person reads of a chat begins after what they cleared, and is a
   expect([here(now.messages), now.short ?? [], here(now.removed)]).toEqual([after, [], []]);
   expect(here((await sync(twin)).removed)).toEqual([removed]);
   const missed = await api(app, me, "POST", "/api/sync/catchup", { positions: { [chat]: old.words } });
-  expect([seqs(missed), missed.json.more, missed.json.cleared]).toEqual([after, false, { [chat]: newest }]);
+  expect([seqs(missed), missed.json.more, missed.json.cleared]).toEqual([after, false, { [chat]: { seq: newest, at: clearedAt } }]);
   const level = await api(app, me, "POST", "/api/sync/catchup", { positions: { [chat]: newest } });
   expect([seqs(level), level.json.cleared]).toEqual([after, undefined]);
 });
@@ -206,9 +222,9 @@ it("a cleared chat has nothing unread, keeps its place in the list, its notice a
   const listed = await order();
   const newestAt = (await db.query<{ at: Date }>("select created_at as at from messages where conversation_id = $1 and seq = $2", [chat, was.lastSeq])).rows[0]!.at.toISOString();
 
-  await clear(me, chat, was.lastSeq);
+  const { clearedAt } = await clear(me, chat, was.lastSeq);
   const { markedUnread: _mark, unreadMentions: _calls, ...kept } = was as Entry & { unreadMentions?: number };
-  expect(await entry(me, chat)).toEqual({ ...kept, unread: 0, clearedSeq: was.lastSeq, clearedNewestAt: newestAt });
+  expect(await entry(me, chat)).toEqual({ ...kept, unread: 0, clearedSeq: was.lastSeq, clearedAt, clearedNewestAt: newestAt });
   expect((await entry(me, chat)).notice).toEqual(notice);
   expect((await sync(me)).unreadTotal).toBe(total - was.unread);
   expect((await unreadTotal(db, me.id, app.deps.config)).total).toBe(total - was.unread);
@@ -250,25 +266,70 @@ it("my Agents' whispers from before go with the messages they stand under, out o
   const agent = await mustCreateAgent(app, me);
   const chat = await group(app, maker, "悄悄", [me, third]);
   await call(me, "POST", `${on(chat)}/members`, { principalId: agent.id });
-  const whisper = async (text: string) => (await db.tx((t) => createWhisper(t, { conversationId: chat, ownerId: me.id, agentId: agent.id, kind: "memory", body: { text, actions: ["tell", "dismiss"] } })))!.id;
+  const whisper = (text: string) => whisperTo(me, agent.id, chat, text);
   await say(maker, chat, "一");
   await whisper("早先的");
   const last = await say(maker, chat, "二");
   const old = await whisper("最后一句后面的");
-  const texts = async () => {
-    const listed = (await api(app, me, "GET", `${on(chat)}/whispers?limit=1`)).json as { whispers: Array<{ text: string }>; nextBefore: number | null };
-    const synced = (await sync(me)).whispers as Array<{ text: string }> | undefined;
-    const caught = (await api(app, me, "POST", "/api/sync/catchup", { positions: { [chat]: 0 } })).json.whispers as Array<{ text: string }> | undefined;
-    return { listed: listed.whispers.map((w) => w.text), older: listed.nextBefore !== null, synced: (synced ?? []).map((w) => w.text), caught: (caught ?? []).map((w) => w.text), count: (await entry(me, chat)).whispers ?? 0 };
-  };
-  expect(await texts()).toEqual({ listed: ["最后一句后面的"], older: true, synced: ["早先的", "最后一句后面的"], caught: ["早先的", "最后一句后面的"], count: 2 });
+  expect(await whispersSeen(me, chat)).toEqual({ listed: ["最后一句后面的"], older: true, all: ["早先的", "最后一句后面的"], count: 2 });
   await clear(me, chat, last);
-  expect(await texts()).toEqual({ listed: [], older: false, synced: [], caught: [], count: 0 });
+  expect(await whispersSeen(me, chat)).toEqual({ listed: [], older: false, all: [], count: 0 });
   expect((await db.query("select 1 from whispers where id = $1", [old])).rowCount).toBe(1);
 
   await say(maker, chat, "三");
   await whisper("新的");
-  expect(await texts()).toEqual({ listed: ["新的"], older: false, synced: ["新的"], caught: ["新的"], count: 1 });
+  expect(await whispersSeen(me, chat)).toEqual({ listed: ["新的"], older: false, all: ["新的"], count: 1 });
+});
+
+it("a whisper that comes after I cleared is shown though nothing was said since; clearing again takes it too, and a page that had heard less takes nothing", async () => {
+  const [me, maker, third] = [await signUp(app, "late_me"), await signUp(app, "late_maker"), await signUp(app, "late_third")];
+  const agent = await mustCreateAgent(app, me);
+  const chat = await group(app, maker, "悄悄", [me, third]);
+  await call(me, "POST", `${on(chat)}/members`, { principalId: agent.id });
+  await say(maker, chat, "一");
+  const last = await say(maker, chat, "二");
+  const before = await whisperTo(me, agent.id, chat, "清空以前的");
+  const page = await connect(app, me);
+  const first = await clear(me, chat, last);
+  const late = await whisperTo(me, agent.id, chat, "清空以后的");
+  const shown = { listed: ["清空以后的"], older: false, all: ["清空以后的"], count: 1 };
+  expect(await whispersSeen(me, chat)).toEqual(shown);
+  expect(first).toEqual({ ok: true, clearedSeq: last, clearedAt: expect.any(String) });
+  expect(await entry(me, chat)).toMatchObject({ clearedSeq: last, clearedAt: first.clearedAt });
+  // (Each is told my pages as it changes, the one I cleared no more.)
+  const tell = (id: string) => app.realtime.pushWhisper({ id, ownerId: me.id });
+  tell(before);
+  tell(late);
+  await page.waitFor((e) => e.type === "whisper");
+  expect(page.events.filter((e) => e.type === "whisper").map((e) => e.whisper.text)).toEqual(["清空以后的"]);
+
+  const { ok: _ok, ...stands } = first as typeof first & { ok: true };
+  expect(await clear(me, chat, last - 1)).toMatchObject(stands);
+  expect(await whispersSeen(me, chat)).toEqual(shown);
+
+  const again = await clear(me, chat, last);
+  expect([again.clearedSeq, Date.parse(again.clearedAt) > Date.parse(first.clearedAt)]).toEqual([last, true]);
+  expect(await whispersSeen(me, chat)).toEqual({ listed: [], older: false, all: [], count: 0 });
+  await whisperTo(me, agent.id, chat, "又一条");
+  expect((await whispersSeen(me, chat)).all).toEqual(["又一条"]);
+});
+
+it("a whisper I cleared holds no place among those that wait for me", async () => {
+  const [me, peer, third] = [await signUp(app, "room_me"), await signUp(app, "room_peer"), await signUp(app, "room_third")];
+  const agent = await mustCreateAgent(app, me);
+  const [chat, other] = [await group(app, me, "问的地方", [peer, third]), await group(app, me, "说过的地方", [peer, third])];
+  for (const room of [chat, other]) await call(me, "POST", `${on(room)}/members`, { principalId: agent.id });
+  const hit = { conversationId: other, seq: await say(peer, other, "计划在三楼"), at: 0 };
+  const asked = await say(peer, chat, "计划在哪？");
+  const found = () => whisperTo(me, agent.id, chat, "在别处查到了", "found_elsewhere", { hits: [hit], askedSeq: asked });
+  const room = () => roomForFoundElsewhere(db, { ownerId: me.id, conversationId: chat, agentId: agent.id, runId: randomUUID() }, 1, 24);
+  expect(await room()).toBe(true);
+  await found();
+  expect(await room()).toBe(false);
+  await clear(me, chat, asked);
+  expect(await room()).toBe(true);
+  await found();
+  expect(await room()).toBe(false);
 });
 
 it("any chat I have a seat in can be cleared: over, my Agent's, one I only watch; and a new stay begins with nothing cleared", async () => {
@@ -325,6 +386,6 @@ it("with the migration taken back everything is read on as if nothing had been c
   } finally {
     await runMigrations(url, { quiet: true });
   }
-  expect((await db.query("select cleared_seq from memberships where conversation_id = $1", [chat])).rows).toEqual([{ cleared_seq: null }, { cleared_seq: null }]);
-  expect(DOWN_REMOVES[NAME]).toMatch(/drops memberships\.cleared_seq/);
+  expect((await db.query("select cleared_seq, cleared_at from memberships where conversation_id = $1", [chat])).rows).toEqual(Array(2).fill({ cleared_seq: null, cleared_at: null }));
+  expect(DOWN_REMOVES[NAME]).toMatch(/drops memberships\.cleared_seq and cleared_at/);
 }, 120_000);

@@ -9,6 +9,15 @@ export const attentionAfterSql = (seat: "me" | "ms"): string =>
 
 /** The seq up to which this person cleared the chat on their own side (清空聊天记录, 196), read the same way; null: never. Which messages that leaves them is `visibleAfterSql`'s to say (store.ts). */
 export const clearedSeqSql = (seat: "vis" | "me" | "ms"): string => `(to_jsonb(${seat}) ->> 'cleared_seq')::bigint`;
+/** When they last cleared it, read the same way. */
+export const clearedAtSql = (seat: "me"): string => `(to_jsonb(${seat}) ->> 'cleared_at')::timestamptz`;
+/**
+ * The same for what takes no seq of its own but stands under a message, a whisper or the line of a reply that came to nothing, and was there at
+ * `at`: up to which seq it went with the chat. Null: it did not, for it came after they cleared it. To the millisecond, as a client is told
+ * both times: it goes by the same rule.
+ */
+export const clearedAsOfSql = (seat: "me", at: string): string =>
+  `case when date_trunc('milliseconds', ${at}) <= ${clearedAtSql(seat)} then ${clearedSeqSql(seat)} end`;
 
 /** (What was cleared is not there to be read: none of it is unread, though the read marker, which the others see, stays where it was.) */
 export const unreadAfterSql = (seat: "me" | "ms"): string => `greatest(${seat}.read_seq, ${attentionAfterSql(seat)}, ${clearedSeqSql(seat)})`;

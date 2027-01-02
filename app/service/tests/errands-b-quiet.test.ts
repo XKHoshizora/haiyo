@@ -786,9 +786,9 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "the same: and so reads the seat first, to begin behind its bound",
   ],
   [
-    "x.group_cause, x.covers_seq::text as covers_seq",
+    "x.group_cause, x.covers_seq::text as covers_seq, x.finished_at",
     "x.group_cause",
-    "the same: who is told of a run also reads what it was to answer, for a reader who cleared it is shown none of its line (agents/runs.ts `latestInStay`)",
+    "the same: who is told of a run also reads what it was to answer and when it ended, for a reader who cleared it since is shown none of its line (agents/runs.ts `latestInStay`)",
   ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's

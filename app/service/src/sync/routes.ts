@@ -59,6 +59,7 @@ export const conversationEntrySchema = z.object({
   markedUnread: z.literal(true).optional(),
   hiddenSeq: z.number().optional(),
   clearedSeq: z.number().optional(),
+  clearedAt: z.string().optional(),
   clearedNewestAt: z.string().optional(),
   notice: z.object({ seq: z.number(), text: z.string(), at: z.string(), seen: z.literal(true).optional() }).optional(),
   peerReadSeq: z.number().optional(),
@@ -117,7 +118,7 @@ const positions = z
   .refine((r) => new Set(Object.keys(r).map((k) => k.toLowerCase())).size === Object.keys(r).length, "duplicate id")
   .transform((r) => new Map(Object.entries(r).map(([id, seq]) => [id.toLowerCase(), seq])));
 
-const catchUpResponse = z.object({ messages: z.array(wireMessageSchema), gone: z.array(z.string()), more: z.boolean(), cleared: z.record(z.string(), z.number()).optional(), whispers: z.array(wireWhisperSchema).optional() });
+const catchUpResponse = z.object({ messages: z.array(wireMessageSchema), gone: z.array(z.string()), more: z.boolean(), cleared: z.record(z.string(), z.object({ seq: z.number(), at: z.string().optional() })).optional(), whispers: z.array(wireWhisperSchema).optional() });
 
 function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
   const { db, config } = app.deps;

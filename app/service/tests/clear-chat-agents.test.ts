@@ -104,6 +104,11 @@ it("a failed or stopped reply's line goes with what it was to answer, one being 
   gateway.fail("provider_unavailable");
   await app.agentWorker.runOnce();
   expect(await shown()).toMatchObject({ status: "failed" });
+  // A page that had heard less of the chat clears less: it stays. Cleared once more, it goes.
+  await clear(me, chat, first);
+  expect(await shown()).toMatchObject({ status: "failed" });
+  await clear(me, chat, late);
+  expect(await shown()).toBeNull();
 });
 
 it("in a group the lines of the replies before go from my view alone", async () => {
@@ -135,6 +140,14 @@ it("in a group the lines of the replies before go from my view alone", async () 
   // One being written is shown whatever it answers, and a failure to answer something later.
   await seed(theirs.id, friend, "running", asked);
   expect(await states(me)).toEqual({ [theirs.id]: "replying" });
+  // It fails only now: I am told of that, until I clear the chat once more.
+  const ends = (state: string) => db.query("update agent_runs set status = $2, error = case when $2 = 'failed' then 'provider_unavailable' end, finished_at = case when $2 = 'failed' then now() end where agent_id = $1 and status in ('running', 'failed') and created_at = (select max(created_at) from agent_runs where agent_id = $1)", [theirs.id, state]);
+  await ends("failed");
+  expect(await states(me)).toEqual({ [theirs.id]: "unavailable" });
+  await clear(me, chat, asked);
+  expect(await states(me)).toEqual({});
+  expect(await states(friend)).toEqual({ [agent.id]: "unavailable", [theirs.id]: "failed" });
+  await ends("running");
   const next = await say(friend, chat, "还有谁没到？");
   await seed(agent.id, me, "failed", next);
   expect(await states(me)).toEqual({ [agent.id]: "failed", [theirs.id]: "replying" });

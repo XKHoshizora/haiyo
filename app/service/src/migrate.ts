@@ -198,7 +198,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "177_words_locked":
     "177's Down REFUSES, saying how many and changing nothing, while any stored words are locked: the code before 177 cannot open them. Otherwise it drops text_keys (the known word of each key in TEXT_KEYS, and how far the locking had come), words_found_open, the indexes and functions that find open words, and puts the lengths of thirteen text columns and the size of one JSON column back. No message or note is changed. Undo before 176.",
   "196_cleared_chat":
-    "196's Down drops memberships.cleared_seq. Every chat somebody cleared on their own side (清空聊天记录) is as it was before for them: they see every message of their stay again, and those they had not read count as unread. No message changes. Undo before 195.",
+    "196's Down drops memberships.cleared_seq and cleared_at. Every chat somebody cleared on their own side (清空聊天记录) is as it was before for them: they see every message of their stay again, and those they had not read count as unread. No message changes. Undo before 195.",
   "195_friend_request_note":
     "195's Down drops friend_requests.note: every sentence somebody wrote with a friend request is lost for good. The requests themselves stay, and so does every friendship. Undo before 194.",
   "194_email_changes":
