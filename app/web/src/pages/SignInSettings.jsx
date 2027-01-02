@@ -7,6 +7,7 @@ import { useStore } from "../data/store.jsx";
 import { formatDay } from "../data/viewmodel.js";
 import { lost, restoreFocus } from "../ui/focusRules.js";
 import { Btn, Field, Modal, focusInvalid } from "../ui/primitives.jsx";
+import { folded } from "../ui/fold.js";
 import { ReadFailure } from "./ReadFailure.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
 
@@ -152,8 +153,7 @@ export function SignedInDevices() {
   /** The list; null until it is read, false where it could not be. */
   const [devices, setDevices] = useState(null);
   const [all, setAll] = useState(false);
-  // (One more than that is no reason to fold: the button would take its place.)
-  const shown = devices && (all || devices.length <= FOLDED_DEVICES + 1 ? devices : devices.slice(0, FOLDED_DEVICES));
+  const shown = devices && folded(devices, FOLDED_DEVICES, all);
   const read = useCallback(async () => {
     const res = await actions.loadDevices();
     setDevices(res.ok ? res.value : false);

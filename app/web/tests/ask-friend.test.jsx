@@ -230,6 +230,7 @@ describe("where it is read", () => {
     const many = Array.from({ length: 100 }, (_, i) => request(`r${i}`, { id: `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`, handle: `someone${i}`, displayName: `某人${i}` }, { note: "字".repeat(50) }));
     await openApp({ sync: baseSync, social: socialWith({ incoming: many }) });
     await goContacts();
+    await click(button("查看全部 100 条申请"));
     const lines = [...document.querySelectorAll(".list-col .row-sub > .row-preview")].filter((el) => el.textContent === "字".repeat(50));
     expect(lines).toHaveLength(100);
   });

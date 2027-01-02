@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { blockedLine } from "../data/blockCopy.js";
@@ -27,6 +27,7 @@ import {
 } from "../state/social.js";
 import { Avatar, ListSkeleton, LoadingRow, Tag, Btn, IconBtn, Modal, Reason, KV } from "../ui/primitives.jsx";
 import { Pills } from "../ui/Pills.jsx";
+import { folded } from "../ui/fold.js";
 import { useTopWhenChosen } from "../ui/listTop.js";
 import { byShownName } from "../state/nameOrder.js";
 import { StartHere } from "./StartHere.jsx";
@@ -50,6 +51,8 @@ const REL = {
 };
 /** A request nobody answered in time (data/deadline.js `isPast`): it stays for a while, read so, and either of us can ask again from its card. */
 const LAPSED = "已过期";
+/** More requests than this are folded: they stand over everybody I know, and a code of mine may bring many at once. */
+const FOLDED_REQUESTS = 3;
 
 /**
  * Whether everything the address book is made of has answered: the sync (my Agents), /api/social (friends, requests) and, while Agent social
@@ -110,6 +113,13 @@ export function ContactsList() {
   const requests = [...incoming.map((r) => ({ ...r, kind: "incoming" })), ...outgoing.map((r) => ({ ...r, kind: "outgoing" }))]
     .filter((r) => visible(r.id) && (withFriends || (r.kind === "incoming" && !lapsed(r))))
     .sort((a, b) => Number(lapsed(a)) - Number(lapsed(b)));
+  // (A search looks through all of them, and shows what it finds.)
+  const [allRequests, setAllRequests] = useState(false);
+  const shownRequests = folded(requests, FOLDED_REQUESTS, allRequests || query.trim() !== "");
+  // (The button that brought the rest is gone: on with the first it brought. The requests are the list's first rows.)
+  useEffect(() => {
+    if (allRequests) list.current?.querySelectorAll(".row")[FOLDED_REQUESTS]?.focus();
+  }, [allRequests, list]);
   // (Friends and my Agents by the name I am shown, as a person reads them — state/nameOrder.js —, never in the service's order by account name.)
   const allFriends = byShownName(state, friendIds(state));
   const friends = withFriends ? allFriends.filter(visible) : [];
@@ -157,7 +167,7 @@ export function ContactsList() {
         {!settling && (
         <>
         {requests.length > 0 && <li className="rows-label">好友申请</li>}
-        {requests.map((r) => (
+        {shownRequests.map((r) => (
           <li key={`${r.kind}:${r.id}`}>
             <button type="button" className={`row ${state.nav.contactId === r.id ? "active" : ""}`} onClick={() => open(r.id)}>
               <Avatar id={r.id} size={48} />
@@ -176,6 +186,11 @@ export function ContactsList() {
             </button>
           </li>
         ))}
+        {shownRequests.length < requests.length && (
+          <li className="rows-note">
+            <Btn small onClick={() => setAllRequests(true)}>查看全部 {requests.length} 条申请</Btn>
+          </li>
+        )}
         {on && allAgents.length > 0 && <FriendshipRequests query={query} />}
         <AgentRequestRows query={query} />
         {friends.length > 0 && <li className="rows-label">好友</li>}

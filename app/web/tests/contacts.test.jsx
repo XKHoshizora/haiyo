@@ -81,6 +81,26 @@ describe("contacts list", () => {
     expect(screen.getByText("没有找到匹配的联系人")).toBeTruthy();
   });
 
+  it("many requests: the first three, and all of them at a press, with the focus on the fourth; a search looks through all; four are not folded", async () => {
+    const asker = (n) => ({ ...PEOPLE[CY], id: `00000000-0000-4000-8000-0000000000${n + 10}`, handle: `asker_${n}`, displayName: `来人${n}` });
+    const asking = (count) => socialWith({ incoming: Array.from({ length: count }, (_, n) => request(`m${n}`, asker(n))) });
+    await openApp({ sync: baseSync, social: asking(12) });
+    await goContacts();
+    expect(rowNames()).toEqual(["来人0", "来人1", "来人2", "小安"]);
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "来人1" } });
+    expect(rowNames()).toEqual(["来人1", "来人10", "来人11"]);
+    fireEvent.change(screen.getByLabelText("搜索联系人的名字或账号"), { target: { value: "" } });
+    await click(button("查看全部 12 条申请"));
+    expect(rowNames()).toHaveLength(13);
+    expect(document.activeElement.textContent).toContain("来人3");
+    expect(screen.queryByRole("button", { name: /查看全部/ })).toBeNull();
+    cleanup();
+    await openApp({ sync: baseSync, social: asking(4) });
+    await goContacts();
+    expect(rowNames()).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: /查看全部/ })).toBeNull();
+  });
+
   it("an empty address book says how to start; no Agent, owner or identity picker anywhere", async () => {
     await openApp();
     await goContacts();
